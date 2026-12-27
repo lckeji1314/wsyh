@@ -26,7 +26,8 @@ import {
 import type { CanvasExportFile } from "@/types/canvas-export";
 import { prepareCanvasTransferDrawings } from "@/services/canvas-transfer-drawings";
 import { ApiError } from "@/services/api/request";
-import type { CanvasTransferMode, TransferExport } from "@/services/api/canvas-transfer";
+import { getRemoteCanvasProject } from "@/services/api/user-data";
+import type { CanvasTransferMode, TransferExport, TransferExportApproval } from "@/services/api/canvas-transfer";
 
 const archives = localforage.createInstance({ name: "yingce", storeName: "canvas_transfer_archives" });
 type StoredTransferArchive = { file: Blob; expiresAt: string };
@@ -70,18 +71,8 @@ export async function exportCanvasTransfer(projects: CanvasProject[], name: stri
             throw error;
         }
     }
-    let blob: Blob;
     try {
-        if (mode === "internal") blob = await createZip([{ name: "transfer.json", data: JSON.stringify(exported.manifest) }]);
-        else {
-            onProgress("正在打包完整资源，完成后下载…");
-            blob = await downloadCanvasTransferExport(exported.id, combined, (bytes) => onProgress(`正在接收完整包：${(bytes / 1024 ** 2).toFixed(1)} MB…`));
-            // 缺少完整清单的截断流不能作为成功下载交付。
-            await readCanvasTransferArchive(blob);
-        }
-        assertCurrentUserSession(session);
-        combined.throwIfAborted();
-        saveAs(blob, `${downloadName(name)}-${mode === "internal" ? "站内" : "完整"}.zip`);
+        await saveCanvasTransferExport(exported, name, onProgress, combined);
         return true;
     } catch (error) {
         if (combined.aborted && !session.signal.aborted) await closeCanvasTransferExport(exported.id);
@@ -89,13 +80,64 @@ export async function exportCanvasTransfer(projects: CanvasProject[], name: stri
     }
 }
 
+export async function prepareApprovedCanvasExport(canvasIds: string[], mode: CanvasTransferMode, approval: TransferExportApproval, signal: AbortSignal, progress: (label: string) => void) {
+    const session = captureUserSession();
+    const combined = AbortSignal.any([signal, session.signal]);
+    // 仅补齐已审批个人画布的本机画稿。团队请求由服务端读取团队快照，不能借用个人画稿或上传到个人空间。
+    let drawings: Record<string, Record<string, unknown>> | undefined;
+    if (!approval.teamId) {
+        const projects: CanvasProject[] = [];
+        for (const id of canvasIds) {
+            combined.throwIfAborted();
+            progress(`正在核对画布版本 ${projects.length + 1}/${canvasIds.length}…`);
+            const { project } = await getRemoteCanvasProject(id);
+            if (project.id !== id || project.revision !== approval.revisions[id]) throw new Error("画布版本已变化，请重新申请导出");
+            projects.push({ ...project, nodes: project.nodes.filter((node) => node.type === "drawing") });
+        }
+        combined.throwIfAborted();
+        drawings = await prepareCanvasTransferDrawings(projects, mode, combined, { matchApprovedRevision: true });
+    }
+    combined.throwIfAborted();
+    progress("正在检查导出权限和素材依赖…");
+    try {
+        return await createCanvasTransferExport(canvasIds, mode, combined, drawings, approval);
+    } catch (error) {
+        if (error instanceof ApiError && error.reason === "transfer_requires_portable") throw new Error(`${error.message}，请重新申请完整导出`);
+        if (approval.teamId && error instanceof ApiError && error.reason === "transfer_dependency_unavailable") throw new Error(`${error.message}。如需本机画稿，请在原设备进入对应团队空间导出`);
+        throw error;
+    }
+}
+
+export async function saveCanvasTransferExport(exported: TransferExport | { id: string; mode: "portable" }, name: string, onProgress: (label: string) => void, signal: AbortSignal, teamId?: string) {
+    const session = captureUserSession();
+    const combined = AbortSignal.any([signal, session.signal]);
+    combined.throwIfAborted();
+    let blob: Blob;
+    if (exported.mode === "internal") {
+        const ticket = exported.manifest.ticket;
+        if (!ticket?.claim || ticket.exportId !== exported.id || !ticket.instanceId) throw new Error("缺少有效的站内领取凭证");
+        blob = await createZip([{ name: "transfer.json", data: JSON.stringify(exported.manifest) }]);
+    } else {
+        onProgress("正在打包完整资源，完成后下载…");
+        blob = await downloadCanvasTransferExport(exported.id, combined, (bytes) => onProgress(`正在接收完整包：${(bytes / 1024 ** 2).toFixed(1)} MB…`), teamId);
+        // 缺少完整清单的截断流不能作为成功下载交付。
+        const archive = await readCanvasTransferArchive(blob, undefined, combined);
+        if (archive.manifest.mode !== "portable") throw new Error("未收到完整画布包");
+    }
+    assertCurrentUserSession(session);
+    combined.throwIfAborted();
+    saveAs(blob, `${downloadName(name)}-${exported.mode === "internal" ? "站内" : "完整"}.zip`);
+}
+
 export function safeTransferPath(name: string) {
     return !!name && !name.startsWith("/") && !/[\\\x00:]/.test(name) && name.split("/").every((part) => part && part !== "." && part !== "..");
 }
 
-export async function readCanvasTransferArchive(file: Blob, onProgress?: (label: string) => void): Promise<PreparedTransferArchive> {
+export async function readCanvasTransferArchive(file: Blob, onProgress?: (label: string) => void, signal?: AbortSignal): Promise<PreparedTransferArchive> {
+    signal?.throwIfAborted();
     if (!file.size || file.size > MAX_BYTES) throw new Error("压缩包超过 20 GB 限制或内容为空");
     const listed = await listZipEntries(file, { maxEntries: 10001, maxDirectoryBytes: 16 << 20 });
+    signal?.throwIfAborted();
     if (listed.length > 10001) throw new Error("压缩包文件数量超过限制");
     const entries = new Map<string, ZipEntry>();
     let bytes = 0;
@@ -108,10 +150,11 @@ export async function readCanvasTransferArchive(file: Blob, onProgress?: (label:
     const metadata = entries.get("transfer.json") || entries.get("projects.json");
     if (!metadata || metadata.size > MAX_METADATA_BYTES) throw new Error("缺少有效画布清单或清单过大");
     const raw: unknown = JSON.parse(await (await readZipEntry(file, metadata)).text());
+    signal?.throwIfAborted();
     let manifest: TransferManifest;
     let sidecars: Map<string, Blob> | undefined;
     if (metadata.name === "projects.json") {
-        const converted = await convertLegacyArchive(raw as CanvasExportFile, file, entries, onProgress);
+        const converted = await convertLegacyArchive(raw as CanvasExportFile, file, entries, onProgress, signal);
         manifest = converted.manifest;
         sidecars = converted.sidecars;
     } else manifest = raw as TransferManifest;
@@ -131,7 +174,7 @@ async function digest(blob: Blob) {
     return [...new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function convertLegacyArchive(raw: CanvasExportFile, file: Blob, entries: Map<string, ZipEntry>, onProgress?: (label: string) => void): Promise<{ manifest: TransferManifest; sidecars: Map<string, Blob> }> {
+async function convertLegacyArchive(raw: CanvasExportFile, file: Blob, entries: Map<string, ZipEntry>, onProgress?: (label: string) => void, signal?: AbortSignal): Promise<{ manifest: TransferManifest; sidecars: Map<string, Blob> }> {
     if (raw.app !== "yingce" || ![3, 4].includes(raw.version) || !Array.isArray(raw.projects)) throw new Error("旧版画布包格式无效");
     const files: TransferFile[] = [];
     const replacements = new Map<string, string>();
@@ -139,6 +182,7 @@ async function convertLegacyArchive(raw: CanvasExportFile, file: Blob, entries: 
     for (const item of raw.projects) {
         if (!Array.isArray(item.files)) throw new Error("旧版媒体清单无效");
         for (const source of item.files) {
+            signal?.throwIfAborted();
             if (replacements.has(source.storageKey)) continue;
             const entry = entries.get(source.path);
             if (!entry || entry.size !== source.bytes) throw new Error(`缺少媒体文件：${source.path}`);
@@ -156,6 +200,7 @@ async function convertLegacyArchive(raw: CanvasExportFile, file: Blob, entries: 
             });
         }
         for (const document of item.drawingDocuments || []) {
+            signal?.throwIfAborted();
             const registerDrawingFile = async (path: string, mimeType: string) => {
                 let saved = files.find((entry) => entry.path === path);
                 if (!saved) {
@@ -180,6 +225,7 @@ async function convertLegacyArchive(raw: CanvasExportFile, file: Blob, entries: 
         }
     }
     const materializeInline = async (value: unknown): Promise<unknown> => {
+        signal?.throwIfAborted();
         if (Array.isArray(value)) {
             const result = [];
             for (const child of value) result.push(await materializeInline(child));
@@ -191,7 +237,7 @@ async function convertLegacyArchive(raw: CanvasExportFile, file: Blob, entries: 
             return result;
         }
         if (typeof value === "string" && value.startsWith("data:image/")) {
-            const response = await fetch(value);
+            const response = await fetch(value, { signal });
             if (!response.ok) throw new Error("绘图内嵌图片无效");
             const blob = await response.blob();
             const sha256 = await digest(blob);
@@ -262,12 +308,26 @@ export async function discardTransferArchive(id: string) {
     await archives.removeItem(`${getActiveUserScope()}:${id}`);
 }
 
-export async function runCanvasTransferImport(id: string, archive: PreparedTransferArchive | null, signal: AbortSignal, progress: (label: string, state?: TransferImportStatus) => void) {
+export async function runCanvasTransferImport(
+    id: string,
+    archive: PreparedTransferArchive | null,
+    signal: AbortSignal,
+    progress: (label: string, state?: TransferImportStatus) => void,
+    approval?: { teamId?: string; mode: CanvasTransferMode; target: TransferTarget },
+) {
     const session = captureUserSession();
     const combined = AbortSignal.any([signal, session.signal]);
-    let state = await getCanvasTransferImport(id, combined);
+    const teamId = approval?.teamId;
+    let state = await getCanvasTransferImport(id, combined, teamId);
+    if (approval) {
+        const { target } = approval;
+        if (state.mode !== approval.mode || state.target.canvasId !== target.canvasId || state.target.revision !== target.revision || (state.target.x ?? 0) !== (target.x ?? 0) || (state.target.y ?? 0) !== (target.y ?? 0))
+            throw new Error("导入目标与审批内容不一致，请重新申请");
+        if (state.status === "cancelled") throw new Error("此导入已取消");
+    }
     if (state.status === "succeeded") return state;
     if (state.status === "failed" && state.reason === "transfer_target_conflict" && state.target.canvasId) {
+        if (approval) throw new Error("目标画布已变化，请按最新版本重新申请导入");
         await saveRemoteUserDataNow(state.target.canvasId);
         const current = useCanvasStore.getState().openProject(state.target.canvasId);
         if (!current?.revision) throw new Error("请先保存当前画布再重试");
@@ -282,14 +342,15 @@ export async function runCanvasTransferImport(id: string, archive: PreparedTrans
         const sidecar = archive.sidecars?.get(file.path);
         if (!sidecar && (!entry || entry.size !== file.bytes)) throw new Error(`压缩包缺少文件：${file.path}`);
         const blob = sidecar || (await readZipEntry(archive.file, entry!, file.mimeType));
-        state = await uploadCanvasTransferFile(id, file.id, blob, combined, (bytes) => progress(`正在上传素材 ${completed.size + 1}/${state.files.length}：${(bytes / 1024 ** 2).toFixed(1)} MB…`));
+        state = await uploadCanvasTransferFile(id, file.id, blob, combined, (bytes) => progress(`正在上传素材 ${completed.size + 1}/${state.files.length}：${(bytes / 1024 ** 2).toFixed(1)} MB…`), teamId);
         completed.add(file.id);
         progress(`已读取素材 ${completed.size}/${state.files.length}`, state);
     }
     progress("正在保存资产和画布…", state);
-    state = await commitCanvasTransferImport(id, combined);
+    state = await commitCanvasTransferImport(id, combined, teamId);
     assertCurrentUserSession(session);
-    await archives.removeItem(`${session.scope}:${id}`);
+    // 审批页只在内存持有用户选择的包，跨团队操作不得读写个人空间的续传缓存。
+    if (!approval) await archives.removeItem(`${session.scope}:${id}`);
     return state;
 }
 

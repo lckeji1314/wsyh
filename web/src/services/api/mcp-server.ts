@@ -1,6 +1,25 @@
 import { compactApiParams, http } from "./request";
 
-export type MCPAccessScope = "read" | "write" | "generate" | "skills" | "resources" | "projects" | "memory" | "ecommerce";
+export type MCPAccessScope =
+    | "read"
+    | "write"
+    | "generate"
+    | "skills"
+    | "resources"
+    | "projects"
+    | "memory"
+    | "ecommerce"
+    | "account"
+    | "drama_read"
+    | "drama_write"
+    | "remake_read"
+    | "remake_write"
+    | "digital_human_read"
+    | "digital_human_write"
+    | "transfer"
+    | "team_transfer"
+    | "bridge_read"
+    | "bridge_run";
 
 export interface MCPAccessToken {
     id: string;

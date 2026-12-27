@@ -20,6 +20,7 @@ import (
 type PublishTeamAssetsRequest struct {
 	AssetIDs       []string `json:"assetIds"`
 	IdempotencyKey string   `json:"idempotencyKey"`
+	workID         string
 }
 
 type TeamAssetPublicationError struct {
@@ -70,7 +71,7 @@ func (s *Service) PublishTeamAssets(ctx context.Context, userID, teamID string, 
 	result := &PublishTeamAssetsResult{Results: []TeamAssetPublicationResult{}}
 	for _, id := range req.AssetIDs {
 		item := TeamAssetPublicationResult{SourceAssetID: id}
-		item.Asset, item.PublicationID, err = s.publishTeamAsset(ctx, userID, teamID, id, req.IdempotencyKey, requestHash)
+		item.Asset, item.PublicationID, err = s.publishTeamAsset(ctx, userID, teamID, id, req.IdempotencyKey, requestHash, req.workID)
 		if err != nil {
 			item.Error = &TeamAssetPublicationError{Code: 500, Msg: "素材发布失败，请稍后重试", Reason: "team_publication_failed"}
 			var appErr *AppError
@@ -88,7 +89,7 @@ func teamAssetDigest(data []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func (s *Service) publishTeamAsset(ctx context.Context, actorID, teamID, sourceID, batchKey, requestHash string) (*PublishedAsset, string, error) {
+func (s *Service) publishTeamAsset(ctx context.Context, actorID, teamID, sourceID, batchKey, requestHash, workID string) (*PublishedAsset, string, error) {
 	key := teamAssetDigest([]byte(batchKey + "\x00" + sourceID))
 	ownerKey := model.TeamContentKey(teamID)
 	var publication *model.TeamAssetPublication
@@ -100,7 +101,10 @@ func (s *Service) publishTeamAsset(ctx context.Context, actorID, teamID, sourceI
 			StorageKey string
 		}
 	}
-	err := s.withTeamWrite(actorID, teamID, false, func(tx *repository.Repository, _ *model.TeamMembership) error {
+	err := s.withTeamWrite(actorID, teamID, workID != "", func(tx *repository.Repository, _ *model.TeamMembership) error {
+		if err := s.checkMCPTeamPublication(tx, actorID, teamID, sourceID, workID); err != nil {
+			return err
+		}
 		batch, err := tx.TeamAssetPublicationBatch(teamID, batchKey)
 		if err == nil && batch.RequestHash != requestHash {
 			return teamError(409, "team_publication_conflict", "发布标识已用于其他请求")
@@ -174,7 +178,10 @@ func (s *Service) publishTeamAsset(ctx context.Context, actorID, teamID, sourceI
 	var assetID string
 	versionID := newID()
 	if err == nil {
-		err = s.withTeamWrite(actorID, teamID, false, func(tx *repository.Repository, _ *model.TeamMembership) error {
+		err = s.withTeamWrite(actorID, teamID, workID != "", func(tx *repository.Repository, _ *model.TeamMembership) error {
+			if err := s.checkMCPTeamPublication(tx, actorID, teamID, sourceID, workID); err != nil {
+				return err
+			}
 			asset, err := tx.PublishedAssetForSource(teamID, actorID, sourceID)
 			creating := errors.Is(err, gorm.ErrRecordNotFound)
 			if err != nil && !creating {
@@ -210,7 +217,15 @@ func (s *Service) publishTeamAsset(ctx context.Context, actorID, teamID, sourceI
 			if err := validateStructuredStorageQuotaWithPolicy(usage, "asset", creating, int64(len(raw)-previousSize), policy.Resource); err != nil {
 				return err
 			}
-			return tx.CompleteTeamAssetPublication(publication.ID, &item, versionID)
+			if err := tx.CompleteTeamAssetPublication(publication.ID, &item, versionID); err != nil || workID == "" {
+				return err
+			}
+			work, err := tx.MCPWorkAction(actorID, workID)
+			if err != nil {
+				return err
+			}
+			work.Status, work.ResultJSON = "completed", transferJSON(mcpPublicationReceipt(teamID, publication.ID, assetID, versionID))
+			return tx.UpdateMCPWorkAction(work, "executing")
 		})
 	}
 	if err != nil {

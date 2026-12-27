@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import type { ReactNode } from "react";
 import type { MCPConnection, MCPConnectionInput, MCPServerTemplate } from "../../src/services/api/agent-mcp";
 import type { MCPAccessToken, MCPAccessTokenInput, MCPAccessTokenUpdateInput, MCPInstallationCreated } from "../../src/services/api/mcp-server";
+import type { MCPWork } from "../../src/services/api/mcp-work";
 
 const dom = new Window({ url: "http://localhost/", settings: { device: { prefersReducedMotion: "reduce" } } });
 const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -260,6 +261,79 @@ test("MCP batch approval only confirms selected items and their exact sum", asyn
     await click("授权所选");
     expect(post.mock.calls[0]?.[0]).toBe("/mcp-access/operations/decision");
     expect(post.mock.calls[0]?.[1]).toEqual({ operationIds: ["a2"], decision: "approve", amountMicrocredits: 1_001_000 });
+});
+
+async function renderWorkApproval({ personConsent = true, capMicrocredits = 2_500_000, expired = false } = {}) {
+    const now = Date.now();
+    let work: MCPWork = {
+        id: "work-a",
+        workId: "work-a",
+        sourceType: "mcp",
+        sourceName: "创作客户端",
+        toolName: "persona_generate",
+        targetId: "persona-a",
+        status: "pending",
+        fingerprint: "current-fingerprint",
+        summary: { title: "数字人试做", summary: "生成一段台词视频", amountMicrocredits: 1_250_001, capMicrocredits, estimate: false, personConsent },
+        createdAt: new Date(now - 120_000).toISOString(),
+        updatedAt: new Date(now - 90_000).toISOString(),
+        expiresAt: new Date(now + (expired ? -60_000 : 600_000)).toISOString(),
+        approvalUrl: "/mcp?work=work-a",
+    };
+    // 列表可能早于直达详情返回。审批必须绑定详情中实际核对的版本与金额。
+    const earlier = { ...work, fingerprint: "earlier-fingerprint", summary: { ...work.summary, amountMicrocredits: 500_000, capMicrocredits: 800_000 } };
+    get.mockImplementation(async (path: string) => {
+        if (path === "/mcp-access/tokens") return { items: [] };
+        if (path === "/mcp-access/operations") return { items: [], pendingCount: 0, page: 1, hasMore: false };
+        if (path === "/mcp-access/works") return { items: [work.status === "pending" ? earlier : work], total: 1, page: 1, pageSize: 20 };
+        if (path === "/mcp-access/works/work-a") return work;
+        throw new Error(path);
+    });
+    post.mockImplementation(async () => {
+        work = { ...work, status: "submitted" };
+        return work;
+    });
+    await render(
+        <MemoryRouter initialEntries={[work.approvalUrl]}>
+            <MCPAccessPage />
+        </MemoryRouter>,
+    );
+}
+
+test("创作与协作直达详情核对费用上限，人物授权后仅按当前指纹和金额执行一次", async () => {
+    await renderWorkApproval();
+    const detail = host.querySelector('article[aria-label="工作单详情"]');
+    expect(detail?.textContent).toContain("创作客户端");
+    expect(detail?.textContent).toContain("本单新增费用上限");
+    expect(detail?.textContent).toContain("2.5 积分");
+    expect(detail?.textContent).toContain("1.250001 积分");
+    const consent = detail?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(consent?.checked).toBe(false);
+    expect(button("批准并立即执行").disabled).toBe(true);
+    expect(button("拒绝本单").disabled).toBe(false);
+    await act(async () => consent!.click());
+    expect(button("批准并立即执行").disabled).toBe(false);
+    expect(post.mock.calls).toHaveLength(0);
+    await click("批准并立即执行");
+    expect(post.mock.calls).toHaveLength(1);
+    expect(post.mock.calls[0][0]).toBe("/mcp-access/works/work-a/decision");
+    expect(post.mock.calls[0][1]).toEqual({ decision: "approve", fingerprint: "current-fingerprint", amountMicrocredits: 1_250_001, capMicrocredits: 2_500_000, personConsent: true });
+});
+
+test("创作与协作按截止时间拦截仍标为待审批的过期单", async () => {
+    await renderWorkApproval({ expired: true, personConsent: false });
+    expect(host.textContent).toContain("工作单已过期");
+    expect(button("批准并立即执行").disabled).toBe(true);
+    expect(button("拒绝本单").disabled).toBe(true);
+    expect(post.mock.calls).toHaveLength(0);
+});
+
+test("创作与协作单项报价超出上限时只允许拒绝", async () => {
+    await renderWorkApproval({ capMicrocredits: 1_250_000, personConsent: false });
+    expect(host.textContent).toContain("报价超出费用上限");
+    expect(button("批准并立即执行").disabled).toBe(true);
+    expect(button("拒绝本单").disabled).toBe(false);
+    expect(post.mock.calls).toHaveLength(0);
 });
 
 function field(label: string) {
@@ -588,6 +662,70 @@ function cachedAccessData() {
             .map((query) => query.state.data),
     );
 }
+
+const accountScopes: MCPAccessToken["scopes"] = ["account", "drama_read", "drama_write", "remake_read", "remake_write", "digital_human_read", "digital_human_write", "transfer", "team_transfer", "bridge_read", "bridge_run"];
+
+function authorizationChoice(value: string) {
+    const input = [...document.querySelectorAll<HTMLInputElement>(".mcp-access-authorization-form input")].find((item) => item.value === value);
+    expect(input, value).toBeTruthy();
+    return input!;
+}
+
+async function toggleAuthorization(value: string) {
+    const input = authorizationChoice(value);
+    const group = input.closest("details");
+    if (group && !group.open) await act(async () => group.querySelector("summary")!.click());
+    expect(input.disabled, value).toBe(false);
+    await act(async () => input.click());
+    await settle();
+}
+
+test("MCP 快捷方案不附带账户级权限，指定画布会清除已选的全局权限", async () => {
+    get.mockImplementation(async (path) => {
+        if (path === "/mcp-access/tokens") return { items: [] };
+        if (path === "/canvas-projects") return { projects: [], hasMore: false };
+        throw new Error(`Unexpected GET ${path}`);
+    });
+    post.mockImplementation(async (path, input) => {
+        if (path !== "/mcp-access/capabilities/preview") throw new Error(`Unexpected POST ${path}`);
+        const { scopes } = input as MCPAccessTokenInput;
+        return { items: scopes.includes("account") ? [{ name: "account_balance", readOnly: true, description: "查询余额" }] : [] };
+    });
+    await render(<QuickConnect userId="user-a" />);
+    for (const preset of ["只读分析", "画布创作", "完整创作"]) {
+        if (!authorizationChoice(preset).checked) await toggleAuthorization(preset);
+        expect(accountScopes.some((scope) => authorizationChoice(scope).checked)).toBe(false);
+    }
+    expect(authorizationChoice("generate").checked).toBe(true);
+    for (const write of ["drama_write", "remake_write", "digital_human_write", "team_transfer", "bridge_run"]) expect(authorizationChoice(write).disabled).toBe(true);
+    for (const scope of accountScopes) await toggleAuthorization(scope);
+    expect(host.textContent).toContain("将媒体传至目标电脑并写入文件");
+    for (let attempt = 0; attempt < 40 && !host.querySelector(".mcp-capabilities summary"); attempt++) await settle();
+    expect(host.querySelector(".mcp-capabilities summary")?.textContent).toContain("查看 1 项可用工具");
+    expect(host.querySelector(".mcp-capabilities li")?.textContent).toContain("account_balance");
+    await toggleAuthorization("selected");
+    expect(host.querySelector(".mcp-access-extra-scopes input")).toBeNull();
+    expect(post.mock.calls.at(-1)?.[1]).toEqual({ scopes: ["read", "skills", "resources", "write", "generate"], restricted: true });
+    await toggleAuthorization("all");
+    expect(accountScopes.some((scope) => authorizationChoice(scope).checked)).toBe(false);
+});
+
+test("MCP 授权编辑保留明确勾选的权限，撤销读取同时移除对应写入、生成与跨空间转交", async () => {
+    const token = accessAuthorization({ scopes: ["read", "write", "resources", "generate", ...accountScopes] });
+    get.mockResolvedValue({ items: [token] });
+    patch.mockImplementation(async (_path, input) => ({ ...token, ...(input as MCPAccessTokenUpdateInput), revision: token.revision + 1 }));
+    await render(<TokenManager userId="user-a" onConnect={() => {}} />);
+    await click("编辑");
+    expect(accountScopes.every((scope) => authorizationChoice(scope).checked)).toBe(true);
+    for (const read of ["drama_read", "remake_read", "digital_human_read", "bridge_read", "resources"]) await toggleAuthorization(read);
+    for (const scope of ["drama_write", "remake_write", "digital_human_write", "bridge_run", "transfer", "team_transfer", "generate"]) expect(authorizationChoice(scope).checked).toBe(false);
+    await toggleAuthorization("generate");
+    expect(authorizationChoice("resources").checked).toBe(true);
+    expect(authorizationChoice("transfer").checked).toBe(false);
+    await click("保存授权");
+    const saved = patch.mock.calls[0][1] as MCPAccessTokenUpdateInput;
+    expect([...saved.scopes].sort()).toEqual(["account", "generate", "read", "resources", "write"]);
+});
 
 test("快速接入新建授权并规范化 IP，安装提示词和原始令牌不进入缓存", async () => {
     const tokens: MCPAccessToken[] = [];

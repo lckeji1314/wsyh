@@ -900,6 +900,9 @@ func (r *dramaRun) submitSegmentVideo(job *model.DramaJob) (*model.Task, bool, e
 		if r.settings.KeyframeFirst && previous == nil && payload.KeyframeResourceID == "" {
 			if profile, profErr := r.s.dramaVideoProfile(videoChoice); profErr == nil && profile.supports("image_to_video") && !r.settings.Models.imageFor("scene").Empty() {
 				task, kfErr := r.submitSegmentKeyframe(job, &payload, draft, casts)
+				if dramaApprovalStopsDispatch(kfErr) {
+					return nil, false, kfErr
+				}
 				if kfErr == nil && task != nil {
 					return task, false, nil
 				}
@@ -1095,6 +1098,10 @@ func (r *dramaRun) handleSegmentTailFailure(job *model.DramaJob, task *model.Tas
 	var issue *dramaVideoQCIssue
 	if !errors.As(err, &issue) || payload.QCRetries != 0 {
 		return err
+	}
+	if r.approval.forJob(r.production, job).retrying() {
+		// 保留质检结果与原视频，单次重试没有再次付费生成的授权。
+		return &dramaResultIssue{message: "成片质检未通过，本次重试已结束：" + issue.message}
 	}
 	if job.Status != model.DramaJobRunning || task.Status != model.TaskStatusSucceeded || task.ID == "" || task.ID != job.TaskID ||
 		task.UserID != r.project.UserID || job.ProjectID != r.project.ID || job.EpisodeID != segment.EpisodeID ||

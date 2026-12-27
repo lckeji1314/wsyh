@@ -269,3 +269,71 @@ func TestAgentMCPMarketMigrationsPreserveAdminDataOnUpgradeAndRepeat(t *testing.
 		t.Fatal("repeat migration changed durable execution receipts")
 	}
 }
+
+func TestMCPWorkActionMigration157(t *testing.T) {
+	db, err := Open(Config{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "mcp-work.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := db.AutoMigrate(&customSchemaMigration{}, &model.MCPOperation{}); err != nil {
+		t.Fatal(err)
+	}
+	legacy := model.MCPOperation{
+		ID: "canvas", UserID: "owner", TokenID: "source", ToolName: "generate_media",
+		IdempotencyKey: "retry", Status: model.MCPOperationCompleted, ResultJSON: `{"task":"original"}`,
+	}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	upgrade := func() {
+		t.Helper()
+		if err := db.Transaction(func(tx *gorm.DB) error { return migrateCustomSchema(tx, 156, 157) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upgrade()
+	var record customSchemaMigration
+	if err := db.First(&record, "version = ?", 157).Error; err != nil || record.Name != "mcp_work_actions" || record.Checksum != "sha256:mcp-work-actions-v157" {
+		t.Fatalf("unexpected custom migration record: %+v, %v", record, err)
+	}
+	work := model.MCPWorkAction{
+		ID: "first", UserID: legacy.UserID, SourceType: "token", SourceID: legacy.TokenID, SourceRevision: 4,
+		ToolName: "prepare", IdempotencyKey: legacy.IdempotencyKey, Status: "pending",
+		ArgumentsJSON: `{"prompt":"draft"}`, AmountMicrocredits: 350, CapMicrocredits: 400,
+		ExpiresAt: time.Now().UTC().Add(time.Hour).Truncate(time.Second),
+	}
+	if err := db.Create(&work).Error; err != nil {
+		t.Fatal(err)
+	}
+	upgrade()
+	duplicate := work
+	duplicate.ID, duplicate.ToolName = "duplicate", "other_tool"
+	if err := db.Create(&duplicate).Error; err == nil {
+		t.Fatal("a different tool reused the same key for one owner and source")
+	}
+	for _, item := range []struct{ id, owner, kind, source string }{
+		{"different-owner", "other", "token", "source"},
+		{"different-kind", "owner", "agent", "source"},
+		{"different-source", "owner", "token", "other"},
+	} {
+		row := work
+		row.ID, row.UserID, row.SourceType, row.SourceID = item.id, item.owner, item.kind, item.source
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatalf("%s should have an independent idempotency key: %v", row.ID, err)
+		}
+	}
+	var saved model.MCPWorkAction
+	if err := db.First(&saved, "id = ?", work.ID).Error; err != nil || saved.ArgumentsJSON != work.ArgumentsJSON || saved.SourceRevision != work.SourceRevision ||
+		saved.AmountMicrocredits != work.AmountMicrocredits || saved.CapMicrocredits != work.CapMicrocredits || !saved.ExpiresAt.Equal(work.ExpiresAt) {
+		t.Fatalf("work action changed on repeated migration: %v", err)
+	}
+	var original model.MCPOperation
+	if err := db.First(&original, "id = ?", legacy.ID).Error; err != nil || original.ResultJSON != legacy.ResultJSON || original.Status != legacy.Status {
+		t.Fatalf("existing canvas receipt changed: %v", err)
+	}
+}

@@ -78,7 +78,7 @@ func SaveConfig(dir string, cfg ConfigFile) error {
 }
 
 func connectServer(ctx context.Context, srv ServerConfig) (*mcp.ClientSession, error) {
-	client := mcp.NewClient(&mcp.Implementation{Name: "yingce-bridge", Version: "2.0.0-alpha.1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "yingce-bridge", Version: "2.1.0"}, nil)
 	switch srv.Transport {
 	case "", "stdio":
 		if strings.TrimSpace(srv.Command) == "" {

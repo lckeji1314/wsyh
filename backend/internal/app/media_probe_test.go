@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -375,5 +376,169 @@ func TestRemakeMediaEvidenceLifecycle(t *testing.T) {
 	repeated, err := s.AnalyzeRemakeMedia(owner, video.ID, true)
 	if err != nil || repeated.ID != first || repeated.Status != "completed" {
 		t.Fatalf("cached result %+v, %v", repeated, err)
+	}
+}
+
+func TestMCPRemakeAnalysisEvidence(t *testing.T) {
+	evidence := RemakeMediaAnalysis{ResourceID: "movie", DurationMs: 2300, HasAudio: true}
+	for i, start := range []int64{100, 1200} {
+		frame := func(role string, delta int64) RemakeMediaFrame {
+			return RemakeMediaFrame{ResourceID: role + strconv.Itoa(i), TimeMs: start + delta}
+		}
+		evidence.Shots = append(evidence.Shots, RemakeMediaShot{Index: i + 1, StartMs: start, EndMs: start + 1100, First: frame("first", 0), Middle: frame("middle", 500), Last: frame("last", 1099)})
+	}
+	draft := mcpRemakeDraft{Source: mcpRemakeSource{Kind: "video", Name: "参考片", ResourceID: "movie"}, Evidence: &evidence}
+	var tasks []model.Task
+	for i := 1; i <= 2; i++ {
+		batch := mcpRemakeAnalysisBatch{Options: mcpRemakeAnalysisOptions{Mode: "full", Model: "visual"}, From: i, To: i, FrameLimit: 1}
+		prompt, ids := batch.prompt(&draft)
+		if len(ids) != 1 || ids[0] != evidence.Shots[i-1].Middle.ResourceID || !strings.Contains(prompt, "声音") {
+			t.Fatalf("wrong frame input %v", ids)
+		}
+		body, err := json.Marshal(map[string]any{"metadata": map[string]any{"source": "remake", "stage": "analysis", "batchIndex": i - 1, "batchCount": 2, "remakeAnalysis": batch}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasks = append(tasks, model.Task{InputJSON: string(body)})
+	}
+	raw, err := json.Marshal(mcpRemakeData{Type: "draft", Draft: draft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]any
+	if err = json.Unmarshal(raw, &data); err != nil {
+		t.Fatal(err)
+	}
+	first := `{"视频总览":{"摘要":"开场"},"镜头拆解":[{"序号":"01","标题":"开场","结构化描述":"红伞","首帧Prompt":"猜测","画内文字":"瓶身","后期字幕":"瓶身\n雨季","startMs":999,"middleResourceId":"injected","核心参数":{"动作轨迹":"猜测动作","台词":"猜测台词","单镜头Prompt":"静帧红伞"}}]}`
+	last := `{"视频总览":{"摘要":"尾镜"},"镜头拆解":[{"序号":2,"结构化描述":"站台","核心参数":{"单镜头Prompt":"远处站台"}}]}`
+	before := mcpWorkFingerprint(data)
+	if err = mcpApplyRemakeAnalysis(data, []string{first, first}, tasks); err == nil || before != mcpWorkFingerprint(data) {
+		t.Fatal("accepted wrong serial or partially overwrote original")
+	}
+	if err = mcpApplyRemakeAnalysis(data, []string{first, last}, tasks); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(data["draft"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved mcpRemakeDraft
+	if err = json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if !mcpRemakeCanMerge(&saved) || saved.Plan.Prompt != "静帧红伞\n远处站台" {
+		t.Fatalf("merged plan %+v", saved.Plan)
+	}
+	shot := saved.Plan.Shots[0]
+	if shot.StartMs != 100 || shot.MiddleResourceID != "middle0" || shot.Action != "" || shot.Sound != "" || shot.FirstPrompt != "" || shot.Copy != "雨季" {
+		t.Fatalf("unverified evidence %+v", shot)
+	}
+	// 只重新分析尾镜时保留先前已编辑的开场和全局提示。
+	saved.Plan.Prompt = "固定色调\n" + saved.Plan.Prompt
+	saved.Plan.Shots[0].Title = "改编开场"
+	current, err := json.Marshal(mcpRemakeData{Type: "draft", Draft: saved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(current, &data); err != nil {
+		t.Fatal(err)
+	}
+	var job map[string]any
+	if err = json.Unmarshal([]byte(tasks[1].InputJSON), &job); err != nil {
+		t.Fatal(err)
+	}
+	metadata := job["metadata"].(map[string]any)
+	metadata["batchIndex"], metadata["batchCount"] = 0, 1
+	raw, err = json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = mcpApplyRemakeAnalysis(data, []string{last}, []model.Task{{InputJSON: string(raw)}}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(data["draft"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var merged mcpRemakeDraft
+	if err = json.Unmarshal(raw, &merged); err != nil {
+		t.Fatal(err)
+	}
+	if merged.Plan.Shots[0].Title != "改编开场" || !strings.HasPrefix(merged.Plan.Prompt, "固定色调\n") || merged.Original.Shots[0].Title != "开场" {
+		t.Fatalf("lost unselected edits %+v", merged)
+	}
+}
+
+func TestMCPRemakeAdaptDraft(t *testing.T) {
+	draft := mcpRemakeDraft{Plan: mcpRemakePlan{Kind: "video", Prompt: "甲和乙", Shots: []mcpRemakeShot{
+		{ID: "shot-1", StartMs: 100, EndMs: 1100, Title: "甲", Facts: "甲和乙", Uncertainty: "甲", Prompt: "甲和乙", FirstResourceID: "first"},
+		{ID: "shot-2", StartMs: 1100, EndMs: 4100, Title: "乙", Prompt: "乙"},
+	}}}
+	draft.Original = draft.Plan
+	draft.Original.Shots = append([]mcpRemakeShot{}, draft.Plan.Shots...)
+	before := mcpWorkFingerprint(draft.Original)
+	args := map[string]any{"seconds": float64(8), "changes": map[string]any{"subject": map[string]any{"from": "甲", "to": "乙"}, "scene": map[string]any{"from": "乙", "to": "丙"}}}
+	if err := (&Service{}).adaptRemakeDraft(context.Background(), "owner", &draft, args); err != nil {
+		t.Fatal(err)
+	}
+	first, last := draft.Plan.Shots[0], draft.Plan.Shots[1]
+	if first.Prompt != "乙和丙" || first.Facts != "甲和乙" || first.Uncertainty != "甲" || first.FirstResourceID != "first" || first.StartMs != 100 || first.duration() != 2000 || last.duration() != 6000 || mcpWorkFingerprint(draft.Original) != before {
+		t.Fatalf("wrong substitutions or changed evidence %+v", draft)
+	}
+	draft.Plan.Shots[0].Copy = "过去的台词"
+	draft.Plan.Shots[0].Prompt = "念出过去的台词"
+	draft.Plan.Shots[0].Sound = "台词 · 过去的台词"
+	update := map[string]any{"changes": map[string]any{"copy": map[string]any{"to": "新的台词\n无"}}}
+	if err := (&Service{}).adaptRemakeDraft(context.Background(), "owner", &draft, update); err != nil {
+		t.Fatal(err)
+	}
+	if revised := draft.Plan.Shots[0]; revised.Sound != "台词 · 新的台词" || strings.Contains(revised.Prompt, "过去的台词") {
+		t.Fatalf("old copy retained %+v", revised)
+	}
+	spec := &VideoCapabilityConfig{Duration: VideoDurationConfig{Selection: "enum", Values: []int{4, 6}, Default: 4}}
+	if _, err := remakeProductionSeconds(spec, 8000, "", false); err == nil {
+		t.Fatal("accepted an incomplete full video")
+	}
+	if selected, err := remakeProductionSeconds(spec, 5300, "", true); err != nil || selected != "6" {
+		t.Fatalf("selected %q: %v", selected, err)
+	}
+}
+
+func TestMCPRemakeTemplateBatch(t *testing.T) {
+	template := func(id, slot string) *mcpRemakeTemplate {
+		p := mcpRemakePlan{Kind: "image", Prompt: "{{风格}}背景", Shots: []mcpRemakeShot{{ID: "original", Title: "展示", Prompt: "展示{{" + slot + "}}", Subject: "旧主体", MiddleResourceID: "case"}}}
+		return &mcpRemakeTemplate{ref: mcpRemakeTemplateRef{ID: id, Version: 3}, name: "模板" + id, plan: p.reusable(), slots: map[string]bool{slot: true, "风格": true}}
+	}
+	settings := &mcpRemakeSettings{Model: "catalog::image", Range: "shots", Mode: "references"}
+	templates := []*mcpRemakeTemplate{template("A", "商品"), template("B", "主体")}
+	products := []mcpRemakeProduct{{id: "one", name: "商品甲"}, {id: "two", name: "商品乙"}}
+	build := func(ts []*mcpRemakeTemplate, ps []mcpRemakeProduct, fields map[string]any) (*mcpRemakeData, error) {
+		return mcpRemakeBatchRows(context.Background(), settings, &ModelCapabilityConfig{}, ts, ps, fields)
+	}
+	if _, err := build(templates[:1], products, nil); err == nil {
+		t.Fatal("accepted missing template values")
+	}
+	for _, singleProduct := range []bool{false, true} {
+		ts, ps := templates[:1], products
+		if singleProduct {
+			ts, ps = templates, products[:1]
+		}
+		data, err := build(ts, ps, map[string]any{"风格": "暖色"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data.Type != "production" || len(data.Rows) != 2 || data.Draft.Plan.Prompt != "暖色背景" || data.Draft.Plan.Shots[0].Prompt != "展示{{商品}}" || data.Draft.Plan.Shots[0].MiddleResourceID != "" || data.Draft.Plan.Shots[0].Subject != "" {
+			t.Fatalf("leaked source or invalid count %+v", data)
+		}
+		for i, row := range data.Rows {
+			product, variant := ps[i%len(ps)], ts[i%len(ts)]
+			if row.ID != strconv.Itoa(i+1) || row.State != "ready" || row.Template == nil || *row.Template != variant.ref || row.SourceResourceID != product.id || len(row.Job.Images) != 1 || row.Job.Images[0] != product.id || !strings.Contains(row.Job.Prompt, "展示"+product.name) || !strings.Contains(row.Job.Prompt, "暖色背景") || strings.Contains(row.Job.Prompt, "{{") {
+				t.Fatalf("wrong product/template mapping %+v", row)
+			}
+		}
+	}
+	_, err := (&Service{}).buildRemakeBatch(context.Background(), "owner", map[string]any{"templates": []any{1, 2}, "products": []any{1, 2}})
+	if err == nil {
+		t.Fatal("accepted implicit many-to-many expansion")
 	}
 }

@@ -495,6 +495,7 @@ func migrations() []tableMigration {
 		migrateTable[model.MCPClientCredential]("mcp_client_credentials"),
 		migrateTable[model.MCPInstallGrant]("mcp_install_grants"),
 		migrateTable[model.MCPOperation]("mcp_operations"),
+		migrateTable[model.MCPWorkAction]("mcp_work_actions"),
 		migrateTable[model.ModelPricing]("model_pricings"),
 		migrateTable[model.CreditAccount]("credit_accounts"),
 		migrateTable[model.CreditLedgerEntry]("credit_ledger_entries"),

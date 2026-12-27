@@ -219,7 +219,7 @@ func (s *Service) mcpToolsForAccess(hasScope func(string) bool, restricted bool)
 	}, "canvasId", "snapshotHash", "idempotencyKey", "assetIds"), false, "read", "resources", "write")
 	add("canvas_inspect_image", "读取画布图片字节交给外部 Agent 自己观察，不调用站内视觉模型。每次一张。", mcpObject(map[string]any{"canvasId": mcpString("画布 ID"), "nodeId": mcpString("图片节点 ID")}, "canvasId", "nodeId"), true, "resources", "read")
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
-	return tools
+	return append(tools, s.mcpAdditionalTools(hasScope, restricted)...)
 }
 
 func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal, name string, raw json.RawMessage) (any, error) {
@@ -246,7 +246,7 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 	if definition == nil {
 		return nil, Forbidden("工具不存在或令牌未获授权")
 	}
-	if !definition.ReadOnly && name != "task_cancel" {
+	if !definition.ReadOnly && name != "task_cancel" && name != "work_task_cancel" && name != "bridge_job_cancel" && name != "drama_pause" && name != "remake_media_cancel" {
 		if err := s.RequireStorageWritable(principal.UserID); err != nil {
 			return nil, err
 		}
@@ -272,6 +272,9 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 	}
 	if err = resolved.Validate(args); err != nil {
 		return nil, mcpSchemaError(&schema, args, "")
+	}
+	if module := mcpAdditionalModule(name); module.call != nil {
+		return s.callAdditionalTool(ctx, principal, module, name, args, raw)
 	}
 	if name != "generate_media" && name != "generate_media_batch" {
 		raw, err = json.Marshal(args)
@@ -331,7 +334,7 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 				group = "skills"
 			case "model", "generate", "generation":
 				group = "generation"
-			case "canvas", "task", "operation", "resource", "previs", "ecommerce":
+			case "canvas", "task", "operation", "resource", "previs", "ecommerce", "account", "work", "transfer", "bridge", "remake", "persona", "drama":
 			default:
 				group = "context"
 			}
@@ -340,7 +343,7 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 		if requested != "" {
 			return nil, NotFound("工具不存在或未获授权")
 		}
-		return map[string]any{"version": 2, "scopes": principal.Scopes, "canvasIds": principal.CanvasIDs, "tools": groups, "limits": map[string]any{"batch": mcpBatchLimit, "argumentsBytes": repository.MCPOperationArgumentsLimit, "pending": repository.MCPOperationPendingLimit, "quoteSeconds": int(cloudAgentMediaQuoteLifetime.Seconds()), "waitSeconds": 20}, "workflow": "批量修改可先用 canvas_preview_edits 核对影响。按需读取技能、画布和 model_list，复制一种 selection。generation_quote 可试算。generate_media 或 generate_media_batch 准备草稿，用户在网站审批后调用 generation_submit 或 generation_submit_batch。断线用 operation_list 恢复。", "mediaApproval": "website_required", "localSkillInstallation": false}, nil
+		return map[string]any{"version": 2, "scopes": principal.Scopes, "canvasIds": principal.CanvasIDs, "tools": groups, "limits": map[string]any{"batch": mcpBatchLimit, "argumentsBytes": repository.MCPOperationArgumentsLimit, "pending": repository.MCPOperationPendingLimit, "quoteSeconds": int(cloudAgentMediaQuoteLifetime.Seconds()), "waitSeconds": 20}, "workflow": "批量修改可先用 canvas_preview_edits 核对影响。按需读取技能、画布和 model_list，复制一种 selection。generation_quote 可试算。generate_media 或 generate_media_batch 准备草稿，用户在网站审批后调用 generation_submit 或 generation_submit_batch。画布回执用 operation_list。非画布工具只在开放时可用，写操作保留相同 idempotencyKey。work_get 查询工作单，pending 要求本人在网站确认后才会执行，切勿重复建单。", "mediaApproval": "website_required", "localSkillInstallation": false}, nil
 	case "canvas_preview_edits":
 		return mcpPreviewEdits(s.repo.WithContext(ctx), principal.UserID, canvasID, args)
 	case "canvas_list":
@@ -588,7 +591,7 @@ func mcpSchemaError(schema *jsonschema.Schema, value any, path string) error {
 				}
 			}
 		}
-		if schema.Properties["logicalModelId"] != nil {
+		if schema.Properties["logicalModelId"] != nil && schema.Properties["channelModelKey"] != nil {
 			body, _ := json.Marshal(obj)
 			var a cloudAgentMediaArgs
 			if json.Unmarshal(body, &a) == nil {
@@ -661,7 +664,7 @@ func MCPPublicError(err error) error {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return NotFound("对象不存在或不可访问")
-	case errors.Is(err, repository.ErrMCPOperationConflict):
+	case errors.Is(err, repository.ErrMCPOperationConflict), errors.Is(err, repository.ErrCreationConflict):
 		return creationConflict("幂等键、操作状态或参数已变化，请读取原操作后再继续")
 	case errors.Is(err, repository.ErrMCPOperationLimit), errors.Is(err, repository.ErrMCPOperationPendingLimit), errors.Is(err, repository.ErrMCPAccessTokenLimit):
 		return kernel.QuotaExceeded(err.Error())

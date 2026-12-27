@@ -140,6 +140,9 @@ var customSchemaMigrations = []migration{
 	{version: 156, name: "remake_and_persona", checksum: "sha256:remake-and-persona-v156", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.CreativeRecord{}, &model.CreativeRevision{}, &model.CreativeResource{}, &model.RemakeMediaJob{})
 	}},
+	{version: 157, name: "mcp_work_actions", checksum: "sha256:mcp-work-actions-v157", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.MCPWorkAction{})
+	}},
 }
 
 // V143 has already been applied locally. Retain its ledger identity and schema

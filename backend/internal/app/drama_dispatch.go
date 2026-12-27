@@ -126,7 +126,11 @@ type dramaDispatchWaitSnapshot struct {
 // dramaDispatchWaits 说明已排队的作业为什么还没提交，判断与 dispatch 同源：作品状态、账号同时任务上限、
 // 本池同时生成数，以及池内排在它前面的作业。返回的函数对下一轮调度就会提交的作业给出空串。
 func (s *Service) dramaDispatchWaits(p *model.DramaProduction, snapshot *dramaDispatchWaitSnapshot) (func(job DramaJobView) string, error) {
-	settings := parseDramaSettings(p.SettingsJSON)
+	stored, err := readStoredDramaSettings(p.SettingsJSON)
+	if err != nil {
+		return nil, err
+	}
+	settings := stored.DramaSettings
 	jobs, err := s.repo.DramaJobsByStatus(p.ProjectID, model.DramaJobQueued, model.DramaJobRunning)
 	if err != nil {
 		return nil, err
@@ -159,7 +163,11 @@ func (s *Service) dramaDispatchWaits(p *model.DramaProduction, snapshot *dramaDi
 		if job.NextRetryAt != nil && time.Now().Before(*job.NextRetryAt) {
 			waits[job.ID] = fmt.Sprintf("自动重试 %d/%d，等待退避", job.AutoRetry, job.RetryLimit)
 		}
-		if p.Status != model.DramaStatusRunning && !job.RunWhilePaused && job.Kind != model.DramaJobCompose {
+		grant := stored.Approval.forJob(p, &job)
+		if !grant.allows(&job) {
+			waits[job.ID] = "不在本次审批的失败重试范围内"
+		}
+		if p.Status != model.DramaStatusRunning && (!job.RunWhilePaused || grant != nil) && job.Kind != model.DramaJobCompose {
 			waits[job.ID] = productionWait
 		}
 		if waits[job.ID] != "" {

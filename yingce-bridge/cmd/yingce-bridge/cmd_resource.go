@@ -33,8 +33,8 @@ func runResourceList(ctx context.Context, args []string, opts outputOpts) error 
 	fs := flag.NewFlagSet("resource list", flag.ContinueOnError)
 	kind := fs.String("kind", "", "资源类型过滤：image | video | audio | file")
 	limit := fs.Int("limit", 20, "数量上限")
-	if err := fs.Parse(args); err != nil {
-		return badArgs("%v", err)
+	if err := parseFlags(fs, args, 0); err != nil {
+		return err
 	}
 	_, client, err := newCloudClient()
 	if err != nil {
@@ -89,7 +89,7 @@ func runResourceList(ctx context.Context, args []string, opts outputOpts) error 
 }
 
 func runResourceGet(ctx context.Context, args []string, opts outputOpts) error {
-	if len(args) < 1 || strings.TrimSpace(args[0]) == "" {
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 		return badArgs("用法: yingce-bridge resource get <resourceId>")
 	}
 	_, client, err := newCloudClient()
@@ -127,8 +127,8 @@ func runResourceDownload(ctx context.Context, args []string, opts outputOpts) er
 	fs := flag.NewFlagSet("resource download", flag.ContinueOnError)
 	outPath := fs.String("o", ".", "输出目录或文件路径")
 	outLong := fs.String("out", "", "输出目录或文件路径")
-	if err := fs.Parse(args); err != nil {
-		return badArgs("%v", err)
+	if err := parseFlags(fs, args, 1); err != nil {
+		return err
 	}
 	if fs.NArg() < 1 {
 		return badArgs("用法: yingce-bridge resource download <resourceId> [-o <dir|file>]")
@@ -160,8 +160,8 @@ func runResourceDownload(ctx context.Context, args []string, opts outputOpts) er
 func runResourceUpload(ctx context.Context, args []string, opts outputOpts) error {
 	fs := flag.NewFlagSet("resource upload", flag.ContinueOnError)
 	kind := fs.String("kind", "", "可选资源类型：image | video | audio | file")
-	if err := fs.Parse(args); err != nil {
-		return badArgs("%v", err)
+	if err := parseFlags(fs, args, 1); err != nil {
+		return err
 	}
 	if fs.NArg() < 1 {
 		return badArgs("用法: yingce-bridge resource upload <localFile> [--kind image|video|audio|file]")
@@ -194,8 +194,8 @@ func runAsset(ctx context.Context, args []string, opts outputOpts) error {
 		}
 		fs := flag.NewFlagSet("asset list", flag.ContinueOnError)
 		limit := fs.Int("limit", 20, "数量上限")
-		if err := fs.Parse(subArgs); err != nil {
-			return badArgs("%v", err)
+		if err := parseFlags(fs, subArgs, 0); err != nil {
+			return err
 		}
 		_, client, err := newCloudClient()
 		if err != nil {

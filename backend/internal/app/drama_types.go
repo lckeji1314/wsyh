@@ -374,6 +374,76 @@ func encodeDramaSettings(settings DramaSettings) string {
 	return string(encoded)
 }
 
+// 仅在数据库中与制作设置一起存储。网页、创建表单与预设使用 DramaSettings，
+// 不能提交、复制或覆盖审批额度。每轮的增量额度和当时的作品总上限分别生效。
+type dramaApproval struct {
+	ID           string                      `json:"id"`
+	StartedAt    time.Time                   `json:"startedAt"`
+	Cap          int64                       `json:"capMicrocredits"`
+	ProjectLimit int64                       `json:"projectLimitMicrocredits"`
+	RetryScope   string                      `json:"retryScope,omitempty"`
+	RetryJobs    map[string]dramaRetryTarget `json:"retryJobs,omitempty"`
+}
+
+type dramaRetryTarget struct {
+	Kind     string `json:"kind"`
+	Revision int64  `json:"revision"`
+}
+
+type storedDramaSettings struct {
+	DramaSettings
+	Approval *dramaApproval `json:"_externalApproval,omitempty"`
+}
+
+func (a *dramaApproval) retrying() bool { return a != nil && a.RetryScope != "" }
+
+// 暂停后用户仍可在网页单独制作某段或改写某集。只认服务端新排入的单项作业，
+// 开工前遗留的队列、自动重试及质检续单都不能借用这份单项许可。
+func (a *dramaApproval) forJob(row *model.DramaProduction, job *model.DramaJob) *dramaApproval {
+	if a != nil && row != nil && (row.Status == model.DramaStatusPaused || row.Status == model.DramaStatusCompleted) &&
+		job.RunWhilePaused && job.CreatedAt.After(a.StartedAt) {
+		return nil
+	}
+	return a
+}
+
+func (a *dramaApproval) allows(job *model.DramaJob) bool {
+	if !a.retrying() {
+		return true
+	}
+	target, ok := a.RetryJobs[job.ID]
+	return ok && target.Kind == job.Kind && dramaRetryScopeIncludes(a.RetryScope, job.Kind)
+}
+
+func (a *dramaApproval) validate() error {
+	if a == nil {
+		return nil
+	}
+	if strings.TrimSpace(a.ID) == "" || a.StartedAt.IsZero() || a.Cap <= 0 || a.ProjectLimit <= 0 ||
+		a.retrying() != (len(a.RetryJobs) > 0) || (a.retrying() && a.RetryScope != "images" && a.RetryScope != "videos" && a.RetryScope != "all") {
+		return BadAuthRequest("短剧审批范围或积分上限无效，请重新申请")
+	}
+	return nil
+}
+
+func readStoredDramaSettings(raw string) (storedDramaSettings, error) {
+	var stored storedDramaSettings
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		return stored, err
+	}
+	stored.DramaSettings = defaultDramaSettings(stored.DramaSettings)
+	return stored, stored.Approval.validate()
+}
+
+func (stored storedDramaSettings) encode() (string, error) {
+	if err := stored.Approval.validate(); err != nil {
+		return "", err
+	}
+	stored.DramaSettings = stored.DramaSettings.normalized()
+	raw, err := json.Marshal(stored)
+	return string(raw), err
+}
+
 type dramaBibleMeta struct {
 	production.WorldAnchor
 	Logline     string `json:"logline"`

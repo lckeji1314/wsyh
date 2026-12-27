@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, Popconfirm, Select, Spin } from "antd";
 import { ArrowRight, BookMarked, Clapperboard, Copy, FileText, History, Image as ImageIcon, Layers, Pencil, Plus, RotateCcw, Save, Search, Trash2 } from "lucide-react";
@@ -198,6 +198,7 @@ function TemplateEditor({ editor, busy, onCancel, onSave }: { editor: Editor; bu
 function TemplateDetail({
     record,
     busy,
+    onFilling,
     onEdit,
     onDelete,
     onSave,
@@ -206,6 +207,7 @@ function TemplateDetail({
 }: {
     record: RecordItem;
     busy: boolean;
+    onFilling: (editing: boolean) => void;
     onEdit: (editor: Editor) => void;
     onDelete: (record: RecordItem) => void;
     onSave: (value: Editor) => void;
@@ -215,6 +217,10 @@ function TemplateDetail({
     const [history, setHistory] = useState(false);
     const [version, setVersion] = useState<number>();
     const [values, setValues] = useState<Fields>({});
+    useEffect(() => {
+        onFilling(Object.keys(values).length > 0);
+        return () => onFilling(false);
+    }, [values, onFilling]);
     const versions = useQuery({
         queryKey: ["creative-library", getActiveUserScope(), "template", record.id, "versions", record.version],
         queryFn: ({ signal }) => listCreativeVersions<RemakeTemplate>(record.id, signal),
@@ -395,10 +401,6 @@ function Library({ scope, draft, initial, startSaving, onUse, onBatch }: Props &
     const { message } = App.useApp();
     const cache = useQueryClient();
     const queryKey = ["creative-library", scope, "template"];
-    const library = useQuery({
-        queryKey,
-        queryFn: ({ signal }) => listCreativeRecords<RemakeTemplate>("template", signal),
-    });
     const [mode, setMode] = useState<"single" | "batch">(!(draft && startSaving) && initial?.products.length ? "batch" : "single");
     const [selection, setSelection] = useState(initial?.templateIds.at(0));
     const [batch, setBatch] = useState(initial);
@@ -406,6 +408,13 @@ function Library({ scope, draft, initial, startSaving, onUse, onBatch }: Props &
     const [busy, setBusy] = useState(false);
     const [uploading, setUploading] = useState(false);
     const [editor, setEditor] = useState<Editor | undefined>(() => (draft && startSaving ? startEditor(draft) : undefined));
+    const [filling, setFilling] = useState(false);
+    const library = useQuery({
+        queryKey,
+        queryFn: ({ signal }) => listCreativeRecords<RemakeTemplate>("template", signal),
+        staleTime: 0,
+        refetchOnWindowFocus: mode === "single" && !editor && !filling && !busy,
+    });
     const locked = useRef(false);
     const rows = library.data ?? [];
     const items = rows.filter(validRecord);
@@ -526,7 +535,7 @@ function Library({ scope, draft, initial, startSaving, onUse, onBatch }: Props &
                     {editor ? (
                         <TemplateEditor editor={editor} busy={busy} onSave={save} onCancel={() => setEditor(undefined)} />
                     ) : current ? (
-                        <TemplateDetail key={current.id + ":" + current.version} record={current} busy={busy} onUse={onUse} onEdit={setEditor} onDelete={remove} onSave={save} onBatch={() => chooseBatch(current.id)} />
+                        <TemplateDetail key={current.id + ":" + current.version} record={current} busy={busy} onFilling={setFilling} onUse={onUse} onEdit={setEditor} onDelete={remove} onSave={save} onBatch={() => chooseBatch(current.id)} />
                     ) : (
                         <EmptyState
                             icon={BookMarked}

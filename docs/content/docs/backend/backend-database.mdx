@@ -5,6 +5,24 @@ description: 影策后端核心持久化表与状态边界
 
 # 后端数据库
 
+## MCP 创作与协作工作单（定制迁移 157）
+
+定制迁移 `157 mcp_work_actions` 新增同名表，记录外部 MCP 和本地连接（Bridge）发起的创作与协作请求。原有画布操作及画布生成审批继续使用 `mcp_operations`。新表已纳入 SQLite 迁往 PostgreSQL 的复制清单。
+
+| 字段 | 用途 |
+| --- | --- |
+| `id`、`user_id`、`source_type`、`source_id`、`idempotency_key` | 主键为工作单 ID。其余四列联合唯一，按账号、来源类型和具体来源隔离重试。 |
+| `source_name`、`source_revision`、`credential_id` | 记录来源名称、授权版本和凭据标识，供网站展示来源、执行前复核权限。 |
+| `tool_name`、`target_id`、`arguments_hash`、`arguments_json`、`summary_json`、`fingerprint` | 保存工具、目标、参数及摘要、审批展示内容与核对指纹。接口按需返回字段，不直接序列化整条记录。 |
+| `amount_microcredits`、`cap_microcredits` | 以整数微积分记录报价与费用上限。实际扣款和退款以对应订单为准。 |
+| `status`、`result_json`、`error_message`、`expires_at`、`created_at`、`updated_at` | 保存审批及执行状态、回执、失败原因和时间。更新时匹配账号、工作单 ID 和原状态，防止重复处理。 |
+
+同一账号最多保留 100 张待审批、等待网页操作、执行中或已提交的工作单。外部 MCP 参数上限 128 KiB，Bridge 传入的短剧正文及参数合计最多 8 MiB，摘要和回执各最多 256 KiB。`pending` 和 `awaiting_web` 共用工作单创建时确定的 30 分钟期限。进入 `completed`、`failed`、`rejected`、`expired` 或 `revoked` 后清空参数正文，保留来源、幂等键、摘要和回执。重复请求仍核对工具、授权版本、凭据标识和参数摘要。
+
+- 复刻与数字人生成在提交时将工作单、任务、订单及创作记录绑定。`tasks.approval_id` 指向工作单，`submission_hash` 对应操作指纹。后台按任务编号和记录版本回写，回执单独记录 `writebackStatus`，不覆盖用户并发修改的内容。
+- 短剧把网站批准的范围保存在 `drama_productions.settings_json` 的 `_externalApproval` 中。该字段只由后端写入，记录工作单 ID、本轮新增上限、作品总上限，以及重试时的范围和作业版本。派单时按 `tasks.approval_id` 核算本轮用量，按 `request_id` 识别作业，仍检查作品预算和实际订单。
+- 设备派发将工作单和 `bridge_jobs` 绑定，`operation_id` 为 `mcp:` 加工作单 ID。画布包通过原传输记录核对导入或导出编号。工作单不保存站内包领取凭证。
+
 ## 复刻与数字人（定制迁移 156）
 
 定制迁移 `156 remake_and_persona` 增加四张表。个人记录按登录用户隔离，媒体文件沿用 `resources` 和现有存储配额。
@@ -864,7 +882,7 @@ S3 浏览器直传复用 `resources` 与 `upload_reservations`，不增加表或
 
 `auth_sessions.reauthenticated_at` 记录当前会话的 Linux.do 重新核验时间，有效 5 分钟；`o_auth_states.reauth_user_id/reauth_session_id` 绑定发起重新核验的账号及会话。重新核验只允许原绑定的第三方身份，不创建账号或新登录会话。`auth_verifications.session_id/credential_hash` 将 `profile_email` 用途的验证码绑定到当前用户、当前会话和密码状态。密码、邮箱修改及旧会话撤销在同一事务提交；登录会话签发同时检查账号凭据，阻止并发旧密码登录在撤销之后再创建会话。升级执行 `migrate-schema up` / `verify`，禁止手工修改既有迁移记录。
 
-迁移账本格式为 2：`schema_migrations` 跟随官方编号，当前版本 133；`custom_schema_migrations` 独立保存定制迁移，当前版本 156。官方 101–108 对应创作对话历史、微信 OAuth、MCP 租户边界、Agent 存储限制、图片用量计费、团队工作区、公司小组和共享工作区内容；109 保存模型请求插件发行版绑定，110 保存 Agent 冷历史归档，111 增加兑换限制与专用积分池，112 增加短剧资产分类，113 增加单集重写状态，114 保存日志协议快照，115–116 保存单集对白模式与取材窗口，117 增加制作设置方案，118 保存段视频剪辑出点，119 补入创作 MCP 模板，120 增加短剧批产流水线，121 曾增加公开画布发现，定制 141 将其与外部灵感专属数据一并清理。
+迁移账本格式为 2：`schema_migrations` 跟随官方编号，当前版本 133；`custom_schema_migrations` 独立保存定制迁移，当前版本 157。官方 101–108 对应创作对话历史、微信 OAuth、MCP 租户边界、Agent 存储限制、图片用量计费、团队工作区、公司小组和共享工作区内容；109 保存模型请求插件发行版绑定，110 保存 Agent 冷历史归档，111 增加兑换限制与专用积分池，112 增加短剧资产分类，113 增加单集重写状态，114 保存日志协议快照，115–116 保存单集对白模式与取材窗口，117 增加制作设置方案，118 保存段视频剪辑出点，119 补入创作 MCP 模板，120 增加短剧批产流水线，121 曾增加公开画布发现，定制 141 将其与外部灵感专属数据一并清理。
 
 主迁移 122 引入资源物理对象，123 增加画布传输，124 增加任务资源引用，125 支持支付对账账单导入，126 增加数据库备份任务，127 增加短剧单集告警，128 和 129 分别支持 Yingce Bridge 本地执行与跨设备编排。主迁移从 129 跳至 131，无须补写 130。131 为上传预留增加类型、跨线资格和 SQLite 账号锁表，132 为通用积分区分来源，133 补齐历史平台资源对象。
 

@@ -9,7 +9,7 @@ async function uploadDrawingFile(blob: Blob, signal: AbortSignal) {
     return { storageKey: resourceStorageKey(resource.id), url: resourceFileUrl(resource.id) };
 }
 
-export async function prepareCanvasTransferDrawings(projects: CanvasProject[], mode: CanvasTransferMode, signal: AbortSignal) {
+export async function prepareCanvasTransferDrawings(projects: CanvasProject[], mode: CanvasTransferMode, signal: AbortSignal, options?: { matchApprovedRevision: boolean }) {
     const drawings: Record<string, Record<string, unknown>> = {};
     const inline = new Map<string, string>();
     const materialize = async (value: unknown): Promise<unknown> => {
@@ -40,13 +40,19 @@ export async function prepareCanvasTransferDrawings(projects: CanvasProject[], m
         for (const node of project.nodes) {
             const id = node.type === "drawing" ? node.metadata?.drawingId : undefined;
             if (!id || saved[id]) continue;
+            const { drawingRevision, drawingUpdatedAt, drawingDocument } = node.metadata || {};
+            const matches = (value: { revision: number; updatedAt: string }) => (drawingRevision === undefined || value.revision === drawingRevision) && (!drawingUpdatedAt || value.updatedAt === drawingUpdatedAt);
+            // 已导入的画稿可能仍有旧快照。只有与审批版本一致时，才可直接使用服务端文档。
+            if (options?.matchApprovedRevision && drawingDocument && matches(drawingDocument)) continue;
             const document = await loadCanvasDrawing(project.id, id, { hydrateImages: false });
             if (!document) throw new Error(`绘图「${node.title}」的本机文档缺失，请在原设备导出`);
+            if (options?.matchApprovedRevision && !matches(document)) throw new Error(`绘图「${node.title}」的本机版本与工作单不一致，请在保存该版本的设备上导出`);
             const result: Record<string, unknown> = { ...document, snapshot: await materialize(document.snapshot) };
             const previewKey = node.metadata?.drawingPreviewStorageKey;
             if (previewKey?.startsWith("resource:")) result.previewStorageKey = previewKey;
             if (mode === "portable") {
                 const [preview, render] = await Promise.all([loadCanvasDrawingPreview(project.id, id), loadCanvasDrawingRender(project.id, id)]);
+                if (options?.matchApprovedRevision && render && render.revision !== document.revision) throw new Error(`绘图「${node.title}」的渲染版本与画稿不一致，请重新保存后申请导出`);
                 if (preview && !result.previewStorageKey) result.previewStorageKey = (await uploadDrawingFile(preview, signal)).storageKey;
                 if (render) {
                     const media = render.storageKey?.startsWith("resource:") ? { storageKey: render.storageKey } : await uploadDrawingFile(render.blob, signal);

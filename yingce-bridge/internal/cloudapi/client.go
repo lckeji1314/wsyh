@@ -36,6 +36,10 @@ type APIError struct {
 	Message    string
 }
 
+func invalidArgs(message string) error {
+	return &APIError{StatusCode: http.StatusBadRequest, Reason: "INVALID_ARGS", Message: message}
+}
+
 func (e *APIError) Error() string {
 	if e == nil {
 		return ""

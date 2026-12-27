@@ -53,10 +53,10 @@ export function BridgeAgentDocsSection({ origin }: { origin: string }) {
                     <div className="bridge-guide-heading">
                         <Bot className="size-4 shrink-0" aria-hidden="true" />
                         <h2>不同 AI Agent 对接指南</h2>
-                        <span className="bridge-chip is-ok">支持 6 大主流 Agent</span>
-                        <span className="bridge-chip is-mono">18 个 MCP 工具 + 多文件 Skill Pack</span>
+                        <span className="bridge-chip is-ok">{AGENT_INTEGRATION_GUIDES.length} 种 Agent 接入示例</span>
+                        <span className="bridge-chip is-mono">{MCP_TOOLS_LIST.length} 个本地 MCP 工具 + 多文件 Skill Pack</span>
                     </div>
-                    <p className="bridge-guide-subtitle">所有 Agent 共享同一份本机绑定凭证（零密码、401 自动 Ed25519 续期）。推荐同时安装「多文件 Skill Pack」与「stdio MCP」，也可以直接在影策 Bridge 桌面端「Agent 与 CLI 接入」页一键勾选武装。</p>
+                    <p className="bridge-guide-subtitle">本地 CLI 和 stdio MCP 共用设备绑定。下方列出本机工具，网站的远程 MCP 工具和权限请在「MCP 接入」中查看。短剧开工和重试需账号本人在网站审批。</p>
                 </div>
             </header>
 
@@ -117,12 +117,13 @@ export function BridgeAgentDocsSection({ origin }: { origin: string }) {
                 </div>
             </div>
 
-            {/* 18 个 stdio MCP 工具全表 */}
             <div className="bridge-mcp-accordion">
                 <button type="button" className="bridge-mcp-accordion-btn" onClick={() => setMcpToolsOpen((v) => !v)} aria-expanded={mcpToolsOpen}>
                     <span className="inline-flex items-center gap-2 font-medium text-foreground">
                         <Wrench className="size-3.5 shrink-0" aria-hidden="true" />
-                        <span>查看 `yingce-bridge mcp` 暴露的全部 {MCP_TOOLS_LIST.length} 个 stdio MCP 工具与参数</span>
+                        <span>
+                            查看 <code>yingce-bridge mcp</code> 的 {MCP_TOOLS_LIST.length} 个 stdio MCP 工具与参数
+                        </span>
                     </span>
                     {mcpToolsOpen ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
                 </button>
@@ -202,7 +203,7 @@ export function BridgeCliReferenceSection({ origin }: { origin: string }) {
                         <span className="bridge-chip is-mono">{allCommands.length} 组命令</span>
                     </div>
                     <p className="bridge-guide-subtitle">
-                        安装后可直接使用短别名 <code>yc</code>（等价于 <code>yingce-bridge</code>）。每个命令均列出参数类型、必填/默认值、行为说明与可直接复制运行的示例。
+                        下方用 <code>yc</code> 代指 <code>yingce-bridge</code>。请把示例中的 ID、文件路径、幂等键和积分上限换成自己的值。同一次操作因网络问题重发时请保留原参数和原键。
                     </p>
                 </div>
             </header>

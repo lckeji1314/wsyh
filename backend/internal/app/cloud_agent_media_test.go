@@ -111,6 +111,388 @@ func mcpMediaFixture(t *testing.T) (*Service, *gorm.DB, *MCPAccessPrincipal, jso
 	return s, db, principal, raw
 }
 
+func mcpCreativeTestPrincipal(t *testing.T, s *Service, name string) *MCPAccessPrincipal {
+	t.Helper()
+	token, err := s.CreateMCPAccessToken("user", MCPAccessTokenInput{Name: name, ExpiresInDays: 1,
+		Scopes: []string{"read", "generate", "resources", "remake_read", "remake_write", "digital_human_read", "digital_human_write"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.AuthenticateMCPAccessToken(token.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func assertMCPCreativeCounts(t *testing.T, db *gorm.DB, want int64) {
+	t.Helper()
+	for _, table := range []any{&model.Task{}, &model.BillingOrder{}} {
+		var count int64
+		if err := db.Model(table).Count(&count).Error; err != nil || count != want {
+			t.Fatalf("%T count=%d want=%d err=%v", table, count, want, err)
+		}
+	}
+}
+
+func submitMCPCreativeForTest(t *testing.T, s *Service, db *gorm.DB, p *MCPAccessPrincipal, scenario string) (*model.MCPWorkAction, *mcpWorkReceipt) {
+	t.Helper()
+	ctx := context.Background()
+	tool := "remake_produce"
+	input := CreativeRecordInput{Kind: "remake", Name: "原制作单", Data: json.RawMessage(`{
+		"type":"production","settings":{"model":"channel::text-test","range":"shots","mode":"prompt"},
+		"draft":{"source":{"kind":"text","name":"短文","text":"原文"},"original":{"kind":"text","shots":[]},"plan":{"kind":"text","shots":[]}},
+		"rows":[{"id":"1","state":"ready","title":"第一段","job":{"kind":"text","model":"channel::text-test","prompt":"改写一"}},
+		        {"id":"2","state":"ready","title":"第二段","job":{"kind":"text","model":"channel::text-test","prompt":"改写二"}}]}`)}
+	persona := scenario == "persona"
+	analysis := scenario == "analysis" || scenario == "invalid_analysis"
+	if analysis {
+		tool = "remake_analyze"
+		input.Data = json.RawMessage(`{"type":"draft","draft":{
+			"source":{"kind":"text","name":"短文","text":"原文"},
+			"original":{"kind":"text","summary":"初稿","shots":[]},"plan":{"kind":"text","summary":"初稿","shots":[]}}}`)
+	}
+	if persona {
+		tool = "persona_generate"
+		input = CreativeRecordInput{Kind: "persona", Name: "测试角色", Data: json.RawMessage(`{"source":"original","outfits":[],"appearance":"戴白帽"}`)}
+	}
+	source, err := s.SaveCreativeRecord("user", "", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"recordId": source.ID, "version": source.Version, "rowIds": []string{"2"},
+		"selection": map[string]any{"channelId": "channel", "model": "text-test"}}
+	if analysis {
+		delete(args, "rowIds")
+	}
+	if scenario == "batch" {
+		args["rowIds"] = []string{"2", "1"}
+	}
+	if persona {
+		args = map[string]any{"personaId": source.ID, "version": source.Version, "format": "act", "text": "走向窗前\n挥手", "segmentIndex": 1,
+			"selection": map[string]any{"channelId": "channel", "model": "seedance-test"}, "options": map[string]any{"durationSeconds": 12, "size": "9:16"}}
+	}
+	args["idempotencyKey"], args["maxCredits"] = "creative-test-"+scenario, 1
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.MCPCallTool(ctx, p, tool, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := pending.(map[string]any)["workId"].(string)
+	work, err := s.repo.MCPWorkAction("user", id)
+	if err != nil || work.Status != "pending" || work.AmountMicrocredits <= 0 {
+		t.Fatalf("expected priced approval: %v", err)
+	}
+	approve := func(consent bool) error {
+		_, err := s.DecideMCPWork(ctx, "user", id, "approve", work.Fingerprint, work.AmountMicrocredits, work.CapMicrocredits, consent)
+		return err
+	}
+	if persona && approve(false) == nil {
+		t.Fatal("missing persona consent accepted")
+	}
+	assertMCPCreativeCounts(t, db, 0)
+	if scenario == "expired" {
+		if err := db.Model(work).Update("expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
+			t.Fatal(err)
+		}
+		if approve(false) == nil {
+			t.Fatal("expired work submitted")
+		}
+		assertMCPCreativeCounts(t, db, 0)
+		return nil, nil
+	}
+	for range 2 {
+		if err := approve(persona); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.MCPCallTool(ctx, p, tool, raw); err != nil {
+		t.Fatalf("replay after submission: %v", err)
+	}
+	work, err = s.repo.MCPWorkAction("user", id)
+	if err != nil || work.Status != "submitted" {
+		t.Fatalf("work not submitted: %v", err)
+	}
+	receipt, err := decodeMCPWorkReceipt(work.ResultJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 1
+	if scenario == "batch" {
+		want = 2
+	}
+	assertMCPCreativeCounts(t, db, int64(want))
+	if len(receipt.taskIDs) != want || (persona && receipt.recordID == source.ID) || (!persona && receipt.recordID != source.ID) {
+		t.Fatal("wrong task count or output record")
+	}
+	return work, receipt
+}
+
+// 入单后降低结构化额度。普通保存仍应被拒绝，工作单保留原版本和标记，恢复额度后沿用正常回写路径。
+func assertMCPCreativeQuotaDeferral(t *testing.T, s *Service, db *gorm.DB, workID string, record *CreativeRecordOutput) {
+	t.Helper()
+	payload := `{"text":"` + strings.Repeat("x", int(megabytes(1))) + `"}`
+	if err := db.Create(&model.Asset{ID: "mcp-quota-asset", UserID: "user", PayloadJSON: payload}).Error; err != nil {
+		t.Fatal(err)
+	}
+	actor := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+	original, err := s.RuntimePolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited := original
+	limited.Resource.StructuredDataMB = 1
+	if _, err := s.UpdateRuntimePolicySetting(actor, limited); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveCreativeRecord("user", record.ID, record.CreativeRecordInput); err == nil {
+		t.Fatal("normal writes bypassed the structured data quota")
+	}
+	var previous time.Time
+	for range 2 {
+		if err := s.settleMCPCreativeWork(context.Background(), "user", workID); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := s.repo.MCPWorkAction("user", workID)
+		if err != nil || pending.Status != "submitted" || (!previous.IsZero() && !previous.Equal(pending.UpdatedAt)) {
+			t.Fatalf("over-quota work was closed or rewritten: %v", err)
+		}
+		previous = pending.UpdatedAt
+		receipt, err := decodeMCPWorkReceipt(pending.ResultJSON)
+		if err != nil || receipt.version != record.Version || receipt.fields["writebackStatus"] != "pending" ||
+			receipt.fields["writebackReason"] != "storage_quota_exceeded" || !strings.Contains(stringValue(receipt.fields["writebackError"]), "自动重试") {
+			t.Fatalf("missing recoverable storage warning: %v", err)
+		}
+		for _, due := range []bool{false, true} {
+			if changed, err := mcpWorkTasksChanged(s.repo, *pending, due); err != nil || changed != due {
+				t.Fatalf("quota retry schedule ignored: due=%v changed=%v err=%v", due, changed, err)
+			}
+		}
+	}
+	current, err := s.ListCreativeRecords("user", "", record.ID)
+	if err != nil || len(current) != 1 || current[0].Version != record.Version || string(current[0].Data) != string(record.Data) {
+		t.Fatalf("over-quota write changed the original snapshot: %v", err)
+	}
+	if _, err := s.UpdateRuntimePolicySetting(actor, original); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMCPCreativeWorkSubmissionAndRecovery(t *testing.T) {
+	for _, name := range []string{
+		"batch", "cancelled", "review", "edited", "deleted", "expired", "persona", "analysis", "invalid_analysis",
+		"analysis_quota", "invalid_analysis_quota", "batch_quota", "persona_quota",
+	} {
+		t.Run(name, func(t *testing.T) {
+			scenario, quota := strings.CutSuffix(name, "_quota")
+			s, db, _ := agentMediaFixture(t)
+			ctx := context.Background()
+			p := mcpCreativeTestPrincipal(t, s, "creative-test")
+			work, receipt := submitMCPCreativeForTest(t, s, db, p, scenario)
+			if scenario == "expired" {
+				return
+			}
+			id, want := work.ID, len(receipt.taskIDs)
+			taskID := receipt.taskIDs[0]
+			taskArgs := json.RawMessage(fmt.Sprintf(`{"taskId":%q}`, taskID))
+			listArgs := json.RawMessage(fmt.Sprintf(`{"workId":%q}`, id))
+			page, err := s.MCPCallTool(ctx, p, "work_task_list", listArgs)
+			if err != nil || len(page.(map[string]any)["items"].([]map[string]any)) != want {
+				t.Fatalf("submitted tasks missing: %v %v", page, err)
+			}
+			if scenario == "batch" {
+				other := mcpCreativeTestPrincipal(t, s, "other-client")
+				for _, name := range []string{"work_task_get", "work_task_cancel"} {
+					if _, err := s.MCPCallTool(ctx, other, name, taskArgs); err == nil {
+						t.Fatalf("another token could call %s", name)
+					}
+				}
+				page, err = s.MCPCallTool(ctx, other, "work_task_list", listArgs)
+				if err != nil || len(page.(map[string]any)["items"].([]map[string]any)) != 0 {
+					t.Fatal("another token listed this work")
+				}
+			}
+			read := func() (*CreativeRecordOutput, []map[string]any) {
+				t.Helper()
+				records, err := s.ListCreativeRecords("user", "", receipt.recordID)
+				if err != nil || len(records) != 1 {
+					t.Fatalf("unexpected creative revisions: %d %v", len(records), err)
+				}
+				var data struct {
+					Rows     []map[string]any
+					Segments []map[string]any
+				}
+				if err := json.Unmarshal(records[0].Data, &data); err != nil {
+					t.Fatal(err)
+				}
+				return &records[0], append(data.Rows, data.Segments...)
+			}
+			record, rows := read()
+			analysis := work.ToolName == "remake_analyze"
+			if analysis {
+				var draft mcpRemakeData
+				if json.Unmarshal(record.Data, &draft) != nil || draft.PendingAnalysis == nil || draft.PendingAnalysis.Version != receipt.version {
+					t.Fatal("missing analysis ownership marker")
+				}
+			} else if record.Version != receipt.version || len(rows) != 2 || rows[1]["state"] != "pending" || rows[1]["taskId"] != taskID || rows[1]["operationId"] != taskID || rows[1]["mcpWorkId"] != id {
+				t.Fatal("website did not receive the submitted task and operation")
+			}
+			switch scenario {
+			case "edited":
+				record.Name = "网页已修改"
+				if _, err := s.SaveCreativeRecord("user", record.ID, record.CreativeRecordInput); err != nil {
+					t.Fatal(err)
+				}
+			case "deleted":
+				if err := s.DeleteCreativeRecord("user", record.ID, record.Version); err != nil {
+					t.Fatal(err)
+				}
+			}
+			succeed := func(taskID, result string) {
+				t.Helper()
+				if err := db.Model(&model.Task{}).Where("id = ?", taskID).Updates(map[string]any{
+					"status": model.TaskStatusSucceeded, "progress": 100, "result_json": result,
+				}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch scenario {
+			case "analysis":
+				output, err := json.Marshal(map[string]string{"text": `{"视频总览":{"摘要":"文案摘要"},"镜头拆解":[{"序号":"01","结构化描述":"开场观察","核心参数":{"单镜头Prompt":"换句式"}}],"全局Prompt":"写作提示"}`})
+				if err != nil {
+					t.Fatal(err)
+				}
+				succeed(taskID, string(output))
+			case "invalid_analysis":
+				succeed(taskID, `{"text":"缺少分镜的答复"}`)
+			case "review":
+				// 上游已失败但订单尚未退款，网页只能同步已有回执。
+				if err := db.Model(&model.Task{}).Where("id = ?", taskID).Update("status", model.TaskStatusFailed).Error; err != nil {
+					t.Fatal(err)
+				}
+			case "cancelled":
+				for range 2 {
+					if _, err := s.MCPCallTool(ctx, p, "work_task_cancel", taskArgs); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var appErr *AppError
+				if _, err := s.RetryTask("user", taskID); !errors.As(err, &appErr) || appErr.Status != 409 {
+					t.Fatalf("generic retry did not require new approval: %v", err)
+				}
+			case "persona":
+				if err := db.Create(&model.Resource{ID: "performance-video", UserID: "user", Kind: "video", Status: model.ResourceStatusReady, MimeType: "video/mp4"}).Error; err != nil {
+					t.Fatal(err)
+				}
+				succeed(taskID, `{"video":{"storageKey":"resource:performance-video"},"poster":{"storageKey":"resource:ref-one"}}`)
+			default:
+				succeed(taskID, `{"text":"完成第二段"}`)
+			}
+			// 恢复只依赖数据库。没有前台查询、旧客户端连接或重新派单。
+			restarted := &Service{repo: repository.New(db), dataDir: s.dataDir}
+			candidates, err := restarted.repo.SubmittedMCPCreativeWorks(mcpCreativeTaskTools, "", 64)
+			if err != nil || len(candidates) != 1 || candidates[0].ID != id {
+				t.Fatalf("missing restart candidate: %v", err)
+			}
+			if changed, err := mcpWorkTasksChanged(restarted.repo, candidates[0], false); err != nil || !changed {
+				t.Fatalf("terminal task not detected: %v", err)
+			}
+			if quota {
+				assertMCPCreativeQuotaDeferral(t, restarted, db, id, record)
+			}
+			if err := restarted.settleMCPCreativeWork(ctx, "user", id); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "batch" {
+				_, rows = read()
+				if rows[0]["state"] != "pending" || rows[0]["mcpWorkId"] != id || rows[1]["text"] != "完成第二段" || rows[1]["mcpWorkId"] != nil {
+					t.Fatalf("partial result reached wrong row: %v", rows)
+				}
+				succeed(receipt.taskIDs[1], `{"text":"完成第一段"}`)
+			}
+			for range 2 {
+				if err := restarted.settleMCPCreativeWork(ctx, "user", id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			view, err := s.MCPCallTool(ctx, p, "work_task_wait", taskArgs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := view.(map[string]any)
+			if quota && (result["writebackReason"] == mcpWorkQuotaReason || strings.Contains(stringValue(result["writebackError"]), "容量不足")) {
+				t.Fatalf("obsolete quota warning after retry: %v", result)
+			}
+			assertMCPCreativeCounts(t, db, int64(want))
+			if scenario == "deleted" {
+				if _, err := s.ListCreativeRecords("user", "", record.ID); err == nil || result["writebackReason"] != "record_changed" || result["text"] != "完成第二段" {
+					t.Fatal("deleted record recreated or original result unavailable")
+				}
+				return
+			}
+			current, rows := read()
+			if scenario != "edited" {
+				for _, row := range rows {
+					if row["mcpWorkId"] != nil {
+						t.Fatal("terminal work retained exclusive synchronization")
+					}
+				}
+			}
+			switch scenario {
+			case "review":
+				if result["workStatus"] != "failed" || result["writebackReason"] != "task_review_required" || rows[1]["state"] != "pending" || rows[1]["taskId"] != taskID {
+					t.Fatalf("unresolved order lost the original task: %v %v", rows, result)
+				}
+			case "analysis", "invalid_analysis":
+				var draft mcpRemakeData
+				if json.Unmarshal(current.Data, &draft) != nil || draft.PendingAnalysis != nil || current.Version != receipt.version+1 {
+					t.Fatal("analysis did not settle once")
+				}
+				if scenario == "analysis" {
+					if result["workStatus"] != "completed" || draft.Draft.Plan.Summary != "文案摘要" || draft.Draft.Original.Summary != "文案摘要" {
+						t.Fatalf("analysis was not applied: %v", result)
+					}
+				} else if result["writebackReason"] != "analysis_invalid" || draft.Draft.Plan.Summary != "初稿" || draft.Draft.Original.Summary != "初稿" {
+					t.Fatal("invalid analysis replaced the draft")
+				}
+			case "batch":
+				if result["workStatus"] != "completed" || current.Version != receipt.version+2 || rows[0]["text"] != "完成第一段" || rows[1]["state"] != "done" {
+					t.Fatalf("batch did not settle exactly once: %v", result)
+				}
+			case "cancelled":
+				if result["workStatus"] != "failed" || rows[0]["state"] != "ready" || rows[1]["state"] != "failed" {
+					t.Fatalf("cancelled work state: %v %v", rows, result)
+				}
+				// 仅有审批号不能把其他来源的任务误判为本工作单的任务。
+				ordinary, err := s.CreateTask("user", creationTextRequest())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.CancelTask(ctx, "user", ordinary.ID); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Model(&model.Task{}).Where("id = ?", ordinary.ID).Updates(map[string]any{"approval_id": id, "submission_hash": "independent"}).Error; err != nil {
+					t.Fatal(err)
+				}
+				if task, err := s.RetryTask("user", ordinary.ID); err != nil || task.Status != model.TaskStatusQueued {
+					t.Fatalf("unrelated retry blocked by work marker: %v", err)
+				}
+			case "edited":
+				if current.Name != "网页已修改" || current.Version != receipt.version+1 || result["writebackReason"] != "record_changed" || rows[1]["text"] != nil {
+					t.Fatal("late result overwrote a newer revision")
+				}
+			case "persona":
+				if current.Kind != "performance" || rows[0]["state"] != "ready" || rows[1]["text"] != "挥手" || rows[1]["resourceId"] != "performance-video" || result["workStatus"] != "completed" {
+					t.Fatalf("persona snapshot or output mismatch: %v %v", rows, result)
+				}
+			}
+		})
+	}
+}
+
 func TestMCPMediaApprovalIdempotencyAndBackgroundWriteback(t *testing.T) {
 	s, db, principal, raw := mcpMediaFixture(t)
 	ctx := context.Background()

@@ -11,13 +11,13 @@ New-Item -ItemType Directory -Path $TmpDir | Out-Null
 try {
     $BinPath = Join-Path $TmpDir $Asset
     $SumsPath = Join-Path $TmpDir "SHA256SUMS"
-    Write-Host "正在下载 $Asset 与 SHA256SUMS ..."
-    Invoke-WebRequest -Uri "$BaseUrl/$Asset" -OutFile $BinPath
+    Write-Host "正在核对 $Asset 的 SHA256SUMS ..."
     Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS" -OutFile $SumsPath
 
-    $Line = Get-Content $SumsPath | Where-Object { $_ -match "\s+\*?$([regex]::Escape($Asset))$" } | Select-Object -First 1
-    if (-not $Line) { throw "SHA256SUMS 中未找到 $Asset" }
-    $Expected = ($Line -split "\s+")[0].ToLowerInvariant()
+    $Lines = @(Get-Content -LiteralPath $SumsPath | Where-Object { $_ -cmatch "^[0-9A-Fa-f]{64} [ *]$([regex]::Escape($Asset))$" })
+    if ($Lines.Count -ne 1) { throw "SHA256SUMS 中没有 $Asset 的唯一有效记录" }
+    $Expected = $Lines[0].Substring(0, 64).ToLowerInvariant()
+    Invoke-WebRequest -Uri "$BaseUrl/$Asset" -OutFile $BinPath
     $Actual = (Get-FileHash -Algorithm SHA256 -Path $BinPath).Hash.ToLowerInvariant()
     if ($Expected -ne $Actual) { throw "SHA256 校验失败: expected=$Expected actual=$Actual" }
 

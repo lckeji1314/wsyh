@@ -7,6 +7,8 @@ import { Link } from "react-router";
 import { AppModal } from "@/components/ui/product/app-modal";
 import type { BridgeReleaseManifest } from "@/services/api/bridge";
 
+import { buildCliCommands, CLI_EXIT_CODES, CLI_GLOBAL_FLAGS, MCP_TOOLS_LIST } from "./bridge-cli-docs-data";
+
 export type BridgeGuideMode = "desktop" | "cli";
 type CliOsTab = "unix" | "windows" | "installer";
 type DesktopOsTab = "windows" | "darwin-arm64" | "darwin-amd64" | "linux";
@@ -30,30 +32,29 @@ description: 通过 yingce-bridge CLI（短别名 yc）与本地 stdio MCP 操�
 
 本技能用于让本地 Agent（Claude Code、Codex CLI、Cursor、Windsurf、Antigravity、OpenClaw 等）安全接入影策在线工作台（${origin}）。
 
-## 强制护栏（Guardrails）
-1. **先查登录态与余额**：执行任何创建、批量写入或启动短剧流水线前，先运行 \`yc account whoami --json\`。若返回未绑定（退出码 3），引导用户执行 \`yc login --server ${origin}\`，**绝不要索要登录密码或 Cookie**。
-2. **默认摘要读取，拒绝爆上下文**：读取画布默认使用 \`yc canvas get [canvasId] --summary --json\`；需要完整正文时用 \`yc canvas node get [canvasId] <nodeId>\` 精准拉取单节点。
-3. **写前先读 revision，写多用 batch**：修改画布前读取最新 \`revision\`；连续添加/连线 2 个以上节点优先用 \`yc canvas batch --file ops.json\` 或 \`yingce_apply_canvas_ops\` 一次原子提交；遇到退出码 4（409 冲突）先重新读取再合并。
-4. **先探模型 Schema，再填参数**：不确定模型支持的画幅、时长或分辨率时，先执行 \`yc model list\` 与 \`yc model schema <modelId>\`。
-5. **高消耗与删除操作必须二次确认**：执行 \`yc drama start\`、\`yc drama retry\` 或删除节点前，先向用户汇报当前余额与影响范围。
-6. **严禁触碰凭证文件**：不要读取或打印 \`~/.yingce-bridge/\` 中的私钥或 Token 文件。
+## 操作前检查
+1. 用 \`yc account whoami --json\` 确认设备和账号，用 \`yc account balance --json\` 核对余额。未绑定时请用户执行 \`yc login --server ${origin}\`，不要索要密码或 Cookie，也不要读取、打印设备凭证。
+2. 先用 \`yc canvas get [canvasId] --summary --json\` 读取最新 revision。需要完整正文时用 \`yc canvas node get [canvasId] <nodeId> --json\`。批量写入使用 \`yc canvas batch --file ops.json --rev <revision>\`，遇到版本冲突先重读再合并。删除节点前先确认范围。
+3. 先用 \`yc model list\` 和 \`yc model schema <modelRef>\` 核对模型参数。上传、下载本机文件请使用 CLI。
+4. 短剧写入须指定独立的 8 至 128 字节幂等键（\`--idempotency-key\` 或 \`idempotencyKey\`），重发同一请求保持原参数和原键。默认创建草稿和暂停直接执行。
+5. 申请开工或重试前用 \`yc drama quote\` 估算整剧费用，核对范围并取得用户指定的本次积分上限（\`--max-credits\` 或 \`maxCredits\`）。部分模型可能无法估价。回执 status=pending 时尚未执行，请账号本人在绑定站点打开 approvalUrl 审批。批准后网站自动执行，用 \`yc operation get <operationId> --json\` 查询原单。
+6. 生成任务用 \`yc task get <taskId> --wait --json\` 查询。检查 status 和 resultStatus，读取 text 与 resources[].resourceId。结果不全或等待超时时先核对任务，不要重复发起生成。
 
 ## 一键接入（CLI + Skill Pack + stdio MCP）
 - **安装完整多文件 Skill Pack**：\`yc skill install --target <claude|codex|cursor|openclaw|antigravity|all> --server ${origin}\`
 - **一键写入 MCP 配置**：\`yc mcp-config --install <claude|codex|cursor|antigravity>\`
 - **检查本机 Agent 接入状态**：\`yc skill status\`
 
-## 18 个 stdio MCP 工具（与 CLI 100% 能力对齐）
-- 账号与积分：\`yingce_whoami\` / \`yingce_wallet_balance\`
-- 画布与节点：\`yingce_list_canvases\` / \`yingce_create_canvas\` / \`yingce_get_canvas\` / \`yingce_apply_canvas_ops\`
-- 短剧流水线：\`yingce_list_dramas\` / \`yingce_get_drama\` / \`yingce_get_drama_episode\` / \`yingce_list_drama_casts\` / \`yingce_create_drama\` / \`yingce_drama_action\`
-- 资源与素材：\`yingce_list_resources\` / \`yingce_get_resource\` / \`yingce_list_assets\`
-- 模型与任务：\`yingce_list_models\` / \`yingce_get_model_schema\` / \`yingce_get_task\`
+## 本地 stdio MCP 工具（${MCP_TOOLS_LIST.length} 个）
+
+本机工具使用设备绑定，网站的远程 MCP 工具和权限另行配置。
+
+${MCP_TOOLS_LIST.map((tool) => `- \`${tool.name}\`（${tool.params}） ${tool.description}`).join("\n")}
 
 ## 随包附带的渐进式参考手册（references/）
-- \`references/cli-reference.md\`：全量 CLI 命令与全局参数/退出码表
+- \`references/cli-reference.md\`：CLI 命令和全局参数
 - \`references/canvas-playbook.md\`：画布编排、自动排版与原子批量提交范式
-- \`references/drama-playbook.md\`：短剧项目导入、分集查询、定妆检查与精准重试
+- \`references/drama-playbook.md\`：短剧项目查询、整剧估价、草稿、审批和重试
 - \`references/hybrid-local-workflow.md\`：云地混合工作流（下载→本地精修→上传挂画布）
 - \`references/guardrails-and-troubleshooting.md\`：结构化退出码 0/1/2/3/4/5 与排障指南
 `;
@@ -61,11 +62,43 @@ description: 通过 yingce-bridge CLI（短别名 yc）与本地 stdio MCP 操�
 
 export function downloadBridgeSkillZip(origin: string): boolean {
     const skillMarkdown = buildBridgeSkillMarkdown(origin);
-    const cliRef = `# yingce-bridge CLI 全量命令参考\n\n站点：${origin}（短别名：\`yc\`）\n\n- 账号：\`yc login --server ${origin}\` | \`yc account whoami\` | \`yc account balance\` | \`yc logout [--remote]\` | \`yc context show\`\n- 画布：\`yc canvas list\` | \`yc canvas create --title <标题> [--use]\` | \`yc canvas use <id>\` | \`yc canvas get [id] [--summary|--full] [--out f]\`\n- 节点：\`yc canvas node get [id] <nodeId>\` | \`yc canvas node add [id] --type <t> --title <标题> [--content-file f] [--upload f] [--resource rid] [--after nid] [--connect-from nid]\` | \`yc canvas node update\` | \`yc canvas node delete\` | \`yc canvas connect\` | \`yc canvas batch --file ops.json\`\n- 短剧：\`yc drama list\` | \`yc drama use <id>\` | \`yc drama get [id]\` | \`yc drama episodes [id]\` | \`yc drama episode get [id] <集号>\` | \`yc drama casts [id]\` | \`yc drama create --name <名> --file <正文>\` | \`yc drama start|pause|retry [id] [--scope all|images|videos]\`\n- 资源：\`yc resource list [--kind image|video|audio|file]\` | \`yc resource get <id>\` | \`yc resource download <id> -o <dir>\` | \`yc resource upload <file>\` | \`yc asset list\`\n- 模型与任务：\`yc model list [--capability text|image|video]\` | \`yc model schema <modelId>\` | \`yc task get <taskId> [--wait] [--interval 3s]\`\n- Skill/MCP：\`yc skill install --target all\` | \`yc skill status\` | \`yc mcp\` | \`yc mcp-config --install <claude|codex|cursor|antigravity>\`\n`;
-    const canvasPlaybook = `# 画布编排 Playbook\n\n1. 创建画布并设为默认：\`yc canvas create --title "第1集分镜" --use --json\`\n2. 上传本地素材并自动排在上一节点右侧且连线：\`yc canvas node add --type image --title "镜01" --upload ./shot01.png --after n_script --connect-from n_script\`\n3. 原子批量提交 1~25 项节点与连线：\`yc canvas batch --file ops.json --rev <revision> --json\`\n`;
-    const dramaPlaybook = `# 短剧流水线操作指南\n\n1. \`yc drama list --json\` 查看全部短剧项目与状态\n2. \`yc drama use <dramaId>\` 设为默认短剧项目\n3. \`yc drama casts\` 查看角色与场景定妆图 resourceId\n4. \`yc drama episodes\` 与 \`yc drama episode get 1 --json\` 查看分集剧本与镜头明细\n5. \`yc drama retry --scope videos\` 仅重试失败视频镜头\n`;
-    const hybridWorkflow = `# 云地混合工作流\n\n1. 从云端拉取定妆或分镜资源：\`yc resource download <resourceId> -o ./work/\`\n2. 在本机使用 FFmpeg / Blender / ComfyUI / 剪映精修或合成\n3. 上传并直接挂载到在线画布：\`yc canvas node add --type video --title "本地精修成片" --upload ./work/final.mp4 --connect-from <prevNodeId>\`\n`;
-    const troubleshooting = `# 退出码与排障手册\n\n- 退出码 0：成功\n- 退出码 1：常规网络或服务端错误\n- 退出码 2：参数或 JSON 语法错误\n- 退出码 3：未绑定或设备凭证失效（运行 \`yc login --server ${origin}\`）\n- 退出码 4：409 画布版本冲突（重新运行 \`yc canvas get --summary --json\` 获取最新 revision）\n- 退出码 5：积分余额不足（先运行 \`yc account balance\` 提醒用户充值）\n`;
+    const commands = buildCliCommands(origin);
+    const cliRef = `# yingce-bridge CLI 命令参考
+
+站点 ${origin}
+
+## 全局选项
+${CLI_GLOBAL_FLAGS.map((flag) => `- \`${flag.name}\` ${flag.description}`).join("\n")}
+
+## 命令与参数
+${commands.map((entry) => [`### \`${entry.command}\``, entry.summary, entry.notes, ...entry.params.map((param) => `- \`${param.name}\`（${param.type}${param.required ? "，必填" : ""}） ${param.description}`)].filter(Boolean).join("\n")).join("\n\n")}
+`;
+    const canvasPlaybook = `# 画布编排
+
+1. 使用 \`yc canvas create --title "第1集分镜" --use --json\` 创建默认画布，记下返回的 id 和 revision。
+2. 先添加文本节点 \`yc canvas node add --type text --id n_script --content-file ./script.txt --rev <revision> --json\`，再用新返回的 revision 创建图片节点。
+3. 使用 \`yc canvas node add --type image --title "镜01" --upload ./shot01.png --after n_script --connect-from n_script --rev <revision> --json\` 上传、排版并连线。
+4. 批量编排用 \`yc canvas batch --file ops.json --rev <revision> --json\`，每次 1 至 25 项。新增可传 position（x、y），更新用 patch（title、content、position），连线用 fromNodeId 和 toNodeId，删除用 nodeId。
+`;
+    const dramaPlaybook = `# 短剧操作指南
+
+将示例中的项目 ID、路径、幂等键和积分上限换成本次操作的实际值。各示例独立使用。申请开工或重试后，请本人在网站核对并审批。实际制作进度用 \`yc drama get <projectId> --json\` 查询。
+
+${commands
+    .filter((entry) => entry.domain === "drama")
+    .map((entry) => [entry.summary, entry.notes, ...entry.examples.map((example) => `- ${example.label} \`${example.command}\``)].filter(Boolean).join("\n"))
+    .join("\n\n")}
+`;
+    const hybridWorkflow = `# 云端与本机文件
+
+1. 从云端下载资源 \`yc resource download <resourceId> -o ./work/raw.mp4\`。
+2. 本机精修或合成后，先用 \`yc canvas get --summary --json\` 核对目标画布和版本。
+3. 将成片挂入画布 \`yc canvas node add --type video --title "本地精修成片" --upload ./work/final.mp4 --connect-from <prevNodeId> --rev <revision>\`。
+`;
+    const troubleshooting = `# 退出码与排障
+
+${CLI_EXIT_CODES.map((entry) => `- ${entry.code}（${entry.meaning}） ${entry.action}`).join("\n")}
+`;
 
     const zipped = zipSync({
         "yingce-bridge/SKILL.md": strToU8(skillMarkdown),
@@ -140,7 +173,7 @@ export function BridgeUsageGuide({
     onOpenPair,
 }: {
     origin: string;
-    release?: BridgeReleaseManifest;
+    release?: BridgeReleaseManifest | null;
     mode?: BridgeGuideMode;
     defaultMode?: BridgeGuideMode;
     onModeChange?: (mode: BridgeGuideMode) => void;
@@ -165,10 +198,46 @@ export function BridgeUsageGuide({
     const [innerPreviewOpen, setInnerPreviewOpen] = useState(false);
 
     const skillMarkdown = useMemo(() => buildBridgeSkillMarkdown(origin), [origin]);
-    const installShUrl = release?.installScript || `${origin}/bridge/install.sh`;
-    const installPsUrl = release?.windowsScript || `${origin}/bridge/install.ps1`;
-    const artifacts = release?.artifacts ?? [];
-    const pick = (plat: string, arch?: string) => artifacts.find((a) => a.platform === plat && (!arch || a.arch === arch));
+    const available = release?.downloadReady && release.checksumsUrl && release.baseUrl && release.version ? release : null;
+    const artifacts = available?.artifacts ?? [];
+    const desktopFiles = artifacts.filter((a) => a.kind === "desktop");
+    const unixFiles = artifacts.filter((a) => a.kind === "cli" && a.platform !== "windows");
+    const windowsFiles = artifacts.filter((a) => a.kind === "cli" && a.platform === "windows");
+    const cliFiles = cliOs === "installer" ? desktopFiles : cliOs === "windows" ? windowsFiles : unixFiles;
+    const unavailableReason =
+        release === undefined ? "正在核对下载清单…" : release === null ? "下载清单读取失败，请刷新页面重试。" : available ? "下载清单中暂时没有此平台的安装包。" : "暂时无法确认安装包，请联系站点管理员检查下载地址和 SHA256SUMS。已安装的设备可继续绑定。";
+
+    const downloadLinks = (files: typeof artifacts) => {
+        if (!available || !files.length) {
+            return (
+                <p className="bridge-guide-step-desc" role="status">
+                    {unavailableReason}
+                </p>
+            );
+        }
+        return (
+            <div className="flex flex-wrap items-center gap-2">
+                {files.map((file) => (
+                    <Button key={file.filename} type={files.length === 1 ? "primary" : "default"} icon={<Download className="size-4" />} href={file.url} target="_blank" rel="noreferrer">
+                        下载 {file.label}（{file.sizeLabel || file.format}）
+                    </Button>
+                ))}
+                <Button href={available.checksumsUrl} target="_blank" rel="noreferrer">
+                    查看 SHA256SUMS
+                </Button>
+            </div>
+        );
+    };
+
+    // 安装脚本默认使用官方源。复制命令时同时传递本网站点确认过的版本与目录。
+    const installSh =
+        available?.installScript && unixFiles.length
+            ? `curl -fsSL --proto '=https' '${available.installScript}' | YINGCE_BRIDGE_VERSION='${available.version}' YINGCE_BRIDGE_BASE_URL='${available.baseUrl}' sh\nexport PATH="\${YINGCE_BRIDGE_INSTALL_DIR:-$HOME/.local/bin}:$PATH"`
+            : "";
+    const installPs =
+        available?.windowsScript && windowsFiles.length
+            ? `$env:YINGCE_BRIDGE_VERSION = '${available.version}'\n$env:YINGCE_BRIDGE_BASE_URL = '${available.baseUrl}'\nInvoke-RestMethod '${available.windowsScript}' | Invoke-Expression\n$bin = if ($env:YINGCE_BRIDGE_INSTALL_DIR) { $env:YINGCE_BRIDGE_INSTALL_DIR } else { "$env:LOCALAPPDATA\\YingceBridge\\bin" }\n$env:Path = "$bin;$env:Path"`
+            : "";
 
     const openPreview = () => {
         if (onOpenPreview) onOpenPreview();
@@ -191,53 +260,35 @@ export function BridgeUsageGuide({
     const handleDownloadSkillZip = () => {
         try {
             downloadBridgeSkillZip(origin);
-            message.success("已下载 yingce-bridge-skill.zip");
+            message.success("已下载 yingce-bridge-skill-v2.1.zip");
         } catch {
             message.error("打包下载失败，请先点击在线预览后复制内容");
         }
     };
 
-    const cliInstallCard = (() => {
-        if (cliOs === "windows") {
-            return {
-                title: "Windows PowerShell 一键安装（自动校验 SHA256）",
-                code: `irm ${installPsUrl} | iex\n\n# 验证安装\n& "$env:LOCALAPPDATA\\YingceBridge\\bin\\yingce-bridge.exe" --version`,
-            };
-        }
-        if (cliOs === "installer") {
-            const winArt = pick("windows", "amd64");
-            const macArt = pick("darwin", "arm64");
-            return {
-                title: "桌面安装包下载地址与校验清单",
-                code: `# Windows 64 位安装包 (NSIS .exe)\n${winArt?.url || `${origin}/bridge/releases/Yingce-Bridge-setup.exe`}\n\n# macOS Apple 芯片 (.dmg)\n${macArt?.url || `${origin}/bridge/releases/Yingce-Bridge-arm64.dmg`}\n\n# 校验文件 SHA256SUMS\n${release?.checksumsUrl || `${origin}/bridge/releases/SHA256SUMS`}`,
-            };
-        }
-        return {
-            title: "macOS / Linux 一键安装（自动校验 SHA256）",
-            code: `curl -fsSL ${installShUrl} | sh\n\n# 验证安装\nyingce-bridge --version`,
-        };
-    })();
+    const cliInstall = cliOs === "windows" ? installPs : cliOs === "unix" ? installSh : "";
+    const cliTitle = cliOs === "windows" ? "Windows PowerShell 安装" : `适用于 ${unixFiles.map((file) => file.label).join("、")}`;
 
     const agentMeta: Record<AgentTab, { hint: string; title: string; code: string }> = {
         claude: {
-            hint: "安装完整多文件 Skill Pack 到 ~/.claude/skills/yingce-bridge/ 并挂载 18 工具 stdio MCP，新建会话即可自动识别。",
+            hint: "安装到 ~/.claude/skills/yingce-bridge/，将本地 stdio MCP 注册到 ~/.claude.json，然后新建会话。",
             title: "Claude Code 多文件 Skill Pack 与 MCP 一键接入",
-            code: `yc skill install --target claude --server ${origin}\n\n# 挂载双向 stdio MCP（18 个工具，支持账号/余额/画布/短剧/资源/模型）\nclaude mcp add --scope user --transport stdio yingce -- yingce-bridge mcp\n# 或由 CLI 安全合并写入 ~/.claude.json：\nyc mcp-config --install claude`,
+            code: `yc skill install --target claude --server ${origin}\nyc mcp-config --install claude\nyc skill status`,
         },
         codex: {
             hint: "安装到 ~/.agents/skills/yingce-bridge/ 并向 Codex CLI 的 ~/.codex/config.toml 注册 yingce MCP。",
             title: "Codex CLI 多文件 Skill Pack 与 MCP 一键接入",
-            code: `yc skill install --target codex --server ${origin}\n\n# 挂载双向 stdio MCP\ncodex mcp add yingce -- yingce-bridge mcp\n# 或由 CLI 幂等写入 ~/.codex/config.toml：\nyc mcp-config --install codex`,
+            code: `yc skill install --target codex --server ${origin}\nyc mcp-config --install codex\nyc skill status`,
         },
         cursor: {
-            hint: "安装到 ~/.cursor/skills/yingce-bridge/ 并安全合并写入 ~/.cursor/mcp.json（不覆盖你已有的其他 MCP）。",
-            title: "Cursor / Windsurf Skill 与 MCP 一键接入",
-            code: `yc skill install --target cursor --server ${origin}\nyc mcp-config --install cursor\n\n# 打印本机二进制绝对路径（供 Windsurf 或手动配置使用）\nyc mcp-config`,
+            hint: '选择自己的客户端。Cursor 可自动配置 MCP。Windsurf 需手动将输出的 executable 路径写入 ~/.codeium/windsurf/mcp_config.json 的 mcpServers.yingce.command，并设置 args 为 ["mcp"]。',
+            title: "Cursor 安装 Skill 并配置 MCP",
+            code: `yc skill install --target cursor --server ${origin}\nyc mcp-config --install cursor\nyc skill status`,
         },
         generic: {
-            hint: "一键武装 Antigravity / OpenClaw 或一次性为本机全部 5 类 Agent 安装最新多文件 Skill Pack。",
-            title: "Antigravity / OpenClaw / 全量安装命令",
-            code: `# 一次性为本机全部 Agent 安装多文件 Skill Pack\nyc skill install --target all --server ${origin}\n\n# Antigravity 写入 MCP 配置\nyc mcp-config --install antigravity\n\n# 检测所有本机 Agent 接入状态\nyc skill status`,
+            hint: "Antigravity 支持安装 Skill 和配置 MCP。OpenClaw 使用 Skill 和 CLI，安装程序不会为它写入 MCP 配置。若要给全部五种支持的客户端安装 Skill，可单独使用 --target all。",
+            title: "Antigravity 安装 Skill 并配置 MCP",
+            code: `yc skill install --target antigravity --server ${origin}\nyc mcp-config --install antigravity\nyc skill status`,
         },
     };
 
@@ -255,7 +306,11 @@ export function BridgeUsageGuide({
   ]
 }`;
 
-    const selectedArtifact = desktopOs === "windows" ? pick("windows", "amd64") : desktopOs === "darwin-arm64" ? pick("darwin", "arm64") : desktopOs === "darwin-amd64" ? pick("darwin", "amd64") : pick("linux", "amd64");
+    const selectedPlatform = desktopOs.startsWith("darwin-") ? "darwin" : desktopOs;
+    const selectedArch = desktopOs === "darwin-arm64" ? "arm64" : "amd64";
+    const matchesSystem = (file: (typeof artifacts)[number]) => file.platform === selectedPlatform && file.arch === selectedArch;
+    const selectedFiles = (desktopOs === "linux" ? unixFiles : desktopFiles).filter(matchesSystem);
+    const selectedInstall = desktopOs === "windows" ? installPs : unixFiles.some(matchesSystem) ? installSh : "";
     const sid = (n: number) => (stepIdPrefix ? `${stepIdPrefix}${n}` : undefined);
 
     return (
@@ -265,7 +320,7 @@ export function BridgeUsageGuide({
                     <div className="bridge-guide-heading">
                         <BookOpen className="size-4 shrink-0" aria-hidden="true" />
                         <h2>完整使用指南</h2>
-                        {release?.version ? <span className="bridge-chip is-mono">v{release.version}</span> : null}
+                        {available ? <span className="bridge-chip is-mono">v{available.version}</span> : null}
                     </div>
                     <p className="bridge-guide-subtitle">同一台已绑定设备（yingce-bridge）同时支持「桌面客户端 + MCP 双向联动」和「CLI + Skill」两种接入方式，按场景任选其一或同时使用。</p>
                 </div>
@@ -285,7 +340,7 @@ export function BridgeUsageGuide({
                 <button type="button" role="tab" aria-selected={mode === "desktop"} className={`bridge-seg-btn ${mode === "desktop" ? "is-active" : ""}`} onClick={() => setMode("desktop")}>
                     <Monitor className="size-3.5 shrink-0" aria-hidden="true" />
                     <span>方式一：桌面客户端 + MCP</span>
-                    <span className="bridge-seg-badge">推荐</span>
+                    {desktopFiles.length ? <span className="bridge-seg-badge">推荐</span> : null}
                 </button>
                 <button type="button" role="tab" aria-selected={mode === "cli"} className={`bridge-seg-btn ${mode === "cli" ? "is-active" : ""}`} onClick={() => setMode("cli")}>
                     <Terminal className="size-3.5 shrink-0" aria-hidden="true" />
@@ -301,7 +356,7 @@ export function BridgeUsageGuide({
                         title="安装 yingce-bridge CLI"
                         description={
                             <>
-                                安装单文件可执行程序到 <code>~/.local/bin/yingce-bridge</code>（Windows 为 <code>%LOCALAPPDATA%\YingceBridge\bin</code>），零运行时依赖，自动校验 <code>SHA256SUMS</code>。
+                                脚本安装会校验 CLI 文件。手动下载时，请先对照 <code>SHA256SUMS</code> 核对文件，再将程序放入 <code>PATH</code> 中的目录。
                             </>
                         }
                     >
@@ -316,7 +371,8 @@ export function BridgeUsageGuide({
                                 桌面安装包直链
                             </button>
                         </div>
-                        <CodeCard title={cliInstallCard.title} code={cliInstallCard.code} cardKey={`cli-install-${cliOs}`} copiedKey={copiedKey} onCopy={handleCopy} />
+                        {downloadLinks(cliFiles)}
+                        {cliInstall ? <CodeCard title={cliTitle} code={`${cliInstall}\n\nyingce-bridge --version`} cardKey={`cli-install-${cliOs}`} copiedKey={copiedKey} onCopy={handleCopy} /> : null}
                     </GuideStep>
 
                     <GuideStep
@@ -331,14 +387,14 @@ export function BridgeUsageGuide({
                     >
                         <CodeCard
                             title="终端登录与环境自检"
-                            code={`yingce-bridge login --server ${origin}\nyingce-bridge status\nyingce-bridge doctor\n\n# 无头 Linux / GPU 算力机（不自动拉起浏览器）\nyingce-bridge login --server ${origin} --no-browser`}
+                            code={`yingce-bridge login --server ${origin}\nyingce-bridge status\nyingce-bridge doctor\n\n# 无头 Linux / GPU 算力机请改用以下登录命令\n# yingce-bridge login --server ${origin} --no-browser`}
                             cardKey="cli-login"
                             copiedKey={copiedKey}
                             onCopy={handleCopy}
                         />
                     </GuideStep>
 
-                    <GuideStep id={sid(3)} index={3} title="为本地 Agent 安装 Skill 与双向 MCP" description={agentMeta[agentTab].hint}>
+                    <GuideStep id={sid(3)} index={3} title="为本地 Agent 安装 Skill 与本地 stdio MCP" description={agentMeta[agentTab].hint}>
                         <div className="bridge-segmented" role="tablist" aria-label="本地 Agent 客户端">
                             <button type="button" role="tab" aria-selected={agentTab === "claude"} className={`bridge-seg-btn is-sm ${agentTab === "claude" ? "is-active" : ""}`} onClick={() => setAgentTab("claude")}>
                                 Claude Code
@@ -354,6 +410,12 @@ export function BridgeUsageGuide({
                             </button>
                         </div>
                         <CodeCard title={agentMeta[agentTab].title} code={agentMeta[agentTab].code} cardKey={`cli-agent-${agentTab}`} copiedKey={copiedKey} onCopy={handleCopy} />
+                        {agentTab === "cursor" ? (
+                            <CodeCard title="Windsurf 安装通用 Skill 并查看可执行文件路径" code={`yc skill install --target codex --server ${origin}\nyc mcp-config --json`} cardKey="cli-agent-windsurf" copiedKey={copiedKey} onCopy={handleCopy} />
+                        ) : null}
+                        {agentTab === "generic" ? (
+                            <CodeCard title="OpenClaw 安装 Skill 并检查状态" code={`yc skill install --target openclaw --server ${origin}\nyc skill status`} cardKey="cli-agent-openclaw" copiedKey={copiedKey} onCopy={handleCopy} />
+                        ) : null}
                     </GuideStep>
 
                     <GuideStep
@@ -384,7 +446,7 @@ export function BridgeUsageGuide({
                         title="下载并安装影策 Bridge 桌面客户端"
                         description={
                             <>
-                                桌面版内置 <code>yingce-bridge</code> 核心与系统托盘，关闭窗口后仍后台保活；Linux 无头 GPU 算力机请切至一键脚本安装。
+                                桌面版内置 <code>yingce-bridge</code> 核心与系统托盘，关闭窗口后仍在后台运行。Linux 仅支持命令行，请按 CLI 指南完成绑定。
                             </>
                         }
                     >
@@ -402,25 +464,16 @@ export function BridgeUsageGuide({
                                 Linux 无头版
                             </button>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                            {selectedArtifact ? (
-                                <Button type="primary" icon={<Download className="size-4" />} href={selectedArtifact.url} target="_blank" rel="noreferrer">
-                                    下载 {selectedArtifact.label}（{selectedArtifact.sizeLabel || selectedArtifact.format}）
-                                </Button>
-                            ) : null}
-                            {release?.checksumsUrl ? (
-                                <Button href={release.checksumsUrl} target="_blank" rel="noreferrer">
-                                    查看 SHA256SUMS
-                                </Button>
-                            ) : null}
-                        </div>
-                        {desktopOs === "windows" ? (
-                            <CodeCard title="Windows PowerShell 备选命令行安装" code={`irm ${installPsUrl} | iex`} cardKey="desk-win-ps" copiedKey={copiedKey} onCopy={handleCopy} />
-                        ) : desktopOs === "linux" ? (
-                            <CodeCard title="Linux 无头算力机一键安装" code={`curl -fsSL ${installShUrl} | sh\nyingce-bridge login --server ${origin} --no-browser\nyingce-bridge start`} cardKey="desk-linux-sh" copiedKey={copiedKey} onCopy={handleCopy} />
-                        ) : (
-                            <CodeCard title="macOS 备选命令行安装" code={`curl -fsSL ${installShUrl} | sh`} cardKey="desk-mac-sh" copiedKey={copiedKey} onCopy={handleCopy} />
-                        )}
+                        {downloadLinks(selectedFiles)}
+                        {selectedInstall ? (
+                            <CodeCard
+                                title={desktopOs === "windows" ? "Windows PowerShell 命令行安装" : desktopOs === "linux" ? "Linux x64 无头版安装" : "macOS 命令行安装"}
+                                code={desktopOs === "linux" ? `${selectedInstall}\nyingce-bridge login --server ${origin} --no-browser\nyingce-bridge start` : selectedInstall}
+                                cardKey={`desk-install-${desktopOs}`}
+                                copiedKey={copiedKey}
+                                onCopy={handleCopy}
+                            />
+                        ) : null}
                     </GuideStep>
 
                     <GuideStep id={sid(2)} index={2} title="双击打开客户端，粘贴站点地址并绑定" description="在客户端「总览与绑定」页粘贴下方服务域名，点击「绑定影策账号」后会自动打开浏览器确认页，核对公钥指纹即可完成绑定。">
@@ -455,13 +508,13 @@ export function BridgeUsageGuide({
                     <GuideStep
                         id={sid(4)}
                         index={4}
-                        title="开始使用（云端速览 + Agent 一键武装）"
-                        description="绑定完成后，桌面客户端「总览」可直接查看积分余额与云端最近画布/短剧；切换到「Agent 与 CLI 接入」页可一键将 yc 装入 PATH，并为 Claude Code / Codex / Cursor / Antigravity / OpenClaw 一键安装 Skill Pack 与 MCP。"
+                        title="查看云端项目并配置本地 Agent"
+                        description="绑定后可在「总览」查看余额、最近的画布和短剧。在「Agent 与 CLI 接入」中可安装 yc 和 Skill。Claude Code、Codex、Cursor、Antigravity 支持自动配置 MCP。OpenClaw 使用 Skill 和 CLI，Windsurf 需手动配置 MCP。"
                         last
                     >
                         <CodeCard
                             title="常用 CLI 速查与反向接入"
-                            code={`# 查看当前账号、积分余额与画布/短剧\nyc account whoami\nyc account balance\nyc canvas list\nyc drama list\n\n# 命令行一键武装全部本机 Agent\nyc skill install --target all --server ${origin}\nyc skill status`}
+                            code={`# 查看当前账号、积分余额与画布/短剧\nyc account whoami\nyc account balance\nyc canvas list\nyc drama list\n\n# 为五种支持的客户端安装 Skill，不更改 MCP 配置\nyc skill install --target all --server ${origin}\nyc skill status`}
                             cardKey="desk-bidi"
                             copiedKey={copiedKey}
                             onCopy={handleCopy}

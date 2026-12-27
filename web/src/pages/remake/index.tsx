@@ -1,9 +1,10 @@
 import { App, Alert, Button, Dropdown, Input, Popconfirm, Spin } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, BookmarkPlus, Check, ChevronDown, Clock3, FileText, Film, History, ImageIcon, LayoutGrid, PanelsTopLeft, Pencil, Plus, Save, ScanLine, Trash2 } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { WorkspacePage } from "@/components/layout/workspace-page";
+import { useCreativeRecord } from "@/hooks/use-creative-record";
 import { assertCurrentUserSession, captureUserSession, getActiveUserScope } from "@/lib/user-scope";
 import type { RemakeDraft, RemakeSource } from "@/lib/remake/types";
 import type { ProductBatch, ProductionData } from "@/lib/remake/production";
@@ -19,15 +20,21 @@ const TemplateLibrary = lazy(() => import("./templates").then((m) => ({ default:
 const Production = lazy(() => import("./production").then((m) => ({ default: m.RemakeProduction })));
 
 type Screen = "analyze" | "edit" | "generate" | "templates" | "records";
-type DraftData = { type: "draft"; draft: RemakeDraft };
+type DraftData = { type: "draft"; draft: RemakeDraft; pendingAnalysis?: { workId: string; version: number } };
 type RecordItem = CreativeRecord<DraftData | ProductionData>;
-type Launch = { shotId?: string; batch?: ProductBatch; resumeId?: string };
+type Launch = { shotId?: string; batch?: ProductBatch; resumeId?: string; originalModel?: string };
 const historyKey = (scope: string) => ["remake-library", scope];
 const errors = (e: unknown) => (e instanceof Error ? e.message : "操作失败，请稍后重试");
+function waitingForResult(row: RecordItem) {
+    if (row.kind !== "remake") return false;
+    if (row.data?.type === "draft") return row.data.pendingAnalysis?.version === row.version;
+    return row.data?.type === "production" && Array.isArray(row.data.rows) && row.data.rows.some((item) => item?.state === "pending");
+}
 function validRecord(record: RecordItem) {
     const data = record.data;
     const { source, original, plan } = data?.draft ?? {};
     return (
+        record.kind === "remake" &&
         (data?.type === "draft" || data?.type === "production") &&
         source &&
         Object.hasOwn(sourceLabel, source.kind) &&
@@ -44,7 +51,13 @@ function validRecord(record: RecordItem) {
 
 function Records({ scope, onOpen, onDeleted }: { scope: string; onOpen: (r: RecordItem) => void; onDeleted: (id: string) => void }) {
     const { message } = App.useApp();
-    const query = useQuery({ queryKey: historyKey(scope), queryFn: ({ signal }) => listCreativeRecords<DraftData | ProductionData>("remake", signal) });
+    const query = useQuery({
+        queryKey: historyKey(scope),
+        queryFn: ({ signal }) => listCreativeRecords<DraftData | ProductionData>("remake", signal),
+        staleTime: 0,
+        refetchOnWindowFocus: true,
+        refetchInterval: ({ state }) => (state.status === "success" && state.data?.some(waitingForResult) ? 10_000 : false),
+    });
     const [filter, setFilter] = useState("");
     const [removing, setRemoving] = useState("");
     async function remove(row: RecordItem) {
@@ -79,7 +92,7 @@ function Records({ scope, onOpen, onDeleted }: { scope: string; onOpen: (r: Reco
                     const valid = validRecord(row);
                     const draft = valid ? row.data.draft : undefined;
                     const production = row.data?.type === "production";
-                    const unfinished = row.data?.type === "production" && Array.isArray(row.data.rows) && row.data.rows.some((item) => item?.state === "pending");
+                    const unfinished = waitingForResult(row);
                     const thumb = draft?.source.kind === "image" ? draft.source.resourceId : draft?.original.shots[0]?.middleResourceId;
                     const Icon = draft?.source.kind === "video" ? Film : draft?.source.kind === "image" ? ImageIcon : FileText;
                     return (
@@ -89,7 +102,8 @@ function Records({ scope, onOpen, onDeleted }: { scope: string; onOpen: (r: Reco
                                 <span>
                                     <strong>{row.name}</strong>
                                     <small>
-                                        {draft ? sourceLabel[draft.source.kind] + (production ? " · 生成记录" : " · 分析方案") : "记录格式不完整"} · {new Date(row.updatedAt).toLocaleString()}
+                                        {draft ? sourceLabel[draft.source.kind] + (production ? " · 生成记录" : " · 分析方案") : "记录格式不完整"}
+                                        {unfinished && (production ? " · 待同步" : " · 分析中")} · {new Date(row.updatedAt).toLocaleString()}
                                     </small>
                                 </span>
                                 <ArrowRight size={16} />
@@ -131,6 +145,7 @@ function Studio({ scope }: { scope: string }) {
         return { templateIds: [id], products: product && !request ? [{ resourceId: product, name: "" }] : [] };
     }, [state, params, scope]);
     const [tab, setTab] = useState<Screen>(initial ? "templates" : "analyze");
+    const [requested, setRequested] = useState(() => params.get("recordId") || undefined);
     const [source, setSource] = useState(incoming);
     const [draft, setDraft] = useState<RemakeDraft>();
     const [record, setRecord] = useState<CreativeRecord<DraftData>>();
@@ -145,7 +160,11 @@ function Studio({ scope }: { scope: string }) {
     const [failure, setFailure] = useState("");
     const active = useRef(false);
     const host = useRef<HTMLDivElement>(null);
-    const disabled = locked || !!pending;
+    const disabled = locked || !!pending || !!requested;
+    const latest = useCreativeRecord<DraftData | ProductionData>(requested ?? (tab === "edit" ? record?.id : undefined), waitingForResult);
+    const update = record && latest.data?.id === record.id && latest.data.version > record.version && latest.data.data?.type === "draft" && validRecord(latest.data) ? latest.data : undefined;
+    const analyzing = !!record && waitingForResult(update ?? record);
+    const saveCopy = dirty && (analyzing || !!update);
     const home: Screen = draft ? "edit" : "analyze";
     const step = tab === "generate" ? 2 : tab === "edit" ? 1 : 0;
     useEffect(() => {
@@ -210,7 +229,7 @@ function Studio({ scope }: { scope: string }) {
             setPending("");
         }
     }
-    function open(next: RemakeDraft, row?: RecordItem) {
+    const open = useCallback((next: RemakeDraft, row?: RecordItem) => {
         const title = (row?.name || next.source.name || sourceLabel[next.source.kind] + "复刻").slice(0, 100);
         setDraft(next);
         setName(title);
@@ -221,9 +240,23 @@ function Studio({ scope }: { scope: string }) {
         setRecord(row?.data.type === "draft" ? (row as CreativeRecord<DraftData>) : undefined);
         setDirty(!row);
         const resumeId = row?.data.type === "production" ? row.id : undefined;
-        setLaunch({ resumeId });
+        setLaunch({ resumeId, originalModel: row?.data.type === "production" ? row.data.settings?.model : undefined });
         setTab(resumeId ? "generate" : "edit");
-    }
+    }, []);
+    useEffect(() => {
+        if (requested) {
+            if (latest.isPending) return;
+            setRequested(undefined);
+            if (latest.data && validRecord(latest.data)) open(latest.data.data.draft, latest.data);
+            else {
+                setTab("records");
+                message.error(latest.error ? errors(latest.error) : "无法打开这份复刻记录，请重新选择");
+            }
+            return;
+        }
+        // 改编面板里尚未应用的替换词和素材也属于本地编辑。
+        if (update && !dirty && !editing && !naming && !disabled) open(update.data.draft, update);
+    }, [requested, latest.data, latest.isPending, latest.error, update, dirty, editing, naming, disabled, message, open]);
     function fromAnalysis(next: RemakeDraft) {
         open(next);
         void save(next, (next.source.name || sourceLabel[next.source.kind] + "复刻").slice(0, 100));
@@ -231,10 +264,10 @@ function Studio({ scope }: { scope: string }) {
     function change(next: RemakeDraft) {
         setDraft(next);
         setDirty(true);
-        setLaunch({});
+        setLaunch({ originalModel: launch.originalModel });
     }
     function generate(shotId?: string) {
-        setLaunch({ shotId });
+        setLaunch({ shotId, originalModel: launch.originalModel });
         setTab("generate");
     }
     function templates(saving: boolean) {
@@ -338,7 +371,8 @@ function Studio({ scope }: { scope: string }) {
                         </div>
                     }
                 >
-                    {!draft && (
+                    {requested && <Spin />}
+                    {!draft && !requested && (
                         <div hidden={tab !== "analyze"}>
                             <AnalysisPanel active={tab === "analyze"} initial={source} onLock={setLocked} onResult={fromAnalysis} />
                         </div>
@@ -383,8 +417,8 @@ function Studio({ scope }: { scope: string }) {
                                     <small>{pending === "save" ? "保存中…" : dirty ? "有未保存修改" : record ? "已保存" : ""}</small>
                                 </div>
                                 <div className="rm-actions">
-                                    <Button icon={<Save size={15} />} loading={pending === "save"} disabled={disabled || (!dirty && !!record)} onClick={() => void save(draft, name, record)}>
-                                        保存方案
+                                    <Button icon={<Save size={15} />} loading={pending === "save"} disabled={disabled || (!dirty && !!record)} onClick={() => void save(draft, name, saveCopy ? undefined : record)}>
+                                        {saveCopy ? "另存为新方案" : "保存方案"}
                                     </Button>
                                     <Button disabled={disabled} icon={<BookmarkPlus size={15} />} onClick={() => templates(true)}>
                                         存为模板
@@ -416,6 +450,17 @@ function Studio({ scope }: { scope: string }) {
                                     </Button>
                                 </div>
                             </div>
+                            {latest.isError ? (
+                                <Alert type="warning" title="暂时无法同步方案，当前内容已保留" action={<Button onClick={() => void latest.refetch()}>重试</Button>} />
+                            ) : update && (dirty || editing) ? (
+                                <Alert
+                                    type="info"
+                                    title={editing ? "服务器已有新版本，当前改编已保留。请先应用改编或返回分析与分镜。" : "服务器已有新版本，可将本地修改另存为新方案。"}
+                                    action={!editing && <Button onClick={() => replaceCurrent(() => open(update.data.draft, update))}>载入新版本</Button>}
+                                />
+                            ) : analyzing ? (
+                                <Alert type="info" title="正在分析，结果会自动同步。期间的修改可以另存为新方案。" />
+                            ) : null}
                             {failure && (
                                 <Alert
                                     type="warning"

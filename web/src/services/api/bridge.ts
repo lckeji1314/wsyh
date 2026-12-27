@@ -168,6 +168,7 @@ export type BridgeJob = {
 };
 
 export type BridgeReleaseArtifact = {
+    kind: "desktop" | "cli";
     platform: string;
     arch: string;
     label: string;

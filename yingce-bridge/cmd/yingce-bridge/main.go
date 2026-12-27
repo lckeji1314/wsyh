@@ -68,6 +68,8 @@ func main() {
 		err = runCanvas(ctx, args, opts)
 	case "drama":
 		err = runDrama(ctx, args, opts)
+	case "operation":
+		err = runOperation(ctx, args, opts)
 	case "resource":
 		err = runResource(ctx, args, opts)
 	case "asset":
@@ -118,7 +120,8 @@ func printUsage() {
 
 账号与上下文:
   yc login --server <https://domain> [--name <设备名>] [--no-browser]
-  yc logout [--remote]                  清除本地绑定（--remote 同步吊销云端授权）
+  yc logout [--remote]                  清除本地绑定。--remote 还会请求吊销云端授权
+                                         用 --remote --json 核对 remoteRevoked，若为 false 请在网站检查设备授权
   yc account whoami                     查看当前登录账号、设备、积分余额与功能开关
   yc account balance                    查看当前可用积分与冻结积分
   yc context show                       查看默认画布 ID 与默认短剧项目 ID
@@ -131,8 +134,8 @@ func printUsage() {
   yc canvas node get [canvasId] <nodeId>
   yc canvas node add [canvasId] --type <text|image|video|audio|note> --title <标题>
                      [--content "..."] [--content-file f] [--upload file] [--resource resId]
-                     [--after nodeId] [--connect-from nodeId] [--auto-layout] [--rev N]
-  yc canvas node update [canvasId] <nodeId> [--title "..."] [--content "..."] [--content-file f]
+                     [--after nodeId] [--connect-from nodeId] [--auto-layout | --x X --y Y] [--rev N]
+  yc canvas node update [canvasId] <nodeId> [--title "..."] [--content "..." | --content-file f] [--x X] [--y Y] [--rev N]
   yc canvas node delete [canvasId] <nodeId> [--rev N]
   yc canvas connect [canvasId] --from <nodeA> --to <nodeB> [--rev N]
   yc canvas batch [canvasId] --file <ops.json|-> [--rev N]
@@ -144,8 +147,16 @@ func printUsage() {
   yc drama episodes [dramaId]
   yc drama episode get [dramaId] <episodeId|episodeNumber>
   yc drama casts [dramaId]
-  yc drama create --name <名> (--file <path> | --text <正文>) [--format novel|script|storyboard] [--start] [--use]
-  yc drama start|pause|retry [dramaId] [--scope all|images|videos]
+  yc drama quote [dramaId]              按整剧估价，也可传入新项目的名称、正文、格式和画风
+  yc drama create --name <名> (--file <path> | --text <正文>) [--format novel|script|storyboard] [--style <画风>]
+                  --idempotency-key <键> [--use | --start --max-credits N]
+  yc drama pause [dramaId] --idempotency-key <键>
+  yc drama start [dramaId] --max-credits N --idempotency-key <键>
+  yc drama retry [dramaId] [--scope all|images|videos] --max-credits N --idempotency-key <键>
+  yc operation get <operationId>        查询本设备的操作单状态和执行结果
+
+  每次写入短剧请指定 8 至 128 字节的唯一键，重发同一请求时复用。
+  创建并开工、启动和重试需用户指定积分上限，并由本人在网站批准后执行。
 
 资源、素材、模型与任务:
   yc resource list [--kind image|video|audio|file] [--limit 20]
@@ -154,8 +165,8 @@ func printUsage() {
   yc resource upload <localFile> [--kind image|video|audio|file]
   yc asset list [--limit 20]
   yc model list [--capability text|image|video] [--search kw]
-  yc model schema <modelId>
-  yc task get <taskId> [--wait] [--interval 3s] [--timeout 10m]
+  yc model schema <modelRef>            使用模型列表中的 modelRef 区分同名渠道
+  yc task get <taskId> [--wait [--interval 3s] [--timeout 10m]]
 
 Agent 技能、MCP 与守护进程:
   yc skill install --target <claude|codex|cursor|openclaw|antigravity|all> [--server <url>]

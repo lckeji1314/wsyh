@@ -3,11 +3,20 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"math"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/canvas"
+	"yingce/backend/internal/canvas/contract"
+	"yingce/backend/internal/canvas/layout"
+	"yingce/backend/internal/canvastransfer"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 // BridgeMCPCanvasSummary exposes compact metadata so local Codex / Claude Code
@@ -59,69 +68,18 @@ func (s *Service) BridgeMCPListCanvases(device *model.BridgeDevice, limit int) (
 }
 
 func (s *Service) BridgeMCPGetCanvas(device *model.BridgeDevice, canvasID string) (map[string]any, error) {
-	if err := s.requireLocalBridgeEnabled(); err != nil {
-		return nil, err
-	}
-	if device == nil || device.Status != "active" {
-		return nil, kernel.Unauthorized("设备未授权")
-	}
-	row, err := s.repo.CanvasProjectForUser(device.UserID, strings.TrimSpace(canvasID))
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, kernel.NotFound("画布不存在或无权访问")
-	}
-	if err != nil {
-		return nil, err
-	}
-	var doc struct {
-		ID          string           `json:"id"`
-		Name        string           `json:"name"`
-		Title       string           `json:"title"`
-		Nodes       []map[string]any `json:"nodes"`
-		Connections []map[string]any `json:"connections"`
-	}
-	_ = json.Unmarshal([]byte(row.PayloadJSON), &doc)
-	nodes := make([]map[string]any, 0, min(len(doc.Nodes), 80))
-	for i, n := range doc.Nodes {
-		if i >= 80 {
-			break
-		}
-		content := ""
-		if c, ok := n["content"].(string); ok {
-			content = truncateRunes(c, 240)
-		}
-		nodes = append(nodes, map[string]any{
-			"id":       n["id"],
-			"type":     n["type"],
-			"title":    n["title"],
-			"content":  content,
-			"position": n["position"],
-		})
-	}
-	title := doc.Title
-	if title == "" {
-		title = doc.Name
-	}
-	return map[string]any{
-		"id":              row.ID,
-		"title":           title,
-		"revision":        row.Revision,
-		"nodeCount":       len(doc.Nodes),
-		"connectionCount": len(doc.Connections),
-		"truncatedNodes":  len(doc.Nodes) > 80,
-		"nodes":           nodes,
-		"connections":     doc.Connections[:min(len(doc.Connections), 120)],
-	}, nil
+	return s.bridgeReadCanvas(device, canvasID, BridgeGetCanvasOptions{}, 80, 120)
 }
 
 func (s *Service) BridgeMCPApplyCanvasOps(device *model.BridgeDevice, canvasID string, req BridgeMCPCanvasOpRequest) (map[string]any, error) {
-	if err := s.requireLocalBridgeEnabled(); err != nil {
+	if err := s.requireActiveBridgeDevice(device); err != nil {
 		return nil, err
-	}
-	if device == nil || device.Status != "active" {
-		return nil, kernel.Unauthorized("设备未授权")
 	}
 	if len(req.Ops) == 0 || len(req.Ops) > 25 {
 		return nil, kernel.BadAuthRequest("ops 数量必须在 1 到 25 之间")
+	}
+	if req.ExpectedRevision < 0 {
+		return nil, kernel.BadAuthRequest("画布版本无效")
 	}
 	row, err := s.repo.CanvasProjectForUser(device.UserID, strings.TrimSpace(canvasID))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -133,142 +91,418 @@ func (s *Service) BridgeMCPApplyCanvasOps(device *model.BridgeDevice, canvasID s
 	if req.ExpectedRevision > 0 && row.Revision != req.ExpectedRevision {
 		return nil, kernel.NewAppError(409, "画布版本已更新，请先重新读取画布状态再提交修改")
 	}
-	var payload map[string]any
-	if err := json.Unmarshal([]byte(row.PayloadJSON), &payload); err != nil {
+	doc, err := creationDocument(row.PayloadJSON)
+	if err != nil {
 		return nil, kernel.BadAuthRequest("画布内容无法解析")
 	}
-	nodes := toSliceMap(payload["nodes"])
-	conns := toSliceMap(payload["connections"])
-	applied := 0
-	for _, op := range req.Ops {
-		opType, _ := op["type"].(string)
-		switch opType {
-		case "add_node":
-			nodeID := strings.TrimSpace(stringValue(op["nodeId"]))
-			if nodeID == "" {
-				nodeID = "node_" + newID()
-			}
-			nodeType := strings.TrimSpace(stringValue(op["nodeType"]))
-			if nodeType == "" {
-				nodeType = "text"
-			}
-			pos := op["position"]
-			if pos == nil {
-				pos = computeBridgeNewNodePosition(nodes, stringValue(op["afterNodeId"]), applied)
-			}
-			node := map[string]any{
-				"id":       nodeID,
-				"type":     nodeType,
-				"title":    sanitizeBridgeText(stringValue(op["title"]), 120, "新节点"),
-				"content":  truncateRunes(stringValue(op["content"]), 32000),
-				"position": pos,
-			}
-			if resID := strings.TrimSpace(stringValue(op["resourceId"])); resID != "" {
-				res, resErr := s.repo.ResourceForUser(device.UserID, resID)
-				if resErr != nil {
-					return nil, kernel.NotFound("绑定的资源不存在或无权访问: " + resID)
-				}
-				node["resourceId"] = res.ID
-				node["mimeType"] = res.MimeType
-				if res.Width > 0 && res.Height > 0 {
-					node["width"] = res.Width
-					node["height"] = res.Height
-				}
-				if res.DurationMs > 0 {
-					node["durationMs"] = res.DurationMs
-				}
-			}
-			if meta, ok := op["metadata"].(map[string]any); ok && len(meta) > 0 {
-				node["metadata"] = meta
-			}
-			nodes = append(nodes, node)
-			if fromID := strings.TrimSpace(stringValue(op["connectFrom"])); fromID != "" {
-				conns = append(conns, map[string]any{
-					"id":     "conn_" + newID(),
-					"from":   fromID,
-					"to":     nodeID,
-					"source": fromID,
-					"target": nodeID,
-				})
-			}
-			applied++
-		case "update_node":
-			targetID := strings.TrimSpace(stringValue(op["nodeId"]))
-			patch, _ := op["patch"].(map[string]any)
-			if targetID == "" || patch == nil {
-				return nil, kernel.BadAuthRequest("update_node 必须提供 nodeId 和 patch")
-			}
-			found := false
-			for i := range nodes {
-				if stringValue(nodes[i]["id"]) == targetID {
-					for _, k := range []string{"title", "content", "position"} {
-						if v, ok := patch[k]; ok {
-							if sVal, ok := v.(string); ok && k == "content" {
-								v = truncateRunes(sVal, 8000)
-							}
-							nodes[i][k] = v
-						}
-					}
-					found = true
-					break
-				}
-			}
-			if !found {
-				return nil, kernel.NotFound("目标节点不存在: " + targetID)
-			}
-			applied++
-		case "connect_nodes":
-			fromID := strings.TrimSpace(stringValue(op["fromNodeId"]))
-			toID := strings.TrimSpace(stringValue(op["toNodeId"]))
-			if fromID == "" || toID == "" {
-				return nil, kernel.BadAuthRequest("connect_nodes 必须提供 fromNodeId 和 toNodeId")
-			}
-			conns = append(conns, map[string]any{
-				"id":     "conn_" + newID(),
-				"from":   fromID,
-				"to":     toID,
-				"source": fromID,
-				"target": toID,
-			})
-			applied++
-		case "delete_node":
-			targetID := strings.TrimSpace(stringValue(op["nodeId"]))
-			filtered := nodes[:0]
-			for _, n := range nodes {
-				if stringValue(n["id"]) != targetID {
-					filtered = append(filtered, n)
-				}
-			}
-			nodes = filtered
-			applied++
-		default:
-			return nil, kernel.BadAuthRequest("不支持的画布操作类型: " + opType)
+	for _, key := range []string{"nodes", "connections"} {
+		if doc[key] == nil {
+			doc[key] = []any{}
+		}
+		if _, err := creationObjects(doc[key]); err != nil {
+			return nil, err
 		}
 	}
-	payload["id"] = row.ID
-	payload["nodes"] = nodes
-	payload["connections"] = conns
-	payload["revision"] = row.Revision
-	payload["expectedRevision"] = row.Revision
-	raw, err := json.Marshal(payload)
+	batch := bridgeCanvasBatch{
+		nodes: creationMaps(doc["nodes"]), edges: creationMaps(doc["connections"]),
+		media: make(map[string]*model.Resource),
+	}
+	for _, op := range req.Ops {
+		if err := batch.apply(s.repo, device.UserID, op); err != nil {
+			return nil, err
+		}
+	}
+	// 即使调用方省略 expectedRevision，也只能提交基于本次读取版本的改动。
+	doc["id"], doc["revision"] = row.ID, row.Revision
+	doc["title"], doc["projectId"] = row.Title, row.ProjectID
+	doc["nodes"], doc["connections"] = batch.nodes, batch.edges
+	summary, err := s.saveBridgeCanvas(row, doc, batch)
 	if err != nil {
 		return nil, err
-	}
-	summary, err := s.UpsertUserCanvasProject(device.UserID, raw)
-	if err != nil {
-		return nil, err
-	}
-	updated, _ := s.repo.CanvasProjectForUser(device.UserID, row.ID)
-	var newRev int64
-	if updated != nil {
-		newRev = updated.Revision
 	}
 	return map[string]any{
 		"canvasId": row.ID,
-		"applied":  applied,
-		"revision": newRev,
+		"applied":  len(req.Ops),
+		"revision": summary.Revision,
 		"summary":  summary,
 	}, nil
+}
+
+type bridgeCanvasBatch struct {
+	nodes []map[string]any
+	edges []map[string]any
+	media map[string]*model.Resource
+}
+
+func (b *bridgeCanvasBatch) apply(repo *repository.Repository, userID string, op map[string]any) error {
+	for _, key := range []string{"nodeId", "nodeType", "title", "content", "resourceId", "connectFrom", "afterNodeId", "fromNodeId", "toNodeId"} {
+		if value, ok := op[key]; ok {
+			if _, valid := value.(string); !valid {
+				return kernel.BadAuthRequest(key + " 必须是字符串")
+			}
+		}
+	}
+	id := stringValue(op["nodeId"])
+	switch op["type"] {
+	case "add_node":
+		if id == "" {
+			id = "node_" + newID()
+		}
+		if err := validateCloudAgentID(id, "节点 ID", 80); err != nil {
+			return err
+		}
+		if cloudAgentNodeByID(b.nodes, id) != nil {
+			return kernel.BadAuthRequest("新增节点 ID 重复")
+		}
+		nodeType := strings.ToLower(stringValue(op["nodeType"]))
+		if nodeType == "" || nodeType == "note" {
+			nodeType = "text"
+		}
+		descriptor, ok := cloudAgentNodeCapabilityForType(nodeType)
+		if !ok {
+			return kernel.BadAuthRequest("不支持的节点类型")
+		}
+		content, _ := op["content"].(string)
+		length := utf8.RuneCountInString(content)
+		if descriptor.GenerationMode != "" && length > contract.MaxPromptRunes {
+			return kernel.BadAuthRequest("媒体提示词超过长度限制")
+		}
+		if length > 32000 {
+			return kernel.BadAuthRequest("节点正文不能超过 32000 字")
+		}
+		if content != "" && descriptor.PatchFields["content"].Path == "" {
+			return kernel.BadAuthRequest("该类型的节点不支持正文")
+		}
+		metadata := descriptor.Metadata(content)
+		if raw, exists := op["metadata"]; exists {
+			// 仅接受批量创建时的镜头编号，避免客户端覆写锁、任务、模型或资源绑定。
+			extra, valid := raw.(map[string]any)
+			if !valid {
+				return kernel.BadAuthRequest("metadata 必须是对象")
+			}
+			for key, value := range extra {
+				n := numberValue(value, 0)
+				if key != "shotNumber" || n <= 0 || n != math.Trunc(n) {
+					return kernel.BadAuthRequest("metadata 仅支持正整数 shotNumber")
+				}
+				metadata[key] = n
+			}
+		}
+		node := creationAddedNode(CreationCanvasOp{ID: id, NodeType: nodeType, Title: sanitizeBridgeText(stringValue(op["title"]), 120, "新节点"), Metadata: metadata})
+		if raw, exists := op["resourceId"]; exists {
+			resID := validCanvasResourceID(stringValue(raw))
+			if resID == "" {
+				return kernel.BadAuthRequest("资源标识无效")
+			}
+			res, err := repo.ResourceForUser(userID, resID)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return kernel.NotFound("绑定的资源不存在或无权访问")
+			}
+			if err != nil {
+				return err
+			}
+			if err := bridgeBindNodeResource(node, res); err != nil {
+				return err
+			}
+			b.media[id] = res
+		}
+		fromID := stringValue(op["connectFrom"])
+		if raw, exists := op["position"]; exists {
+			position, err := bridgeCanvasPosition(raw, true)
+			if err != nil {
+				return err
+			}
+			node["position"] = position
+		} else {
+			afterID := firstNonEmpty(stringValue(op["afterNodeId"]), fromID)
+			position, err := b.newNodePosition(node, afterID)
+			if err != nil {
+				return err
+			}
+			node["position"] = position
+		}
+		b.nodes = append(b.nodes, node)
+		if fromID != "" {
+			return b.connect(fromID, id)
+		}
+		return nil
+	case "update_node", "delete_node":
+		node := cloudAgentNodeByID(b.nodes, id)
+		if node == nil {
+			return kernel.NotFound("目标节点不存在")
+		}
+		if bridgeNodeProtected(node) {
+			return kernel.BadAuthRequest("不能修改锁定节点或生成配置")
+		}
+		if op["type"] == "delete_node" {
+			return b.remove(id)
+		}
+		patch, _ := op["patch"].(map[string]any)
+		return bridgePatchNode(node, patch)
+	case "connect_nodes":
+		return b.connect(stringValue(op["fromNodeId"]), stringValue(op["toNodeId"]))
+	default:
+		return kernel.BadAuthRequest("不支持的画布操作类型")
+	}
+}
+
+func bridgeCanvasPosition(raw any, requireBoth bool) (map[string]any, error) {
+	fields, ok := raw.(map[string]any)
+	if !ok || len(fields) == 0 || requireBoth && len(fields) != 2 {
+		return nil, kernel.BadAuthRequest("节点坐标格式无效")
+	}
+	position := make(map[string]any, len(fields))
+	for key, value := range fields {
+		n := numberValue(value, math.NaN())
+		if (key != "x" && key != "y") || math.IsNaN(n) || math.Abs(n) > 1e6 {
+			return nil, kernel.BadAuthRequest("坐标必须是有效的 x、y 数字")
+		}
+		position[key] = n
+	}
+	return position, nil
+}
+
+func (b *bridgeCanvasBatch) newNodePosition(node map[string]any, afterID string) (map[string]any, error) {
+	occupied := cloudAgentLayoutNodes(map[string]any{"nodes": b.nodes})
+	var preferred *layout.Position
+	if afterID != "" {
+		after, found := findLayoutNode(occupied, afterID)
+		if !found {
+			return nil, kernel.NotFound("排布参考节点不存在")
+		}
+		preferred = &layout.Position{X: after.X + after.Width + layout.PlacementGap, Y: after.Y}
+	} else if len(occupied) == 0 {
+		preferred = &layout.Position{X: 120, Y: 120}
+	}
+	lane, _ := cloudAgentLayoutLane(stringValue(node["type"]))
+	pos := layout.FreeSlot(node["width"].(float64), node["height"].(float64), lane, occupied, preferred, layout.PlacementGap)
+	return map[string]any{"x": pos.X, "y": pos.Y}, nil
+}
+
+func bridgeNodeProtected(node map[string]any) bool {
+	metadata, _ := node["metadata"].(map[string]any)
+	return node["type"] == "config" || metadata["locked"] == true
+}
+
+func bridgePatchNode(node, patch map[string]any) error {
+	descriptor, known := cloudAgentNodeCapabilityForNode(node)
+	if !known || !descriptor.CanUpdate || len(patch) == 0 {
+		return kernel.BadAuthRequest("请为可编辑节点提供 patch")
+	}
+	fields := make(map[string]any)
+	for key, value := range patch {
+		switch key {
+		case "title", "content":
+			fields[key] = value
+		case "position":
+			position, err := bridgeCanvasPosition(value, false)
+			if err != nil {
+				return err
+			}
+			for axis, coord := range position {
+				fields[axis] = coord
+			}
+		default:
+			return kernel.BadAuthRequest("patch 仅支持 title、content 和 position")
+		}
+	}
+	// CLI 正文文件与新增文本节点均允许 32000 字。描述符为注册表的独立副本。
+	if descriptor.Type == "text" {
+		field := descriptor.PatchFields["content"]
+		field.MaxRunes = 32000
+		descriptor.PatchFields["content"] = field
+	}
+	meta, _ := node["metadata"].(map[string]any)
+	previousText, _ := meta["content"].(string)
+	if err := descriptor.ApplyPatch(node, fields); err != nil {
+		return kernel.BadAuthRequest(err.Error())
+	}
+	if content, changed := fields["content"]; changed {
+		delete(node, "content")
+		meta, _ := node["metadata"].(map[string]any)
+		if descriptor.GenerationMode != "" {
+			meta["prompt"], meta["composerContent"] = content, content
+		} else if previousText != content {
+			// 编辑器优先渲染 richText，纯文本替换后不能继续显示旧富文本。
+			delete(meta, "richText")
+		}
+	}
+	return nil
+}
+
+func (b *bridgeCanvasBatch) connect(from, to string) error {
+	if err := validateCloudAgentConnection(b.nodes, from, to, b.edges); err != nil {
+		return err
+	}
+	if bridgeNodeProtected(cloudAgentNodeByID(b.nodes, from)) || bridgeNodeProtected(cloudAgentNodeByID(b.nodes, to)) {
+		return kernel.BadAuthRequest("不能修改锁定节点的连线")
+	}
+	// 从新边的目标沿已有边遍历，若能回到来源节点则会成环。
+	next := make(map[string][]string)
+	for _, edge := range b.edges {
+		id := stringValue(edge["fromNodeId"])
+		next[id] = append(next[id], stringValue(edge["toNodeId"]))
+	}
+	seen := make(map[string]bool)
+	queue := []string{to}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if id == from {
+			return kernel.BadAuthRequest("连线不能形成循环引用")
+		}
+		if !seen[id] {
+			seen[id] = true
+			queue = append(queue, next[id]...)
+		}
+	}
+	b.edges = append(b.edges, map[string]any{"id": "conn_" + newID(), "fromNodeId": from, "toNodeId": to})
+	return nil
+}
+
+func (b *bridgeCanvasBatch) remove(id string) error {
+	for _, node := range b.nodes {
+		if node["parentId"] == id {
+			return kernel.BadAuthRequest("请先移出背板中的子节点")
+		}
+	}
+	remaining := b.edges[:0]
+	for _, edge := range b.edges {
+		from, to := stringValue(edge["fromNodeId"]), stringValue(edge["toNodeId"])
+		if from != id && to != id {
+			remaining = append(remaining, edge)
+		} else if bridgeNodeProtected(cloudAgentNodeByID(b.nodes, from)) || bridgeNodeProtected(cloudAgentNodeByID(b.nodes, to)) {
+			return kernel.BadAuthRequest("不能移除锁定节点或生成配置的连线")
+		}
+	}
+	b.edges = remaining
+	b.nodes = slices.DeleteFunc(b.nodes, func(node map[string]any) bool { return node["id"] == id })
+	delete(b.media, id)
+	return nil
+}
+
+func bridgeResourceKind(res *model.Resource) string {
+	kind := normalizeResourceKind(res.Kind, res.MimeType)
+	if kind == "file" && (res.MimeType == "model/gltf-binary" || res.MimeType == "model/gltf+json") {
+		return "model"
+	}
+	return kind
+}
+
+func bridgeBindNodeResource(node map[string]any, res *model.Resource) error {
+	if res.Status != model.ResourceStatusReady {
+		return kernel.BadAuthRequest("绑定的资源尚未就绪")
+	}
+	kind := bridgeResourceKind(res)
+	if kind != node["type"] || kind == "file" || !strings.HasPrefix(res.MimeType, kind+"/") {
+		return kernel.BadAuthRequest("资源类型与节点不匹配")
+	}
+	meta := node["metadata"].(map[string]any)
+	meta["storageKey"], meta["content"], meta["status"] = "resource:"+res.ID, resourceFileURL(res.ID), "success"
+	meta["mimeType"], meta["bytes"] = res.MimeType, res.Size
+	if res.DurationMs > 0 {
+		meta["durationMs"] = res.DurationMs
+	}
+	if res.Width > 0 && res.Height > 0 && (kind == "image" || kind == "video") {
+		meta["naturalWidth"], meta["naturalHeight"] = res.Width, res.Height
+		node["height"] = node["width"].(float64) * float64(res.Height) / float64(res.Width)
+	}
+	if kind == "model" {
+		meta["fileName"] = "model.glb"
+		if res.MimeType == "model/gltf+json" {
+			meta["fileName"] = "model.gltf"
+		}
+	}
+	return nil
+}
+
+// 上传后第一次挂载可能还没有素材记录。与画布导入共用登记和额度检查，
+// 只复用同账号、同类型、主文件精确匹配的素材，不能用封面或历史记录冒充。
+func bridgeMediaAssetID(tx *repository.Repository, res *model.Resource, title string, usage *repository.UserStorageUsage, policy RuntimePolicySetting) (string, error) {
+	kind, key := bridgeResourceKind(res), "resource:"+res.ID
+	filter := repository.UserAssetPageFilter{Kind: kind, Query: key, Status: "active"}
+	for page := 1; ; page++ {
+		rows, total, err := tx.UserAssetsPage(res.UserID, page, 50, filter)
+		if err != nil {
+			return "", err
+		}
+		for _, row := range rows {
+			var payload struct{ Data struct{ StorageKey string } }
+			if json.Unmarshal([]byte(row.PayloadJSON), &payload) == nil && payload.Data.StorageKey == key {
+				return row.ID, nil
+			}
+		}
+		if int64(page*50) >= total {
+			break
+		}
+	}
+	file := canvastransfer.File{ID: res.ID, Kind: kind, MimeType: res.MimeType, Bytes: res.Size, Width: res.Width, Height: res.Height, DurationMs: res.DurationMs}
+	payload := transferMediaAsset(newID(), res.ID, file, "/api/resources/")
+	payload["title"] = title
+	record, _, err := persistCanvasTransferAsset(tx, res.UserID, payload, nil, usage, policy)
+	return record.ID, err
+}
+
+func (s *Service) saveBridgeCanvas(row *model.CanvasProject, doc map[string]any, batch bridgeCanvasBatch) (UserDataSummary, error) {
+	if len(batch.media) == 0 {
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			return UserDataSummary{}, err
+		}
+		return s.UpsertUserCanvasProject(row.UserID, raw)
+	}
+	policy, err := s.RuntimePolicy()
+	if err != nil {
+		return UserDataSummary{}, err
+	}
+	// 资产与画布必须一起提交。事务内复用画布域的版本、编辑租约、媒体归属与历史校验。
+	var summary UserDataSummary
+	var created int
+	s.storageMu.Lock()
+	defer s.storageMu.Unlock()
+	err = s.repo.Transaction(func(tx *repository.Repository) error {
+		if err := tx.LockCanvasMutation(row.UserID, row.ID); err != nil {
+			return err
+		}
+		usage, err := tx.UserStructuredStorageUsage(row.UserID)
+		if err != nil {
+			return err
+		}
+		before := usage.AssetCount
+		byResource := make(map[string]string)
+		for _, node := range batch.nodes {
+			res := batch.media[stringValue(node["id"])]
+			if res == nil {
+				continue
+			}
+			if byResource[res.ID] == "" {
+				id, err := bridgeMediaAssetID(tx, res, stringValue(node["title"]), &usage, policy)
+				if err != nil {
+					return err
+				}
+				byResource[res.ID] = id
+			}
+			node["metadata"].(map[string]any)["assetId"] = byResource[res.ID]
+		}
+		created = int(usage.AssetCount - before)
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			return err
+		}
+		if err := validateStructuredStorageQuotaWithPolicy(usage, "canvas", false, int64(len(raw)-len(row.PayloadJSON)), policy.Resource); err != nil {
+			return err
+		}
+		summary, err = canvas.New(tx, nil).UpsertUserCanvasProject(row.UserID, raw)
+		return err
+	})
+	if err != nil {
+		return UserDataSummary{}, err
+	}
+	if created > 0 {
+		s.recordActivity(row.UserID, "asset", created)
+	}
+	s.recordActivity(row.UserID, "canvas", 1)
+	return summary, nil
 }
 
 func (s *Service) BridgeMCPListAssets(device *model.BridgeDevice, limit int) ([]map[string]any, error) {
@@ -302,12 +536,14 @@ func (s *Service) BridgeMCPListAssets(device *model.BridgeDevice, limit int) ([]
 	return out, nil
 }
 
+const (
+	bridgeTaskTextLimit     = 32000
+	bridgeTaskResourceLimit = 20
+)
+
 func (s *Service) BridgeMCPGetTask(device *model.BridgeDevice, taskID string) (map[string]any, error) {
-	if err := s.requireLocalBridgeEnabled(); err != nil {
+	if err := s.requireActiveBridgeDevice(device); err != nil {
 		return nil, err
-	}
-	if device == nil || device.Status != "active" {
-		return nil, kernel.Unauthorized("设备未授权")
 	}
 	task, err := s.repo.TaskForUser(device.UserID, strings.TrimSpace(taskID))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -316,56 +552,121 @@ func (s *Service) BridgeMCPGetTask(device *model.BridgeDevice, taskID string) (m
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
-		"id":       task.ID,
-		"type":     task.Type,
-		"status":   task.Status,
-		"stage":    task.Stage,
-		"progress": task.Progress,
-		"error":    task.Error,
-	}, nil
-}
-
-func toSliceMap(v any) []map[string]any {
-	raw, ok := v.([]any)
-	if !ok {
-		return []map[string]any{}
+	view := map[string]any{
+		"id":                 task.ID,
+		"type":               task.Type,
+		"status":             task.Status,
+		"stage":              bridgeTaskText(task.Stage, 80),
+		"progress":           task.Progress,
+		"error":              "",
+		"resultStatus":       "pending",
+		"text":               "",
+		"textTruncated":      false,
+		"resources":          []map[string]any{},
+		"resourcesTruncated": false,
 	}
-	out := make([]map[string]any, 0, len(raw))
-	for _, item := range raw {
-		if m, ok := item.(map[string]any); ok {
-			out = append(out, m)
+	switch task.Status {
+	case model.TaskStatusCancelled:
+		view["resultStatus"], view["error"] = "cancelled", "任务已取消"
+	case model.TaskStatusFailed:
+		view["resultStatus"] = "failed"
+		view["error"] = safeTaskDiagnosticMessage(bridgeTaskText(userFacingTaskError(task.Error), 240))
+	case model.TaskStatusSucceeded:
+		if err := s.bridgeTaskResult(device.UserID, task.ResultJSON, view); err != nil {
+			return nil, err
 		}
 	}
-	return out
+	return view, nil
 }
 
-// computeBridgeNewNodePosition 为未指定坐标的新节点计算防重叠排布位置（支持相对 afterNodeId 向右延展）。
-func computeBridgeNewNodePosition(existing []map[string]any, afterNodeID string, seq int) map[string]any {
-	if target := strings.TrimSpace(afterNodeID); target != "" {
-		for _, n := range existing {
-			if stringValue(n["id"]) == target {
-				if pos, ok := n["position"].(map[string]any); ok {
-					x, _ := pos["x"].(float64)
-					y, _ := pos["y"].(float64)
-					return map[string]any{"x": x + 380, "y": y}
-				}
+// 先处理带引号的字段、整行认证头和独立凭据，避免只隐藏 Bearer 前缀。
+var bridgeTaskPrivateText = regexp.MustCompile(`(?i)\b(?:authorization|cookie|x-api-key|x-goog-api-key|api[_-]?key|secret(?:[_-]?key)?|(?:access|refresh|session)[_-]?token|password|token|signature)["']?\s*[:=][^\r\n]*|\b(?:sk-|wsyh_mcp_|yc_mcp_)[a-z0-9_-]+|\b(?:basic|bearer)\s+[^\s,;"'}]+|/[^\s<>"']*\?[^\s<>"']+`)
+
+func bridgeTaskText(value string, limit int) string {
+	return safeGenerationText(bridgeTaskPrivateText.ReplaceAllString(generationLinkPattern.ReplaceAllString(value, "[媒体地址已隐藏]"), "[REDACTED]"), limit)
+}
+
+func (s *Service) bridgeTaskResult(userID, raw string, view map[string]any) error {
+	// 只读取产物字段，绝不递归扫描上游响应、输入引用、推理过程或附件元数据。
+	view["resultStatus"] = "unavailable"
+	var result map[string]any
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		return nil
+	}
+	text, _ := result["text"].(string)
+	runes := []rune(bridgeTaskText(text, bridgeTaskTextLimit+1))
+	view["textTruncated"] = len(runes) > bridgeTaskTextLimit
+	view["text"] = string(runes[:min(len(runes), bridgeTaskTextLimit)])
+
+	ids := make([]string, 0, bridgeTaskResourceLimit)
+	seen := make(map[string]bool)
+	unavailable := false
+	add := func(item map[string]any) {
+		id := bridgeTaskOutputID(item)
+		if id == "" {
+			unavailable = true
+		} else if !seen[id] {
+			if len(ids) >= bridgeTaskResourceLimit {
+				view["resourcesTruncated"] = true
+				return
+			}
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if result["resourceId"] != nil || result["storageKey"] != nil || result["url"] != nil || result["dataUrl"] != nil {
+		add(result)
+	}
+	for _, key := range []string{"images", "image", "videos", "video", "audios", "audio", "models", "model", "files", "file"} {
+		switch entry := result[key].(type) {
+		case map[string]any:
+			add(entry)
+		case []any:
+			for _, value := range entry {
+				item, _ := value.(map[string]any)
+				add(item)
 			}
 		}
 	}
-	if len(existing) == 0 {
-		return map[string]any{"x": 120 + (seq%4)*380, "y": 120 + (seq/4)*280}
+	rows, err := s.repo.ResourcesForUserIDs(userID, ids)
+	if err != nil {
+		return err
 	}
-	maxX, baseY := 120.0, 120.0
-	for _, n := range existing {
-		if pos, ok := n["position"].(map[string]any); ok {
-			x, _ := pos["x"].(float64)
-			y, _ := pos["y"].(float64)
-			if x >= maxX {
-				maxX = x
-				baseY = y
-			}
+	ready := make(map[string]model.Resource, len(rows))
+	for _, row := range rows {
+		if row.Status == model.ResourceStatusReady {
+			ready[row.ID] = row
 		}
 	}
-	return map[string]any{"x": maxX + 380, "y": baseY}
+	resources := make([]map[string]any, 0, len(ready))
+	for _, id := range ids {
+		if row, ok := ready[id]; ok {
+			resources = append(resources, map[string]any{"resourceId": row.ID, "mediaType": bridgeResourceKind(&row), "mimeType": row.MimeType})
+		}
+	}
+	view["resources"] = resources
+	if len(resources) != 0 || strings.TrimSpace(text) != "" {
+		view["resultStatus"] = "ready"
+		if unavailable || len(resources) < len(ids) || view["resourcesTruncated"] == true || view["textTruncated"] == true {
+			view["resultStatus"] = "partial"
+		}
+	}
+	return nil
+}
+
+func bridgeTaskOutputID(item map[string]any) string {
+	id, _ := item["resourceId"].(string)
+	id = validCanvasResourceID(id)
+	for _, key := range []string{"storageKey", "url", "dataUrl"} {
+		value, _ := item[key].(string)
+		candidate := canvasResourceID(value)
+		if candidate == "" {
+			continue
+		}
+		if id != "" && id != candidate {
+			return ""
+		}
+		id = candidate
+	}
+	return id
 }

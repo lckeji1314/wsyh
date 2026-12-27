@@ -47,7 +47,7 @@ description: 信封、错误码与 OpenAPI
 
 | 方法与路径 | 合同 |
 | --- | --- |
-| `POST /exports` | `{canvasIds, mode: internal或portable, drawings?}`，读取服务端画布并冻结依赖快照，返回清单、数量、体积与有效期；默认 30 天 |
+| `POST /exports` | `{canvasIds,mode,drawings?,workId?,revisions?}`。`mode` 选 `internal` 或 `portable`。读取 1–100 张服务端画布并冻结依赖快照，返回编号、清单、数量、体积与有效期，默认 30 天 |
 | `GET /exports` | 返回本人导出包列表 `{items}` |
 | `GET /exports/:id/file` | 下载轻量领取包或含文件的完整包，仅作者可下载 |
 | `DELETE /exports/:id` | 关闭后续领取，已导入副本不受影响 |
@@ -57,6 +57,8 @@ description: 信封、错误码与 OpenAPI
 | `POST /imports/:id/commit` | 校验包状态、目标 revision、权限、配额及全部文件后原子提交；重试返回同一结果 |
 | `PATCH /imports/:id/target` | `{canvasId, revision}`；用户明确重试时确认原目标的新版本，不允许更换目标 |
 | `POST /imports/:id/cancel` | 释放未完成会话预留；提交已完成则返回成功结果 |
+
+从 MCP 工作单继续导出时，网站传 `workId` 和 `revisions`（画布 ID 到修订号的映射），画布及顺序、空间、模式和版本均须与审批一致。普通网页导出可省略这两个字段。导入时以 `mcp-` 加工作单 ID 作为固定 `requestId`，普通请求不占用此前缀。工作单绑定接收空间、模式和目标，改用其他画布或版本须重新申请。两种包都在网页登录状态下处理文件，完成后调用工作单 `finish` 接口核对回执。
 
 清单采用 `format=pixelshort.canvas-transfer`、`schemaVersion=1`。internal 只包含本站实例身份和专用领取凭证，不包含源账号登录信息；portable 包含 `transfer.json` 和声明的文件。领取凭证只能在本实例登录接口提交，不放进 URL。缺失文件、受限个人音色、私有供应商资产、个人 OSS 轻量复用会阻止迁移。目标冲突使用 `transfer_target_conflict`，额度不足使用 `transfer_quota_exceeded`，过期或关闭使用 `transfer_expired`，实例不匹配使用 `transfer_instance_mismatch`。
 
@@ -368,8 +370,23 @@ MCP 协议版本、发现和调用格式由官方 SDK 处理。工具以 `tools/
 | `POST /api/mcp-access/operations/decision` | 请求 `{operationIds,decision,amountMicrocredits}`。批准时必须提供所选项目的精确报价合计，事务内统一决定，返回 `{count,decision}` |
 | `GET /api/mcp-access/operations/:id` | 单个 `MCPOperation`；只能查看本人操作，查询时整理到期准备态及已结束任务 |
 | `POST /api/mcp-access/operations/:id/decision` | 请求 `{decision:"approve"\|"reject"}`，返回更新后的 `MCPOperation`。`reject` 可拒绝待审批请求或撤回已批准但尚未提交的请求 |
+| `GET /api/mcp-access/works` | 查询本人创作与协作工作单。可传 `status` 和 `page`（1–10000，默认 1）。按创建时间倒序，每页 20 条，返回 `{items,total,page,pageSize,hasMore}` |
+| `GET /api/mcp-access/works/:id` | 返回本人工作单 `MCPWork`，包括来源、操作范围、费用和当前回执 |
+| `POST /api/mcp-access/works/:id/decision` | 传 `{decision,fingerprint,amountMicrocredits,capMicrocredits,personConsent?}`。批准并执行用 `approve`，拒绝用 `reject`。返回更新后的 `MCPWork`。请求体最多 4 KiB |
+| `POST /api/mcp-access/works/:id/finish` | 网站提交画布包传输回执或请求取消。返回更新后的 `MCPWork`。请求体最多 8 KiB |
 
-`MCPAccessToken` 包含 `id/name/tokenPrefix/scopes/canvasIds/allowedIPs/revision/needsReinstall/expiresAt/createdAt` 和可选 `revokedAt/lastUsedAt`。名称为 1–100 字符，不接受控制字符；创建有效期为 1–365 天；编辑的 `expiresAt` 必须晚于当前时间且不超过 365 天。每账号最多 20 个有效令牌。`scopes` 为 `read/write/generate/skills/resources/projects/memory/ecommerce` 的非空、无重复集合。`canvasIds` 最多 100 项、无重复且均属于当前账号；空数组仅授予本人的全部画布，非跨账号权限。`allowedIPs` 最多 32 项，接受 IPv4、IPv6 或 CIDR，规范化后不允许重复，空数组表示不限制；有白名单但 `X-Visitor-IP` 缺失或不能解析时拒绝。创建/编辑请求最多 16 KiB，创建每账号每分钟 10 次，编辑每分钟 30 次。
+`MCPAccessToken` 包含 `id/name/tokenPrefix/scopes/canvasIds/allowedIPs/revision/needsReinstall/expiresAt/createdAt` 和可选 `revokedAt/lastUsedAt`。名称 1–100 字符，不接受控制字符。创建有效期 1–365 天，编辑的 `expiresAt` 必须晚于当前时间且不超过 365 天。每账号最多 20 个有效令牌。`canvasIds` 最多 100 项、无重复且均属于当前账号，空数组表示本人的全部画布。`allowedIPs` 最多 32 项，接受 IPv4、IPv6 或 CIDR，规范化后不允许重复，空数组表示不限制。有白名单但 `X-Visitor-IP` 缺失或无法解析时拒绝。创建和编辑请求最多 16 KiB，每账号每分钟最多创建 10 次、编辑 30 次。
+
+`scopes` 非空且不得重复。保留 `read`、`write`、`generate`、`skills`、`resources`、`projects`、`memory`、`ecommerce`。另有以下 11 项权限，须明确授予，创建或更新时不得与非空 `canvasIds` 组合。
+
+| 权限 | 关联要求 |
+| --- | --- |
+| `account` | 个人账号和积分余额。模型目录 `model_catalog`、规格 `model_schema`、试算 `model_quote` 需要 `read` 加本表任一权限 |
+| `drama_read`、`drama_write` | 写依赖读，需站点启用短剧。开工、恢复、重试和创建并开工另需 `generate` |
+| `remake_read`、`remake_write` | 写依赖读。拆镜、分析及制作需要 `resources`。分析和制作另需 `generate`，含数字人信息的记录还需 `digital_human_read` |
+| `digital_human_read`、`digital_human_write` | 写依赖读，制作另需 `generate`。导入角色、保存数字人档案以及读取含素材的数字人或复刻记录须有 `resources` |
+| `transfer`、`team_transfer` | `transfer` 依赖 `read`、`write` 和 `resources`。团队操作还需 `team_transfer` 及对应空间拥有者身份 |
+| `bridge_read`、`bridge_run` | 运行依赖读取，需站点启用本地连接。操作和取消受设备与工作单归属限制 |
 
 IP 白名单只读取 `X-Visitor-IP`，应用 Nginx 只透传，不新增其他来源头或回退逻辑。其可信性依赖外层入口覆盖客户端提供的同名头，并阻止绕过入口直接访问应用；后端不自行识别真实客户端 IP，也不验证 CDN 签名。`recognized` 只表示该头能解析为 IP，不是来源真实性证明。
 
@@ -394,9 +411,42 @@ IP 白名单只读取 `X-Visitor-IP`，应用 Nginx 只透传，不新增其他�
 
 `generate_media` 准备图片、视频、音频或 3D 草稿与报价，需要 `write+generate`、正数 `maxCredits` 和稳定 `idempotencyKey`。3D 详情包括 `modelOperation`、`modelParameters`、`modelReferenceViews`。预算以 `maxChargeMicrocredits` 精确核对。用户在网站批准后由原令牌调用 `generation_submit`。`generate_media_batch` 和 `generation_submit_batch` 沿用逐项操作身份。准备态失效时 `result.reason` 可为 `quote_expired`、`authorization_changed` 或 `approval_stale`。`operation_list`、`operation_get` 仅查询当前授权范围内本令牌的操作。已归档详情标记 `archived`，保留报价与回执，省略生成正文和参考详情。
 
-MCP 工具失败时还提供 `retryable`、`requiredAction` 和适用的 `field`、`issue`、`allowedValues`。`generation_quote` 仅试算。`task_list`、`task_get_batch`、`task_wait` 支持分页恢复、批量进度和短等待。操作不委托站内助手，不开放导入、上传、短剧业务写入或任意执行。`resource_read` 是工具，未注册为标准 `resources/read`。配置与使用步骤见 [MCP 外部接入](./agent-mcp#外部-agent-接入影策)。
+MCP 工具失败时还提供 `retryable`、`requiredAction` 和适用的 `field`、`issue`、`allowedValues`。`generation_quote` 仅试算。`task_list`、`task_get_batch`、`task_wait` 支持分页恢复、批量进度和短等待。外部 MCP 由客户端自主规划，不启动站内助手，不提供任意网络、命令或文件上传接口。`resource_read` 是工具，未注册为标准 `resources/read`。配置与使用步骤见 [MCP 外部接入](./agent-mcp#外部-agent-接入影策)。
 
 `canvas_preview_edits` 使用 `read` 权限，参数含 `canvasId`、`snapshotHash` 及 `operation` 指定的节点操作或布局参数。返回 `committed=false`、`summary`、`counts`、`affectedNodeIds`、`items` 和 `warnings`。正式写入由 `canvas_apply_ops` 或 `canvas_arrange_nodes` 校验最新快照、权限及幂等键。画布任务接口仅接受属于本人画布的任务。
+
+### 创作与协作工作单
+
+`MCPWork` 包含 `id` 及取值相同的 `workId`、`sourceType`（`mcp` 或 `bridge`）、`sourceName`、`toolName`、`targetId`、`fingerprint`、`summary`、`status`、`approvalUrl`、`createdAt`、`updatedAt`、`expiresAt`，按状态附 `result` 和 `error`。网站审批链接为 `/mcp?work=ID`。外部 MCP 的 `work_list` 仅返回本授权的摘要，`work_get` 传 `workId` 读取详情。网站和设备凭据不能互换。
+
+- 每次写入工作单提供 8–128 字节的 `idempotencyKey`，同一来源重试必须沿用原工具、参数和授权版本。MCP 工作单参数最多 128 KiB。对支持 `quoteOnly=true` 的工具，试算返回 `{status:"quote",summary,taskSubmitted:false}`，不创建工作单或任务。
+- `summary` 含 `title`、`summary`、`direct`、`fingerprint`、`amountMicrocredits`、`capMicrocredits`、`estimate`、`personConsent`，按工具附上 `targetId` 和 `details`。`direct=true` 的操作在权限内直接执行。申请付费执行时，工具参数 `maxCredits` 以积分为单位，最多六位小数。审批金额和上限按整数微积分传回。
+- `pending` 须本人在网站处理。批准和拒绝都必须原样传回指纹、金额和上限，零值不能省略。`summary.personConsent=true` 时，批准前须本人确认使用权并传 `personConsent=true`。批准时复验来源授权、目标版本、费用和资源，内容或报价变化返回 409。多单逐一处理，每张单独返回结果。`decision` 与 `finish` 合计每账号每分钟最多 120 次。
+- 批准后转入 `executing` 并立即执行。复刻和数字人任务提交后为 `submitted`。使用 `work_task_list`（可按 `workId` 筛选，每页 50 条）、`work_task_get`、`work_task_wait` 或 `work_task_cancel` 跟进原任务。检查各项状态及 `writebackStatus`，写回失败不会自动重新下单。
+- 画布包导入导出批准后为 `awaiting_web`，用户在网站选择文件或发起下载。`finish` 接收 `{receipt:{exportId}}` 或 `{receipt:{importId}}`，服务端核对实际传输记录。导出 `download_requested` 只表示已发起下载。导入成功须已提交到接收空间。传 `{cancel:true}` 可取消待处理的传输，已完成的导入保留成功结果。
+- 终态包括 `completed`、`failed`、`rejected`、`expired` 和 `revoked`。等待审批或网页操作的工作单以 `expiresAt` 为准。短剧开工或设备派发的 `completed` 表示已执行对应命令，实际制作和设备进度需用 `drama_get` 或 `bridge_job_get` 查询。
+
+## 本地连接设备接口
+
+下表路径以 `/api/bridge/v1` 为前缀。需开启本地连接，使用配对设备的 `Authorization: Bearer <设备访问令牌>`，响应沿用业务信封。短剧接口还需开启短剧功能。画布、素材摘要和任务查询也保留 `/api/bridge/v1/mcp` 下的同名路径，这些路由不处理 MCP JSON-RPC。
+
+| 方法与路径 | 请求与结果 |
+| --- | --- |
+| `GET /canvases/:id` | `mode=summary` 默认最多 120 个节点、200 条连线。节点预览最多 240 字。检查 `truncatedNodes`、`truncatedConnections`、`contentTruncated`。可传 `mode=full` 或用 `nodeId` 单独读取。媒体节点 `content` 是提示词，绑定资源见 `resourceId` |
+| `POST /canvases/:id/ops` | 传 `{expectedRevision,ops}`，每批 1–25 个 `add_node`、`update_node`、`delete_node` 或 `connect_nodes`。返回 `{canvasId,applied,revision,summary}`。建议始终提供最新版本，填 0 或省略时仍按服务端本次读取版本保存 |
+| `GET /tasks/:id` | 返回 `id/type/status/stage/progress/error` 和 `resultStatus/text/textTruncated/resources/resourcesTruncated`。文本最多 32000 字，资源最多 20 项，仅返回本人已就绪的 `{resourceId,mediaType,mimeType}` |
+| `GET /models`、`GET /models/:id/schema` | 目录可按 `capability`、`search` 筛选，按文本、图片、视频顺序返回 `{models,total}`。按逻辑模型 ID、型号或名称查询返回 `{model}` |
+| `POST /dramas/quote` | 单独传 `{projectId}` 或拟创建的名称、正文和设置。返回 `estimate`、`estimateScope`、`budgetMicrocredits`、`spentMicrocredits`、`heldMicrocredits` 等。整剧估算可能只涵盖部分模型，请同时查看 `estimate.priced` 和 `estimate.note` |
+| `POST /dramas/requests` | 传 `name`、`idempotencyKey` 和 `sourceText` 或 `chapters`。默认直接创建可编辑草稿，省略 `maxCredits`。指定 `autoStart=true` 时，增加 `maxCredits`，待本人批准后再创建并开工。旧路径 `POST /dramas` 同样校验 |
+| `POST /dramas/:id/requests` | 传 `{action,idempotencyKey,maxCredits?,scope?}`。`pause` 直接暂停，省略 `maxCredits`。`start` 和 `retry` 要求正数 `maxCredits` 并等待网站审批。重试范围 `all`、`images`、`videos`，默认全部当前失败项。旧路径 `POST /dramas/:id/actions` 同样校验 |
+| `GET /operations/:id` | 按工作单 ID 查询本设备发起的短剧操作，校验设备与授权版本，返回 `MCPWork` |
+| `GET /dramas/:id`、`GET /dramas/:id/episodes/:epId`、`GET /dramas/:id/casts` | 读取作品、分集和设定。分集支持 ID 或从 1 开始的集号 |
+
+新增节点可省略 `position` 自动排布，指定时同时传 `x`、`y`。`metadata` 只接受正整数 `shotNumber`。新增媒体节点可用 `resourceId` 绑定本人已就绪的同类资源。修改传 `nodeId` 和 `patch`，只改 `title`、`content` 或 `position`。连接传 `fromNodeId` 和 `toNodeId`。版本冲突时重新读取再决定如何更新。
+
+任务执行状态与产物可用性分别判断。`resultStatus` 的 `pending` 表示等待，`ready` 表示结果可读，`partial` 表示部分不可用或已截断，`unavailable` 表示成功但没有可读取的结果，`failed` 和 `cancelled` 分别表示失败和取消。
+
+短剧估算、创建请求最多 8 MiB，动作请求最多 16 KiB。`inputFormat` 支持 `novel`、`script`、`storyboard`。可传 `stylePrompt` 和 `settings` 覆盖推荐制作方案。原生字段 `sourceFormat`、`start` 与 `inputFormat`、`autoStart` 同时传入时须一致。整剧估算与本次新增消费分开核对。`maxCredits` 限制本轮新增费用，同时受作品总预算约束。派单时若无法锁定本次费用或额度不足，制作会暂停。草稿、已暂停或已完成的作品可以申请启动，只有已暂停或已完成的作品可以申请重试。
 
 ## Agent MCP
 

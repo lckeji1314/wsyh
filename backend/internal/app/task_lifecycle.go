@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+
+	"gorm.io/gorm"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -50,6 +53,16 @@ func (w *taskLifecycleCoordinator) retryTask(userID string, id string) (*model.T
 	}
 	if task.AgentRunID != "" || task.GenerationID != "" || strings.HasPrefix(task.Operation, "cloud_agent") || taskHasAgentOrigin(task.InputJSON) {
 		return nil, BadAuthRequest("Agent 重试需要新的幂等键和预算校验，请回到 Agent 对话重新发送")
+	}
+	// 短剧等任务也可持有审批号。只有原工作单、提交指纹和任务归属一致时才限制普通重试。
+	if task.ApprovalID != "" && task.SubmissionHash != "" && task.ProjectID == "" {
+		work, err := s.repo.MCPWorkAction(userID, task.ApprovalID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		if work != nil && work.SourceType == "mcp" && slices.Contains(mcpCreativeTaskTools, work.ToolName) && mcpWorkOwnsTask(work, task) {
+			return nil, creationConflict("复刻或数字人任务重做需要重新报价，请回到创作记录或重新准备工作单")
+		}
 	}
 	if task.Status != model.TaskStatusFailed && task.Status != model.TaskStatusCancelled {
 		return nil, errors.New("only failed or cancelled tasks can be retried")

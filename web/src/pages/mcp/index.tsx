@@ -11,6 +11,7 @@ import { decideMCPAccessOperation, decideMCPBatch, getMCPBatchPreview, getMCPAcc
 import { useUserStore } from "@/stores/use-user-store";
 import { isActiveMCPToken, MCPStatusPill, QuickConnect, TokenManager, type MCPStatusTone } from "./mcp-access-setup";
 import { MCPOperationHistory } from "./mcp-operation-history";
+import { WorkApprovals } from "./work-approvals";
 import "./mcp-page.css";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -516,9 +517,10 @@ export default function MCPAccessPage() {
     const [searchParams, setSearchParams] = useSearchParams();
     const operationId = searchParams.get("operation") || "";
     const batchIds = searchParams.get("batch") || "";
+    const workId = searchParams.get("work")?.trim() || "";
     const [page, setPage] = useState(1);
     const requestedTab = searchParams.get("tab");
-    const [tab, setTab] = useState(operationId || batchIds ? "operations" : requestedTab === "tokens" || requestedTab === "operations" || requestedTab === "history" ? requestedTab : "connect");
+    const tab = workId ? "works" : operationId || batchIds ? "operations" : requestedTab === "tokens" || requestedTab === "operations" || requestedTab === "works" || requestedTab === "history" ? requestedTab : "connect";
     const [endpointCopied, setEndpointCopied] = useState(false);
 
     const endpoint = typeof window === "undefined" ? "/api/mcp" : new URL("/api/mcp", window.location.origin).href;
@@ -540,10 +542,6 @@ export default function MCPAccessPage() {
     const activeTokenCount = tokensQuery.data?.items.filter(isActiveMCPToken).length ?? 0;
     const pendingOperationCount = operationsQuery.data?.pendingCount ?? 0;
 
-    useEffect(() => {
-        if (operationId || batchIds) setTab("operations");
-        else setTab(requestedTab === "tokens" || requestedTab === "operations" || requestedTab === "history" ? requestedTab : "connect");
-    }, [operationId, batchIds, requestedTab]);
     useEffect(() => setPage(1), [userId]);
 
     useEffect(() => {
@@ -564,10 +562,10 @@ export default function MCPAccessPage() {
     };
 
     const handleTabChange = (nextTab: string) => {
-        setTab(nextTab);
         const next = new URLSearchParams(searchParams);
         if (nextTab === "connect") next.delete("tab");
         else next.set("tab", nextTab);
+        if (nextTab !== "works") next.delete("work");
         if (nextTab !== "operations") {
             next.delete("operation");
             next.delete("batch");
@@ -667,6 +665,26 @@ export default function MCPAccessPage() {
                                         const next = new URLSearchParams(searchParams);
                                         next.set("tab", "operations");
                                         next.set("operation", id);
+                                        setSearchParams(next, { replace: true });
+                                    }}
+                                />
+                            ),
+                        },
+                        {
+                            key: "works",
+                            label: "创作与协作",
+                            children: (
+                                <WorkApprovals
+                                    key={userId}
+                                    userId={userId}
+                                    workId={workId}
+                                    onSelect={(id) => {
+                                        const next = new URLSearchParams(searchParams);
+                                        next.delete("operation");
+                                        next.delete("batch");
+                                        next.set("tab", "works");
+                                        if (id) next.set("work", id);
+                                        else next.delete("work");
                                         setSearchParams(next, { replace: true });
                                     }}
                                 />

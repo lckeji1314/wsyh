@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,6 +49,53 @@ func newBridgeTestService(t *testing.T, enable bool) (*Service, string) {
 		}
 	}
 	return svc, user.ID
+}
+
+func TestBridgeLatestReleaseNeedsConfiguredHTTPS(t *testing.T) {
+	svc := &Service{}
+	t.Setenv("CANVAS_BRIDGE_VERSION", "")
+	t.Setenv("CANVAS_BRIDGE_DOWNLOAD_BASE_URL", "")
+	m := svc.BridgeLatestRelease()
+	if m.Version != "2.1.0" || m.DownloadReady || m.BaseURL != "" || m.InstallScript != "" || m.WindowsScript != "" || m.ChecksumsURL != "" || len(m.Artifacts) != 0 || m.UnsignedNotice != "" {
+		t.Fatalf("unexpected unconfigured release: %+v", m)
+	}
+
+	t.Setenv("CANVAS_BRIDGE_VERSION", " 2.2.0-beta.3 ")
+	for _, invalid := range []string{"http://downloads.example", "https://name@downloads.example", "https://downloads.example/?channel=test", "https://downloads.example/#test", "/bridge"} {
+		t.Setenv("CANVAS_BRIDGE_DOWNLOAD_BASE_URL", invalid)
+		if m := svc.BridgeLatestRelease(); m.Version != "2.2.0-beta.3" || m.DownloadReady || m.BaseURL != "" {
+			t.Fatalf("invalid base URL exposed: %+v", m)
+		}
+	}
+}
+
+func TestBridgeLatestReleaseChecksums(t *testing.T) {
+	const base = "https://downloads.example/bridge-v2.2.0-beta.3"
+	const version = "2.2.0-beta.3"
+	const mac = "Yingce-Bridge_2.2.0-beta.3_aarch64.dmg"
+	const win = "Yingce Bridge_2.2.0-beta.3_x64-setup.exe"
+	const linux = "yingce-bridge_2.2.0-beta.3_linux_amd64.tar.gz"
+	const winCLI = "yingce-bridge_2.2.0-beta.3_windows_amd64.exe"
+	line := func(filename string) string { return strings.Repeat("a", 64) + "  " + filename + "\r\n" }
+	t.Setenv("CANVAS_BRIDGE_SIGNED", "")
+	sums := line("install.sh") + line("install.ps1") + line("yingce-bridge_2.1.0_windows_amd64.exe") +
+		line("../"+mac) + line(win) + line(win) + "bad  " + linux + "\n"
+	if m := bridgeReleaseFromChecksums(version, base, sums); m.DownloadReady || m.InstallScript != "" || m.WindowsScript != "" || len(m.Artifacts) != 0 {
+		t.Fatalf("unexpected unverified downloads: %+v", m)
+	}
+	m := bridgeReleaseFromChecksums(version, base, line("install.sh")+line(winCLI)+line(mac))
+	if !m.DownloadReady || len(m.Artifacts) != 2 || m.Artifacts[0].Filename != mac || m.Artifacts[0].Kind != "desktop" || m.Artifacts[1].Kind != "cli" ||
+		m.InstallScript != "" || m.WindowsScript != "" || m.UnsignedNotice == "" {
+		t.Fatalf("incomplete release advertised unsupported installer: %+v", m)
+	}
+	t.Setenv("CANVAS_BRIDGE_SIGNED", "true")
+	sums = line("install.sh") + line("install.ps1") + line(win) + line(mac) + line(linux) + strings.Repeat("f", 64) + " *" + winCLI
+	m = bridgeReleaseFromChecksums(version, base, sums)
+	if !m.DownloadReady || m.BaseURL != base || m.ChecksumsURL != base+"/SHA256SUMS" || m.InstallScript != base+"/install.sh" ||
+		m.WindowsScript != base+"/install.ps1" || len(m.Artifacts) != 4 || m.Artifacts[0].URL != base+"/Yingce%20Bridge_2.2.0-beta.3_x64-setup.exe" ||
+		m.Artifacts[2].URL != base+"/"+linux || m.UnsignedNotice != "" {
+		t.Fatalf("unexpected configured release: %+v", m)
+	}
 }
 
 func TestBridgeDisabledByDefault(t *testing.T) {

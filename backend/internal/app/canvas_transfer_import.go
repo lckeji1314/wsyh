@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"mime/multipart"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -17,9 +18,10 @@ import (
 )
 
 type CanvasTransferImportRequest struct {
-	RequestID string                  `json:"requestId"`
-	Manifest  canvastransfer.Manifest `json:"manifest"`
-	Target    canvastransfer.Target   `json:"target"`
+	RequestID    string                  `json:"requestId"`
+	Manifest     canvastransfer.Manifest `json:"manifest"`
+	Target       canvastransfer.Target   `json:"target"`
+	sourceTeamID string
 }
 
 type CanvasTransferImportStatus struct {
@@ -156,7 +158,10 @@ func (s *Service) PrepareCanvasTransferImport(userID string, req CanvasTransferI
 	if err != nil {
 		return result, err
 	}
-	err = scope.storageWrite(s.repo, func(tx *repository.Repository) error {
+	err = scope.storageWriteFrom(s.repo, req.sourceTeamID, func(tx *repository.Repository) error {
+		if err := s.checkMCPTransferImport(tx, scope, &record); err != nil {
+			return err
+		}
 		if err := validateTransferMetadataLimit(tx, userID, int64(len(record.SnapshotJSON)+len(record.IdentityJSON))); err != nil {
 			return err
 		}
@@ -258,6 +263,13 @@ func (s *Service) UploadCanvasTransferFile(userID, id, fileID string, header *mu
 	if record.Mode != "portable" || record.Status == "cancelled" || record.Status == "succeeded" || !record.ExpiresAt.After(time.Now()) {
 		return result, BadAuthRequest("导入会话已结束或过期")
 	}
+	if strings.HasPrefix(record.RequestID, mcpTransferPrefix) {
+		if err := scope.write(s.repo, func(tx *repository.Repository) error {
+			return s.checkMCPTransferImport(tx, scope, record)
+		}); err != nil {
+			return result, err
+		}
+	}
 	var snapshot canvastransfer.Snapshot
 	_ = json.Unmarshal([]byte(record.SnapshotJSON), &snapshot)
 	var dependency *canvastransfer.File
@@ -300,6 +312,9 @@ func (s *Service) UploadCanvasTransferFile(userID, id, fileID string, header *mu
 		}
 		if record.Status == "cancelled" || !record.ExpiresAt.After(time.Now()) {
 			return BadAuthRequest("导入会话已取消或过期")
+		}
+		if err := s.checkMCPTransferImport(tx, scope, record); err != nil {
+			return err
 		}
 		var files map[string]string
 		var ids canvastransfer.IdentityMap

@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-VERSION="${1:-2.0.0-alpha.1}"
+VERSION="${1:-2.1.0}"
 APP_PATH="${2:-yingce-bridge-desktop/src-tauri/target/release/bundle/macos/Yingce Bridge.app}"
 OUT_DIR="${3:-.local/tmp/bridge-build}"
 DMG_NAME="Yingce-Bridge_${VERSION}_aarch64.dmg"

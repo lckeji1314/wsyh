@@ -617,6 +617,41 @@
     gap: var(--space-2-5, 10px);
 }
 
+.mcp-access-extra-scopes {
+    display: grid;
+    width: 100%;
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+}
+
+.mcp-access-extra-scopes .mcp-access-advanced {
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--user-border);
+}
+
+.mcp-access-extra-scopes summary strong {
+    color: var(--user-ink);
+    font-weight: 600;
+}
+
+.mcp-access-extra-scopes .ant-checkbox-wrapper:nth-child(odd):last-child {
+    grid-column: 1 / -1;
+}
+
+.mcp-access-extra-scopes .ant-checkbox-wrapper-disabled .mcp-access-scope-label {
+    color: var(--user-ink-muted);
+}
+
+.mcp-access-authorization-form > .mcp-access-note {
+    margin-bottom: var(--space-4);
+}
+
+.mcp-access-note p + p {
+    margin-top: var(--space-2);
+}
+
 .mcp-access-scopes .ant-checkbox-wrapper {
     display: flex;
     min-height: 58px;

@@ -255,7 +255,7 @@ export function Composer({
                         <Select<string>
                             aria-label="生成模型"
                             disabled={disabled}
-                            placeholder="暂无可用的系统模型"
+                            placeholder={available.length ? "请重新选择系统模型" : "暂无可用的系统模型"}
                             value={missing ? undefined : model}
                             showSearch={{ optionFilterProp: "label" }}
                             options={available.map((value) => ({ value, label: modelSelectionLabel(config, value) }))}
@@ -277,7 +277,7 @@ export function Composer({
             )}
             {missing && (
                 <p role="status" className="dh-error">
-                    {selected ? "所选模型暂不可用，请重新选择。" : "当前账号没有适用的系统模型，请检查模型权限。"}
+                    {selected ? "所选模型暂不可用，请重新选择并核价。" : "当前账号没有适用的系统模型，请检查模型权限。"}
                 </p>
             )}
             {video && !person.imageResourceId && <p>当前仅依靠文字设定人物。添加定妆照有助于多段保持同一形象。</p>}

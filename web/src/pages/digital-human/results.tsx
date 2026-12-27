@@ -6,7 +6,7 @@ import { resourceStorageKey } from "@/services/api/resources";
 import { downloadBrowserMedia } from "@/services/browser-download";
 import { Finish } from "./finish";
 import { Preview } from "./media";
-import { formats, medium, type Production, type PerformanceData, type Segment } from "./production";
+import { formats, medium, models, type Production, type PerformanceData, type Segment } from "./production";
 
 const states = { done: "已完成", pending: "待同步", ready: "待制作", failed: "生成失败" };
 export function Results({
@@ -32,6 +32,7 @@ export function Results({
     const { format, person, segments } = data;
     const kind = medium(format);
     const config = useEffectiveConfig();
+    const unavailable = !models(config, kind).includes(data.model);
     const { message } = App.useApp();
     const [edits, setEdits] = useState<Record<number, string>>({});
     const complete = segments.filter((s) => s.state === "done" && s.resourceId).length;
@@ -39,7 +40,7 @@ export function Results({
     const ready = segments.flatMap((s, i) => (s.state === "ready" ? [i] : []));
     const failed = segments.flatMap((s, i) => (s.state === "failed" ? [i] : []));
     const editing = Object.keys(edits).length > 0;
-    const locked = busy || pending || editing;
+    const locked = busy || pending || editing || unavailable;
     const allDone = !!segments.length && complete === segments.length;
     function retryAsNew(index: number, s: Segment) {
         const text = (edits[index] ?? s.text).trim();
@@ -72,9 +73,14 @@ export function Results({
                     <strong>
                         {person.name} · {person.version ? "v" + person.version : "本次设定"}
                     </strong>
-                    <p>{[modelSelectionLabel(config, data.model), data.ratio, format !== "drive" && data.seconds ? data.seconds + " 秒" : null, data.direction].filter(Boolean).join(" · ")}</p>
+                    <p>{[unavailable ? data.model : modelSelectionLabel(config, data.model), data.ratio, format !== "drive" && data.seconds ? data.seconds + " 秒" : null, data.direction].filter(Boolean).join(" · ")}</p>
                 </div>
             </div>
+            {unavailable && (
+                <p role="status" className="dh-error">
+                    网页中找不到原模型。已有作品可继续查看。使用原模型可从 MCP 继续，改用网页模型请在同步完成后点击「沿用设置」，重新选择并核价。
+                </p>
+            )}
             {pending && !busy && (
                 <div className="dh-line">
                     <p className="dh-grow">仍有片段未收回结果，先同步任务再继续。同步不会重复提交。</p>
@@ -120,7 +126,7 @@ export function Results({
                         <>
                             <Input.TextArea aria-label={"第 " + (i + 1) + " 段修改内容"} autoSize={{ minRows: 2, maxRows: 8 }} disabled={busy} value={edits[i]} onChange={(e) => setEdits({ [i]: e.target.value })} />
                             <div className="dh-line">
-                                <Button disabled={busy || !edits[i].trim()} onClick={() => retryAsNew(i, s)}>
+                                <Button disabled={busy || unavailable || !edits[i].trim()} onClick={() => retryAsNew(i, s)}>
                                     改稿后查看报价
                                 </Button>
                                 <Button type="text" disabled={busy} onClick={() => setEdits({})}>

@@ -227,6 +227,7 @@ func (s *Service) StartWorker() {
 	s.startFeishuFeedbackWorker()
 	s.startDatabaseBackupWorker()
 	s.StartMCPGenerationRecovery()
+	s.startMCPWorkRecovery()
 	s.startMCPInstallCleanup()
 	s.startBridgeWorker(ctx)
 	s.runWorkerTask(s.syncAgentSessionLimit)

@@ -49,6 +49,158 @@ func canvasTransferTestService(t *testing.T, loggers ...logger.Interface) (*Serv
 	return svc, data
 }
 
+func TestMCPTransferApprovalAndOwnership(t *testing.T) {
+	s, _ := canvasTransferTestService(t)
+	addTransferTeam(t, s, "transfer-team", "alice", "bob")
+	ctx := t.Context()
+	principal := func(user string, team bool) *MCPAccessPrincipal {
+		t.Helper()
+		scopes := []string{"read", "write", "resources", "transfer"}
+		if team {
+			scopes = append(scopes, "team_transfer")
+		}
+		token, err := s.CreateMCPAccessToken(user, MCPAccessTokenInput{Name: newID(), Scopes: scopes, ExpiresInDays: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.AuthenticateMCPAccessToken(token.Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	owner, member, personal := principal("alice", true), principal("bob", true), principal("alice", false)
+	call := func(p *MCPAccessPrincipal, tool string, args map[string]any) (any, error) {
+		return s.MCPCallTool(ctx, p, tool, json.RawMessage(transferJSON(args)))
+	}
+	prepare := func(tool string, args map[string]any) *model.MCPWorkAction {
+		t.Helper()
+		if _, err := call(owner, tool, args); err != nil {
+			t.Fatal(err)
+		}
+		w, err := s.repo.MCPWorkByKey(owner.UserID, "mcp", owner.TokenID, stringValue(args["idempotencyKey"]))
+		if err != nil || w.Status != "pending" {
+			t.Fatalf("%s 未等待网站审批，err=%v", tool, err)
+		}
+		return w
+	}
+	approve := func(w *model.MCPWorkAction, status string) {
+		t.Helper()
+		v, err := s.DecideMCPWork(ctx, owner.UserID, w.ID, "approve", w.Fingerprint, 0, 0, false)
+		if err != nil || v.(map[string]any)["status"] != status {
+			t.Fatalf("%s 审批后应为 %s，err=%v", w.ToolName, status, err)
+		}
+	}
+	status := func(w *model.MCPWorkAction, expected string) map[string]any {
+		t.Helper()
+		v, err := call(owner, "transfer_status", map[string]any{"workId": w.ID})
+		if err != nil || v.(map[string]any)["status"] != expected {
+			t.Fatalf("%s 状态应为 %s，err=%v", w.ToolName, expected, err)
+		}
+		return v.(map[string]any)
+	}
+	teamArgs := map[string]any{"teamId": "transfer-team", "mode": "internal", "idempotencyKey": "transfer-team-import"}
+	for _, denied := range []*MCPAccessPrincipal{member, personal} {
+		if _, err := call(denied, "transfer_team_import", teamArgs); err == nil {
+			t.Fatal("非所有者或缺少团队授权仍可发起团队导入")
+		}
+	}
+
+	ids := []string{"source-canvas"}
+	args := map[string]any{"mode": "internal", "canvasIds": ids, "idempotencyKey": "transfer-export"}
+	exportWork := prepare("transfer_export", args)
+	req := CanvasTransferExportRequest{Mode: "internal", CanvasIDs: ids, WorkID: exportWork.ID, Revisions: map[string]int64{"source-canvas": 1}}
+	if _, err := s.CreateCanvasTransferExport("alice", req); err == nil {
+		t.Fatal("工作单未经审批即生成导出包")
+	}
+	if _, err := call(personal, "transfer_status", map[string]any{"workId": exportWork.ID}); err == nil {
+		t.Fatal("其他令牌读到了转交工作单")
+	}
+	approve(exportWork, "awaiting_web")
+	approve(exportWork, "awaiting_web")
+	if rows, err := s.CanvasTransferExports("alice"); err != nil || len(rows) != 0 {
+		t.Fatalf("仅审批就生成了导出包，err=%v", err)
+	}
+	changed := req
+	changed.Mode = "portable"
+	if _, err := s.CreateCanvasTransferExport("alice", changed); err == nil {
+		t.Fatal("擅自改变审批模式后仍能导出")
+	}
+	exported, err := s.CreateCanvasTransferExport("alice", req)
+	if err != nil || exported.Manifest.Ticket == nil {
+		t.Fatalf("未生成已批准的站内包，err=%v", err)
+	}
+	if _, err := s.CreateCanvasTransferExport("alice", req); err == nil {
+		t.Fatal("同一工作单重复签发凭证")
+	}
+	if _, err := s.FinishMCPWork(ctx, "alice", exportWork.ID, map[string]any{"exportId": "forged"}, false); err == nil {
+		t.Fatal("接受了伪造导出回执")
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := s.FinishMCPWork(ctx, "alice", exportWork.ID, map[string]any{"exportId": exported.ID}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := status(exportWork, "completed"); got["exportId"] != exported.ID || got["transferStatus"] != "download_requested" {
+		t.Fatal("缺少已核验的下载请求回执")
+	}
+	replayed, err := call(owner, "transfer_export", args)
+	if err != nil || replayed.(map[string]any)["workId"] != exportWork.ID || strings.Contains(transferJSON(replayed), exported.Manifest.Ticket.Claim) {
+		t.Fatalf("重复调用未复用工作单或泄露领取凭证，err=%v", err)
+	}
+
+	importWork := prepare("transfer_team_import", teamArgs)
+	approve(importWork, "awaiting_web")
+	in := CanvasTransferImportRequest{RequestID: "mcp-" + importWork.ID, Manifest: exported.Manifest}
+	if _, err := s.PrepareCanvasTransferImport("alice", in); err == nil {
+		t.Fatal("团队导入被改到个人空间")
+	}
+	prepared, err := s.PrepareCanvasTransferImport("alice", in, "transfer-team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := map[string]any{"importId": prepared.ID}
+	if _, err := s.FinishMCPWork(ctx, "alice", importWork.ID, receipt, false); err == nil {
+		t.Fatal("只准备未提交的导入被当作成功")
+	}
+	if _, err := s.CommitCanvasTransferImport("alice", prepared.ID, "transfer-team"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishMCPWork(ctx, "alice", importWork.ID, receipt, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(importWork, "completed"); got["committed"] != true || got["importId"] != prepared.ID {
+		t.Fatal("未取得已提交的导入回执")
+	}
+
+	copyWork := prepare("transfer_team_copy", map[string]any{"targetTeamId": "transfer-team", "canvasIds": ids, "idempotencyKey": "transfer-team-copy"})
+	approve(copyWork, "completed")
+	approve(copyWork, "completed")
+	if got := status(copyWork, "completed"); got["committed"] != true || got["importId"] == prepared.ID {
+		t.Fatal("跨空间转交未产生独立的接收方副本")
+	}
+	if err := s.repo.Create(&model.Asset{ID: "transfer-text", UserID: "alice", Kind: "text", Title: "台词", Category: model.AssetCategoryMaterial, Status: model.AssetVersionStatusConfirmed, PayloadJSON: `{"data":{"content":"启程"}}`}); err != nil {
+		t.Fatal(err)
+	}
+	assetWork := prepare("transfer_team_publish", map[string]any{"teamId": "transfer-team", "assetId": "transfer-text", "idempotencyKey": "transfer-publish"})
+	approve(assetWork, "completed")
+	got := status(assetWork, "completed")
+	if asset, err := s.repo.AssetForUser(model.TeamContentKey("transfer-team"), stringValue(got["assetId"])); err != nil || asset.PrimaryVersionID == "" || asset.PrimaryVersionID != got["versionId"] {
+		t.Fatalf("团队素材版本与回执不一致，err=%v", err)
+	}
+
+	args["idempotencyKey"] = "transfer-revoked"
+	revoked := prepare("transfer_export", args)
+	approve(revoked, "awaiting_web")
+	if err := s.RevokeMCPAccessToken("alice", owner.TokenID); err != nil {
+		t.Fatal(err)
+	}
+	req.WorkID = revoked.ID
+	if _, err := s.CreateCanvasTransferExport("alice", req); err == nil {
+		t.Fatal("令牌撤销后仍可按原工作单生成导出包")
+	}
+}
+
 type transferUsageQueryLogger struct {
 	logger.Interface
 	enabled     bool

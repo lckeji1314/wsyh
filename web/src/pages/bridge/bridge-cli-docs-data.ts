@@ -61,7 +61,7 @@ export const CLI_GLOBAL_FLAGS: CliParamDoc[] = [
         name: "--json",
         type: "boolean",
         defaultValue: "false",
-        description: '输出结构化 JSON（成功返回 data 对象，失败输出 {"error", "exitCode"}），可放在命令任意位置，推荐供脚本与 AI Agent 解析。',
+        description: '输出结构化 JSON（成功返回解包后的数据，失败输出 {"error", "exitCode"}），可放在命令任意位置，推荐供脚本与 AI Agent 解析。',
     },
     {
         name: "-q, --quiet",
@@ -72,20 +72,20 @@ export const CLI_GLOBAL_FLAGS: CliParamDoc[] = [
 ];
 
 export const CLI_EXIT_CODES: Array<{ code: string; meaning: string; action: string }> = [
-    { code: "0", meaning: "执行成功", action: "正常读取标准输出（JSON 或表格）" },
+    { code: "0", meaning: "命令成功返回", action: "审批和任务仍需检查 status 和结果字段" },
     { code: "1", meaning: "常规运行错误", action: "检查网络连通性、服务端报错或本地文件路径" },
     { code: "2", meaning: "参数或 JSON 语法错误", action: "检查必填参数、枚举值或批量 ops.json 格式" },
-    { code: "3", meaning: "未绑定或设备凭证失效", action: "执行 yc login --server <影策域名> 重新绑定（accessToken 过期会自动 Ed25519 刷新）" },
-    { code: "4", meaning: "409 画布版本冲突", action: "重新执行 yc canvas get --summary --json 读取最新 revision 后合并再写" },
+    { code: "3", meaning: "未绑定、凭证失效或权限不足", action: "检查站点与设备权限，需要时运行 yc login --server <影策域名> 重新绑定" },
+    { code: "4", meaning: "409 冲突", action: "画布写入先重读 revision 并合并。短剧请求先核对原操作单和参数" },
     { code: "5", meaning: "积分余额不足", action: "执行 yc account balance 查看余额，提醒用户充值后再继续" },
 ];
 
 export const CLI_DOMAINS: CliDomainMeta[] = [
     { id: "account", label: "账号与上下文", description: "登录绑定、查看账号与积分余额、管理默认画布/短剧上下文及环境自检。" },
     { id: "canvas", label: "画布与节点", description: "创建与搜索画布、分级读取（摘要/全量/单节点）、增删改节点、上传挂载与原子批量排版。" },
-    { id: "drama", label: "短剧流水线", description: "查看短剧项目、分集剧本镜头、角色场景定妆档案，导入文本新建短剧及启停/精准重试。" },
+    { id: "drama", label: "短剧流水线", description: "查看项目和分集，试算整剧费用，创建草稿、暂停制作、申请开工或重试，查询审批和执行结果。" },
     { id: "resource", label: "资源与素材", description: "列出、查看、下载云端媒体资源，上传本地图片/视频/音频，以及浏览素材库摘要。" },
-    { id: "model_task", label: "模型与任务", description: "动态检索账号可用文本/图片/视频模型、查看实时参数约束 Schema、轮询阻塞等待任务完成。" },
+    { id: "model_task", label: "模型与任务", description: "查询可用模型和参数限制，等待任务结束并读取文本与资源。" },
     { id: "skill_mcp", label: "Skill 与 MCP", description: "一键安装多文件 Agent Skill Pack、探测本机 Agent 状态、启动或自动配置 stdio MCP。" },
     { id: "daemon", label: "信任与守护进程", description: "配置本机授权目录与 Shell 确认模式，启动后台长连接让云端影策 Agent 调度本机。" },
 ];
@@ -94,21 +94,33 @@ export const MCP_TOOLS_LIST: McpToolDoc[] = [
     { name: "yingce_whoami", category: "账号", params: "无", description: "读取当前已绑定账号信息、角色、设备状态、积分余额摘要与功能开关" },
     { name: "yingce_wallet_balance", category: "账号", params: "无", description: "查询当前可用积分、冻结积分与计费开关" },
     { name: "yingce_list_canvases", category: "画布", params: "search?: string, page?: int, limit?: int", description: "按关键词与分页列出在线画布摘要" },
-    { name: "yingce_create_canvas", category: "画布", params: "title: string, description?: string", description: "新建空白在线画布，返回 canvasId 与初始 revision" },
+    { name: "yingce_create_canvas", category: "画布", params: "title: string, description?: string", description: "新建空白在线画布，返回 id 与初始 revision" },
     { name: "yingce_get_canvas", category: "画布", params: "canvasId: string, mode?: 'summary'|'full', nodeId?: string", description: "默认 summary 省上下文；传 nodeId 精准拉取单节点完整正文；full 返回全量" },
     { name: "yingce_apply_canvas_ops", category: "画布", params: "canvasId: string, expectedRevision?: int, ops: Op[]", description: "原子批量执行 1~25 项 add_node / update_node / connect_nodes / delete_node，支持自动排版与连线" },
     { name: "yingce_list_dramas", category: "短剧", params: "status?: string, page?: int, limit?: int", description: "列出账号下短剧项目列表与制作进度" },
     { name: "yingce_get_drama", category: "短剧", params: "dramaId: string", description: "读取短剧项目详情、配置与分集状态汇总" },
     { name: "yingce_get_drama_episode", category: "短剧", params: "dramaId: string, episodeRef: string", description: "读取单集剧本、剧情段与全部分镜（episodeRef 可传 episodeId 或 1-based 集号如 '1'）" },
-    { name: "yingce_list_drama_casts", category: "短剧", params: "dramaId: string", description: "列出角色、场景、道具定妆档案与参考图 resourceId" },
-    { name: "yingce_create_drama", category: "短剧", params: "name: string, sourceText: string, inputFormat?: string, stylePrompt?: string, autoStart?: bool", description: "导入小说/剧本/分镜创建短剧草稿（可选自动开工）" },
-    { name: "yingce_drama_action", category: "短剧", params: "dramaId: string, action: 'start'|'pause'|'retry', scope?: 'all'|'images'|'videos'", description: "启动、暂停或按范围重试短剧失败项（高消耗前需向用户确认）" },
-    { name: "yingce_list_resources", category: "资源", params: "kind?: 'image'|'video'|'audio'|'file', limit?: int", description: "列出云端媒体资源与 resourceId" },
+    { name: "yingce_list_drama_casts", category: "短剧", params: "dramaId: string", description: "从 casts[] 读取角色、场景、道具的 imageResourceId 和 voiceSampleResourceId" },
+    { name: "yingce_quote_drama", category: "短剧", params: "projectId: string 或 name: string, sourceText: string, inputFormat?: string, stylePrompt?: string", description: "估算整剧费用，可能只涵盖部分模型。不建单、不开工、不扣费" },
+    {
+        name: "yingce_create_drama",
+        category: "短剧",
+        params: "name: string, sourceText: string, idempotencyKey: string, inputFormat?: string, stylePrompt?: string, autoStart?: bool, maxCredits?: number",
+        description: "默认创建可编辑草稿。autoStart=true 时须传 maxCredits，本人在网站批准后才创建并开工",
+    },
+    {
+        name: "yingce_drama_action",
+        category: "短剧",
+        params: "dramaId: string, action: 'start'|'pause'|'retry', idempotencyKey: string, maxCredits?: number, scope?: 'all'|'images'|'videos'",
+        description: "pause 直接暂停。start 和 retry 须传 maxCredits 并等待网站审批。仅 retry 可指定 scope",
+    },
+    { name: "yingce_get_operation", category: "审批", params: "operationId: string", description: "传入写入回执的 id，查询本设备申请的审批状态和执行结果" },
+    { name: "yingce_list_resources", category: "资源", params: "kind?: 'image'|'video'|'audio'|'file', limit?: int", description: "从 resources[] 读取云端媒体资源的 id" },
     { name: "yingce_get_resource", category: "资源", params: "resourceId: string", description: "获取单个资源的尺寸、时长、MIME 类型与状态" },
     { name: "yingce_list_assets", category: "素材", params: "limit?: int", description: "列出账号素材库元数据摘要" },
     { name: "yingce_list_models", category: "模型", params: "capability?: 'text'|'image'|'video', search?: string", description: "动态探索当前账号可用的文本/图片/视频模型清单" },
-    { name: "yingce_get_model_schema", category: "模型", params: "modelId: string", description: "读取模型实时支持的画幅、时长、分辨率与参考图上限" },
-    { name: "yingce_get_task", category: "任务", params: "taskId: string", description: "查询异步生成任务的状态、阶段、进度与错误信息" },
+    { name: "yingce_get_model_schema", category: "模型", params: "modelId: string", description: "将列表中的 modelRef 传入 modelId，读取画幅、时长、分辨率与参考图上限" },
+    { name: "yingce_get_task", category: "任务", params: "taskId: string, wait?: bool, interval?: string, timeout?: string", description: "查询任务状态、resultStatus、文本及资源。wait=true 可指定轮询间隔和超时时长" },
 ];
 
 export const AGENT_INTEGRATION_GUIDES: AgentIntegrationGuide[] = [
@@ -116,7 +128,7 @@ export const AGENT_INTEGRATION_GUIDES: AgentIntegrationGuide[] = [
         id: "claude",
         name: "Claude Code",
         badge: "Skill + stdio MCP + CLI",
-        modes: ["多文件 Skill Pack", "stdio MCP (18 工具)", "yc CLI"],
+        modes: ["多文件 Skill Pack", "本地 stdio MCP", "yc CLI"],
         skillPath: "~/.claude/skills/yingce-bridge/",
         mcpConfigPath: "~/.claude.json (mcpServers.yingce)",
         summary: "同时支持多文件 Skill（自动按需加载 references/*.md）与用户级 stdio MCP，推荐双装：MCP 负责高频低延迟读写，CLI 负责文件上传/下载与批量脚本。",
@@ -124,10 +136,7 @@ export const AGENT_INTEGRATION_GUIDES: AgentIntegrationGuide[] = [
         quickInstallCode: (origin) => `# 1. 拉取完整多文件 Skill Pack（含 SKILL.md 与 5 份 references 手册）
 yc skill install --target claude --server ${origin}
 
-# 2. 注册用户级 stdio MCP（方式 A：通过 claude 官方命令）
-claude mcp add --scope user --transport stdio yingce -- yingce-bridge mcp
-
-#    或（方式 B：由 yingce-bridge 安全写入 ~/.claude.json，保留原有配置）
+# 2. 将本机 stdio MCP 写入 ~/.claude.json
 yc mcp-config --install claude
 
 # 3. 检查接入状态
@@ -143,7 +152,7 @@ yc skill status`,
 }`,
         verifyPrompt: "帮我检查当前影策账号信息和积分余额，并列出最近 5 个画布。",
         tips: [
-            "新开一个 Claude Code 会话后，Claude 会自动发现 ~/.claude/skills/yingce-bridge/SKILL.md 和 18 个 yingce_* MCP 工具。",
+            "新开一个 Claude Code 会话后，Claude 会自动发现 ~/.claude/skills/yingce-bridge/SKILL.md 和本机的 yingce_* MCP 工具。",
             "桌面端用户也可以直接在「影策 Bridge 桌面端 → Agent 与 CLI 接入」里点击 Claude Code 卡片的「安装 Skill」与「配置 MCP」。",
         ],
     },
@@ -151,7 +160,7 @@ yc skill status`,
         id: "codex",
         name: "Codex CLI",
         badge: "Skill + TOML MCP + CLI",
-        modes: ["多文件 Skill Pack", "stdio MCP (18 工具)", "yc CLI"],
+        modes: ["多文件 Skill Pack", "本地 stdio MCP", "yc CLI"],
         skillPath: "~/.agents/skills/yingce-bridge/",
         mcpConfigPath: "~/.codex/config.toml ([mcp_servers.yingce])",
         summary: "Codex CLI 原生读取 ~/.agents/skills/ 与 ~/.codex/config.toml。使用 yc 一键写入会自动幂等更新 [mcp_servers.yingce]，不破坏其他 TOML 配置。",
@@ -159,10 +168,7 @@ yc skill status`,
         quickInstallCode: (origin) => `# 1. 安装 Skill Pack 到 ~/.agents/skills/yingce-bridge/
 yc skill install --target codex --server ${origin}
 
-# 2. 注册 stdio MCP（方式 A：通过 codex 官方命令）
-codex mcp add yingce -- yingce-bridge mcp
-
-#    或（方式 B：自动幂等写入 ~/.codex/config.toml）
+# 2. 将本机 stdio MCP 写入 ~/.codex/config.toml
 yc mcp-config --install codex
 
 # 3. 验证检测结果
@@ -178,10 +184,10 @@ args = ["mcp"]`,
         id: "cursor",
         name: "Cursor",
         badge: "Skill + mcp.json + CLI",
-        modes: ["多文件 Skill Pack", "stdio MCP (18 工具)", "终端 yc CLI"],
+        modes: ["多文件 Skill Pack", "本地 stdio MCP", "终端 yc CLI"],
         skillPath: "~/.cursor/skills/yingce-bridge/",
         mcpConfigPath: "~/.cursor/mcp.json (mcpServers.yingce)",
-        summary: "Cursor 支持全局 ~/.cursor/skills/ 技能包与 ~/.cursor/mcp.json 工具配置；配置完成后在 Cursor Settings → Tools & MCP 中可见绿灯与 18 个工具。",
+        summary: "Cursor 支持全局 ~/.cursor/skills/ 技能包与 ~/.cursor/mcp.json 工具配置；配置完成后在 Cursor Settings → Tools & MCP 中查看连接状态和工具列表。",
         quickInstallTitle: "一键安装 Cursor Skill 与写入 ~/.cursor/mcp.json",
         quickInstallCode: (origin) => `# 1. 安装多文件 Skill Pack 到 ~/.cursor/skills/yingce-bridge/
 yc skill install --target cursor --server ${origin}
@@ -201,13 +207,13 @@ yc mcp-config`,
   }
 }`,
         verifyPrompt: "在影策新建一个标题为「第1集分镜试验」的画布，并添加 3 个相连的镜头节点。",
-        tips: ["macOS GUI 启动的 Cursor 有时不继承 zsh 的 ~/.local/bin PATH，建议通过 yc mcp-config --install cursor 写入绝对路径。", "修改 ~/.cursor/mcp.json 后，在 Cursor Settings → MCP 点击刷新按钮即可载入全部 18 个工具。"],
+        tips: ["macOS GUI 启动的 Cursor 有时不继承 zsh 的 ~/.local/bin PATH，建议通过 yc mcp-config --install cursor 写入绝对路径。", "修改 ~/.cursor/mcp.json 后，在 Cursor Settings → MCP 点击刷新按钮即可重新载入工具。"],
     },
     {
         id: "antigravity",
         name: "Antigravity",
         badge: "Skill + mcp_config.json + CLI",
-        modes: ["多文件 Skill Pack", "stdio MCP (18 工具)", "yc CLI"],
+        modes: ["多文件 Skill Pack", "本地 stdio MCP", "yc CLI"],
         skillPath: "~/.gemini/antigravity/skills/yingce-bridge/",
         mcpConfigPath: "~/.gemini/antigravity/mcp_config.json (mcpServers.yingce)",
         summary: "原生适配 Antigravity 技能目录与 MCP 配置格式，支持从云端自动拉取完整多文件技能包并按需查阅 5 份专题 Playbook。",
@@ -236,7 +242,7 @@ yc skill status`,
         id: "windsurf",
         name: "Windsurf",
         badge: "mcp_config.json + CLI Skill",
-        modes: ["stdio MCP (18 工具)", "yc CLI", "通用 Skill"],
+        modes: ["本地 stdio MCP", "yc CLI", "通用 Skill"],
         skillPath: "~/.agents/skills/yingce-bridge/",
         mcpConfigPath: "~/.codeium/windsurf/mcp_config.json",
         summary: "Windsurf 通过 ~/.codeium/windsurf/mcp_config.json 接入 stdio MCP，并可在 Cascade 终端中直接调用 yc CLI 命令完成媒体上传、下载与批量排版。",
@@ -256,7 +262,7 @@ yc mcp-config`,
   }
 }`,
         verifyPrompt: "先调用 yingce_whoami 确认账号，再把本地 ./shots/01.png 用 yc resource upload 上传并挂到画布里。",
-        tips: ["在 Windsurf Settings → Cascade → MCP Servers 点击 Refresh 后即可看到 18 个 yingce_* 工具。"],
+        tips: ["在 Windsurf Settings → Cascade → MCP Servers 点击 Refresh 后即可查看 yingce_* 工具。"],
     },
     {
         id: "openclaw",
@@ -265,7 +271,7 @@ yc mcp-config`,
         modes: ["多文件 Skill Pack", "yc CLI (--json)", "云端 JSON 技能包"],
         skillPath: "~/.openclaw/skills/yingce-bridge/",
         mcpConfigPath: "无需额外配置（直接调用 yc CLI 或任意 stdio MCP 客户端）",
-        summary: "对于 OpenClaw、自研 Agent 或脚本编排引擎，推荐 CLI-First 模式：零常驻进程，每次调用带 --json 输出严格结构化结果并按退出码 0/2/3/4/5 判定分支。",
+        summary: "对于 OpenClaw、自研 Agent 或脚本编排引擎，推荐 CLI-First 模式：按需运行命令，使用 --json 解析查询结果。命令成功返回后仍需检查操作单或任务的 status。",
         quickInstallTitle: "安装 OpenClaw Skill Pack 或一次性武装全部本机 Agent",
         quickInstallCode: (origin) => `# 安装到 OpenClaw 技能目录
 yc skill install --target openclaw --server ${origin}
@@ -285,9 +291,17 @@ CID=$(yc canvas create --title "自动化分镜板" --use -q)
 # 3. 批量原子提交节点（stdin 管道传入）
 cat ops.json | yc canvas batch "$CID" --file - --json`,
         verifyPrompt: "使用 yc --json 检查影策余额，读取我的画布列表，并把最近画布的摘要输出成表格。",
-        tips: ["任何支持执行 shell 命令的 Agent 只要装上 ~/.openclaw/skills/yingce-bridge/ 即可开箱操控全套影策工作台。", '如果 Agent 自身支持 MCP，只需将其 stdio command 指向 yingce-bridge、args 设为 ["mcp"] 即可获得 18 个原生工具。'],
+        tips: ["任何支持执行 shell 命令的 Agent 只要装上 ~/.openclaw/skills/yingce-bridge/ 即可开箱操控全套影策工作台。", '如果 Agent 自身支持 MCP，只需将其 stdio command 指向 yingce-bridge、args 设为 ["mcp"] 即可接入本机工具。'],
     },
 ];
+
+const DRAMA_SOURCE_PARAMS: CliParamDoc[] = [
+    { name: "--file / --text", type: "path / string", description: "新项目二选一。--file 读取本地正文文件（- 表示 stdin），--text 直接传入正文" },
+    { name: "--format", type: "enum", defaultValue: "novel", description: "新项目输入格式可选 novel（小说）、script（剧本）或 storyboard（分镜表）" },
+    { name: "--style", type: "string", description: "新项目画面风格提示词" },
+];
+const DRAMA_KEY_PARAM: CliParamDoc = { name: "--idempotency-key", type: "string", required: true, description: "每次新操作使用独立的 8 至 128 字节幂等键。断线重发同一请求须保留原参数和原键" };
+const DRAMA_LIMIT_PARAM: CliParamDoc = { name: "--max-credits", type: "number", description: "仅申请开工或重试时必填。用户指定的本次新增积分上限，须为正数，最多六位小数，仍受作品预算约束" };
 
 export function buildCliCommands(origin: string): CliCommandDoc[] {
     return [
@@ -297,7 +311,7 @@ export function buildCliCommands(origin: string): CliCommandDoc[] {
             domain: "account",
             command: "yc login --server <url> [--name <设备名>] [--no-browser]",
             aliases: ["yingce-bridge login"],
-            summary: "通过浏览器扫码/配对码绑定当前设备与影策账号，生成本机 Ed25519 密钥对并将 Token 安全存入系统密钥库。",
+            summary: "通过浏览器核对配对码并绑定当前设备与影策账号，生成本机 Ed25519 密钥对并将 Token 安全存入系统密钥库。",
             notes: "配对过程绝不需要输入密码或复制 Cookie；绑定后 accessToken 过期会在任意 CLI/MCP 调用时自动用私钥签名旋转刷新。",
             params: [
                 { name: "--server", type: "url", required: true, description: "影策站点根地址，必须以 http:// 或 https:// 开头" },
@@ -350,7 +364,7 @@ export function buildCliCommands(origin: string): CliCommandDoc[] {
             id: "logout",
             domain: "account",
             command: "yc logout [--remote] [--json]",
-            summary: "清除本机绑定配置与系统密钥库中的设备凭证；加 --remote 会同步吊销云端设备授权。",
+            summary: "清除本机绑定配置与系统密钥库中的设备凭证；加 --remote 会请求吊销云端授权。请检查 --json 返回的 remoteRevoked，若为 false 请在网站核对授权。",
             params: [{ name: "--remote", type: "boolean", defaultValue: "false", description: "同时向云端发送 POST /api/bridge/v1/unpair 吊销该设备" }],
             examples: [
                 { label: "仅清理本机凭证", command: "yc logout" },
@@ -404,7 +418,7 @@ export function buildCliCommands(origin: string): CliCommandDoc[] {
             domain: "canvas",
             command: "yc canvas create --title <标题> [--desc <说明>] [--use]",
             aliases: ["yc canvas new"],
-            summary: "在当前账号下新建一块空白在线画布，返回 canvasId 与初始 revision；传 --use 可同时切换为默认画布。",
+            summary: "在当前账号下新建一块空白在线画布，返回 id 与初始 revision；传 --use 可同时切换为默认画布。",
             params: [
                 { name: "--title", type: "string", required: true, description: "画布标题（也可直接作为第一个位置参数传入）" },
                 { name: "--desc", type: "string", description: "画布描述或备注" },
@@ -427,7 +441,8 @@ export function buildCliCommands(origin: string): CliCommandDoc[] {
             id: "canvas-get",
             domain: "canvas",
             command: "yc canvas get [canvasId] [--summary | --full] [--out <文件路径>]",
-            summary: "读取画布内容与最新 revision。默认 summary 模式截断超长正文以节省 Agent 上下文；full 模式导出全部节点与连线。",
+            summary: "读取画布与最新 revision。默认最多返回 120 个节点、200 条连线和每个节点前 240 字。媒体节点的 content 为提示词，resourceId 指向产物。",
+            notes: "查看 truncatedNodes、truncatedConnections 和节点的 contentTruncated 判断是否需要读取全文。--summary 和 --full 只能选一个。",
             params: [
                 { name: "[canvasId]", type: "string", defaultValue: "默认画布", description: "目标画布 ID；省略时使用 context.json 或 YINGCE_CANVAS_ID" },
                 { name: "--summary", type: "boolean", defaultValue: "true", description: "摘要模式（返回节点 ID、类型、标题、resourceId 与截断正文）" },
@@ -459,14 +474,14 @@ export function buildCliCommands(origin: string): CliCommandDoc[] {
             domain: "canvas",
             command: "yc canvas node add [canvasId] --type <类型> --title <标题> [选项...]",
             summary: "向画布添加一个节点，支持长文本文件/管道输入、本地图片/视频一键上传并挂载、自动防重叠排版与自动连线。",
-            notes: "若不传 --x / --y，服务端会自动按现有节点边界计算无重叠坐标；指定 --after <nodeId> 会自动排在该节点右侧。",
+            notes: "默认自动排版，--after 优先排在参考节点右侧。手动定位须同时传 --x 和 --y，不与 --auto-layout 同用。--upload 和 --resource 二选一，资源须就绪且与节点类型匹配。",
             params: [
                 { name: "[canvasId]", type: "string", defaultValue: "默认画布", description: "目标画布 ID（可省略）" },
-                { name: "--type", type: "enum", defaultValue: "text", description: "节点类型：text | image | video | audio | note" },
+                { name: "--type", type: "enum", defaultValue: "text", description: "支持 text、image、video、audio 等。note 会保存为 text" },
                 { name: "--title", type: "string", description: "节点标题" },
                 { name: "--id", type: "string", description: "可选：自定义节点 ID（省略时自动生成）" },
                 { name: "--content", type: "string", description: "文本正文内容；传 - 表示从标准输入 stdin 读取" },
-                { name: "--content-file", type: "path", description: "从本地文件读取文本正文（支持最多 32000 字，传 - 读 stdin）" },
+                { name: "--content-file", type: "path", description: "与 --content 二选一。正文最多 32000 字，媒体提示词最多 16000 字，传 - 读 stdin" },
                 { name: "--resource", type: "string", description: "绑定已存在的云端 resourceId（服务端自动校验归属）" },
                 { name: "--upload", type: "path", description: "自动上传本地图片/视频/音频文件并直接绑定到新节点" },
                 { name: "--after", type: "string", description: "将新节点自动排版到指定 nodeId 的右侧" },
@@ -527,11 +542,11 @@ export function buildCliCommands(origin: string): CliCommandDoc[] {
             domain: "canvas",
             command: "yc canvas batch [canvasId] --file <ops.json | -> [--rev N]",
             summary: "一次原子提交 1~25 项画布操作（add_node / update_node / connect_nodes / delete_node），避免多次往返与中间版本冲突。",
-            notes: '文件支持 {"expectedRevision": 3, "ops": [...]} 对象格式，也兼容直接传入 [...] 裸数组。',
+            notes: "文件可传含 expectedRevision 和 ops 的对象，或直接传操作数组。创建节点可指定 position 或使用 afterNodeId 和 connectFrom 自动排版、连线。更新用 patch 提交 title、content 或 position，可只改一个坐标。批量操作前请读取最新 revision。",
             params: [
                 { name: "[canvasId]", type: "string", defaultValue: "默认画布", description: "目标画布 ID（可省略）" },
                 { name: "--file", type: "path", required: true, description: "包含 ops 数组的 JSON 文件路径；传 - 从 stdin 读取" },
-                { name: "--rev", type: "int64", defaultValue: "0", description: "可选：覆盖 JSON 中的 expectedRevision" },
+                { name: "--rev", type: "int64", defaultValue: "0", description: "正数会覆盖 JSON 中的 expectedRevision" },
             ],
             examples: [
                 { label: "从文件原子提交多节点与连线", command: "yc canvas batch --file ./storyboard-ops.json --rev 3 --json" },
@@ -541,8 +556,10 @@ export function buildCliCommands(origin: string): CliCommandDoc[] {
 {
   "expectedRevision": 1,
   "ops": [
-    { "type": "add_node", "nodeId": "n1", "nodeType": "text", "title": "分镜01", "content": "特写：雨滴打在青石板上" },
-    { "type": "add_node", "nodeId": "n2", "nodeType": "image", "title": "起幅图", "afterNodeId": "n1", "connectFrom": "n1" }
+    { "type": "add_node", "nodeId": "n1", "nodeType": "text", "content": "雨滴打在青石板上", "position": { "x": 120, "y": 120 } },
+    { "type": "add_node", "nodeId": "n2", "nodeType": "image", "title": "起幅图", "afterNodeId": "n1" },
+    { "type": "update_node", "nodeId": "n1", "patch": { "title": "分镜01", "position": { "y": 180 } } },
+    { "type": "connect_nodes", "fromNodeId": "n1", "toNodeId": "n2" }
   ]
 }
 EOF`,
@@ -556,14 +573,14 @@ EOF`,
             domain: "drama",
             command: "yc drama list [--status <状态>] [--page <页码>] [--limit <条数>]",
             aliases: ["yc drama ls"],
-            summary: "列出当前账号下的短剧项目列表、当前状态、总集数与更新时间。",
+            summary: "分页列出短剧项目。项目 ID 取自 items[].project.id，状态与集数见 items[].status、items[].episodeCount。",
             params: [
                 { name: "--status", type: "string", description: "可选状态过滤（如 draft / running / paused / completed）" },
                 { name: "--page", type: "int", defaultValue: "1", description: "页码" },
                 { name: "--limit", type: "int", defaultValue: "20", description: "数量上限（最大 50）" },
             ],
             examples: [
-                { label: "列出全部短剧项目", command: "yc drama list" },
+                { label: "列出首批短剧项目", command: "yc drama list" },
                 { label: "JSON 格式列出进行中项目", command: "yc drama list --status running --json" },
             ],
         },
@@ -582,7 +599,7 @@ EOF`,
             id: "drama-episodes",
             domain: "drama",
             command: "yc drama episodes [dramaId] / yc drama episode get [dramaId] <episodeId|集号>",
-            summary: "episodes 列出全部分集；episode get 读取单集剧本、剧情段与全部分镜镜头详情（支持直接传 1-based 集号如 1）。",
+            summary: "episodes 列出全部分集；episode get 读取单集剧本、剧情段与分镜。成片资源见 episode.finalResourceId，分段视频见 segments[].videoResourceId。",
             params: [
                 { name: "[dramaId]", type: "string", defaultValue: "默认短剧", description: "短剧项目 ID（省略时读 context.json）" },
                 { name: "<episodeId|集号>", type: "string | int", required: true, description: "分集 ID，或直接传第几集的数字（例如 1）" },
@@ -597,46 +614,72 @@ EOF`,
             id: "drama-casts",
             domain: "drama",
             command: "yc drama casts [dramaId]",
-            summary: "列出短剧项目下的角色、场景、道具定妆档案及其定妆图 resourceId。",
+            summary: "从 casts[] 查看角色、场景与道具。可用的定妆图和声音样本分别见 imageResourceId、voiceSampleResourceId。",
             params: [{ name: "[dramaId]", type: "string", defaultValue: "默认短剧", description: "短剧项目 ID（可省略）" }],
             examples: [
                 { label: "查看角色与场景定妆表", command: "yc drama casts" },
-                { label: "JSON 输出（供提取定妆图 resourceId 下载）", command: "yc drama casts --json" },
+                { label: "读取可下载的定妆图和声音样本 ID", command: "yc drama casts --json" },
+            ],
+        },
+        {
+            id: "drama-quote",
+            domain: "drama",
+            command: "yc drama quote [dramaId] / yc drama quote --name <名称> (--file <文件> | --text <正文>) [--format <格式>] [--style <画风>]",
+            summary: "试算整剧费用，不建立项目或操作单。已有项目只传 ID 或使用默认项目。新项目传名称和正文，不能同时传 ID。",
+            notes: "estimate.minMicrocredits 和 estimate.maxMicrocredits 按整剧估算，100 万微积分等于 1 积分。请核对 estimate.priced、estimate.note 和 estimateScope，部分模型可能无法估价，重试费用以实际执行为准。",
+            params: [{ name: "[dramaId]", type: "string", defaultValue: "默认短剧", description: "只估算已有项目时使用" }, { name: "--name", type: "string", description: "估算新项目时必填" }, ...DRAMA_SOURCE_PARAMS],
+            examples: [
+                { label: "估算已有项目并查看预算、已付和冻结金额", command: "yc drama quote drama_01xyz --json" },
+                { label: "用本地小说估价", command: 'yc drama quote --name "暴雨夜退婚" --file ./novel.txt --format novel --json' },
             ],
         },
         {
             id: "drama-create",
             domain: "drama",
-            command: "yc drama create --name <项目名> (--file <文件> | --text <正文>) [--format novel|script|storyboard] [--style <画风>] [--start] [--use]",
-            summary: "从本地小说/剧本/分镜文件或标准输入创建短剧项目草稿，支持创建后立即开工或设为默认上下文。",
+            command: "yc drama create --name <项目名> (--file <文件> | --text <正文>) --idempotency-key <键> [--format <格式>] [--style <画风>] [--use | --start --max-credits <积分>]",
+            summary: "默认立即保存可编辑的短剧草稿。传 --start 时先生成待审批的操作单，账号本人在网站批准后才创建项目并开工。",
+            notes: "先用 yc drama quote 估价，并用 yc account balance 核对余额。status=pending 时请本人打开 approvalUrl 审批，然后用 yc operation get 查询原单。",
             params: [
                 { name: "--name", type: "string", required: true, description: "短剧项目名称" },
-                { name: "--file", type: "path", description: "本地正文文件路径（支持 UTF-8 文本/MD，传 - 从 stdin 读取；与 --text 二选一）" },
-                { name: "--text", type: "string", description: "直接传入小说/剧本/分镜正文" },
-                { name: "--format", type: "enum", defaultValue: "novel", description: "输入格式：novel（小说原文）| script（剧本）| storyboard（分镜表）" },
-                { name: "--style", type: "string", description: "可选：画面风格提示词" },
-                { name: "--start", type: "boolean", defaultValue: "false", description: "创建后立即启动自动生产流水线（会消耗积分，建议先确认余额）" },
-                { name: "--use", type: "boolean", defaultValue: "false", description: "创建后设为当前默认短剧项目" },
+                ...DRAMA_SOURCE_PARAMS,
+                DRAMA_KEY_PARAM,
+                { name: "--start", type: "boolean", defaultValue: "false", description: "申请创建并开工，必须同时指定 --max-credits" },
+                DRAMA_LIMIT_PARAM,
+                { name: "--use", type: "boolean", defaultValue: "false", description: "将新草稿设为默认项目，不能与 --start 同用" },
             ],
             examples: [
-                { label: "导入本地小说创建草稿并设为默认", command: 'yc drama create --name "暴雨夜退婚" --file ./novel.txt --format novel --use' },
-                { label: "导入剧本并指定电影感画风", command: 'yc drama create --name "霓虹暗影" --file ./script.md --format script --style "赛博朋克写实电影质感"' },
+                { label: "创建草稿并设为默认项目", command: 'yc drama create --name "暴雨夜退婚" --file ./novel.txt --idempotency-key rain-draft-01 --use --json' },
+                { label: "申请创建另一个项目并开工", command: 'yc drama create --name "霓虹暗影" --file ./script.md --format script --idempotency-key neon-create-01 --start --max-credits 80 --json' },
             ],
         },
         {
             id: "drama-actions",
             domain: "drama",
-            command: "yc drama start|pause|retry [dramaId] [--scope all|images|videos]",
-            summary: "控制短剧流水线启停，或按范围一键重试失败的定妆图/分镜图/视频镜头。",
-            notes: "start 与 retry 属于计费操作，Agent 调用前应先用 yc account balance 向用户确认余额与范围。",
+            command: "yc drama start|pause|retry [dramaId] --idempotency-key <键> [--max-credits <积分>] [--scope all|images|videos]",
+            summary: "pause 直接暂停后续制作，已提交任务仍可能结算。start 和 retry 须指定 --max-credits 并等待网站审批。retry 仅重试已暂停或已完成项目中当前失败的作业。",
+            notes: "请先核对项目、余额和范围。status=pending 表示尚未执行，请本人打开 approvalUrl 审批。批准后网站自动执行，用 yc operation get 查询结果。",
             params: [
-                { name: "[dramaId]", type: "string", defaultValue: "默认短剧", description: "短剧项目 ID（可省略）" },
-                { name: "--scope", type: "enum", defaultValue: "all", description: "仅 retry 支持：all（全部失败项）| images（仅图片）| videos（仅视频）" },
+                { name: "[dramaId]", type: "string", defaultValue: "默认短剧", description: "目标项目 ID" },
+                DRAMA_KEY_PARAM,
+                DRAMA_LIMIT_PARAM,
+                { name: "--scope", type: "enum", defaultValue: "all", description: "仅 retry 可用。all 包括文本、参考图和剧情段视频，images 仅参考图，videos 仅剧情段视频" },
             ],
             examples: [
-                { label: "启动短剧流水线", command: "yc drama start" },
-                { label: "暂停正在执行的项目", command: "yc drama pause drama_01xyz" },
-                { label: "仅重试失败的视频镜头", command: "yc drama retry --scope videos --json" },
+                { label: "申请开工", command: "yc drama start drama_01xyz --idempotency-key rain-start-01 --max-credits 80 --json" },
+                { label: "暂停正在制作的项目", command: "yc drama pause drama_01xyz --idempotency-key rain-pause-01 --json" },
+                { label: "申请仅重试失败的视频", command: "yc drama retry drama_01xyz --scope videos --idempotency-key rain-retry-01 --max-credits 12.5 --json" },
+            ],
+        },
+        {
+            id: "operation-get",
+            domain: "drama",
+            command: "yc operation get <operationId>",
+            summary: "按回执的 id 只读查询本设备提交的操作单。status=pending 时请本人到绑定站点的审批页核对 summary 和积分上限。",
+            notes: "status=completed 表示操作已执行。创建、开工和暂停返回 result.projectId 和 result.production（status、stage）。重试返回 result.jobs、result.casts、result.segments 等重新排队的数量。后续进度用 yc drama get 查询。",
+            params: [{ name: "<operationId>", type: "string", required: true, description: "操作单号，取自短剧写入回执的 id" }],
+            examples: [
+                { label: "查询审批和执行结果", command: "yc operation get work_01abc --json" },
+                { label: "只看操作单状态", command: "yc operation get work_01abc -q" },
             ],
         },
 
@@ -646,10 +689,10 @@ EOF`,
             domain: "resource",
             command: "yc resource list [--kind image|video|audio|file] [--limit 20] / yc resource get <resourceId>",
             aliases: ["yc resource ls"],
-            summary: "列出云端媒体资源或查询单个资源的尺寸、时长、MIME 类型、文件大小与状态。",
+            summary: "从 resources[].id 取得资源 ID，按 ID 查询尺寸、时长、MIME 类型、文件大小与状态。",
             params: [
                 { name: "--kind", type: "enum", description: "可选过滤：image | video | audio | file" },
-                { name: "--limit", type: "int", defaultValue: "20", description: "返回条数上限（最大 50）" },
+                { name: "--limit", type: "int", defaultValue: "20", description: "返回条数上限（最大 100）" },
                 { name: "<resourceId>", type: "string", required: true, description: "resource get 的目标资源 ID" },
             ],
             examples: [
@@ -662,13 +705,13 @@ EOF`,
             domain: "resource",
             command: "yc resource download <resourceId> [-o <目录或文件路径>]",
             aliases: ["yc resource dl"],
-            summary: "将云端图片、视频或音频流式下载到本地（支持 401 自动刷新与断点临时文件保护），供本地 FFmpeg / Blender / 剪映精修。",
+            summary: "将云端图片、视频或音频流式下载到本地（下载完成后才将 .part 临时文件改为目标文件名），供本地 FFmpeg / Blender / 剪映精修。",
             params: [
                 { name: "<resourceId>", type: "string", required: true, description: "要下载的资源 ID" },
-                { name: "-o, --out", type: "path", defaultValue: ".", description: "输出目录（自动沿用云端文件名）或完整输出文件路径" },
+                { name: "-o, --out", type: "path", defaultValue: ".", description: "已存在的输出目录或完整文件路径" },
             ],
             examples: [
-                { label: "下载到工作目录", command: "yc resource download res_01abc -o ./work/" },
+                { label: "下载到当前目录", command: "yc resource download res_01abc -o ." },
                 { label: "下载并重命名", command: "yc resource download res_01abc --out ./work/shot01.mp4 --json" },
             ],
         },
@@ -677,7 +720,7 @@ EOF`,
             domain: "resource",
             command: "yc resource upload <localFile> [--kind image|video|audio|file]",
             aliases: ["yc resource up"],
-            summary: "将本地渲染产物或参考图上传至影策云端，返回新生成的 resourceId（可直接用于 yc canvas node add --resource）。",
+            summary: "将本地渲染产物或参考图上传至影策云端，返回资源的 id（可直接用于 yc canvas node add --resource）。",
             params: [
                 { name: "<localFile>", type: "path", required: true, description: "本地文件路径" },
                 { name: "--kind", type: "enum", description: "可选：image | video | audio | file（默认按后缀自动推断）" },
@@ -716,22 +759,23 @@ EOF`,
         {
             id: "model-schema",
             domain: "model_task",
-            command: "yc model schema <modelId>",
+            command: "yc model schema <modelRef>",
             aliases: ["yc model get"],
             summary: "查询指定模型实时支持的参数约束（支持画幅、时长范围、分辨率档位、参考图上限等），直接输出 JSON。",
-            params: [{ name: "<modelId>", type: "string", required: true, description: "来自 yc model list 的模型 ID" }],
-            examples: [{ label: "查看某视频模型支持的参数约束", command: "yc model schema doubao-seedance-1-0-pro" }],
+            params: [{ name: "<modelRef>", type: "string", required: true, description: "使用 yc model list 返回的 modelRef 区分同名渠道模型" }],
+            examples: [{ label: "查看某视频模型支持的参数约束", command: "yc model schema <modelRef> --json" }],
         },
         {
             id: "task-get",
             domain: "model_task",
-            command: "yc task get <taskId> [--wait] [--interval 3s] [--timeout 10m]",
-            summary: "查询异步任务的状态、阶段、进度与错误；加 --wait 可持续轮询直到进入终态（completed / succeeded / failed / cancelled）。",
+            command: "yc task get <taskId> [--wait [--interval 3s] [--timeout 10m]]",
+            summary: "查询生成任务。--wait 会等待 status 变为 succeeded、failed 或 cancelled。检查 error 和 resultStatus，ready 表示有可读结果，partial 表示结果不全，unavailable 表示结果不可用。",
+            notes: "text 最多 32000 字。resources[] 最多 20 项，每项含 resourceId、mediaType 和 mimeType。若 textTruncated 或 resourcesTruncated 为 true，请到网站查看完整结果。可用 yc resource download 下载资源。",
             params: [
                 { name: "<taskId>", type: "string", required: true, description: "在线任务 ID" },
-                { name: "--wait", type: "boolean", defaultValue: "false", description: "阻塞轮询直到任务结束（轮询过程日志写入 stderr，不污染 stdout JSON）" },
-                { name: "--interval", type: "duration", defaultValue: "3s", description: "轮询间隔（Go duration 格式，如 2s、5s，最低 1s）" },
-                { name: "--timeout", type: "duration", defaultValue: "10m", description: "最长等待超时时间（如 5m、15m）" },
+                { name: "--wait", type: "boolean", defaultValue: "false", description: "等待任务结束。普通模式进度写入 stderr，--json 和 -q 不输出进度" },
+                { name: "--interval", type: "duration", defaultValue: "3s", description: "仅搭配 --wait，轮询间隔最低 1s" },
+                { name: "--timeout", type: "duration", defaultValue: "10m", description: "仅搭配 --wait，须为正时长。超时停止本次等待，云端任务可能仍在运行" },
             ],
             examples: [
                 { label: "单次查询任务状态", command: "yc task get task_01abc --json" },
@@ -770,7 +814,7 @@ EOF`,
             id: "mcp-and-config",
             domain: "skill_mcp",
             command: "yc mcp / yc mcp-config [--install claude|codex|cursor|antigravity]",
-            summary: "yc mcp 启动标准输入输出（stdio）MCP 服务暴露全部 18 个影策工作台工具；yc mcp-config 打印配置命令或一键安全写入对应 Agent 配置文件。",
+            summary: "yc mcp 启动本地 stdio MCP，使用当前设备绑定。yc mcp-config 打印配置命令，传 --install 可写入目标 Agent 的配置文件。",
             params: [{ name: "--install", type: "enum", description: "（mcp-config）直接将 yingce stdio MCP 合并写入目标 Agent 配置文件：claude | codex | cursor | antigravity" }],
             examples: [
                 { label: "打印本机二进制接入命令", command: "yc mcp-config" },
@@ -800,7 +844,7 @@ EOF`,
             id: "start-update",
             domain: "daemon",
             command: "yc start / yc desktop-serve / yc update --base-url <url>",
-            summary: "start 在无头 Linux / 终端中启动长连接守护进程；desktop-serve 供 Tauri 桌面壳以 sidecar 模式启动；update 打印版本更新命令。",
+            summary: "start 在无头 Linux / 终端中启动长连接守护进程；desktop-serve 供 Tauri 桌面壳以 sidecar 模式启动；update 仅显示当前版本、校验清单和 /bridge 安装指引，不会自动更新。",
             params: [{ name: "--base-url", type: "url", required: true, description: "（update）Release 下载基址" }],
             examples: [{ label: "启动终端后台守护进程", command: "yc start" }],
         },

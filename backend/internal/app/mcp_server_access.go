@@ -20,7 +20,7 @@ import (
 
 const mcpAccessTokenPrefix = "wsyh_mcp_"
 
-var mcpAccessScopes = []string{"read", "write", "generate", "skills", "resources", "projects", "memory", "ecommerce"}
+var mcpAccessScopes = append([]string{"read", "write", "generate", "skills", "resources", "projects", "memory", "ecommerce"}, mcpWorkScopes...)
 
 type MCPAccessTokenInput struct {
 	Name          string   `json:"name"`
@@ -180,6 +180,9 @@ func (s *Service) CreateMCPAccessToken(userID string, input MCPAccessTokenInput)
 	}
 	canvasIDs, err := normalizeMCPCanvasIDs(input.CanvasIDs)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateMCPWorkScopes(scopes, canvasIDs); err != nil {
 		return nil, err
 	}
 	allowedIPs, err := normalizeMCPAllowedIPs(input.AllowedIPs)

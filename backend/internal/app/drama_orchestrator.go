@@ -117,6 +117,7 @@ type dramaRun struct {
 	production *model.DramaProduction
 	project    *model.Project
 	settings   DramaSettings
+	approval   *dramaApproval
 	meta       dramaBibleMeta
 	casts      []model.DramaCast
 	castByID   map[string]*model.DramaCast
@@ -165,7 +166,17 @@ func (s *Service) tickDrama(productionRow *model.DramaProduction) error {
 	if err != nil {
 		return err
 	}
-	run := &dramaRun{s: s, production: productionRow, project: project, settings: parseDramaSettings(productionRow.SettingsJSON), meta: parseDramaBibleMeta(productionRow.BibleJSON)}
+	stored, err := readStoredDramaSettings(productionRow.SettingsJSON)
+	if err != nil {
+		slog.Warn("drama scheduler skipped invalid settings", "project", productionRow.ProjectID, "error", err)
+		return nil
+	}
+	run := &dramaRun{s: s, production: productionRow, project: project, settings: stored.DramaSettings, approval: stored.Approval, meta: parseDramaBibleMeta(productionRow.BibleJSON)}
+	if run.approval.retrying() && productionRow.Status == model.DramaStatusRunning {
+		// 只重试原工序。临时禁用会增加模型调用或切换模型的步骤，不改动用户保存的配置。
+		run.settings.AutoFallbackModel, run.settings.AutoSafeRewrite, run.settings.KeyframeFirst = false, false, false
+		run.settings.FallbackModels = DramaFallbackModels{}
+	}
 	run.pendingShotDeletes, err = s.repo.PendingDramaShotEpisodes(project.ID)
 	if err != nil {
 		return err
@@ -182,8 +193,10 @@ func (s *Service) tickDrama(productionRow *model.DramaProduction) error {
 		if err := run.loadCasts(); err != nil {
 			return err
 		}
-		if err := run.plan(); err != nil {
-			return err
+		if !run.approval.retrying() {
+			if err := run.plan(); err != nil {
+				return err
+			}
 		}
 		// plan 内分集失败会把作品置为暂停，本轮不能再按运行中派发生成任务。
 		allowGeneration = run.production.Status == model.DramaStatusRunning
@@ -233,7 +246,7 @@ func (r *dramaRun) syncJobs() error {
 	for i := range jobs {
 		job := &jobs[i]
 		condenseHeld := false
-		if job.Status == model.DramaJobFailed {
+		if job.Status == model.DramaJobFailed && r.approval.forJob(r.production, job).allows(job) {
 			// 暂停后掉出运行中列表的可恢复失败：拉回运行并重新排队下载/保存。
 			if err := r.recoverFailedJobMedia(job); err != nil {
 				var deferred *dramaSyncDeferred
@@ -331,8 +344,8 @@ type dramaSubmitRejected struct{ message string }
 func (e *dramaSubmitRejected) Error() string { return e.message }
 
 func dramaReject(err error) error {
-	if err == nil {
-		return nil
+	if err == nil || dramaApprovalStopsDispatch(err) || errors.Is(err, repository.ErrDramaJobChanged) {
+		return err
 	}
 	var rejected *dramaSubmitRejected
 	if errors.As(err, &rejected) {
@@ -391,6 +404,9 @@ func (r *dramaRun) syncRunningJob(job *model.DramaJob) error {
 		}
 		if err := r.settleTaskAttempt(job, task, firstNonEmpty(task.Error, "生成失败")); err != nil {
 			return err
+		}
+		if r.approval.retrying() && r.approval.allows(job) {
+			return r.failJob(job, firstNonEmpty(task.Error, "生成失败"))
 		}
 		// 若安全合规润色或关键帧图片前置任务本身失败，回退为常规媒体重提或失败，不卡死状态。
 		if handled, err := r.recoverMediaPrepFailure(job, task); err != nil || handled {
@@ -508,6 +524,9 @@ type dramaTextOutputIssue struct {
 func (e *dramaTextOutputIssue) Error() string { return e.message }
 
 func (r *dramaRun) resolveInvalidTextOutput(job *model.DramaJob, issue *dramaTextOutputIssue) error {
+	if r.approval.retrying() && r.approval.allows(job) {
+		return r.failJob(job, issue.message)
+	}
 	// 第一阶段自愈：若原输出含有效文本但 JSON 格式受损，先在同作业内走一次轻量 AI JSON 格式化修复，不浪费已生成剧情。
 	if continued, err := r.repairInvalidJSONOutput(job, issue); err == nil && continued != nil {
 		previousTaskID := job.TaskID
@@ -1336,6 +1355,13 @@ func (r *dramaRun) dispatch(allowGeneration bool) error {
 	if err != nil {
 		return err
 	}
+	if r.approval.retrying() && allowGeneration {
+		queued = slices.DeleteFunc(queued, func(job model.DramaJob) bool { return !r.approval.allows(&job) })
+		if len(queued) == 0 && len(r.running) == 0 {
+			r.production.Status, r.production.PauseReason = model.DramaStatusPaused, "本次审批范围内的重试已结束"
+			return nil
+		}
+	}
 	sortDramaJobsForDispatch(queued)
 	scopedWork := !allowGeneration && slices.ContainsFunc(queued, func(job model.DramaJob) bool { return job.RunWhilePaused })
 	if scopedWork {
@@ -1348,6 +1374,10 @@ func (r *dramaRun) dispatch(allowGeneration bool) error {
 		return err
 	}
 	r.applyPromptDependencies(queued, waits)
+	if allowGeneration && r.approval.retrying() && len(r.running) == 0 && !slices.ContainsFunc(queued, func(job model.DramaJob) bool { return waits[job.ID] == "" }) {
+		r.production.Status, r.production.PauseReason = model.DramaStatusPaused, "重试依赖尚未就绪，请先处理等待事项"
+		return nil
+	}
 	// 预算按订单口径保守判断：流水线与画布精修的实收加上所有未结算订单的冻结额。每轮只汇总一次，
 	// 本轮新提交任务的冻结额逐项累加；同时把流水线实收回写到 spent_microcredits 缓存。
 	var committed int64
@@ -1362,6 +1392,9 @@ func (r *dramaRun) dispatch(allowGeneration bool) error {
 	}
 	for i := range queued {
 		job := &queued[i]
+		if !allowGeneration && r.approval.forJob(r.production, job) != nil {
+			continue
+		}
 		if r.heldStoryboards[job.EpisodeID] && job.Kind != model.DramaJobScript {
 			continue
 		}
@@ -1394,6 +1427,10 @@ func (r *dramaRun) dispatch(allowGeneration bool) error {
 			return nil
 		}
 		task, skip, err := r.submit(job)
+		if dramaApprovalStopsDispatch(err) {
+			r.production.Status, r.production.PauseReason = model.DramaStatusPaused, err.Error()
+			return nil
+		}
 		if errors.Is(err, errDramaVideoWaiting) {
 			continue
 		}
@@ -2707,7 +2744,26 @@ func (r *dramaRun) createTaskWith(job *model.DramaJob, choice DramaModelChoice, 
 	}
 	input["config"], input["mode"], input["prompt"] = config, capability, prompt
 	req := CreateTaskRequest{ProjectID: r.project.ID, Type: "canvas_" + capability, Operation: operation, Prompt: prompt, LogicalModelID: choice.LogicalModelID, Model: choice.ModelKey, Input: input}
-	task, err := r.s.submitDramaTask(r.project.UserID, req, job)
+	approvalID := ""
+	if grant := r.approval.forJob(r.production, job); grant != nil {
+		if r.production.Status != model.DramaStatusRunning {
+			return nil, repository.ErrDramaJobChanged
+		}
+		if !grant.allows(job) || (grant.retrying() && (job.Status != model.DramaJobQueued || capability != dramaDispatchPool(job.Kind))) {
+			return nil, dramaReject(errors.New("网站审批未授权该工序或追加生成"))
+		}
+		if grant.retrying() {
+			if reading, err := dramaJobSkillReading(job); err != nil || reading != nil {
+				return nil, dramaReject(errors.New("技能选章和正文生成需要多次调用，请在短剧工坊确认后继续制作"))
+			}
+		}
+		approvalID = grant.ID
+	}
+	task, err := r.s.submitDramaTask(r.project.UserID, req, job, approvalID)
+	// 结果回写时也可能直接提交修复、精简等后续任务，额度不足时同样暂停。
+	if dramaApprovalStopsDispatch(err) {
+		r.production.Status, r.production.PauseReason = model.DramaStatusPaused, err.Error()
+	}
 	// 准入只说“指定的模型不存在”；作品里可能选了多个模型，点名是哪一个、去哪里改。
 	var modelErr *ModelError
 	if errors.As(err, &modelErr) && modelErr.ErrorCode == ErrCodeInvalidModelSelection {
@@ -3130,8 +3186,8 @@ func dramaRenderSize(aspect string) (int, int) {
 	return 1080, 1920
 }
 
-func (s *Service) submitDramaTask(userID string, req CreateTaskRequest, job *model.DramaJob) (*model.Task, error) {
-	if s.dramaTaskHook != nil {
+func (s *Service) submitDramaTask(userID string, req CreateTaskRequest, job *model.DramaJob, approvalID string) (*model.Task, error) {
+	if s.dramaTaskHook != nil && approvalID == "" {
 		return s.dramaTaskHook(userID, req, nil)
 	}
 	prepare := &creationTaskPreparation{}
@@ -3152,6 +3208,7 @@ func (s *Service) submitDramaTask(userID string, req CreateTaskRequest, job *mod
 		return nil, err
 	}
 	task.InputJSON = string(encoded)
+	task.ApprovalID = approvalID
 	return s.persistDramaTask(job, task, prepare.Order)
 }
 
@@ -3167,14 +3224,8 @@ func (s *Service) persistDramaTask(job *model.DramaJob, task *model.Task, order 
 	// 读到的状态时生效；期间被取消或重试则整笔回滚，不留下已扣费却没人认领的任务。
 	s.storageMu.Lock()
 	err = s.repo.Transaction(func(repo *repository.Repository) error {
-		if !job.RunWhilePaused {
-			status, err := repo.DramaProductionStatusForUpdate(job.ProjectID)
-			if err != nil {
-				return err
-			}
-			if status != model.DramaStatusRunning {
-				return repository.ErrDramaJobChanged
-			}
+		if err := checkDramaTaskApproval(repo, job, task, order); err != nil {
+			return err
 		}
 		if err := createTaskWithStorageQuotaRepository(repo, task, order, policy); err != nil {
 			return err

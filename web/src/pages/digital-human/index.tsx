@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useLocation } from "react-router";
 import { App, Button, ConfigProvider, Select, Spin } from "antd";
 import { ChevronRight, CircleUserRound, Copy, History, Pause, Plus, Save, Trash2, UserRound } from "lucide-react";
 import { AppDrawer } from "@/components/ui/product/app-drawer";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { usePersonas } from "@/components/digital-human/picker";
-import { type DigitalHumanProfile, emptyPersona, personaFromRecord, personaIssue } from "@/lib/digital-human/profile";
+import { manualSyncRows, useCreativeRecord } from "@/hooks/use-creative-record";
+import { type DigitalHumanProfile, type PersonaData, emptyPersona, personaFromRecord, personaIssue } from "@/lib/digital-human/profile";
 import { captureUserSession, getActiveUserScope } from "@/lib/user-scope";
-import { deleteCreativeRecord, listCreativeRecords, saveCreativeRecord } from "@/services/api/creative-library";
+import { deleteCreativeRecord, listCreativeRecords, saveCreativeRecord, type CreativeRecord } from "@/services/api/creative-library";
 import { modelSelectionLabel, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { Composer, draftFromPerformance, freshDraft, type Draft } from "./composer";
 import { addOutfit, ProfileEditor } from "./profile-editor";
-import { checkPrice, formats, prepareBatch, runBatch, type PerformanceData, type Production } from "./production";
+import { checkPrice, formats, medium, models, prepareBatch, runBatch, type PerformanceData, type Production } from "./production";
 import { Results } from "./results";
 import "./studio.css";
 
@@ -23,10 +25,14 @@ function newPerson(): DigitalHumanProfile {
 }
 const empty = newPerson();
 
-function isProduction(record: Production) {
+type StudioRecord = CreativeRecord<PerformanceData | PersonaData>;
+function isProduction(record: StudioRecord): record is Production & { kind: "performance" } {
     const { data } = record;
     return (
+        record.kind === "performance" &&
         data &&
+        typeof data === "object" &&
+        "format" in data &&
         Object.hasOwn(formats, data.format) &&
         typeof data.model === "string" &&
         typeof data.person?.name === "string" &&
@@ -38,6 +44,10 @@ function isProduction(record: Production) {
     );
 }
 
+function waitingForResult(row: StudioRecord) {
+    return isProduction(row) && row.data.segments.some((segment) => segment.state === "pending");
+}
+
 export default function DigitalHumanPage() {
     const userId = useUserStore((s) => s.user?.id);
     return <Studio key={userId} />;
@@ -45,6 +55,8 @@ export default function DigitalHumanPage() {
 
 function Studio() {
     const { message, modal } = App.useApp();
+    const { search } = useLocation();
+    const [requested, setRequested] = useState(() => new URLSearchParams(search).get("recordId") || undefined);
     const people = usePersonas();
     const config = useEffectiveConfig();
     const [edited, setEdited] = useState<DigitalHumanProfile>();
@@ -58,13 +70,48 @@ function Studio() {
     const operation = useRef<AbortController | null>(null);
     const pauseNext = useRef(false);
     const top = useRef<HTMLDivElement>(null);
-    const history = useQuery({ queryKey: ["creative-library", getActiveUserScope(), "performance"], queryFn: ({ signal }) => listCreativeRecords<PerformanceData>("performance", signal), enabled: historyOpen, staleTime: 0 });
+    const history = useQuery({
+        queryKey: ["creative-library", getActiveUserScope(), "performance"],
+        queryFn: ({ signal }) => listCreativeRecords<PerformanceData>("performance", signal),
+        enabled: historyOpen,
+        staleTime: 0,
+        refetchOnWindowFocus: true,
+        refetchInterval: ({ state }) => (state.status === "success" && state.data?.some(waitingForResult) ? 10_000 : false),
+    });
+    const latest = useCreativeRecord<PerformanceData | PersonaData>(requested ?? record?.id, waitingForResult);
     const person = edited ?? people.data?.[0] ?? empty;
+    const newer = people.data?.find((row) => row.id === person.id && row.version > person.version);
     const busy = !!activity;
-    const blocked = busy || !!offer;
+    const blocked = busy || !!offer || !!requested;
     const running = activity === "生成中" || activity === "同步任务";
 
     useEffect(() => () => operation.current?.abort(), []);
+    const refreshPeople = people.refetch;
+    useEffect(() => {
+        const refresh = () => void refreshPeople({ cancelRefetch: false });
+        refresh();
+        window.addEventListener("focus", refresh);
+        return () => window.removeEventListener("focus", refresh);
+    }, [refreshPeople]);
+    useEffect(() => {
+        const row = latest.data;
+        if (requested) {
+            if (latest.isPending) return;
+            setRequested(undefined);
+            if (row && isProduction(row)) {
+                setRecord(row);
+                setEdited(people.data?.find((p) => p.id === row.data.person.id));
+            } else if (row?.kind === "persona" && row.data && typeof row.data === "object" && "outfits" in row.data) {
+                setEdited(personaFromRecord({ ...row, data: row.data }));
+            } else message.error(latest.error instanceof Error ? latest.error.message : "无法打开这份数字人记录，请重新选择");
+            return;
+        }
+        if (blocked) return;
+        if (row && record && row.id === record.id && row.version > record.version && isProduction(row)) setRecord(row);
+        // 固定当前档案，避免新版排序将编辑中的人物切换为另一人。
+        if (!changed && newer) setEdited(newer);
+        else if (!edited && people.data?.length) setEdited(people.data.find((p) => p.id === record?.data.person.id) ?? people.data[0]);
+    }, [requested, latest.data, latest.isPending, latest.error, blocked, record, people.data, changed, newer, edited, message]);
     function edit(next: DigitalHumanProfile) {
         setEdited(next);
         setChanged(true);
@@ -176,10 +223,26 @@ function Studio() {
             throw error;
         }
     }
+    async function sync(target: Production, signal: AbortSignal) {
+        const segments = await manualSyncRows(target, target.data.segments, latest.refetch, signal);
+        if (!segments) {
+            message.info("已刷新工作单和制作进度");
+            return;
+        }
+        await submit({ ...target, data: { ...target.data, segments } }, [], signal);
+    }
     function generate() {
         if (!offer || operation.current) return;
         const { data, current, items } = offer;
         setOffer(undefined);
+        if (!models(config, medium(data.format)).includes(data.model)) {
+            message.warning("原模型在网页中不可用，请重新选择并核价");
+            return;
+        }
+        if (current && latest.data?.id === current.id && latest.data.version > current.version) {
+            message.warning("制作进度已更新，请重新核价");
+            return;
+        }
         if (Date.now() - offer.createdAt > 60_000) {
             message.info("报价已过期，已重新核价，请再次确认");
             void work("核对素材和报价", async (signal) => {
@@ -203,7 +266,7 @@ function Studio() {
     }
     function reuse(target: Production, next: Draft) {
         // 历史快照只能另存或临时沿用，不能用旧版本覆盖已更新的默认档案。
-        const person = target.data.person;
+        const person = target.data.format === "audio" && next.format === "audio" ? { ...target.data.person, voiceModel: target.data.model } : target.data.person;
         const latest = people.data?.find((row) => row.id === person.id);
         const selected = latest && latest.version === person.version ? person : { ...person, id: "", version: 0 };
         const replace = () => {
@@ -215,7 +278,10 @@ function Studio() {
         else ifClean(replace);
     }
     const activate = (selection: DigitalHumanProfile) => ifClean(() => select(selection));
-    const options = (people.data ?? []).map((row) => ({ value: row.id, label: row.name + " · v" + row.version }));
+    const options = (people.data ?? []).map((row) => {
+        const shown = row.id === person.id ? person : row;
+        return { value: row.id, label: shown.name + " · v" + shown.version };
+    });
     if (person.id && !options.some((v) => v.value === person.id)) options.unshift({ value: person.id, label: person.name + " · v" + person.version });
     return (
         <main className="app-workspace-page dh-page">
@@ -247,6 +313,14 @@ function Studio() {
                                     </Button>
                                 </div>
                             )}
+                            {newer && changed && (
+                                <div className="dh-line">
+                                    <span className="dh-subtle dh-grow">档案已更新到 v{newer.version}，可另存本次修改。</span>
+                                    <Button size="small" disabled={blocked} onClick={() => activate(newer)}>
+                                        载入新版
+                                    </Button>
+                                </div>
+                            )}
                             <Select<string>
                                 aria-label="选择已保存档案"
                                 value={person.id || undefined}
@@ -255,6 +329,9 @@ function Studio() {
                                 disabled={blocked || !options.length}
                                 showSearch={{ optionFilterProp: "label" }}
                                 options={options}
+                                onOpenChange={(open) => {
+                                    if (open) void people.refetch();
+                                }}
                                 onChange={(id) => {
                                     const selected = people.data?.find((row) => row.id === id);
                                     if (selected) activate(selected);
@@ -268,7 +345,7 @@ function Studio() {
                             <div className="dh-stack dh-person-save">
                                 <p>直接创作时，修改只对本次生效。保存后可在其他创作中选用。</p>
                                 <div className="dh-line">
-                                    <Button icon={<Save size={15} />} disabled={blocked || (!changed && !!person.id)} onClick={() => save()}>
+                                    <Button icon={<Save size={15} />} disabled={blocked || !!newer || (!changed && !!person.id)} onClick={() => save()}>
                                         保存档案
                                     </Button>
                                     {person.id && (
@@ -276,13 +353,22 @@ function Studio() {
                                             <Button icon={<Copy size={14} />} disabled={blocked} onClick={() => save(true)}>
                                                 另存
                                             </Button>
-                                            <Button type="text" aria-label="删除数字人档案" icon={<Trash2 size={15} />} disabled={blocked} onClick={() => remove(person)} />
+                                            <Button type="text" aria-label="删除数字人档案" icon={<Trash2 size={15} />} disabled={blocked || !!newer} onClick={() => remove(person)} />
                                         </>
                                     )}
                                 </div>
                             </div>
                         </section>
                         <section className="dh-panel dh-main" aria-label="创作与作品">
+                            {requested && <Spin />}
+                            {record && latest.isError && (
+                                <div className="dh-line">
+                                    <span className="dh-error">暂时无法读取最新进度，已保留当前记录。</span>
+                                    <Button size="small" onClick={() => void latest.refetch()}>
+                                        重试
+                                    </Button>
+                                </div>
+                            )}
                             {activity && (
                                 <div className="dh-summary" role="status">
                                     <Spin size="small" />
@@ -318,7 +404,7 @@ function Studio() {
                                     onQuote={quote}
                                     onClose={() => start()}
                                     onReuse={() => reuse(record, draftFromPerformance(record.data))}
-                                    onSync={() => void work("同步任务", (signal) => submit(record, [], signal))}
+                                    onSync={() => void work("同步任务", (signal) => sync(record, signal))}
                                     onAdopt={(id) => {
                                         edit(addOutfit(person, id));
                                         start();

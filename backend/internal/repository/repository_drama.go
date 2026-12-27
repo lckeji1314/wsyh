@@ -78,7 +78,8 @@ var ErrDramaDraftStarted = errors.New("drama draft started")
 func (r *Repository) ReplaceDramaDraft(project *model.Project, chapters []model.ProjectUnit, production *model.DramaProduction, episodes []model.DramaEpisode) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		var current model.DramaProduction
-		if err := tx.First(&current, "project_id = ? AND user_id = ?", project.ID, project.UserID).Error; err != nil {
+		// 与站内审批开工串行，不能用开工前读到的草稿整行覆盖已生效的制作授权。
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, "project_id = ? AND user_id = ?", project.ID, project.UserID).Error; err != nil {
 			return err
 		}
 		var jobs int64

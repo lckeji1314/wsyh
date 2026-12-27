@@ -1,15 +1,19 @@
 ---
 title: MCP 外部接入、连接与市场
-description: 外部 Agent 接入影策、令牌与生成审批，以及站内助手连接第三方 MCP 的配置和边界
+description: 外部 Agent 的权限设置、画布生成和创作工作单审批，以及站内助手连接第三方 MCP 的配置
 ---
 
 # MCP 外部接入、连接与市场
 
-影策的 MCP 有两个方向：在主侧栏「MCP 接入」授权外部 Agent 操作影策；在「Agent 设置 → 工具与连接」让站内助手调用第三方服务。两者使用独立的令牌、配置与审批记录。
+在主侧栏「MCP 接入」授权外部 Agent 操作影策。要让站内助手调用第三方服务，请到「Agent 设置 → 工具与连接」。两者使用独立的令牌、配置与审批记录。
+
+「本地连接」用于配对设备。外部 Agent 也可以通过已配对的 Bridge 使用本机 stdio MCP。`/api/bridge/v1/mcp/*` 是设备的 HTTP 接口，配置远程 MCP 时请使用 `/api/mcp`。
 
 ## 外部 Agent 接入影策
 
-新建和编辑授权时，可从「只读分析」「画布创作」「完整创作」开始，也可自定义勾选。展开可用工具清单即可核对拟授权的范围。方案不会自动加入项目、记忆或电商权限。限制到指定画布后，不能新建画布、搜索全局素材库或直接从全局库添加素材。媒体生成仍需登录网站独立审批。
+新建或编辑授权时，从「只读分析」「画布创作」「完整创作」选择起点，展开可用工具清单核对范围。「完整创作」在画布创作基础上增加生成权限。账号、项目、记忆、电商、短剧、复刻、数字人、转交和设备协作需分别勾选。已有授权不会自动获得这些新增权限。
+
+画布生成在「操作审批」核对，批准后由外部 Agent 提交。短剧、复刻、数字人、画布转交和设备工作单在「创作与协作」核对，批准后由网站执行。
 
 在「操作记录」按画布、操作类型和状态筛选已保存的回执。点击操作名称展开详情，点击「定位节点」查看画布结果。来源取自接入凭据登记的名称或授权备注，历史回执缺失时显示「来源未记录」。预计积分来自报价，实际扣费和退款以订单结算为准。普通读取不产生操作回执。
 
@@ -31,7 +35,7 @@ IP 白名单最多 32 项，支持 IPv4、IPv6 和 CIDR 网段；空列表表示
 
 ### 安装票据与密钥边界
 
-安装提示词只携带短期 `wsyh_setup_` 票据，默认 15 分钟有效且不晚于授权到期，不包含长期 MCP 密钥。公开安装指南通过 `/api/mcp-install/guide/<SHA256>.md` 提供，正文不含凭据；Agent 必须核对原始字节摘要，失败即停止，不猜测其他下载地址或关闭 HTTPS 证书校验。
+安装提示词只携带短期 `wsyh_setup_` 票据，默认 15 分钟有效且不晚于授权到期，不包含长期 MCP 密钥。公开安装指南通过 `/api/mcp-install/guide/<SHA256>.md` 提供，正文不含凭据；Agent 必须核对原始字节摘要，失败即停止，不猜测其他下载地址或关闭 HTTPS 证书校验。 如果站点更新了安装指南，旧链接或摘要可能已失效。尚未兑换时请从原授权重新生成安装提示词，已安装的有效密钥可继续使用。
 
 Agent 将票据放在同源 `POST /api/mcp-install/redeem` 的 Authorization 请求头中，带稳定随机 `claimId`、识别出的 `clientName` 和实际 `guideSHA256`。兑换响应仍使用网站 `{code,data,msg,reason}` 信封；只有成功时 `data.credential` 才是本机私有配置所用的 `wsyh_mcp_` 密钥。票据只能绑定一个 claim；有效期内相同 claim 可重试取得同一密钥，以恢复响应丢失。不同 claim、权限版本变化、撤销、到期和 IP 拒绝不会另行发放密钥。
 
@@ -43,13 +47,24 @@ Agent 将票据放在同源 `POST /api/mcp-install/redeem` 的 Authorization 请
 
 | Scope | 能力 |
 | --- | --- |
-| `read` | 读取画布、节点类型、结构化文本、模型目录与任务状态 |
+| `read` | 读取画布、节点类型、结构化文本、画布模型和任务状态。配合账号级授权可查询模型目录、规格和试算价格 |
 | `write` | 创建与编辑授权画布、节点、连线、布局和结构化创作对象；与 `skills` 组合可加入公开技能 |
-| `generate` | 与 `write` 组合准备和提交媒体生成；取消任务仍受归属与画布限制 |
+| `generate` | 与 `write` 组合准备和提交画布生成。涉及短剧开工、复刻分析与制作、数字人生成时还需要对应业务权限 |
 | `skills` | 浏览、检索和读取已加入技能、搜索市场简介、读取生成提示词模板 |
 | `resources` | 与 `read` 组合读取素材元数据、文本和图片，查看画布图片 |
 | `projects` | 与 `read` 组合读取项目目录和短剧上下文 |
 | `memory` | 读取用户创作偏好及已开启的长期记忆 |
+| `ecommerce` | 只读本人商品、方案、最近同步的商品视频分镜及成功作品摘要 |
+| `account` | 查看个人账号、用户组及各类积分的可用和冻结余额 |
+| `drama_read`、`drama_write` | 读取短剧、分集、设定和整剧估算。增加写权限后可创建、开工、暂停和重试 |
+| `remake_read`、`remake_write` | 读取复刻记录和模板。增加写权限后可管理草稿与模板、申请拆镜、分析和制作 |
+| `digital_human_read`、`digital_human_write` | 读取数字人档案、作品和音色。增加写权限后可导入角色、保存档案、管理作品和申请生成 |
+| `transfer`、`team_transfer` | 个人画布包导入导出。团队画布与素材转交还需团队权限和相应空间的拥有者身份 |
+| `bridge_read`、`bridge_run` | 查询本地连接设备与能力。增加执行权限后可申请设备协作 |
+
+限定画布时，只开放授权范围内的工具。无法新建画布、浏览全局素材库或直接从全局库添加素材，也无法使用账号模型目录、电商、账号、短剧工坊、复刻、数字人、转交和设备协作工具。原有的 `drama_get_context` 仍按画布与项目权限检查。
+
+短剧、复刻、数字人的写权限分别依赖同类读权限。设备执行需要同时勾选设备读取。读取含素材的记录、复刻拆镜与制作、导入角色或保存数字人档案还需 `resources`。复刻中引用数字人另需 `digital_human_read`。转交要求同时具备 `read`、`write` 和 `resources`。`team_transfer` 还需 `transfer`。
 
 存储容量超额进入只读状态时，仍可管理或撤销 MCP 授权、安装客户端并调用读取工具。`/api/mcp` 按具体工具重新校验容量；画布写入及生成继续受存储写入限制和任务准入检查约束。
 
@@ -123,12 +138,19 @@ DeepSeek Harness 将单条 Cordis patch 合入 `$DSH_HOME/cordis.patch.yml`，�
 | 操作与任务 | `operation_list`、`operation_get`、`task_list`、`task_get_batch`、`task_wait`、`task_get`、`task_cancel` |
 | 素材与上下文 | `resource_list`、`canvas_add_assets`、`resource_read`、`canvas_inspect_image`、`profile_read`、`memory_read`、`projects_list`、`drama_get_context` |
 | 电商只读 | `ecommerce_project_list`、`ecommerce_product_read`、`ecommerce_plan_read`、`ecommerce_script_read`、`ecommerce_results_list` |
+| 个人账号和模型 | `account_whoami`、`account_balance`、`model_catalog`、`model_schema`、`model_quote` |
+| 创作与协作工作单 | `work_list`、`work_get`。复刻与数字人任务可用 `work_task_list`、`work_task_get`、`work_task_wait`、`work_task_cancel` |
+| 短剧工坊 | `drama_list`、`drama_get`、`drama_episode`、`drama_casts`、`drama_quote`、`drama_create`、`drama_start`、`drama_pause`、`drama_retry` |
+| 画布转交 | `transfer_export`、`transfer_import`、`transfer_status`、`transfer_team_list`、`transfer_team_canvases`、`transfer_team_export`、`transfer_team_import`、`transfer_team_copy`、`transfer_team_publish` |
+| 设备协作 | `bridge_device_list`、`bridge_capabilities_get`、`bridge_artifact_list`、`bridge_media_inspect`、`bridge_jianying_draft`、`bridge_comfyui_render`、`bridge_job_get`、`bridge_job_cancel` |
+| 智能复刻 | `remake_start`、`remake_analyze`、`remake_adapt`、`remake_apply_template`、`remake_build_production`、`remake_build_batch`、`remake_produce` |
+| 数字人 | `persona_character_list`、`persona_import_character`、`persona_save`、`persona_voice_list`、`persona_generate` |
 
 结构化画布写入必须使用最新快照、工具要求的版本或 hash，以及稳定的 `idempotencyKey`。网络中断后保留相同键和参数查询或重试，不能用新键假定上次未执行。站内画布仍受节点编辑租约、活动生成和现有保存冲突规则保护。
 
 `capabilities_get({})` 返回分组后的工具名、权限、限制和工作流程。传入 `toolName` 可单独读取已授权工具的参数定义。限定画布时，不展示创建画布及全局记忆、项目、资源目录工具。参数错误会尽可能给出 `field`、`issue`、`allowedValues` 和 `requiredAction`，批量参数按从零开始的下标定位。
 
-未开放素材导入或上传、短剧业务写入、账号管理、任意 shell 或任意网络请求。预演工具处理场景数据，不代表外部 Agent 获得浏览器渲染、截图或录像能力。
+外部 MCP 不提供任意文件上传、账号管理、shell 或任意网络请求。预演工具只处理场景数据。浏览器渲染、截图或录像仍由用户在网页中操作。
 
 ### 批量修改预览
 
@@ -156,6 +178,75 @@ DeepSeek Harness 将单条 Cordis patch 合入 `$DSH_HOME/cordis.patch.yml`，�
 使用 `resource_list` 时，传 `page=1` 进入个人素材库，按 `query`、`kind`、`category` 和 `folderId` 筛选。第一页含文件夹清单。省略筛选和页码时，沿用最近资源列表。用 `resource_read` 加 `variant=thumbnail` 可优先读取现成的图片缩略图。使用 `canvas_add_assets`，传入 1 到 20 个可插入的 `assetIds`、`canvasId`、最新 `snapshotHash` 和 `idempotencyKey`，即可在画布中引用原文件。失败时整批不写入，重试同一请求沿用原操作键。
 
 首版通过 MCP **Tools** 暴露这些能力。`resource_read` 是工具名称，并非已经实现标准 `resources/read`；同样，模板工具不等于已经注册 MCP `prompts/list` / `prompts/get`。客户端只需支持工具发现与调用。
+
+### 账号与模型试算
+
+启用 `account` 后，用 `account_whoami` 核对当前账号及用户组。用 `account_balance` 区分可用和冻结余额，通用积分按赠送、充值、历史来源拆分，图片和视频专用积分单列。`creditsEnabled=false` 表示站点未开启积分。
+
+具备 `read` 且已开放账号、短剧、复刻、数字人、转交或设备协作任一权限时，用 `model_catalog` 按 `capability`、`source`、`search` 筛选，每页 30 项。`vision` 筛选能理解图片或视频的文本模型。将返回的 `selection` 原样传给 `model_schema` 和 `model_quote`。逻辑模型只填 `logicalModelId`，系统模型填 `channelId` 和 `model`。试算不调用上游、不冻结积分，文本报价按预估用量计算。画布生成请沿用下面的 `model_list` 字段。
+
+### 创作与协作工作单
+
+1. 外部 Agent 先核对权限、目标、版本和费用。正式写入时为本次操作提供稳定的 `idempotencyKey`（8–128 字节）。同一请求断线后保持参数和键不变，用 `work_list` 找回工作单，用 `work_get` 传 `workId` 查看状态和结果。
+2. 收到 `pending` 时，把返回的审批链接交给用户。用户登录后打开「MCP 接入 → 创作与协作」（`/mcp?tab=works`）或直达 `/mcp?work=工作单ID`，核对来源、目标、操作内容、报价或估算、费用上限和截止时间。涉及肖像、声音或动作的工作单，需逐单确认使用权。
+3. **点击批准即开始执行。** 可勾选多单一起核对，网站逐单提交，结果可能不同。单张工作单包含多项生成时会一起提交，需要试做时应先单独申请一项。工作单无需再调用 `generation_submit`。创建普通短剧草稿、暂停制作等操作无需审批，执行后直接返回回执。
+4. `submitted` 表示任务已提交。`awaiting_web` 表示还需在网页中处理画布包。工作单过期、权限变更或版本冲突时先核对原记录和实际结果，确需重新操作再发起新申请。客户端只可查看本授权、当前版本和对应凭据所允许的工作单。设备发起的短剧操作通过该设备查询。
+
+### 短剧工坊
+
+启用短剧后，先用 `drama_list` 查找作品。`drama_get` 查看制作进度，`drama_episode` 接受分集 ID 或从 1 开始的集号字符串，`drama_casts` 查看角色、道具和场景。读取可用资源编号还需 `resources`。
+
+- **建稿。** `drama_create` 传入名称，正文在 `sourceText` 和 `chapters` 中选一种。`inputFormat` 可选 `novel`、`script` 或 `storyboard`。默认保存为可编辑草稿，此时省略 `maxCredits`。传 `autoStart=true` 时，创建和开工一起等待网站批准。
+- **估算和开工。** `drama_quote` 接受拟创建内容或单独的 `projectId`。整剧估算可能只覆盖部分模型，具体看 `estimate.priced` 和 `estimate.note`。开工、恢复和重试另需 `generate` 和正数 `maxCredits`。本次新增消费上限以积分为单位，作品预算 `budgetMicrocredits` 以微积分为单位，二者同时生效。
+- **暂停和重试。** `drama_start` 可启动草稿或恢复已暂停、已完成的作品。`drama_pause` 暂停后续制作，已提交的任务仍可能结算。`drama_retry` 用于已暂停或已完成作品，只重试当前失败项，每项最多新建一笔订单。`scope` 可选 `all`、`images` 或 `videos`。工作单完成后，继续用 `drama_get` 核对作品进度。
+
+### 复刻与数字人的档案、版本和素材
+
+以下记录与网站共用。用相应前缀加 `list` 查找记录，加 `versions` 和 `recordId` 查看版本，两种列表每页 20 项。例如 `persona_record_versions` 列出一个数字人的历史版本。
+
+| 记录 | 工具前缀 | 保存工具 | 可读取的版本 |
+| --- | --- | --- | --- |
+| 数字人档案 | `persona_record_` | `persona_save` | 当前及历史版本 |
+| 数字人作品 | `persona_performance_` | `persona_performance_save` | 最新进度 |
+| 复刻模板 | `remake_template_` | `remake_template_save` | 当前及历史版本 |
+| 复刻草稿与制作记录 | `remake_record_` | `remake_record_save` | 最新进度 |
+
+- 用相应的 `get` 工具传 `recordId` 读取正文。省略 `version` 时读取当前版本。小记录直接返回 `data`。大记录每段最多 48 KiB，分段读取时固定首段返回的 `version`，把 `nextOffset` 作为下次的 `offset`，按顺序拼接 `dataJSON`。
+- 新建模板、草稿或作品时传 `name`、`data` 和 `idempotencyKey`。更新时附 `recordId` 和当前 `version`，仅改名可省略 `data`。作品的 `data.person` 和复刻草稿的 `data.draft.persona` 只引用本人已保存的 `{id,version}`，不得代填使用授权。
+- 删除时用相应的 `delete` 工具传 `recordId`、当前 `version` 和 `idempotencyKey`。用户在网站确认后，记录及其全部历史版本都会删除，素材和已提交任务保留。
+
+**智能复刻**
+
+1. 用 `remake_start` 新建草稿。文案传 `text`，图片传已保存的 `resourceId`。视频先用 `remake_media_extract` 提交本人已有的视频资源，再用 `remake_media_get` 查看拆镜进度。拆镜完成后，创建草稿时同时传 `resourceId` 和 `mediaId`。要中止拆镜可用 `remake_media_cancel`。
+2. `remake_analyze` 只分析素材。视频可用 `startShot`、`endShot` 指定原镜号范围（含两端）。用 `remake_adapt` 或 `remake_apply_template` 另存方案。
+3. `remake_build_production` 按整篇或逐镜建立制作清单。要用同一模板处理多件商品，或用多份同类模板试作同一商品，使用 `remake_build_batch` 传 `templates` 和 `products`。建立清单不会下单。
+4. 用 `remake_produce` 指定 `rowIds`，每批最多 20 行。先试做一行，查看效果并读取最新版本后再选其余行。分析与制作分别核价、审批。
+
+**数字人**
+
+从 `persona_character_list` 找到角色和版本，用 `persona_import_character` 导入，或用 `persona_save` 新建档案。修改时指定 `personaId` 和当前 `version`，在 `profile` 里只传需要改变的字段，传 `outfits` 会整体替换造型。用 `persona_voice_list` 核对当前配音模型可用的音色。保存声音样本不会自动克隆音色。
+
+`persona_generate` 支持形象设计、自由表演、静默动作、台词视频、音频参考和朗读，每次最多 20 段。用从 0 开始的 `segmentIndex` 单独试做。要使用指定音色，先选 `format=audio` 制作朗读音频，再选 `format=drive` 把保存的音频作为 `tracks` 传入。直接使用 `speak` 时由视频模型演绎台词。
+
+**核价与结果**
+
+`remake_analyze`、`remake_produce` 和 `persona_generate` 支持 `quoteOnly=true` 试算，试算无需幂等键和积分上限。正式申请须提供幂等键和本批次积分上限 `maxCredits`。申请数量须在当前可用排队名额内。用户批准后，用 `work_task_list` 按 `workId` 找到任务，或用 `work_task_get` 按 `taskId` 查询结果、结算和 `writebackStatus`。`work_task_wait` 最多等待 20 秒，`work_task_cancel` 按原任务编号请求取消。若生成成功但写回失败，请核对原任务的结果和费用，避免重复生成。
+
+### 画布包与团队转交
+
+使用 `transfer_export` 或 `transfer_import` 时，选择站内轻量包（`internal`）或含实际媒体的完整包（`portable`）。导出传 1–100 个已保存的 `canvasIds`。导入默认新建画布，合并到已有画布时传 `target.canvasId` 和当前 `target.revision`，可附落点 `x`、`y`。
+
+两种包都由本人在网站批准后继续。在工作单内点击「打包并下载」，或点击「选择本机 ZIP」后「开始导入」。外部 Agent 只用 `transfer_status` 查询进度，不传本机路径、文件或领取凭证。下载回执只能证明网站已发起下载。若回执发送失败，使用「重交回执」补交原编号即可。
+
+团队拥有者可用 `transfer_team_list` 和 `transfer_team_canvases` 核对空间与画布版本。团队包导入导出另传 `teamId`。同站复制用 `transfer_team_copy` 指定不同的来源和目标。`sourceTeamId` 和 `targetTeamId` 至少填一项，省略的一侧为个人空间。副本会占用接收空间容量。个人存储的素材或未同步画稿无法直接站内复制，可在保存画稿的设备上从网页导出完整包。
+
+用 `transfer_team_publish` 可把一项可共享的个人文本、图片、视频或音频素材发布到团队。再次申请发布同一素材会新增团队版本。
+
+### 本地设备协作
+
+站点开启本地连接后，用 `bridge_device_list` 和 `bridge_capabilities_get` 核对设备、在线状态和实际能力。媒体质检与剪映草稿从 `bridge_artifact_list` 选择本人已就绪的 Bridge 产物，所选文件合计不超过 256 MiB。设备下载需要站点配置有效的 `CANVAS_PUBLIC_BASE_URL`。固定的 ComfyUI 文生图流程使用设备上的 `.safetensors` 模型文件名，禁止传目录、任意脚本或自定义工作流。
+
+网站按单批准后，设备仍按本机策略处理。用原 `workId` 和 `jobId` 调用 `bridge_job_get`，单次可等 20 秒。出现 `awaiting_local_elevation` 时需要用户在目标电脑确认。剪映草稿和 ComfyUI 输出保存在设备端。`bridge_job_cancel` 仅能请求取消本授权派发的任务，无法撤回已有本机结果。
 
 ### 单次媒体生成与网站审批
 

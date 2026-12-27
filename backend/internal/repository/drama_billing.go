@@ -1,6 +1,10 @@
 package repository
 
-import "yingce/backend/internal/model"
+import (
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"yingce/backend/internal/model"
+)
 
 // DramaBillingTotals 是短剧作品按计费订单汇总的花费，每次读取都按订单当前状态重算，历史数据不需要迁移：
 //   - Charged 是已结算订单的实收（actual_amount_microcredits），已扣除差额退回；
@@ -74,4 +78,48 @@ func (r *Repository) DramaBillingTotals(userID string, projectIDs []string) (map
 		totals[row.ProjectID] = item
 	}
 	return totals, nil
+}
+
+// 在同一个事务内锁定作品、重读预算与授权，再汇总订单、创建任务。SQLite 不支持 FOR UPDATE。
+func (r *Repository) DramaBillingProductionForUpdate(userID, projectID string) (*model.DramaProduction, error) {
+	if r.db.Dialector.Name() == "sqlite" {
+		if err := r.db.Model(&model.DramaProduction{}).Where("project_id = ? AND user_id = ?", projectID, userID).
+			UpdateColumn("revision", gorm.Expr("revision")).Error; err != nil {
+			return nil, err
+		}
+	}
+	var row model.DramaProduction
+	err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("user_id", "project_id", "status", "stage", "settings_json", "budget_microcredits", "revision", "updated_at").
+		Where("project_id = ? AND user_id = ?", projectID, userID).Take(&row).Error
+	return &row, err
+}
+
+type DramaApprovalUsage struct {
+	ProjectMicrocredits  int64
+	ApprovalMicrocredits int64
+	JobTasks             int64
+}
+
+// 作品与本轮授权共用一份订单快照。换线后冻结额可能下降，未结算时仍须预留
+// 原订单的可扣上限。已结算按实收，已退款的本轮媒体仍可能经人工恢复而补扣，
+// 不能把同一笔许可再用于另一张订单。任务的 request_id 记录对应短剧作业。
+func (r *Repository) DramaApprovalUsage(userID, projectID, approvalID, jobID string) (DramaApprovalUsage, error) {
+	canvases := r.db.Model(&model.CanvasProject{}).Select("id").Where("user_id = ? AND project_id = ?", userID, projectID)
+	orders := r.db.Table("tasks").
+		Select(`tasks.approval_id, tasks.request_id, CASE
+			WHEN b.status = ? THEN b.actual_amount_microcredits
+			WHEN b.status = ? AND tasks.approval_id = ? AND b.capability IN ('image','video') THEN b.charge_limit_microcredits
+			WHEN b.status = ? THEN 0
+			WHEN b.charge_limit_set AND b.charge_limit_microcredits > b.amount_microcredits THEN b.charge_limit_microcredits
+			ELSE b.amount_microcredits END AS amount`, model.BillingStatusSettled, model.BillingStatusRefunded, approvalID, model.BillingStatusRefunded).
+		Joins("JOIN billing_orders b ON b.id = tasks.billing_order_id AND b.user_id = tasks.user_id").
+		Where("tasks.user_id = ? AND (tasks.project_id = ? OR tasks.project_id IN (?))", userID, projectID, canvases)
+	var usage DramaApprovalUsage
+	err := r.db.Table("(?) AS charges", orders).
+		Select(`COALESCE(SUM(amount), 0) AS project_microcredits,
+			COALESCE(SUM(CASE WHEN approval_id = ? THEN amount ELSE 0 END), 0) AS approval_microcredits,
+			COUNT(CASE WHEN approval_id = ? AND request_id = ? THEN 1 END) AS job_tasks`, approvalID, approvalID, jobID).
+		Scan(&usage).Error
+	return usage, err
 }

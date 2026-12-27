@@ -174,14 +174,7 @@ func creativeResourceIDs(input CreativeRecordInput) ([]string, error) {
 }
 
 func (s *Service) SaveCreativeRecord(userID, id string, req CreativeRecordInput) (*CreativeRecordOutput, error) {
-	req.Name = strings.TrimSpace(req.Name)
-	if userID == "" || !creativeKind(req.Kind) || req.Name == "" || utf8.RuneCountInString(req.Name) > 120 {
-		return nil, BadAuthRequest("请选择记录类型，名称填写 1 至 120 个字符")
-	}
-	if (id == "" && req.Version != 0) || (id != "" && req.Version < 1) {
-		return nil, BadAuthRequest("保存前请核对当前版本")
-	}
-	ids, err := creativeResourceIDs(req)
+	ids, err := validateCreativeRecordInput(userID, id, &req)
 	if err != nil {
 		return nil, err
 	}
@@ -191,76 +184,110 @@ func (s *Service) SaveCreativeRecord(userID, id string, req CreativeRecordInput)
 	}
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
-	now := time.Now().UTC()
-	record := model.CreativeRecord{ID: id, UserID: userID, Kind: req.Kind, Version: req.Version + 1, CreatedAt: now, UpdatedAt: now}
-	keepHistory := req.Kind == "persona" || req.Kind == "template"
+	var result *CreativeRecordOutput
 	err = s.repo.Transaction(func(tx *repository.Repository) error {
-		if err := tx.LockCreativeOwner(userID); err != nil {
-			return err
-		}
-		size := int64(len(req.Name) + len(req.Data))
-		delta := size
-		if id == "" {
-			record.ID = newID()
-		} else {
-			current, err := tx.CreativeRecordForUpdate(userID, id)
-			if err != nil {
-				return err
-			}
-			if current.Kind != req.Kind || current.Version != req.Version {
-				return repository.ErrCreationConflict
-			}
-			record.CreatedAt = current.CreatedAt
-			if !keepHistory {
-				oldSize, err := tx.CreativeRevisionBytes(userID, id, current.Version)
-				if err != nil {
-					return err
-				}
-				delta -= oldSize
-			}
-		}
-		ready, err := tx.CreativeResourcesReady(userID, ids)
-		if err != nil {
-			return err
-		}
-		if !ready {
-			return BadAuthRequest("有素材尚未就绪、已删除或不属于当前账号，请重新选择")
-		}
-		usage, err := tx.UserStructuredStorageUsage(userID)
-		if err != nil {
-			return err
-		}
-		_, creationBytes, err := tx.CreationStorageUsage(userID)
-		if err != nil {
-			return err
-		}
-		if err := validateStructuredStorageQuotaWithPolicy(usage, "creative", false, creationBytes+delta, policy.Resource); err != nil {
-			return err
-		}
-		revision := model.CreativeRevision{RecordID: record.ID, UserID: userID, Version: record.Version, Name: req.Name, DataJSON: string(req.Data), ByteCount: size, CreatedAt: now}
-		return tx.SaveCreativeRevision(record, revision, ids, keepHistory)
+		var saveErr error
+		result, saveErr = persistCreativeRecordTx(tx, userID, id, req, ids, policy)
+		return saveErr
 	})
 	if err != nil {
 		return nil, creationError(err)
+	}
+	return result, nil
+}
+
+// 网页和 MCP 共用版本、素材归属和容量校验。调用方持有 storageMu，可与任务和回执一起提交。
+func saveCreativeRecordTx(tx *repository.Repository, userID, id string, req CreativeRecordInput, policy RuntimePolicySetting) (*CreativeRecordOutput, error) {
+	ids, err := validateCreativeRecordInput(userID, id, &req)
+	if err != nil {
+		return nil, err
+	}
+	return persistCreativeRecordTx(tx, userID, id, req, ids, policy)
+}
+
+func validateCreativeRecordInput(userID, id string, req *CreativeRecordInput) ([]string, error) {
+	req.Name = strings.TrimSpace(req.Name)
+	if userID == "" || !creativeKind(req.Kind) || req.Name == "" || utf8.RuneCountInString(req.Name) > 120 {
+		return nil, BadAuthRequest("请选择记录类型，名称填写 1 至 120 个字符")
+	}
+	if (id == "" && req.Version != 0) || (id != "" && req.Version < 1) {
+		return nil, BadAuthRequest("保存前请核对当前版本")
+	}
+	return creativeResourceIDs(*req)
+}
+
+func persistCreativeRecordTx(tx *repository.Repository, userID, id string, req CreativeRecordInput, ids []string, policy RuntimePolicySetting) (*CreativeRecordOutput, error) {
+	now := time.Now().UTC()
+	record := model.CreativeRecord{ID: id, UserID: userID, Kind: req.Kind, Version: req.Version + 1, CreatedAt: now, UpdatedAt: now}
+	keepHistory := req.Kind == "persona" || req.Kind == "template"
+	if err := tx.LockCreativeOwner(userID); err != nil {
+		return nil, err
+	}
+	size := int64(len(req.Name) + len(req.Data))
+	delta := size
+	if id == "" {
+		record.ID = newID()
+	} else {
+		current, err := tx.CreativeRecordForUpdate(userID, id)
+		if err != nil {
+			return nil, err
+		}
+		if current.Kind != req.Kind || current.Version != req.Version {
+			return nil, repository.ErrCreationConflict
+		}
+		record.CreatedAt = current.CreatedAt
+		if !keepHistory {
+			oldSize, err := tx.CreativeRevisionBytes(userID, id, current.Version)
+			if err != nil {
+				return nil, err
+			}
+			delta -= oldSize
+		}
+	}
+	ready, err := tx.CreativeResourcesReady(userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	if !ready {
+		return nil, BadAuthRequest("有素材尚未就绪、已删除或不属于当前账号，请重新选择")
+	}
+	usage, err := tx.UserStructuredStorageUsage(userID)
+	if err != nil {
+		return nil, err
+	}
+	_, creationBytes, err := tx.CreationStorageUsage(userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateStructuredStorageQuotaWithPolicy(usage, "creative", false, creationBytes+delta, policy.Resource); err != nil {
+		return nil, err
+	}
+	revision := model.CreativeRevision{RecordID: record.ID, UserID: userID, Version: record.Version, Name: req.Name, DataJSON: string(req.Data), ByteCount: size, CreatedAt: now}
+	if err := tx.SaveCreativeRevision(record, revision, ids, keepHistory); err != nil {
+		return nil, err
 	}
 	req.Version = record.Version
 	return &CreativeRecordOutput{CreativeRecordInput: req, ID: record.ID, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt}, nil
 }
 
 func (s *Service) DeleteCreativeRecord(userID, id string, version int64) error {
-	if userID == "" || id == "" || version < 1 {
-		return BadAuthRequest("删除前请核对档案和版本")
-	}
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 	return creationError(s.repo.Transaction(func(tx *repository.Repository) error {
-		current, err := tx.CreativeRecordForUpdate(userID, id)
-		if err != nil {
-			return err
-		}
-		if current.Version != version {
-			return repository.ErrCreationConflict
-		}
-		return tx.DeleteCreativeRecord(userID, id, version)
+		return deleteCreativeRecordTx(tx, userID, id, version)
 	}))
+}
+
+func deleteCreativeRecordTx(tx *repository.Repository, userID, id string, version int64) error {
+	if userID == "" || id == "" || version < 1 {
+		return BadAuthRequest("删除前请核对档案和版本")
+	}
+	current, err := tx.CreativeRecordForUpdate(userID, id)
+	if err != nil {
+		return err
+	}
+	if current.Version != version {
+		return repository.ErrCreationConflict
+	}
+	return tx.DeleteCreativeRecord(userID, id, version)
 }

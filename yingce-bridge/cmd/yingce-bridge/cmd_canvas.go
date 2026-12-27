@@ -43,8 +43,8 @@ func runCanvasList(ctx context.Context, args []string, opts outputOpts) error {
 	search := fs.String("search", "", "按标题搜索")
 	page := fs.Int("page", 1, "页码")
 	limit := fs.Int("limit", 20, "数量上限")
-	if err := fs.Parse(args); err != nil {
-		return badArgs("%v", err)
+	if err := parseFlags(fs, args, 0); err != nil {
+		return err
 	}
 	_, client, err := newCloudClient()
 	if err != nil {
@@ -106,10 +106,13 @@ func runCanvasCreate(ctx context.Context, args []string, opts outputOpts) error 
 	title := fs.String("title", "", "画布标题")
 	desc := fs.String("desc", "", "画布描述")
 	use := fs.Bool("use", false, "创建后设为默认画布")
-	if err := fs.Parse(args); err != nil {
-		return badArgs("%v", err)
+	if err := parseFlags(fs, args, 1); err != nil {
+		return err
 	}
 	t := strings.TrimSpace(*title)
+	if t != "" && fs.NArg() != 0 {
+		return badArgs("画布标题只能指定一次")
+	}
 	if t == "" && fs.NArg() > 0 {
 		t = strings.TrimSpace(fs.Arg(0))
 	}
@@ -150,7 +153,7 @@ func runCanvasCreate(ctx context.Context, args []string, opts outputOpts) error 
 }
 
 func runCanvasUse(args []string, opts outputOpts) error {
-	if len(args) < 1 || strings.TrimSpace(args[0]) == "" {
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 		return badArgs("用法: yingce-bridge canvas use <canvasId>")
 	}
 	store, err := openStore()
@@ -179,8 +182,11 @@ func runCanvasGet(ctx context.Context, args []string, opts outputOpts) error {
 	summary := fs.Bool("summary", false, "摘要模式（默认）")
 	full := fs.Bool("full", false, "全量模式（导出完整节点与连线）")
 	outFile := fs.String("out", "", "将 JSON 写入指定文件")
-	if err := fs.Parse(args); err != nil {
-		return badArgs("%v", err)
+	if err := parseFlags(fs, args, 1); err != nil {
+		return err
+	}
+	if *full && *summary {
+		return badArgs("--full 和 --summary 只能选择一个")
 	}
 	store, client, err := newCloudClient()
 	if err != nil {
@@ -270,6 +276,11 @@ func runCanvasNode(ctx context.Context, args []string, opts outputOpts) error {
 }
 
 func resolveCanvasAndNodeArgs(homeDir string, positional []string) (string, string, error) {
+	for _, arg := range positional {
+		if strings.TrimSpace(arg) == "" || strings.HasPrefix(arg, "-") {
+			return "", "", badArgs("请指定有效的画布 ID 和节点 ID")
+		}
+	}
 	switch len(positional) {
 	case 1:
 		cid := cloudapi.ResolveCanvasID(homeDir, "")
@@ -336,8 +347,26 @@ func runCanvasNodeAdd(ctx context.Context, args []string, opts outputOpts) error
 	xPos := fs.Float64("x", 0, "可选：显式 X 坐标")
 	yPos := fs.Float64("y", 0, "可选：显式 Y 坐标")
 	rev := fs.Int64("rev", 0, "可选：显式 expectedRevision")
-	if err := fs.Parse(args); err != nil {
-		return badArgs("%v", err)
+	if err := parseFlags(fs, args, 1); err != nil {
+		return err
+	}
+	setFlags := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
+	if setFlags["x"] != setFlags["y"] || *autoLayout && setFlags["x"] {
+		return badArgs("手动定位需同时传入 --x 和 --y，且不能同时开启 --auto-layout")
+	}
+	if *rev < 0 {
+		return badArgs("--rev 不能为负数")
+	}
+	if setFlags["upload"] && setFlags["resource"] {
+		return badArgs("--upload 和 --resource 只能选择一个")
+	}
+	if setFlags["content"] && setFlags["content-file"] {
+		return badArgs("--content 和 --content-file 只能选择一个")
+	}
+	bodyText, err := readContentSource(*content, *contentFile)
+	if err != nil {
+		return err
 	}
 	store, client, err := newCloudClient()
 	if err != nil {
@@ -359,10 +388,9 @@ func runCanvasNodeAdd(ctx context.Context, args []string, opts outputOpts) error
 			return err
 		}
 		resolvedResourceID = strFromMap(uploaded, "id")
-	}
-	bodyText, err := readContentSource(*content, *contentFile)
-	if err != nil {
-		return err
+		if resolvedResourceID == "" {
+			return fmt.Errorf("上传结果缺少资源 ID，未新增节点")
+		}
 	}
 
 	op := map[string]any{
@@ -385,15 +413,8 @@ func runCanvasNodeAdd(ctx context.Context, args []string, opts outputOpts) error
 	if strings.TrimSpace(*connectFrom) != "" {
 		op["connectFrom"] = strings.TrimSpace(*connectFrom)
 	}
-	hasXY := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "x" || f.Name == "y" {
-			hasXY = true
-		}
-	})
-	if hasXY && !*autoLayout {
-		op["x"] = *xPos
-		op["y"] = *yPos
+	if setFlags["x"] {
+		op["position"] = map[string]float64{"x": *xPos, "y": *yPos}
 	}
 
 	raw, err := client.DoRaw(ctx, http.MethodPost, "/canvases/"+url.PathEscape(canvasID)+"/ops", map[string]any{
@@ -424,8 +445,8 @@ func runCanvasNodeUpdate(ctx context.Context, args []string, opts outputOpts) er
 	xPos := fs.Float64("x", 0, "新 X 坐标")
 	yPos := fs.Float64("y", 0, "新 Y 坐标")
 	rev := fs.Int64("rev", 0, "可选：expectedRevision")
-	if err := fs.Parse(args); err != nil {
-		return badArgs("%v", err)
+	if err := parseFlags(fs, args, 2); err != nil {
+		return err
 	}
 	store, client, err := newCloudClient()
 	if err != nil {
@@ -435,28 +456,36 @@ func runCanvasNodeUpdate(ctx context.Context, args []string, opts outputOpts) er
 	if err != nil {
 		return err
 	}
-	bodyText, err := readContentSource(*content, *contentFile)
-	if err != nil {
-		return err
-	}
-	op := map[string]any{
-		"type":   "update_node",
-		"nodeId": nodeID,
-	}
+	patch := map[string]any{}
 	setFlags := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
+	if setFlags["content-file"] && (setFlags["content"] || strings.TrimSpace(*contentFile) == "") {
+		return badArgs("请单独通过 --content-file 指定有效文件，或使用 --content")
+	}
 	if setFlags["title"] {
-		op["title"] = *title
+		patch["title"] = *title
 	}
 	if setFlags["content"] || setFlags["content-file"] {
-		op["content"] = bodyText
+		bodyText, err := readContentSource(*content, *contentFile)
+		if err != nil {
+			return err
+		}
+		patch["content"] = bodyText
 	}
+	position := map[string]float64{}
 	if setFlags["x"] {
-		op["x"] = *xPos
+		position["x"] = *xPos
 	}
 	if setFlags["y"] {
-		op["y"] = *yPos
+		position["y"] = *yPos
 	}
+	if len(position) > 0 {
+		patch["position"] = position
+	}
+	if len(patch) == 0 {
+		return badArgs("请指定要更新的标题、正文或位置")
+	}
+	op := map[string]any{"type": "update_node", "nodeId": nodeID, "patch": patch}
 	raw, err := client.DoRaw(ctx, http.MethodPost, "/canvases/"+url.PathEscape(canvasID)+"/ops", map[string]any{
 		"expectedRevision": *rev,
 		"ops":              []map[string]any{op},
@@ -480,8 +509,8 @@ func runCanvasNodeUpdate(ctx context.Context, args []string, opts outputOpts) er
 func runCanvasNodeDelete(ctx context.Context, args []string, opts outputOpts) error {
 	fs := flag.NewFlagSet("canvas node delete", flag.ContinueOnError)
 	rev := fs.Int64("rev", 0, "可选：expectedRevision")
-	if err := fs.Parse(args); err != nil {
-		return badArgs("%v", err)
+	if err := parseFlags(fs, args, 2); err != nil {
+		return err
 	}
 	store, client, err := newCloudClient()
 	if err != nil {
@@ -518,8 +547,8 @@ func runCanvasConnect(ctx context.Context, args []string, opts outputOpts) error
 	fromID := fs.String("from", "", "源节点 ID")
 	toID := fs.String("to", "", "目标节点 ID")
 	rev := fs.Int64("rev", 0, "可选：expectedRevision")
-	if err := fs.Parse(args); err != nil {
-		return badArgs("%v", err)
+	if err := parseFlags(fs, args, 1); err != nil {
+		return err
 	}
 	if strings.TrimSpace(*fromID) == "" || strings.TrimSpace(*toID) == "" {
 		return badArgs("用法: yingce-bridge canvas connect [canvasId] --from <nodeA> --to <nodeB>")
@@ -539,7 +568,7 @@ func runCanvasConnect(ctx context.Context, args []string, opts outputOpts) error
 	raw, err := client.DoRaw(ctx, http.MethodPost, "/canvases/"+url.PathEscape(canvasID)+"/ops", map[string]any{
 		"expectedRevision": *rev,
 		"ops": []map[string]any{
-			{"type": "connect_nodes", "from": strings.TrimSpace(*fromID), "to": strings.TrimSpace(*toID)},
+			{"type": "connect_nodes", "fromNodeId": strings.TrimSpace(*fromID), "toNodeId": strings.TrimSpace(*toID)},
 		},
 	})
 	if err != nil {
@@ -562,8 +591,11 @@ func runCanvasBatch(ctx context.Context, args []string, opts outputOpts) error {
 	fs := flag.NewFlagSet("canvas batch", flag.ContinueOnError)
 	filePath := fs.String("file", "", "包含 ops 数组的 JSON 文件路径（传 - 从 stdin 读取）")
 	rev := fs.Int64("rev", 0, "可选：覆盖 expectedRevision")
-	if err := fs.Parse(args); err != nil {
-		return badArgs("%v", err)
+	if err := parseFlags(fs, args, 1); err != nil {
+		return err
+	}
+	if *rev < 0 {
+		return badArgs("--rev 不能为负数")
 	}
 	if strings.TrimSpace(*filePath) == "" {
 		return badArgs("请指定 --file <ops.json|->")

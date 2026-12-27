@@ -136,6 +136,9 @@ func (s *Service) UpdateMCPAccessToken(userID, id string, input MCPAccessTokenUp
 	if err != nil {
 		return nil, err
 	}
+	if err := validateMCPWorkScopes(scopes, canvasIDs); err != nil {
+		return nil, err
+	}
 	allowedIPs, err := normalizeMCPAllowedIPs(input.AllowedIPs)
 	if err != nil {
 		return nil, err

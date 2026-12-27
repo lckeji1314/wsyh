@@ -33,7 +33,9 @@ func (s *Service) UpdateDramaSettings(userID string, projectID string, req Updat
 		if err != nil {
 			return DramaSummary{}, err
 		}
+		// 审批不属于可编辑的制作参数。旧页面即使未带版本，也不能覆盖并发开工写入的额度。
 		fields["settings_json"] = encodeDramaSettings(next)
+		req.ExpectedRevision = &productionRow.Revision
 	}
 	if req.BudgetMicrocredits != nil {
 		budget := *req.BudgetMicrocredits
@@ -137,6 +139,141 @@ func (s *Service) SetDramaRunning(userID string, projectID string, running bool)
 	return s.DramaSummary(userID, projectID)
 }
 
+func (s *Service) startApprovedDrama(userID, projectID, operationID string, cap int64, expectedRevision int64, expectedSnapshot string) (DramaSummary, error) {
+	if _, err := s.activateApprovedDrama(userID, projectID, operationID, "", cap, expectedRevision, expectedSnapshot); err != nil {
+		return DramaSummary{}, err
+	}
+	return s.DramaSummary(userID, projectID)
+}
+
+func (s *Service) retryApprovedDrama(userID, projectID, operationID, scope string, cap int64, expectedRevision int64, expectedSnapshot string) (any, error) {
+	if scope != "images" && scope != "videos" && scope != "all" {
+		return nil, BadAuthRequest("未知的失败重试范围")
+	}
+	return s.activateApprovedDrama(userID, projectID, operationID, scope, cap, expectedRevision, expectedSnapshot)
+}
+
+func (s *Service) lockApprovedDramaWork(tx *repository.Repository, userID, operationID, projectID, tool, scope string, cap int64) (*model.MCPWorkAction, error) {
+	work, err := tx.MCPWorkAction(userID, operationID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.lockWorkSource(tx, work); err != nil {
+		return nil, err
+	}
+	work, err = tx.LockMCPWorkAction(userID, operationID)
+	if err != nil {
+		return nil, err
+	}
+	if work.Status != "executing" || work.ToolName != tool || work.TargetID != projectID || work.Fingerprint == "" || work.CapMicrocredits != cap || cap <= 0 || !work.ExpiresAt.After(time.Now()) {
+		return nil, Forbidden("短剧工作单尚未获准执行或审批已失效")
+	}
+	args, err := workArguments(work)
+	if err != nil {
+		return nil, err
+	}
+	if tool == "drama_retry" && firstNonEmpty(strings.TrimSpace(stringValue(args["scope"])), "all") != scope {
+		return nil, Forbidden("短剧重试范围与审批不一致")
+	}
+	return work, nil
+}
+
+// 先取得与调度器相同的租约，在事务中再次确认所有者、制作状态、内容快照与预算。
+// 重试只重新绑定本轮批准的失败作业，不调用会恢复整部作品的网页重试流程。
+func (s *Service) activateApprovedDrama(userID, projectID, operationID, scope string, cap int64, expectedRevision int64, expectedSnapshot string) (map[string]any, error) {
+	project, p, err := s.dramaForUser(userID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if project.Status != model.ProjectStatusActive || p.Revision != expectedRevision || expectedSnapshot == "" {
+		return nil, dramaSettingsConflict()
+	}
+	settings, err := parseDramaSettingsStrict(p.SettingsJSON)
+	if err != nil {
+		return nil, err
+	}
+	models, err := s.resolveDramaModels(userID, settings)
+	if err != nil {
+		return nil, err
+	}
+	if missing := missingDramaCapabilities(models); len(missing) > 0 {
+		return nil, BadAuthRequest("还没有可用的" + strings.Join(missing, "、") + "模型")
+	}
+	settings.Models = models
+	unlock, err := s.lockDramaSchedule(project.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	var result map[string]any
+	err = s.repo.Transaction(func(tx *repository.Repository) error {
+		tool := "drama_start"
+		if scope != "" {
+			tool = "drama_retry"
+		}
+		work, err := s.lockApprovedDramaWork(tx, userID, operationID, project.ID, tool, scope, cap)
+		if err != nil {
+			return err
+		}
+		row, err := tx.DramaBillingProductionForUpdate(userID, project.ID)
+		if err != nil {
+			return err
+		}
+		if row.Revision != expectedRevision || row.SettingsJSON != p.SettingsJSON ||
+			(row.Status != model.DramaStatusPaused && row.Status != model.DramaStatusCompleted && (scope != "" || row.Status != model.DramaStatusDraft)) {
+			return dramaSettingsConflict()
+		}
+		snapshot, err := mcpDramaSnapshot(tx, userID, project.ID)
+		if err != nil {
+			return err
+		}
+		if snapshot != expectedSnapshot {
+			return NewAppError(409, "短剧内容或任务状态已变化，请重新申请审批")
+		}
+		usage, err := tx.DramaApprovalUsage(userID, project.ID, operationID, "")
+		if err != nil {
+			return err
+		}
+		grant, err := newDramaApproval(operationID, cap, row.BudgetMicrocredits, usage.ProjectMicrocredits)
+		if err != nil {
+			return err
+		}
+		fields := map[string]any{"status": model.DramaStatusRunning, "pause_reason": "", "draft_json": ""}
+		if scope != "" {
+			result, err = s.queueApprovedDramaRetries(tx, row, scope, grant, settings.Models)
+			if err != nil {
+				return err
+			}
+		} else if row.Status == model.DramaStatusCompleted {
+			row.Stage = model.DramaStageProduce
+			fields["stage"] = row.Stage
+		}
+		stored := storedDramaSettings{DramaSettings: settings, Approval: grant}
+		fields["settings_json"], err = stored.encode()
+		if err != nil {
+			return err
+		}
+		if err := tx.UpdateDramaProduction(project.ID, fields); err != nil {
+			return err
+		}
+		row.Status = model.DramaStatusRunning
+		if scope == "" {
+			result = dramaWorkResult(project, row)
+		} else {
+			result["projectId"], result["status"], result["stage"] = project.ID, row.Status, row.Stage
+		}
+		return persistDramaWorkReceipt(tx, work, result)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if scope != "" {
+		s.wakeTaskDispatcher()
+	}
+	s.wakeDramaScheduler()
+	return result, nil
+}
+
 // resumeDrama 校验模型与预算后恢复作品的自动调度。
 func (s *Service) resumeDrama(productionRow *model.DramaProduction) error {
 	settings := parseDramaSettings(productionRow.SettingsJSON)
@@ -158,7 +295,21 @@ func (s *Service) resumeDrama(productionRow *model.DramaProduction) error {
 	if productionRow.Status == model.DramaStatusCompleted {
 		fields["stage"] = model.DramaStageProduce
 	}
-	if err := s.repo.UpdateDramaProduction(productionRow.ProjectID, fields); err != nil {
+	// 用户主动恢复暂停中的作品时开启普通网页制作。重复点击运行中的作品或过期请求
+	// 不能在后台抹掉刚刚写入的外部授权。
+	if err := s.repo.Transaction(func(tx *repository.Repository) error {
+		locked, err := tx.DramaBillingProductionForUpdate(productionRow.UserID, productionRow.ProjectID)
+		if err != nil {
+			return err
+		}
+		if locked.SettingsJSON != productionRow.SettingsJSON {
+			return dramaSettingsConflict()
+		}
+		if locked.Status == model.DramaStatusRunning && strings.Contains(locked.SettingsJSON, `"_externalApproval"`) {
+			delete(fields, "settings_json")
+		}
+		return tx.UpdateDramaProduction(productionRow.ProjectID, fields)
+	}); err != nil {
 		return err
 	}
 	productionRow.Status, productionRow.PauseReason = model.DramaStatusRunning, ""

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -44,6 +45,58 @@ func extractGlobalFlags(args []string) (outputOpts, []string) {
 	return opts, rest
 }
 
+// flag.FlagSet stops at the first positional argument. Keep each flag with its
+// value so both "get ID --wait" and "get --wait ID" parse the same way.
+func parseFlags(fs *flag.FlagSet, args []string, maxPositional int) error {
+	var flags, positional []string
+	seen := make(map[string]bool)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			positional = append(positional, args[i+1:]...)
+			break
+		}
+		if arg == "-" || !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+			continue
+		}
+		name, _, inline := strings.Cut(strings.TrimPrefix(arg[1:], "-"), "=")
+		f := fs.Lookup(name)
+		if f == nil {
+			if name == "help" || name == "h" {
+				fs.Usage()
+				return badArgs("%v", flag.ErrHelp)
+			}
+			return badArgs("%s 不支持选项 %s", fs.Name(), arg)
+		}
+		if seen[name] {
+			return badArgs("请勿重复指定 --%s", name)
+		}
+		seen[name] = true
+		flags = append(flags, arg)
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); inline || ok && b.IsBoolFlag() {
+			continue
+		}
+		i++
+		if i >= len(args) || strings.HasPrefix(args[i], "--") {
+			return badArgs("请为 --%s 指定参数值", name)
+		}
+		flags = append(flags, args[i])
+	}
+	if len(positional) > maxPositional {
+		return badArgs("%s 最多接受 %d 个位置参数", fs.Name(), maxPositional)
+	}
+	for _, arg := range positional {
+		if strings.TrimSpace(arg) == "" {
+			return badArgs("%s 的位置参数不能为空", fs.Name())
+		}
+	}
+	if err := fs.Parse(append(append(flags, "--"), positional...)); err != nil {
+		return badArgs("%v", err)
+	}
+	return nil
+}
+
 func printJSON(v any) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -80,28 +133,29 @@ func newCloudClient() (*identity.Store, *cloudapi.Client, error) {
 }
 
 func readContentSource(inline, filePath string) (string, error) {
-	if strings.TrimSpace(filePath) != "" {
-		if strings.TrimSpace(filePath) == "-" {
-			raw, err := io.ReadAll(io.LimitReader(os.Stdin, 2<<20))
-			if err != nil {
-				return "", err
-			}
-			return string(raw), nil
-		}
-		raw, err := os.ReadFile(filePath)
+	file := strings.TrimSpace(filePath)
+	if file == "" && strings.TrimSpace(inline) != "-" {
+		return inline, nil
+	}
+	input := os.Stdin
+	if file != "" && file != "-" {
+		f, err := os.Open(filePath)
 		if err != nil {
 			return "", err
 		}
-		return string(raw), nil
+		defer f.Close()
+		input = f
 	}
-	if strings.TrimSpace(inline) == "-" {
-		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 2<<20))
-		if err != nil {
-			return "", err
-		}
-		return string(raw), nil
+	// Read one extra byte so a long piped manuscript is never saved as a partial draft.
+	const maxBytes = 8 << 20
+	raw, err := io.ReadAll(io.LimitReader(input, maxBytes+1))
+	if err != nil {
+		return "", err
 	}
-	return inline, nil
+	if len(raw) > maxBytes {
+		return "", badArgs("正文超过 8 MiB，请缩短后重试")
+	}
+	return string(raw), nil
 }
 
 func strFromMap(m map[string]any, key string) string {

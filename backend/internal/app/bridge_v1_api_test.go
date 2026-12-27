@@ -4,6 +4,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -142,6 +144,29 @@ func TestBridgeV1CanvasLifecycleAndAutoLayoutOps(t *testing.T) {
 		t.Fatalf("expected 1 auto-created connection from connectFrom, got %#v", summaryRes)
 	}
 
+	preview := cloudAgentNodeByID(creationMaps(summaryRes["nodes"]), "n_script")
+	if preview["content"] != truncateRunes(longContent, 240) || preview["contentTruncated"] != true {
+		t.Fatalf("invalid text preview: %#v", preview)
+	}
+	row, err := svc.repo.CanvasProjectForUser(userID, canvasID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := creationDocument(row.PayloadJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes, edges := creationMaps(doc["nodes"]), creationMaps(doc["connections"])
+	script, shot := cloudAgentNodeByID(nodes, "n_script"), cloudAgentNodeByID(nodes, "n_shot_1")
+	if script["content"] != nil || script["metadata"].(map[string]any)["content"] != longContent ||
+		shot["metadata"].(map[string]any)["shotNumber"] != 1.0 || shot["width"].(float64) <= 0 || shot["height"].(float64) <= 0 ||
+		shot["position"].(map[string]any)["x"].(float64) < script["position"].(map[string]any)["x"].(float64)+script["width"].(float64) {
+		t.Fatalf("invalid persisted editor nodes: %#v", nodes)
+	}
+	if len(edges) != 1 || edges[0]["fromNodeId"] != "n_script" || edges[0]["toNodeId"] != "n_shot_1" || edges[0]["from"] != nil || edges[0]["source"] != nil {
+		t.Fatalf("invalid persisted connections: %#v", edges)
+	}
+
 	// Single node mode returns full untruncated content.
 	nodeRes, err := svc.BridgeGetCanvasWithOptions(dev, canvasID, BridgeGetCanvasOptions{NodeID: "n_script"})
 	if err != nil {
@@ -162,6 +187,273 @@ func TestBridgeV1CanvasLifecycleAndAutoLayoutOps(t *testing.T) {
 	}
 }
 
+func TestBridgeV1CanvasProtectedNodesAndResourceBindings(t *testing.T) {
+	svc, userID := newBridgeTestService(t, true)
+	dev := pairTestBridgeDevice(t, svc, userID)
+	const canvasID = "bridge-editor"
+	_, err := svc.UpsertUserCanvasProject(userID, json.RawMessage(`{
+		"id":"bridge-editor","title":"剪辑","revision":0,
+		"nodes":[
+			{"id":"script","type":"text","title":"剧本","width":340,"height":240,"position":{"x":30,"y":45},"metadata":{"content":"第一稿","textFormat":"plain","richText":{"type":"doc"}}},
+			{"id":"locked","type":"image","metadata":{"locked":true}},
+			{"id":"config","type":"config","metadata":{"generationMode":"image"}}
+		],"connections":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []model.Resource{
+		{ID: "portrait", UserID: userID, Status: model.ResourceStatusReady, Kind: "image", MimeType: "image/png", Width: 900, Height: 1600, Size: 1800},
+		{ID: "processing", UserID: userID, Status: model.ResourceStatusPending, Kind: "image", MimeType: "image/png"},
+		{ID: "foreign", UserID: "admin-bridge", Status: model.ResourceStatusReady, Kind: "image", MimeType: "image/png"},
+	} {
+		if err := svc.repo.Create(&file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply := func(ops ...map[string]any) (map[string]any, error) {
+		return svc.BridgeMCPApplyCanvasOps(dev, canvasID, BridgeMCPCanvasOpRequest{ExpectedRevision: 1, Ops: ops})
+	}
+	change := map[string]any{"type": "update_node", "nodeId": "script", "patch": map[string]any{"content": "  第二稿\n", "position": map[string]any{"x": 77}}}
+	image := map[string]any{"type": "add_node", "nodeId": "still", "nodeType": "image", "content": "雨夜", "resourceId": "portrait", "connectFrom": "script"}
+	for _, denied := range []map[string]any{
+		{"type": "delete_node", "nodeId": "locked"},
+		{"type": "update_node", "nodeId": "locked", "patch": map[string]any{"title": "改名"}},
+		{"type": "delete_node", "nodeId": "config"},
+		{"type": "connect_nodes", "fromNodeId": "script", "toNodeId": "locked"},
+		{"type": "add_node", "nodeId": "script"},
+		{"type": "add_node", "nodeType": "config"},
+		{"type": "add_node", "nodeType": "image", "content": strings.Repeat("字", 16001)},
+		{"type": "add_node", "nodeType": "image", "resourceId": "foreign"},
+		{"type": "add_node", "nodeType": "image", "resourceId": "processing"},
+		{"type": "add_node", "nodeType": "audio", "resourceId": "portrait"},
+		{"type": "add_node", "nodeType": "image", "metadata": map[string]any{"storageKey": "resource:foreign"}},
+		{"type": "update_node", "nodeId": "script", "patch": map[string]any{"metadata": map[string]any{"locked": false}}},
+		{"type": "add_node", "nodeType": "image", "connectFrom": "absent"},
+		{"type": "add_node", "position": map[string]any{"x": "bad", "y": 0}},
+	} {
+		if _, err := apply(change, denied); err == nil {
+			t.Fatalf("accepted invalid operation %s on %s", denied["type"], denied["nodeId"])
+		}
+	}
+	// A browser lease must also roll back the new asset in the same batch.
+	proof := model.CanvasEditProof{NodeID: "script", SessionID: "editor"}
+	lease, err := svc.ChangeUserCanvasEditLease(userID, canvasID, CanvasEditLeaseRequest{Action: "acquire", CanvasEditProof: proof})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply(image, change); err == nil {
+		t.Fatal("overwrote a live editor lease")
+	}
+	if assets, err := svc.repo.Assets(userID); err != nil || len(assets) != 0 {
+		t.Fatalf("failed batch persisted an asset: %d, %v", len(assets), err)
+	}
+	proof.Token = stringValue(lease["token"])
+	if _, err := svc.ChangeUserCanvasEditLease(userID, canvasID, CanvasEditLeaseRequest{Action: "release", CanvasEditProof: proof}); err != nil {
+		t.Fatal(err)
+	}
+	mediaPatch := map[string]any{"type": "update_node", "nodeId": "still", "patch": map[string]any{"content": "清晨"}}
+	if _, err := apply(change, image, mediaPatch); err != nil {
+		t.Fatal(err)
+	}
+	full, err := svc.BridgeGetCanvasWithOptions(dev, canvasID, BridgeGetCanvasOptions{Mode: "full"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := creationMaps(full["nodes"])
+	script := cloudAgentNodeByID(nodes, "script")
+	meta := script["metadata"].(map[string]any)
+	pos := script["position"].(map[string]any)
+	if meta["content"] != "  第二稿\n" || meta["textFormat"] != "plain" || meta["richText"] != nil || pos["y"] != 45.0 || pos["x"] != 77.0 {
+		t.Fatalf("unexpected text patch: %#v", script)
+	}
+	still := cloudAgentNodeByID(nodes, "still")
+	meta = still["metadata"].(map[string]any)
+	if still["resourceId"] != "portrait" || meta["storageKey"] != "resource:portrait" || meta["content"] != resourceFileURL("portrait") ||
+		meta["generationSpec"].(map[string]any)["prompt"] != "清晨" || meta["prompt"] != "清晨" || meta["composerContent"] != "清晨" ||
+		still["height"].(float64)*900 != still["width"].(float64)*1600 || meta["naturalWidth"] != 900.0 {
+		t.Fatalf("invalid editor media: %#v", still)
+	}
+	if _, err := svc.repo.AssetForUser(userID, stringValue(meta["assetId"])); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.BridgeMCPApplyCanvasOps(dev, canvasID, BridgeMCPCanvasOpRequest{Ops: []map[string]any{
+		{"type": "add_node", "nodeId": "another", "nodeType": "image", "resourceId": "portrait", "afterNodeId": "script"},
+		{"type": "connect_nodes", "fromNodeId": "still", "toNodeId": "another"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assets, err := svc.repo.Assets(userID); err != nil || len(assets) != 1 {
+		t.Fatalf("expected one reused asset, got %d, %v", len(assets), err)
+	}
+	summary, err := svc.BridgeMCPGetCanvas(dev, canvasID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	another := cloudAgentNodeByID(creationMaps(summary["nodes"]), "another")
+	if another["resourceId"] != "portrait" || jsonValuesEqual(another["position"], still["position"]) {
+		t.Fatalf("overlapping nodes or missing resource: %#v", another)
+	}
+	for _, req := range []BridgeMCPCanvasOpRequest{
+		{ExpectedRevision: 1, Ops: []map[string]any{change}},
+		{ExpectedRevision: -1, Ops: []map[string]any{change}},
+		{Ops: []map[string]any{{"type": "connect_nodes", "fromNodeId": "another", "toNodeId": "still"}}},
+		{Ops: []map[string]any{{"type": "connect_nodes", "fromNodeId": "still", "toNodeId": "another"}}},
+	} {
+		if _, err := svc.BridgeMCPApplyCanvasOps(dev, canvasID, req); err == nil {
+			t.Fatal("accepted stale revision, cycle or duplicate")
+		}
+	}
+	if _, err := svc.BridgeMCPApplyCanvasOps(dev, canvasID, BridgeMCPCanvasOpRequest{ExpectedRevision: 3, Ops: []map[string]any{{"type": "delete_node", "nodeId": "still"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := svc.BridgeMCPGetCanvas(dev, canvasID); err != nil || result["connectionCount"] != 0 || result["nodeCount"] != 4 {
+		t.Fatalf("dangling connections: %#v, %v", result, err)
+	}
+}
+
+func TestBridgeV1TaskResultProjection(t *testing.T) {
+	svc, userID := newBridgeTestService(t, true)
+	dev := pairTestBridgeDevice(t, svc, userID)
+	for _, file := range []model.Resource{
+		{ID: "photo", UserID: userID, Kind: "image", MimeType: "image/png", Status: model.ResourceStatusReady, ObjectKey: "private-key", PublicURL: "https://private.test/file"},
+		{ID: "audio", UserID: userID, Kind: "audio", MimeType: "audio/mpeg", Status: model.ResourceStatusReady},
+		{ID: "pending-id", UserID: userID, Kind: "image", Status: model.ResourceStatusPending},
+		{ID: "foreign-id", UserID: "admin-bridge", Kind: "image", Status: model.ResourceStatusReady},
+	} {
+		if err := svc.repo.Create(&file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	query := func(status model.TaskStatus, raw string) map[string]any {
+		t.Helper()
+		task := &model.Task{ID: newID(), UserID: userID, Type: "canvas_image", Status: status, Stage: "完成", Progress: 100,
+			Error: "Authorization: Bearer hidden-value", InputJSON: `{"prompt":"hidden-value"}`, ResultJSON: raw}
+		if err := svc.repo.Create(task); err != nil {
+			t.Fatal(err)
+		}
+		view, err := svc.BridgeMCPGetTask(dev, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, denied := range []string{"hidden-value", "private-key", "foreign-id", "pending-id", "https://", "resultJson", "inputJson", "reasoning"} {
+			if strings.Contains(string(encoded), denied) {
+				t.Fatalf("task response disclosed %q", denied)
+			}
+		}
+		return view
+	}
+	const raw = `{"text":"雨夜\nAuthorization: Bearer hidden-value\n{\"apiKey\":\"hidden-value\"}\nhttps://private.test/?sig=hidden-value",
+		"images":[{"resourceId":"photo","mimeType":"audio/mpeg"},{"storageKey":"resource:photo"},{"resourceId":"foreign-id"},{"resourceId":"pending-id"}],
+		"audios":[{"url":"/api/resources/audio/file"}],"audio":{"resourceId":"audio"},
+		"reasoning":"hidden-value","raw":{"resourceId":"photo","response":"hidden-value"}}`
+	view := query(model.TaskStatusSucceeded, raw)
+	resources := creationMaps(view["resources"])
+	if view["resultStatus"] != "partial" || !strings.Contains(stringValue(view["text"]), "雨夜") || len(resources) != 2 ||
+		resources[0]["resourceId"] != "photo" || resources[0]["mediaType"] != "image" || resources[0]["mimeType"] != "image/png" ||
+		resources[1]["resourceId"] != "audio" || view["resourcesTruncated"] != false {
+		t.Fatalf("unexpected results: %#v", view)
+	}
+	if ready := query(model.TaskStatusSucceeded, `{"text":"最终剧本","metadata":{"resourceId":"photo"}}`); ready["resultStatus"] != "ready" || ready["text"] != "最终剧本" || len(creationMaps(ready["resources"])) != 0 {
+		t.Fatalf("unexpected text projection: %#v", ready)
+	}
+	for status, expected := range map[model.TaskStatus]string{
+		model.TaskStatusQueued: "pending", model.TaskStatusRunning: "pending", model.TaskStatusCancelled: "cancelled", model.TaskStatusFailed: "failed",
+	} {
+		got := query(status, raw)
+		if got["resultStatus"] != expected || got["text"] != "" || len(creationMaps(got["resources"])) != 0 {
+			t.Fatalf("returned stale results for %s: %#v", status, got)
+		}
+	}
+	if value := query(model.TaskStatusSucceeded, `{"video":{"storageKey":"resource:foreign-id"}}`); value["resultStatus"] != "unavailable" {
+		t.Fatalf("expected unavailable result, got %#v", value)
+	}
+	var images []map[string]string
+	for i := 0; i <= bridgeTaskResourceLimit; i++ {
+		images = append(images, map[string]string{"resourceId": newID()})
+	}
+	payload, err := json.Marshal(map[string]any{"text": strings.Repeat("字", bridgeTaskTextLimit+1), "images": images})
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncated := query(model.TaskStatusSucceeded, string(payload))
+	if truncated["textTruncated"] != true || truncated["resourcesTruncated"] != true || truncated["text"] != strings.Repeat("字", bridgeTaskTextLimit) {
+		t.Fatal("missing truncation flags or invalid text boundary")
+	}
+	foreign := &model.Task{ID: newID(), UserID: "admin-bridge", Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: raw}
+	if err := svc.repo.Create(foreign); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BridgeMCPGetTask(dev, foreign.ID); err == nil {
+		t.Fatal("read task belonging to another account")
+	}
+}
+
+func TestBridgeV1ModelRefDisambiguatesChannels(t *testing.T) {
+	svc, userID := newBridgeTestService(t, true)
+	dev := pairTestBridgeDevice(t, svc, userID)
+	const key, label = "vendor/bridge-text", "同名文本模型"
+	config := mustEncodeModelCapabilityConfig(t, DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceChatCompletion), key))
+	addChannel := func(id string) {
+		t.Helper()
+		for _, row := range []any{
+			&model.ModelChannel{ID: id, Name: id, Scope: model.ChannelScopeSystem, Enabled: true},
+			&model.ChannelModel{ID: "model-" + id, ChannelID: id, ModelKey: key, ChannelLabel: label, Capability: "text", Protocol: model.ChannelInterfaceChatCompletion, CapabilityConfigJSON: config, BillingMode: "fixed_request", UnitPriceMicrocredits: 100, PriceConfigured: true, Enabled: true},
+			&model.ChannelModelPriceTier{ID: "tier-" + id, ChannelModelID: "model-" + id, SelectorKey: "{}", SelectorJSON: "{}", BillingMode: "fixed_request", UnitPriceMicrocredits: 100, PriceConfigured: true, Enabled: true},
+		} {
+			if err := svc.repo.Create(row); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	addChannel("first")
+	var original string
+	for _, alias := range []string{key, label} {
+		result, err := svc.BridgeGetModelSchema(dev, alias)
+		if err != nil {
+			t.Fatalf("unique alias %q: %v", alias, err)
+		}
+		original = result["model"].(bridgeModelOption).ModelRef
+	}
+	addChannel("second")
+	for _, alias := range []string{key, label} {
+		if _, err := svc.BridgeGetModelSchema(dev, alias); err == nil || !strings.Contains(err.Error(), "modelRef") {
+			t.Fatalf("ambiguous alias %q must request modelRef, got %v", alias, err)
+		}
+	}
+	list, err := svc.BridgeListModels(dev, "text", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct{ Models []bridgeModelOption }
+	if err := json.Unmarshal(encoded, &wire); err != nil || len(wire.Models) != 2 {
+		t.Fatalf("expected both channels in list, got %s, %v", encoded, err)
+	}
+	seen := map[string]string{}
+	for _, option := range wire.Models {
+		ref := option.ModelRef
+		if ref == "" || url.PathEscape(ref) != ref || seen[ref] != "" {
+			t.Fatalf("expected unique path-safe reference, got %q", ref)
+		}
+		seen[ref] = option.Choice.ChannelID
+		detail, err := svc.BridgeGetModelSchema(dev, ref)
+		if err != nil || !jsonValuesEqual(detail["model"], option) {
+			t.Fatalf("reference from list resolved to a different channel: %#v, %v", detail, err)
+		}
+	}
+	if seen[original] != "first" {
+		t.Fatal("adding a channel changed the first model's identity")
+	}
+}
+
 func TestBridgeV1DramasResourcesModelsAndSkillBundle(t *testing.T) {
 	svc, userID := newBridgeTestService(t, true)
 	dev := pairTestBridgeDevice(t, svc, userID)
@@ -174,6 +466,10 @@ func TestBridgeV1DramasResourcesModelsAndSkillBundle(t *testing.T) {
 	}
 	if _, err := svc.BridgeListModels(dev, "", ""); err != nil {
 		t.Fatalf("list models failed: %v", err)
+	}
+
+	if _, err := svc.BridgeGetModelSchema(dev, "  "); err == nil {
+		t.Fatal("empty model reference matched a catalog entry")
 	}
 
 	bundle := BridgeSkillBundle("https://yingce.example")

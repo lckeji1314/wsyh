@@ -113,10 +113,13 @@ export default function BridgePage() {
     const [probingDeviceId, setProbingDeviceId] = useState<string | null>(null);
 
     const releaseQuery = useQuery({
-        queryKey: ["bridge", "release-latest"],
+        queryKey: ["bridge", userId, "release-latest"],
         queryFn: ({ signal }) => getBridgeLatestRelease(signal),
+        enabled: Boolean(userId),
         staleTime: 60_000,
     });
+
+    const release = releaseQuery.isError ? null : releaseQuery.data;
 
     const devicesQuery = useQuery({
         queryKey: ["bridge", userId, "devices"],
@@ -544,10 +547,10 @@ export default function BridgePage() {
                                 <div className="min-w-0">
                                     <div className="bridge-hero-title-row">
                                         <h1 className="bridge-hero-title">本地连接 (yingce-bridge)</h1>
-                                        {releaseQuery.data?.version ? <span className="bridge-chip is-mono">v{releaseQuery.data.version}</span> : null}
+                                        {release?.downloadReady ? <span className="bridge-chip is-mono">v{release.version}</span> : null}
                                     </div>
                                     <p className="bridge-hero-desc">
-                                        在你的电脑安装轻量桌面客户端（macOS / Windows / Linux），让在线影策 Agent 在你划定的信任范围内调用本地 MCP、受控 Shell 和本机软件；同时支持反向把在线画布暴露给 Codex / Claude Code。无需公网 IP，路径和密钥留在本机。
+                                        可通过 macOS、Windows 桌面客户端或 Linux 命令行连接本机，让在线影策 Agent 在你划定的信任范围内调用本地 MCP、受控 Shell 和本机软件。也可让 Codex / Claude Code 访问在线画布。无需公网 IP，路径和密钥留在本机。
                                     </p>
                                 </div>
                             </div>
@@ -570,7 +573,7 @@ export default function BridgePage() {
                             <div className="bridge-stat-card">
                                 <span className="bridge-stat-label">在线设备</span>
                                 <span className="bridge-stat-value">{activeDevices.length > 0 ? `${onlineCount} / ${activeDevices.length}` : "未绑定"}</span>
-                                <span className="bridge-stat-hint">{activeDevices.length > 0 ? "主动 WSS 长连接保活" : "完成下方 4 步即可上线"}</span>
+                                <span className="bridge-stat-hint">{activeDevices.length > 0 ? "主动 WSS 长连接保活" : "安装后可在下方绑定"}</span>
                             </div>
                             <div className="bridge-stat-card">
                                 <span className="bridge-stat-label">白名单 MCP 工具</span>
@@ -585,16 +588,16 @@ export default function BridgePage() {
                             <div className="bridge-stat-card">
                                 <span className="bridge-stat-label">支持平台</span>
                                 <span className="bridge-stat-value">macOS · Win · Linux</span>
-                                <span className="bridge-stat-hint">桌面客户端 + 单文件 CLI</span>
+                                <span className="bridge-stat-hint">Linux 仅提供命令行</span>
                             </div>
                         </div>
 
-                        {releaseQuery.data?.unsignedNotice ? (
+                        {release?.downloadReady && release.unsignedNotice ? (
                             <div className="bridge-notice" role="note">
                                 <AlertTriangle className="size-4 bridge-notice-icon" aria-hidden="true" />
                                 <div>
-                                    <strong>内测安装包签名提示</strong>
-                                    <span>{releaseQuery.data.unsignedNotice}</span>
+                                    <strong>安装包签名提示</strong>
+                                    <span>{release.unsignedNotice}</span>
                                 </div>
                             </div>
                         ) : null}
@@ -602,7 +605,7 @@ export default function BridgePage() {
 
                     {/* 完整使用指南 */}
                     <div id="bridge-guide" className="bridge-anchor">
-                        <BridgeUsageGuide origin={origin} release={releaseQuery.data} mode={guideMode} onModeChange={setGuideMode} onOpenPreview={() => setSkillPreviewOpen(true)} onOpenPair={() => setPairModalOpen(true)} />
+                        <BridgeUsageGuide origin={origin} release={release} mode={guideMode} onModeChange={setGuideMode} onOpenPreview={() => setSkillPreviewOpen(true)} onOpenPair={() => setPairModalOpen(true)} />
                     </div>
 
                     {/* 不同 AI Agent 对接指南 */}
@@ -958,7 +961,7 @@ export default function BridgePage() {
             <AppModal open={showSetupModal} onCancel={() => setShowSetupModal(false)} footer={null} width={920} title="添加新设备与完整使用指南">
                 <BridgeUsageGuide
                     origin={origin}
-                    release={releaseQuery.data}
+                    release={release}
                     defaultMode="desktop"
                     embedded
                     stepIdPrefix=""

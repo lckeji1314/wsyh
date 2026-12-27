@@ -32,6 +32,8 @@ tags:
   - name: assets
   - name: models
   - name: agent
+  - name: bridge
+    description: 本地连接的设备、配对和任务。设备 HTTP 接口使用配对凭据，/bridge/v1/mcp 下的别名不提供 MCP JSON-RPC。
   - name: mcp
     description: 外部 Agent 入站 MCP、个人令牌与网站审批，以及站内 Agent 的第三方 MCP 连接和市场配置
   - name: admin
@@ -3448,6 +3450,44 @@ paths:
           $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Error"
+  /canvas-transfers/exports:
+    post:
+      tags: [canvas]
+      summary: 创建个人画布导出包，支持网站继续执行已批准的工作单
+      requestBody: { $ref: '#/components/requestBodies/CanvasTransferExport' }
+      responses:
+        '200': { description: data 包含导出编号 id、manifest、体积、数量和有效期。领取凭证仅在网站处理。 }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /canvas-transfers/imports:
+    post:
+      tags: [canvas]
+      summary: 准备个人画布导入会话，支持网站继续执行已批准的工作单
+      requestBody: { $ref: '#/components/requestBodies/CanvasTransferImport' }
+      responses:
+        '200': { description: data 包含导入会话 id 和状态。完成文件上传和 commit 后才能确认已导入。 }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /teams/{teamId}/workspace/canvas-transfers/exports:
+    post:
+      tags: [teams, canvas]
+      summary: 团队拥有者创建团队画布导出包
+      parameters: [{ $ref: '#/components/parameters/TeamID' }]
+      requestBody: { $ref: '#/components/requestBodies/CanvasTransferExport' }
+      responses:
+        '200': { $ref: '#/components/responses/Envelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /teams/{teamId}/workspace/canvas-transfers/imports:
+    post:
+      tags: [teams, canvas]
+      summary: 团队拥有者准备团队画布导入会话
+      parameters: [{ $ref: '#/components/parameters/TeamID' }]
+      requestBody: { $ref: '#/components/requestBodies/CanvasTransferImport' }
+      responses:
+        '200': { $ref: '#/components/responses/Envelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /canvas-projects:
     servers: &workspaceContentServers
       - url: /api
@@ -3838,33 +3878,318 @@ paths:
       security: []
       summary: 设备端 Ed25519 签名的出站 WSS 控制通道
       responses: { '101': { description: WebSocket Upgrade } }
-  /bridge/v1/mcp/canvases:
+  /bridge/v1/canvases:
     get:
       tags: [bridge]
-      summary: 双向 MCP 代理：使用设备凭证列出当前账号画布摘要
-      responses: { '200': { $ref: '#/components/responses/Envelope' } }
-  /bridge/v1/mcp/canvases/{id}:
-    get:
-      tags: [bridge]
-      summary: 双向 MCP 代理：读取指定画布摘要与 revision
-      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
-      responses: { '200': { $ref: '#/components/responses/Envelope' } }
-  /bridge/v1/mcp/canvases/{id}/ops:
+      security: [{ bridgeDevice: [] }]
+      summary: 分页查找设备所属账号的画布
+      parameters:
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { in: query, name: search, schema: { type: string } }
+      responses:
+        '200': { description: 'data 包含 canvases、page、pageSize 和 total。' }
     post:
       tags: [bridge]
-      summary: 双向 MCP 代理：带 revision 乐观锁批量修改画布
-      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      security: [{ bridgeDevice: [] }]
+      summary: 在设备所属账号下创建空白个人画布
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                description: { type: string }
+      responses:
+        '200': { description: 'data 包含 id、title、revision、nodeCount 和 updatedAt。' }
+  /bridge/v1/canvases/{id}:
+    get:
+      tags: [bridge]
+      security: [{ bridgeDevice: [] }]
+      summary: 读取画布摘要、全量内容或单个节点
+      description: 摘要最多返回 120 个节点、200 条连线和每个节点 240 字正文，分别通过 truncatedNodes、truncatedConnections、contentTruncated 判断截断。媒体节点的 content 表示提示词，已绑定的资源另见 resourceId。
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: query, name: mode, schema: { type: string, enum: [summary, full], default: summary } }
+        - { in: query, name: nodeId, schema: { type: string }, description: 指定时优先返回该节点及画布版本 }
+      responses:
+        '200': { $ref: '#/components/responses/Envelope' }
+        '404': { $ref: '#/components/responses/Error' }
+  /bridge/v1/canvases/{id}/ops:
+    post:
+      tags: [bridge]
+      security: [{ bridgeDevice: [] }]
+      summary: 批量编辑本人画布
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ops]
+              properties:
+                expectedRevision: { type: integer, format: int64, minimum: 0, description: 建议传读取的版本。为 0 或省略时按本次服务端读取版本保存。 }
+                ops:
+                  type: array
+                  minItems: 1
+                  maxItems: 25
+                  items:
+                    type: object
+                    required: [type]
+                    properties:
+                      type: { type: string, enum: [add_node, update_node, delete_node, connect_nodes] }
+                      nodeId: { type: string, description: 更新或删除必填 }
+                      nodeType: { type: string, description: 新增时 note 按 text 处理 }
+                      title: { type: string }
+                      content: { type: string, maxLength: 32000, description: 媒体节点传提示词 }
+                      resourceId: { type: string, description: 新增时绑定本人就绪的同类媒体 }
+                      position: { type: object, required: [x, y], properties: { x: { type: number }, y: { type: number } } }
+                      metadata: { type: object, additionalProperties: false, properties: { shotNumber: { type: integer, minimum: 1 } } }
+                      connectFrom: { type: string }
+                      afterNodeId: { type: string }
+                      patch: { type: object, description: 仅更新 title、content 或 position。位置可单轴更新。 }
+                      fromNodeId: { type: string, description: 连线起点 }
+                      toNodeId: { type: string, description: 连线终点 }
+      responses:
+        '200': { description: 'data 包含 canvasId、applied、revision 和 summary。' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /bridge/v1/assets:
+    get:
+      tags: [bridge]
+      security: [{ bridgeDevice: [] }]
+      summary: 列出设备所属账号的素材摘要
+      parameters:
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
       responses: { '200': { $ref: '#/components/responses/Envelope' } }
+  /bridge/v1/tasks/{id}:
+    get:
+      tags: [bridge]
+      security: [{ bridgeDevice: [] }]
+      summary: 查询本人在线任务的状态、文本与可用资源
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: status 表示任务状态，resultStatus 单独说明结果是否可用。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          id: { type: string }
+                          type: { type: string }
+                          status: { type: string }
+                          stage: { type: string }
+                          progress: { type: number }
+                          error: { type: string }
+                          resultStatus: { type: string, enum: [pending, ready, partial, unavailable, failed, cancelled] }
+                          text: { type: string, maxLength: 32000 }
+                          textTruncated: { type: boolean }
+                          resourcesTruncated: { type: boolean }
+                          resources:
+                            type: array
+                            maxItems: 20
+                            items:
+                              type: object
+                              properties:
+                                resourceId: { type: string }
+                                mediaType: { type: string }
+                                mimeType: { type: string }
+        '404': { $ref: '#/components/responses/Error' }
+  /bridge/v1/mcp/canvases:
+    $ref: '#/paths/~1bridge~1v1~1canvases'
+  /bridge/v1/mcp/canvases/{id}:
+    $ref: '#/paths/~1bridge~1v1~1canvases~1{id}'
+  /bridge/v1/mcp/canvases/{id}/ops:
+    $ref: '#/paths/~1bridge~1v1~1canvases~1{id}~1ops'
   /bridge/v1/mcp/assets:
-    get:
-      tags: [bridge]
-      summary: 双向 MCP 代理：列出当前账号素材元数据摘要
-      responses: { '200': { $ref: '#/components/responses/Envelope' } }
+    $ref: '#/paths/~1bridge~1v1~1assets'
   /bridge/v1/mcp/tasks/{id}:
+    $ref: '#/paths/~1bridge~1v1~1tasks~1{id}'
+  /bridge/v1/models:
     get:
       tags: [bridge]
-      summary: 双向 MCP 代理：查询在线任务状态
-      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      security: [{ bridgeDevice: [] }]
+      summary: 按文本、图片、视频顺序查询设备所属账号的短剧模型
+      parameters:
+        - { in: query, name: capability, schema: { type: string, enum: [text, image, video] } }
+        - { in: query, name: search, schema: { type: string } }
+      responses:
+        '200': { description: data 包含 models 和 total。 }
+  /bridge/v1/models/{id}/schema:
+    get:
+      tags: [bridge]
+      security: [{ bridgeDevice: [] }]
+      summary: 读取匹配的短剧模型选项
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, minLength: 1 }, description: 逻辑模型 ID、型号或名称 }
+      responses:
+        '200': { description: data.model 为匹配的模型选项。 }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /bridge/v1/dramas:
+    get:
+      tags: [bridge, dramas]
+      security: [{ bridgeDevice: [] }]
+      summary: 分页读取设备所属账号的短剧
+      parameters:
+        - { in: query, name: status, schema: { type: string } }
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses: { '200': { $ref: '#/components/responses/Envelope' } }
+    post:
+      tags: [bridge, dramas]
+      security: [{ bridgeDevice: [] }]
+      summary: 兼容入口，执行与 /bridge/v1/dramas/requests 相同的校验和审批
+      requestBody: { $ref: '#/paths/~1bridge~1v1~1dramas~1requests/post/requestBody' }
+      responses: { '200': { $ref: '#/components/responses/MCPWork' } }
+  /bridge/v1/dramas/quote:
+    post:
+      tags: [bridge, dramas]
+      security: [{ bridgeDevice: [] }]
+      summary: 按已有短剧或拟创建的内容估算整剧费用
+      description: 最多 8 MiB。只估算，不创建作品、任务或订单。estimate 可能仅覆盖部分模型，请同时核对 priced、note 和 estimateScope。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [projectId]
+                  properties:
+                    projectId: { type: string, minLength: 1 }
+                - { $ref: '#/components/schemas/BridgeDramaInput' }
+      responses:
+        '200': { description: data 包含制作设置摘要、chapterCount、wordCount、budgetMicrocredits、spentMicrocredits、heldMicrocredits、estimate 和 estimateScope。 }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /bridge/v1/dramas/requests:
+    post:
+      tags: [bridge, dramas]
+      security: [{ bridgeDevice: [] }]
+      summary: 创建可编辑短剧草稿或申请创建并开工
+      description: 最多 8 MiB。默认只保存草稿，省略 maxCredits。指定 autoStart 或 start 为 true 时须提供本次积分上限，网站批准后才创建并开工。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/BridgeDramaInput' }
+                - type: object
+                  required: [idempotencyKey]
+                  properties:
+                    idempotencyKey: { $ref: '#/components/schemas/MCPWorkKey' }
+                    maxCredits: { $ref: '#/components/schemas/MCPWorkCredits' }
+                    autoStart: { type: boolean }
+                    start: { type: boolean, description: 同时提供 autoStart 时二者须一致 }
+                  oneOf:
+                    - properties:
+                        autoStart: { type: boolean, enum: [false] }
+                        start: { type: boolean, enum: [false] }
+                      not: { required: [maxCredits] }
+                    - required: [maxCredits]
+                      anyOf:
+                        - { required: [autoStart] }
+                        - { required: [start] }
+                      properties:
+                        autoStart: { type: boolean, enum: [true] }
+                        start: { type: boolean, enum: [true] }
+      responses:
+        '200': { $ref: '#/components/responses/MCPWork' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /bridge/v1/dramas/{id}/requests:
+    post:
+      tags: [bridge, dramas]
+      security: [{ bridgeDevice: [] }]
+      summary: 暂停制作或申请开工、恢复和重试
+      description: 最多 16 KiB。pause 直接请求暂停，省略 maxCredits。start 和 retry 要求正数 maxCredits，由本人在网站审批后执行。重试仅包含所选范围内当前失败项。
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, idempotencyKey]
+              oneOf:
+                - properties:
+                    action: { type: string, enum: [pause] }
+                    scope: { type: string, enum: [all] }
+                  not: { required: [maxCredits] }
+                - required: [maxCredits]
+                  properties:
+                    action: { type: string, enum: [start] }
+                    scope: { type: string, enum: [all] }
+                - required: [maxCredits]
+                  properties:
+                    action: { type: string, enum: [retry] }
+              properties:
+                action: { type: string, enum: [start, pause, retry] }
+                scope: { type: string, enum: [all, images, videos], default: all, description: 仅 retry 可缩小范围 }
+                idempotencyKey: { $ref: '#/components/schemas/MCPWorkKey' }
+                maxCredits: { $ref: '#/components/schemas/MCPWorkCredits' }
+      responses:
+        '200': { $ref: '#/components/responses/MCPWork' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /bridge/v1/dramas/{id}/actions:
+    $ref: '#/paths/~1bridge~1v1~1dramas~1{id}~1requests'
+  /bridge/v1/operations/{id}:
+    get:
+      tags: [bridge]
+      security: [{ bridgeDevice: [] }]
+      summary: 按工作单 ID 查询当前设备提交的请求
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        '200': { $ref: '#/components/responses/MCPWork' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /bridge/v1/dramas/{id}:
+    get:
+      tags: [bridge, dramas]
+      security: [{ bridgeDevice: [] }]
+      summary: 查询制作进度、分集和待处理事项
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses: { '200': { $ref: '#/components/responses/Envelope' } }
+  /bridge/v1/dramas/{id}/episodes/{epId}:
+    get:
+      tags: [bridge, dramas]
+      security: [{ bridgeDevice: [] }]
+      summary: 按分集 ID 或从 1 开始的集号读取分镜与剧情段
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: path, name: epId, required: true, schema: { type: string } }
+      responses: { '200': { $ref: '#/components/responses/Envelope' } }
+  /bridge/v1/dramas/{id}/casts:
+    get:
+      tags: [bridge, dramas]
+      security: [{ bridgeDevice: [] }]
+      summary: 查看角色、道具和场景设定
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: query, name: kind, schema: { type: string, enum: [character, prop, scene] } }
       responses: { '200': { $ref: '#/components/responses/Envelope' } }
   /agent/capabilities:
     get:
@@ -3932,7 +4257,8 @@ paths:
         每次请求使用影策个人 MCP Bearer 令牌；不使用网站 Cookie 或业务成功信封，当前未实现 OAuth。
         工具按令牌 scope 裁剪并在执行时复验归属。工具业务失败在 result 中表示为 isError=true，
         structuredContent 包含 message/reason/code。普通成功结果包含 structuredContent 和文本块，
-        图片读取额外包含 image 内容块。媒体生成先准备草稿与报价，网站批准后由原令牌 generation_submit。
+        图片读取额外包含 image 内容块。画布媒体生成先准备草稿与报价，网站批准后由原令牌 generation_submit。
+        创作与协作工具返回 pending 时，请本人登录网站批准并执行。使用 work_get 查询工作单，无需调用 generation_submit。
         请求最多160KiB、处理期限60秒、每账号每分钟120次。返回 Cache-Control=no-store。
         此入口只注册 Tools，尚未提供 MCP Resources 或 Prompts 注册，也不启动站内助手。
       security:
@@ -3992,7 +4318,7 @@ paths:
               type: object
               required: [scopes]
               properties:
-                scopes: { type: array, minItems: 1, uniqueItems: true, items: { $ref: '#/components/schemas/MCPAccessScope' } }
+                scopes: { type: array, minItems: 1, maxItems: 19, uniqueItems: true, items: { $ref: '#/components/schemas/MCPAccessScope' } }
                 restricted: { type: boolean, description: 是否限制指定画布 }
       responses:
         '200':
@@ -4261,6 +4587,100 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /mcp-access/works:
+    get:
+      tags: [mcp]
+      operationId: listMCPWorks
+      summary: 按创建时间倒序查询本人的创作与协作工作单
+      description: 包括外部 MCP 和本地连接设备发起的工作单，画布生成审批仍使用 /mcp-access/operations。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/MCPWorkStatus' } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 1 } }
+      responses:
+        '200':
+          description: 本人的工作单和分页信息
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items, page, pageSize, total, hasMore]
+                        properties:
+                          items: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/MCPWork' } }
+                          page: { type: integer }
+                          pageSize: { type: integer, enum: [20] }
+                          total: { type: integer, format: int64 }
+                          hasMore: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /mcp-access/works/{id}:
+    get:
+      tags: [mcp]
+      operationId: getMCPWork
+      summary: 查看本人工作单的审批内容、来源与执行回执
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        '200': { $ref: '#/components/responses/MCPWork' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /mcp-access/works/{id}/decision:
+    post:
+      tags: [mcp]
+      operationId: decideMCPWork
+      summary: 本人在网站批准并执行或拒绝一张工作单
+      description: |
+        仅接受网站登录会话。批准与拒绝均须传回原 fingerprint 和 summary 中的金额与上限，零值也不能省略。
+        批准前复验来源授权、版本、费用及使用权。批准后立即执行，文件操作可能转入 awaiting_web。
+        请求最多 4 KiB，与 finish 共享每账号每分钟 120 次的限制。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MCPWorkDecision' }
+      responses:
+        '200': { $ref: '#/components/responses/MCPWork' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /mcp-access/works/{id}/finish:
+    post:
+      tags: [mcp]
+      operationId: finishMCPWork
+      summary: 网站核对画布包导出或导入回执，也可取消待网页操作
+      description: |
+        仅供本人处理 awaiting_web 的传输工作单。receipt 只传实际的 exportId 或 importId。请求最多 8 KiB。
+        导出仅确认已发起下载。导入需核对服务端提交结果，已成功提交的内容不会因取消而回滚。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MCPWorkFinish' }
+      responses:
+        '200': { $ref: '#/components/responses/MCPWork' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/Error' }
   /mcp-access/operations:
@@ -8013,6 +8433,42 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
 components:
   requestBodies:
+    CanvasTransferExport:
+      required: true
+      description: 从工作单发起时原样传 workId 和 revisions，画布、顺序、来源空间和模式须与批准内容一致。普通导出可省略二者。
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [canvasIds, mode]
+            properties:
+              canvasIds: { type: array, minItems: 1, maxItems: 100, items: { type: string } }
+              mode: { type: string, enum: [internal, portable] }
+              drawings: { type: object, additionalProperties: { type: object, additionalProperties: true } }
+              workId: { type: string, description: 处于 awaiting_web 的导出工作单 ID }
+              revisions:
+                type: object
+                description: 键为每一张画布的 ID，值为批准时的修订号。
+                additionalProperties: { type: integer, format: int64, minimum: 1 }
+    CanvasTransferImport:
+      required: true
+      description: 本人选择 ZIP 后由网站准备导入。工作单导入须与已批准的目标空间、模式、画布版本和落点一致。
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [requestId, manifest]
+            properties:
+              requestId: { type: string, minLength: 1, maxLength: 100, description: '工作单使用 mcp- 加工作单 ID，普通请求不使用此前缀。重试保持不变。' }
+              manifest: { type: object, description: ZIP 中的 pixelshort.canvas-transfer 清单 }
+              target:
+                type: object
+                description: 默认新建。合并至现有画布时须同时指定 canvasId 和 revision。
+                properties:
+                  canvasId: { type: string }
+                  revision: { type: integer, format: int64 }
+                  x: { type: number }
+                  y: { type: number }
     TeamTransfer:
       required: true
       content: { application/json: { schema: { type: object, required: [amountMicrocredits, idempotencyKey], properties: { amountMicrocredits: { type: integer, format: int64, minimum: 1 }, idempotencyKey: { type: string } } } } }
@@ -8048,6 +8504,11 @@ components:
       in: cookie
       name: open_ai_canvas_totp
       description: 验证第一步身份后签发，五分钟内有效的 HttpOnly Cookie，仅限 /api/auth/totp，不能用于访问业务接口。
+    bridgeDevice:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: 本地连接配对签发的设备访问令牌，仅用于设备 API，不授予网站审批权限。
     mcpBearer:
       type: http
       scheme: bearer
@@ -8313,9 +8774,119 @@ components:
         description: { type: string, maxLength: 4000 }
         camera: { type: string, maxLength: 4000 }
         voiceover: { type: string, maxLength: 4000 }
+    MCPWorkStatus:
+      type: string
+      enum: [pending, executing, submitted, awaiting_web, completed, failed, rejected, expired, revoked]
+      description: pending 等待本人审批，executing 正在执行，submitted 已提交创作任务，awaiting_web 等待网页处理画布包。短剧启动和设备派发完成后仍需分别查询制作或设备进度。
+    MCPWork:
+      type: object
+      required: [id, workId, sourceType, sourceName, toolName, targetId, status, fingerprint, summary, createdAt, updatedAt, expiresAt, approvalUrl]
+      properties:
+        id: { type: string }
+        workId: { type: string, description: 与 id 相同，用于工作单查询 }
+        sourceType: { type: string, enum: [mcp, bridge] }
+        sourceName: { type: string }
+        toolName: { type: string }
+        targetId: { type: string }
+        status: { $ref: '#/components/schemas/MCPWorkStatus' }
+        fingerprint: { type: string, description: 审批时原样传回，绑定本次操作的目标、版本和内容 }
+        summary:
+          type: object
+          required: [title, summary, fingerprint, amountMicrocredits, capMicrocredits, estimate, personConsent, direct]
+          properties:
+            title: { type: string }
+            summary: { type: string }
+            targetId: { type: string }
+            fingerprint: { type: string }
+            amountMicrocredits: { type: integer, format: int64, minimum: 0, description: 以微积分计的报价或整剧估算 }
+            capMicrocredits: { type: integer, format: int64, minimum: 0, description: 本次新增消费上限，单位为微积分 }
+            estimate: { type: boolean, description: 整剧估算可能只覆盖部分模型，也可能超过本次上限 }
+            personConsent: { type: boolean, description: 是否需用户另行确认肖像、声音或动作的使用权 }
+            direct: { type: boolean, description: 该操作是否允许在业务权限内直接执行 }
+            details: { type: object, additionalProperties: true, description: 具体工具的审批范围与参数摘要 }
+        result: { description: 按工具和阶段提供的回执。等待网页传输时仅返回给网站。 }
+        error: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        approvalUrl: { type: string, description: "网站内的 /mcp?work=ID 路径" }
+    MCPWorkDecision:
+      type: object
+      additionalProperties: false
+      required: [decision, fingerprint, amountMicrocredits, capMicrocredits]
+      properties:
+        decision: { type: string, enum: [approve, reject] }
+        fingerprint: { type: string, minLength: 1 }
+        amountMicrocredits: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        capMicrocredits: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        personConsent: { type: boolean, default: false, description: 批准且 summary.personConsent 为 true 时本人必须明确勾选 }
+    MCPWorkFinish:
+      type: object
+      additionalProperties: false
+      properties:
+        cancel: { type: boolean, default: false }
+        receipt: { type: object }
+      oneOf:
+        - required: [cancel]
+          properties:
+            cancel: { type: boolean, enum: [true] }
+        - required: [receipt]
+          properties:
+            cancel: { type: boolean, enum: [false] }
+            receipt:
+              type: object
+              minProperties: 1
+              maxProperties: 1
+              additionalProperties: false
+              properties:
+                exportId: { type: string, minLength: 1 }
+                importId: { type: string, minLength: 1 }
+    MCPWorkKey:
+      type: string
+      minLength: 8
+      maxLength: 128
+      description: 稳定的幂等键，8 至 128 字节。同一操作重试须沿用原键和全部参数。
+    MCPWorkCredits:
+      type: number
+      minimum: 0
+      exclusiveMinimum: true
+      description: 本次新增消费上限，以积分为单位，最多六位小数。作品预算独立生效。
+    BridgeDramaInput:
+      type: object
+      required: [name]
+      description: sourceText 与 chapters 二选一。未指定的制作设置采用当前账号的推荐方案。
+      oneOf:
+        - { required: [sourceText] }
+        - { required: [chapters] }
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        sourceText: { type: string, minLength: 1, maxLength: 6000000 }
+        chapters:
+          type: array
+          minItems: 1
+          maxItems: 3000
+          items:
+            type: object
+            required: [text]
+            properties:
+              title: { type: string }
+              text: { type: string }
+        inputFormat: { type: string, enum: [novel, script, storyboard] }
+        sourceFormat: { type: string, enum: [novel, script, storyboard], description: 与 inputFormat 同时传入时须一致 }
+        stylePrompt: { type: string, maxLength: 1200 }
+        episodeMode: { type: string, enum: [chapter, auto] }
+        chaptersPerEpisode: { type: integer, minimum: 1, maximum: 12 }
+        selectedChapters: { type: array, uniqueItems: true, items: { type: integer, minimum: 0 } }
+        budgetMicrocredits: { type: integer, format: int64, minimum: 0, description: 作品总预算，单位为微积分 }
+        settings: { type: object, description: 短剧制作设置，可指定分集、媒体放行、审阅和模型 }
+        draft: { type: object, properties: { sourceText: { type: string }, styleId: { type: string } } }
     MCPAccessScope:
       type: string
-      enum: [read, write, generate, skills, resources, projects, memory, ecommerce]
+      enum: [read, write, generate, skills, resources, projects, memory, ecommerce, account, drama_read, drama_write, remake_read, remake_write, digital_human_read, digital_human_write, transfer, team_transfer, bridge_read, bridge_run]
+      description: |
+        account 及其后列出的权限仅限不指定画布的授权。drama_write、remake_write、digital_human_write 各需相应读权限。
+        bridge_run 需要 bridge_read，transfer 需要 read、write 和 resources，team_transfer 还需要 transfer。
+        申请短剧开工或重试、复刻分析或制作及数字人生成另需 generate，执行时须本人在网站审批。
     MCPAllowedIPs:
       type: array
       maxItems: 32
@@ -8331,7 +8902,7 @@ components:
         scopes:
           type: array
           minItems: 1
-          maxItems: 8
+          maxItems: 19
           uniqueItems: true
           items: { $ref: '#/components/schemas/MCPAccessScope' }
         canvasIds:
@@ -8351,7 +8922,7 @@ components:
         scopes:
           type: array
           minItems: 1
-          maxItems: 8
+          maxItems: 19
           uniqueItems: true
           items: { $ref: '#/components/schemas/MCPAccessScope' }
         canvasIds:
@@ -10428,6 +10999,16 @@ components:
           type: boolean
           description: 探测期间平台目标变化；已切换项保留，其余标记 target_changed，需要重新扫描
   responses:
+    MCPWork:
+      description: 信封 data 为工作单。根据 status 和 result 查询审批、任务或后续网页操作。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Envelope' }
+              - type: object
+                properties:
+                  data: { $ref: '#/components/schemas/MCPWork' }
     CreativeRecords:
       description: 当前账号的记录数组。类型列表按更新时间倒序，历史版本按版本号倒序。
       content:

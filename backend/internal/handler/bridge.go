@@ -556,6 +556,15 @@ func RegisterBridgeRoutes(r *gin.RouterGroup, svc *service.Service) {
 	registerCanvasRoutes(v1)
 	registerCanvasRoutes(v1.Group("/mcp"))
 
+	v1.GET("/operations/:id", withBridgeDevice(func(c *gin.Context, dev *model.BridgeDevice) {
+		res, err := svc.BridgeWorkStatus(dev, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, res)
+	}))
+
 	// Short-drama projects
 	v1.GET("/dramas", withBridgeDevice(func(c *gin.Context, dev *model.BridgeDevice) {
 		limit, err := parseLimitQuery(c, 20, 50)
@@ -571,20 +580,35 @@ func RegisterBridgeRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, res)
 	}))
-	v1.POST("/dramas", withBridgeDevice(func(c *gin.Context, dev *model.BridgeDevice) {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<20)
-		var req service.CreateDramaRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
+	v1.POST("/dramas/quote", withBridgeDevice(func(c *gin.Context, dev *model.BridgeDevice) {
+		var req service.BridgeDramaPayload
+		if err := decodeStrictJSON(c, &req, 8<<20); err != nil {
 			failBind(c, err)
 			return
 		}
-		res, err := svc.BridgeCreateDrama(dev, req)
+		res, err := svc.BridgeQuoteDrama(dev, req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, res)
 	}))
+	createDrama := withBridgeDevice(func(c *gin.Context, dev *model.BridgeDevice) {
+		var req service.BridgeDramaPayload
+		if err := decodeStrictJSON(c, &req, 8<<20); err != nil {
+			failBind(c, err)
+			return
+		}
+		res, err := svc.BridgeCreateDrama(c.Request.Context(), dev, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, res)
+	})
+	// 新版客户端只用 requests。旧网站不识别该路径，避免忽略审批和限额字段。
+	v1.POST("/dramas/requests", createDrama)
+	v1.POST("/dramas", createDrama)
 	v1.GET("/dramas/:id", withBridgeDevice(func(c *gin.Context, dev *model.BridgeDevice) {
 		res, err := svc.BridgeGetDrama(dev, c.Param("id"))
 		if err != nil {
@@ -609,20 +633,21 @@ func RegisterBridgeRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, res)
 	}))
-	v1.POST("/dramas/:id/actions", withBridgeDevice(func(c *gin.Context, dev *model.BridgeDevice) {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+	dramaAction := withBridgeDevice(func(c *gin.Context, dev *model.BridgeDevice) {
 		var req service.BridgeDramaActionRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := decodeStrictJSON(c, &req, 16<<10); err != nil {
 			failBind(c, err)
 			return
 		}
-		res, err := svc.BridgeDramaAction(dev, c.Param("id"), req)
+		res, err := svc.BridgeDramaAction(c.Request.Context(), dev, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, res)
-	}))
+	})
+	v1.POST("/dramas/:id/requests", dramaAction)
+	v1.POST("/dramas/:id/actions", dramaAction)
 
 	// Resources (list, detail, download, multipart upload)
 	v1.GET("/resources", withBridgeDevice(func(c *gin.Context, dev *model.BridgeDevice) {

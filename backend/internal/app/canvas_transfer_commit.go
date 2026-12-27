@@ -14,6 +14,10 @@ import (
 )
 
 func (s *Service) CommitCanvasTransferImport(userID, id string, teamID ...string) (CanvasTransferImportStatus, error) {
+	return s.commitCanvasTransferImport(userID, id, "", teamID...)
+}
+
+func (s *Service) commitCanvasTransferImport(userID, id, sourceTeamID string, teamID ...string) (CanvasTransferImportStatus, error) {
 	var result CanvasTransferImportStatus
 	scope, err := s.canvasTransferScope(userID, teamID)
 	if err != nil {
@@ -33,9 +37,9 @@ func (s *Service) CommitCanvasTransferImport(userID, id string, teamID ...string
 	}
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
-	err = scope.storageWrite(s.repo, func(tx *repository.Repository) error {
+	err = scope.storageWriteFrom(s.repo, sourceTeamID, func(tx *repository.Repository) error {
 		state := canvasTransferCommitState{userID: userID, transferID: id, scope: scope, policy: policy, limit: limit}
-		if err := state.commit(tx); err != nil {
+		if err := state.commit(tx, s); err != nil {
 			return err
 		}
 		result = state.result
@@ -79,7 +83,7 @@ type canvasTransferCommitState struct {
 	result             CanvasTransferImportStatus
 }
 
-func (c *canvasTransferCommitState) commit(tx *repository.Repository) error {
+func (c *canvasTransferCommitState) commit(tx *repository.Repository, s *Service) error {
 	record, err := tx.CanvasTransferImport(c.userID, c.transferID, true)
 	if err != nil {
 		return NotFound("导入会话不存在")
@@ -90,6 +94,9 @@ func (c *canvasTransferCommitState) commit(tx *repository.Repository) error {
 	}
 	if record.Status == "cancelled" || !record.ExpiresAt.After(time.Now()) {
 		return transferError(410, "transfer_expired", "导入会话已结束或过期")
+	}
+	if err := s.checkMCPTransferImport(tx, c.scope, record); err != nil {
+		return err
 	}
 	if err := c.decodeRecord(record); err != nil {
 		return err
@@ -134,7 +141,10 @@ func (c *canvasTransferCommitState) commit(tx *repository.Repository) error {
 		return err
 	}
 	c.result, err = transferState(record)
-	return err
+	if err != nil {
+		return err
+	}
+	return completeMCPTransferCopy(tx, c.scope, record, c.result)
 }
 
 func (c *canvasTransferCommitState) decodeRecord(record *model.CanvasTransferImport) error {

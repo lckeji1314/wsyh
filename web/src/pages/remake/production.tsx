@@ -4,6 +4,7 @@ import { Check, ChevronDown, Film, History, ImageIcon, Layers, Pause, RefreshCw,
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
+import { manualSyncRows, useCreativeRecord } from "@/hooks/use-creative-record";
 import { configuredModelDisplayName } from "@/lib/model-selection";
 import { remakeModelOptions, remakeModels, type RemakeJob } from "@/lib/remake/generation-adapter";
 import {
@@ -30,7 +31,7 @@ import { useEffectiveConfig } from "@/stores/use-config-store";
 import { RemakeResults } from "./results";
 import "./production.css";
 
-type Props = { draft: RemakeDraft; shotId?: string; batch?: ProductBatch; resumeId?: string; onHistoryChange?: () => void };
+type Props = { draft: RemakeDraft; shotId?: string; batch?: ProductBatch; resumeId?: string; originalModel?: string; onHistoryChange?: () => void };
 type Preview = { data: ProductionData; quote: ProductionQuote; label: string; record?: ProductionRecord };
 const stateName = { ready: "待生成", pending: "已提交或待核对", done: "已完成", failed: "可重试" };
 const formatName = { image: "图片", video: "视频", text: "文案" };
@@ -78,16 +79,16 @@ function params(job: RemakeJob, targetMs?: number) {
 
 export function RemakeProduction(props: Props) {
     // 输入变更时丢弃旧会话内的报价，已提交的项目仍可在生成记录中找回。
-    const sessionKey = JSON.stringify([getActiveUserScope(), props.resumeId, props.shotId, props.batch, props.draft.source, props.draft.plan, props.draft.persona, props.draft.replacements]);
+    const sessionKey = JSON.stringify([getActiveUserScope(), props.resumeId, props.originalModel, props.shotId, props.batch, props.draft.source, props.draft.plan, props.draft.persona, props.draft.replacements]);
     return <ProductionPanel key={sessionKey} {...props} />;
 }
 
-function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Props) {
+function ProductionPanel({ draft, shotId, batch, resumeId, originalModel, onHistoryChange }: Props) {
     const base = useEffectiveConfig();
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const client = useQueryClient();
     const historyKey = ["remake-productions", getActiveUserScope()];
-    const history = useQuery({ queryKey: historyKey, queryFn: async ({ signal }) => (await listCreativeRecords<unknown>("remake", signal)).filter(isProductionRecord) });
+    const history = useQuery({ queryKey: historyKey, queryFn: async ({ signal }) => (await listCreativeRecords<unknown>("remake", signal)).filter(isProductionRecord), staleTime: 0 });
     const [selected, setSelected] = useState(resumeId);
     const [record, setRecord] = useState<ProductionRecord>();
     const [prefs, setPrefs] = useState<Partial<ProductionSettings>>({});
@@ -107,14 +108,24 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
         [],
     );
 
-    const active = record ?? history.data?.find((item) => item.id === selected);
+    const detail = useCreativeRecord<ProductionData>(selected, (item) => item.kind === "remake" && isProductionRecord(item) && item.data.rows.some((row) => row.state === "pending"));
+    const listed = history.data?.find((item) => item.id === selected);
+    const latest = detail.data?.kind === "remake" && isProductionRecord(detail.data) && detail.data.version > (listed?.version ?? 0) ? detail.data : listed;
+    const active = record ?? latest;
+    const outdated = !!latest && !!record && latest.version > record.version;
+    const hasEdits = Object.keys(edits).length > 0;
+    useEffect(() => {
+        if (!busy && !preview && !hasEdits && latest && (!record || outdated)) setRecord(latest);
+    }, [busy, preview, hasEdits, latest, record, outdated]);
     const kind = active?.data.draft.plan.kind ?? productionKind(draft, batch);
     const Icon = kind === "image" ? ImageIcon : kind === "video" ? Film : ScrollText;
     const models = useMemo(() => remakeModels(base, kind), [base, kind]);
+    const unavailable = !!active && !models.includes(active.data.settings.model);
     const preferred = kind === "image" ? base.imageModel : kind === "video" ? base.videoModel : base.textModel;
     const choices = settingsChoices(draft, kind, batch, shotId);
     const hasShots = batch ? batch.templates.some((t) => t.data.plan.shots.length > 0) : draft.plan.shots.length > 0;
-    const model = prefs.model ?? (models.includes(preferred) ? preferred : (models[0] ?? ""));
+    const initialModel = originalModel ?? (models.includes(preferred) ? preferred : (models[0] ?? ""));
+    const model = prefs.model ?? (models.includes(initialModel) ? initialModel : "");
     const mode = prefs.mode ?? choices[0]?.value ?? "prompt";
     const range = prefs.range ?? (hasShots && (kind === "video" || batch || (kind === "image" && draft.plan.shots.length > 1)) ? "shots" : "full");
     const useMotion = prefs.useMotion ?? !!draft.persona?.motionResourceId;
@@ -122,13 +133,13 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
     const source = useMemo(() => {
         if (active) return { data: active.data };
         if (selected) return { issue: history.isLoading ? "正在加载生成记录…" : "未能读取此记录，请重新选择" };
-        if (!settings.model) return { issue: "尚无可用的" + formatName[kind] + "模型，请先配置系统模型" };
+        if (!settings.model) return { issue: models.length ? "请选择生成模型并重新核价，原有记录将保留。" : "尚无可用的" + formatName[kind] + "模型，请先配置系统模型" };
         try {
             return { data: buildProduction(base, draft, settings, batch, shotId) };
         } catch (error) {
             return { issue: readable(error) };
         }
-    }, [active, selected, history.isLoading, settings, base, draft, batch, shotId, kind]);
+    }, [active, selected, history.isLoading, settings, base, draft, batch, shotId, kind, models.length]);
     const data = useMemo(() => {
         const original = source.data;
         if (!original || !Object.keys(edits).length) return original;
@@ -142,11 +153,12 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
     const complete = rows.filter((r) => r.state === "done").length;
     const pending = rows.some((r) => r.state === "pending");
     const disabled = !!busy || !!preview;
-    const modelOptions = remakeModelOptions(base, kind, active?.data.settings.model ?? model, rows[0]?.job);
+    const modelOptions = remakeModelOptions(base, kind, unavailable ? "" : (active?.data.settings.model ?? model), rows[0]?.job);
     const results = useMemo(() => data?.rows.map((r) => ({ ...r, kind: r.job.kind, prompt: r.job.prompt })) ?? [], [data]);
 
     function openRecord(id?: string) {
         if (lock.current) return;
+        if (!id && unavailable) setPrefs({ model: "" });
         setSelected(id);
         setRecord(undefined);
         setNotice("");
@@ -191,7 +203,7 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
         }
     }
     function checkPrice(items: ProductionRow[], label: string, repair?: string) {
-        if (disabled || !data || pending) return;
+        if (disabled || !data || pending || unavailable) return;
         void guarded("quote", async (signal) => {
             const job = repair === undefined ? undefined : reviseJob(base, items[0], repair);
             const quote = await quoteProduction(
@@ -209,12 +221,26 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
     function execute(value?: Preview) {
         if (!data || lock.current) return;
         setPreview(undefined);
-        if (value && (value.record?.id !== active?.id || value.record?.version !== active?.version)) {
+        if (value && !models.includes(value.data.settings.model)) {
+            setNotice("原模型在网页中不可用，请重新选择并核价");
+            return;
+        }
+        if (outdated || (value && (value.record?.id !== active?.id || value.record?.version !== active?.version))) {
             setNotice("生成进度已变化，请同步后重新核价");
             return;
         }
         void guarded(value ? "run" : "sync", async (signal) => {
-            await runProduction({ data: value?.data ?? data, current: active, signal, quote: value?.quote, shouldPause: () => pause.current, onSaved: remember, progress: setProgress });
+            let input = value?.data ?? data;
+            if (!value) {
+                if (!active) return;
+                const rows = await manualSyncRows(active, input.rows, detail.refetch, signal);
+                if (!rows) {
+                    message.info("已刷新工作单和生成进度");
+                    return;
+                }
+                input = { ...input, rows };
+            }
+            await runProduction({ data: input, current: active, signal, quote: value?.quote, shouldPause: () => pause.current, onSaved: remember, progress: setProgress });
             if (!signal.aborted && pause.current) void message.success("已暂停后续任务，剩余项目需重新确认费用");
         });
     }
@@ -254,6 +280,9 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
                         value={selected}
                         placeholder="生成记录"
                         loading={history.isLoading}
+                        onOpenChange={(open) => {
+                            if (open) void history.refetch();
+                        }}
                         onChange={openRecord}
                         options={(history.data ?? []).map((item) => ({ value: item.id, label: item.name + " · " + new Date(item.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) }))}
                         notFoundContent="暂无生成记录"
@@ -279,10 +308,10 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
                     )}
                 </div>
             </div>
-            {history.isError && (
+            {(history.isError || detail.isError) && (
                 <div className="rm-produce-warning" role="alert">
                     生成记录加载失败{" "}
-                    <Button type="link" size="small" disabled={disabled} onClick={() => void history.refetch()}>
+                    <Button type="link" size="small" disabled={disabled} onClick={() => (detail.isError ? void detail.refetch() : void history.refetch())}>
                         重试
                     </Button>
                 </div>
@@ -291,12 +320,21 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
                 <div className="rm-produce-summary">
                     <Layers size={15} />
                     <strong>已保存的生成方案</strong>
-                    <span>{configuredModelDisplayName(base, active.data.settings.model)}</span>
+                    <span>{unavailable ? active.data.settings.model : configuredModelDisplayName(base, active.data.settings.model)}</span>
                     <span>
                         已完成 {complete} / {rows.length}
                     </span>
-                    {(history.data?.find((item) => item.id === active.id)?.version ?? 0) > active.version && (
-                        <Button type="link" size="small" onClick={() => openRecord(active.id)} disabled={disabled}>
+                    {outdated && (
+                        <Button
+                            type="link"
+                            size="small"
+                            disabled={disabled}
+                            onClick={() => {
+                                const reload = () => openRecord(active.id);
+                                if (hasEdits) modal.confirm({ title: "载入最新进度？", content: "本轮未保存的提示词将被替换。", okText: "载入", cancelText: "继续编辑", onOk: reload });
+                                else reload();
+                            }}
+                        >
                             载入最新进度
                         </Button>
                     )}
@@ -382,6 +420,11 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
                     </>
                 )
             )}
+            {unavailable && (
+                <div role="status" className="rm-produce-warning">
+                    网页中找不到原模型。已生成的作品可继续查看。使用原模型可从 MCP 继续，改用网页模型请点击「回到当前方案」，重新选择并核价。
+                </div>
+            )}
             {timingError && (
                 <div role="alert" className="rm-produce-warning">
                     {timingError}
@@ -402,7 +445,7 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
                     <div className="rm-produce-list">
                         {rows.map((row) => {
                             const open = expanded === row.id;
-                            const editable = row.state === "ready" || row.state === "failed";
+                            const editable = !unavailable && (row.state === "ready" || row.state === "failed");
                             return (
                                 <div key={row.id} className="rm-produce-row" data-state={row.state}>
                                     <div className="rm-produce-line">
@@ -453,7 +496,7 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
                     </div>
                     <div className="rm-produce-footer">
                         <span className="rm-produce-hint" aria-live="polite">
-                            {progress || (pending ? "请同步任务，避免重复提交。" : complete === rows.length ? "本轮已完成，可在下方检查作品。" : "先查看费用，确认后才开始生成。")}
+                            {progress || (pending ? "请同步任务，避免重复提交。" : complete === rows.length ? "本轮已完成，可在下方检查作品。" : unavailable ? "原方案和生成进度已保留。" : "先查看费用，确认后才开始生成。")}
                         </span>
                         <div className="rm-produce-actions">
                             {busy === "run" && (
@@ -484,7 +527,7 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
                                     同步进度
                                 </Button>
                             )}
-                            {!busy && !pending && (
+                            {!busy && !pending && !unavailable && (
                                 <>
                                     {failed.length > 0 && (
                                         <Button disabled={!!timingError} icon={<RotateCcw size={14} />} onClick={() => checkPrice(failed, "仅重试失败项")}>
@@ -506,7 +549,7 @@ function ProductionPanel({ draft, shotId, batch, resumeId, onHistoryChange }: Pr
                             key={active.id}
                             draft={active.data.draft}
                             items={results}
-                            disabled={disabled || pending}
+                            disabled={disabled || pending || unavailable}
                             onRepair={(id, note) => {
                                 const row = rows.find((item) => item.id === id);
                                 if (row) checkPrice([row], "仅返修此项", note);

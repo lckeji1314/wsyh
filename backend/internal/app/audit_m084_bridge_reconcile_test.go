@@ -1,9 +1,11 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -152,5 +154,192 @@ func TestAuditM084ReconcileBridgeJobRequiresOutcomeUnknown(t *testing.T) {
 	}
 	if view.ExecutionPhase != bridge.PhaseFailed || view.ReconcileState != bridge.ReconcileHumanReconciled {
 		t.Fatalf("unexpected reconciled state: %#v", view)
+	}
+}
+
+func TestMCPBridgeDeviceApprovalAndScope(t *testing.T) {
+	svc, db, userID := newAuditM084Service(t)
+	t.Cleanup(func() {
+		_ = svc.Close()
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	t.Setenv("CANVAS_PUBLIC_BASE_URL", "https://media.example.test")
+	ctx := t.Context()
+	dev := &model.BridgeDevice{ID: "brd_media", UserID: userID, DeviceInstanceID: "studio", Status: bridge.DeviceStatusActive,
+		Name: "Studio", Description: "private-config", KeyThumbprint: "private-key", TagsJSON: `["private-tag"]`}
+	if err := db.Create(dev).Error; err != nil {
+		t.Fatal(err)
+	}
+	session, err := svc.OpenBridgeSession(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.CloseBridgeSession(session)
+	snapshot := func(grant int64) {
+		t.Helper()
+		raw, err := json.Marshal(bridge.CapabilitySnapshot{
+			Protocol: bridge.CapabilityProtocolVersion, GrantRevision: grant,
+			Probe:        bridge.ProbeSummary{DetectedTools: map[string]string{"ffprobe": "private-version"}, Adapters: []string{"comfyui", "jianying", "private-adapter"}},
+			TrustProfile: bridge.TrustProfileSummary{GrantRevision: grant, Shell: bridge.ShellCapabilitySummary{Mode: bridge.ShellModeOff}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = svc.HandleBridgeMessage(session, bridge.Envelope{Protocol: bridge.ControlProtocolVersion, Type: bridge.MsgCapabilitiesSnapshot, Payload: raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot(1)
+	artifact := model.BridgeArtifact{ID: "braf_clip", UserID: userID, Filename: "clip.mp4", SizeBytes: 1024, Status: "ready", SHA256: strings.Repeat("a", 64), StorageKey: "private-path"}
+	if err := db.Create(&artifact).Error; err != nil {
+		t.Fatal(err)
+	}
+	principal := func(name string, scopes ...string) *MCPAccessPrincipal {
+		t.Helper()
+		created, err := svc.CreateMCPAccessToken(userID, MCPAccessTokenInput{Name: name, Scopes: scopes, ExpiresInDays: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := svc.AuthenticateMCPAccessToken(created.Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	read := principal("reader", "bridge_read")
+	owner := principal("owner", "bridge_read", "bridge_run")
+	other := principal("other", "bridge_read", "bridge_run")
+	call := func(p *MCPAccessPrincipal, name string, args map[string]any) (any, error) {
+		t.Helper()
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc.MCPCallTool(ctx, p, name, raw)
+	}
+	noLeak := func(v any) string {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{"private-", "media.example.test", "sig=", "downloadUrl", "keyThumbprint", "trustProfile"} {
+			if strings.Contains(string(raw), secret) {
+				t.Fatalf("device metadata leaked %s", secret)
+			}
+		}
+		return string(raw)
+	}
+	devices, err := call(read, "bridge_device_list", map[string]any{})
+	if err != nil || !strings.Contains(noLeak(devices), "bridge_media_inspect") {
+		t.Fatalf("device discovery: %v", err)
+	}
+	artifacts, err := call(read, "bridge_artifact_list", map[string]any{})
+	if err != nil || !strings.Contains(noLeak(artifacts), artifact.ID) {
+		t.Fatalf("artifact discovery: %v", err)
+	}
+	args := map[string]any{"deviceId": dev.ID, "artifactId": artifact.ID, "idempotencyKey": "inspect-old"}
+	if _, err := call(read, "bridge_media_inspect", args); err == nil {
+		t.Fatal("read permission dispatched a job")
+	}
+	for _, invalid := range []map[string]any{
+		{"deviceId": dev.ID, "checkpoint": "../model.safetensors", "prompt": "scene", "idempotencyKey": "invalid-path"},
+		{"deviceId": dev.ID, "checkpoint": "model.safetensors", "prompt": "scene", "workflow": map[string]any{}, "idempotencyKey": "invalid-workflow"},
+	} {
+		if _, err := call(owner, "bridge_comfyui_render", invalid); err == nil {
+			t.Fatal("accepted a custom graph or path")
+		}
+	}
+	prepare := func() *model.MCPWorkAction {
+		t.Helper()
+		proposal, err := call(owner, "bridge_media_inspect", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		noLeak(proposal)
+		row, err := svc.repo.MCPWorkByKey(userID, "mcp", owner.TokenID, stringValue(args["idempotencyKey"]))
+		if err != nil || row.Status != "pending" {
+			t.Fatalf("missing website approval: %v", err)
+		}
+		return row
+	}
+	approve := func(w *model.MCPWorkAction) error {
+		t.Helper()
+		_, err := svc.DecideMCPWork(ctx, userID, w.ID, "approve", w.Fingerprint, 0, 0, false)
+		return err
+	}
+	old := prepare()
+	snapshot(2)
+	if err := approve(old); err == nil {
+		t.Fatal("accepted a stale device grant")
+	}
+	args["idempotencyKey"] = "inspect-new"
+	work := prepare()
+	if work.ID != prepare().ID {
+		t.Fatal("retry created a different proposal")
+	}
+	if jobs, err := svc.ListBridgeJobs(userID, dev.ID, 10); err != nil || len(jobs) != 0 {
+		t.Fatalf("job before approval: %d %v", len(jobs), err)
+	}
+	for range 2 {
+		if err := approve(work); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs, err := svc.ListBridgeJobs(userID, dev.ID, 10)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("duplicate dispatch: %d %v", len(jobs), err)
+	}
+	job := jobs[0]
+	if job.Command != bridge.CmdMediaInspect || job.OperationID != "mcp:"+work.ID || len(job.InputArtifacts) != 1 || job.InputArtifacts[0].ArtifactID != artifact.ID ||
+		!strings.HasPrefix(job.InputArtifacts[0].DownloadURL, "https://media.example.test/api/bridge/") {
+		t.Fatal("missing restricted media job or signed input")
+	}
+	if err := svc.handleBridgeJobElevation(session, bridge.JobElevationRequiredPayload{JobID: job.ID, AttemptID: job.ActiveAttemptID, Detail: "private-detail", Reason: bridge.ReasonGrantExpired}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]any{"workId": work.ID, "jobId": job.ID, "waitSec": 1}
+	progress, err := call(owner, "bridge_job_get", ids)
+	if err != nil || !strings.Contains(noLeak(progress), bridge.PhaseAwaitingLocalElevation) {
+		t.Fatalf("missing local gate: %v", err)
+	}
+	if _, err := call(other, "bridge_job_get", ids); err == nil {
+		t.Fatal("another grant read the job")
+	}
+	delete(ids, "waitSec")
+	ids["idempotencyKey"] = "cancel-inspect"
+	if _, err := call(other, "bridge_job_cancel", ids); err == nil {
+		t.Fatal("another grant cancelled the job")
+	}
+	for range 2 {
+		cancelled, err := call(owner, "bridge_job_cancel", ids)
+		if err != nil || !strings.Contains(noLeak(cancelled), bridge.PhaseCancelled) {
+			t.Fatalf("cancel job: %v", err)
+		}
+	}
+	var count int64
+	if err = db.Model(&model.BridgeControlOutbox{}).Where("job_id = ? AND message_type = ?", job.ID, bridge.MsgJobCancel).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("cancel outbox count=%d err=%v", count, err)
+	}
+}
+
+func TestMCPBridgeDeviceSafeWorkflowAndResult(t *testing.T) {
+	payload := map[string]any{}
+	if err := mcpComfyPayload(map[string]any{"checkpoint": "local.safetensors", "prompt": "lake", "aspectRatio": "16:9"}, payload, map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	graph := payload["workflow"].(map[string]any)
+	if len(graph) != 7 || graph["7"].(map[string]any)["class_type"] != "SaveImage" {
+		t.Fatal("unexpected workflow")
+	}
+	job := &BridgeJobView{
+		BridgeJob: model.BridgeJob{ExecutionPhase: bridge.PhaseSucceeded, CancelIntent: "private-value", ProgressMessage: "private-command", OutputTail: "private-log"},
+		Result:    json.RawMessage(`{"width":1024,"firstFile":"/private-path/output.png","videoCodec":"private-key","durationSec":{"url":"private-url"}}`),
+	}
+	out, err := json.Marshal(mcpDeviceProgress("work", job))
+	if err != nil || strings.Contains(string(out), "private-") || !strings.Contains(string(out), `"width":1024`) {
+		t.Fatal("device result did not respect the output field whitelist")
 	}
 }

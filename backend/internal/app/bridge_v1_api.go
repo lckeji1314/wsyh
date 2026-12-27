@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -29,8 +31,10 @@ type BridgeGetCanvasOptions struct {
 
 // BridgeDramaActionRequest 控制短剧项目启停或失败重试。
 type BridgeDramaActionRequest struct {
-	Action string `json:"action"` // start | pause | retry
-	Scope  string `json:"scope,omitempty"`
+	Action         string             `json:"action"` // start | pause | retry
+	Scope          bridgeDramaScope   `json:"scope,omitempty"`
+	IdempotencyKey string             `json:"idempotencyKey"`
+	MaxCredits     bridgeDramaCredits `json:"maxCredits,omitempty"`
 }
 
 func (s *Service) requireActiveBridgeDevice(device *model.BridgeDevice) error {
@@ -121,6 +125,10 @@ func (s *Service) BridgeCreateCanvas(device *model.BridgeDevice, req BridgeCreat
 
 // BridgeGetCanvasWithOptions 按摘要、全量或单节点模式读取画布内容。
 func (s *Service) BridgeGetCanvasWithOptions(device *model.BridgeDevice, canvasID string, opts BridgeGetCanvasOptions) (map[string]any, error) {
+	return s.bridgeReadCanvas(device, canvasID, opts, 120, 200)
+}
+
+func (s *Service) bridgeReadCanvas(device *model.BridgeDevice, canvasID string, opts BridgeGetCanvasOptions, nodeLimit, edgeLimit int) (map[string]any, error) {
 	if err := s.requireActiveBridgeDevice(device); err != nil {
 		return nil, err
 	}
@@ -132,95 +140,108 @@ func (s *Service) BridgeGetCanvasWithOptions(device *model.BridgeDevice, canvasI
 		return nil, err
 	}
 	var doc struct {
-		ID          string           `json:"id"`
 		Name        string           `json:"name"`
 		Title       string           `json:"title"`
 		Description string           `json:"description"`
 		Nodes       []map[string]any `json:"nodes"`
 		Connections []map[string]any `json:"connections"`
 	}
-	_ = json.Unmarshal([]byte(row.PayloadJSON), &doc)
-	title := firstNonEmpty(doc.Title, doc.Name, row.ID)
-
-	// 单节点精准拉取（不截断正文与绑定资源，最省上下文）
-	if nodeID := strings.TrimSpace(opts.NodeID); nodeID != "" {
-		for _, n := range doc.Nodes {
-			if stringValue(n["id"]) == nodeID {
-				return map[string]any{
-					"canvasId": row.ID,
-					"title":    title,
-					"revision": row.Revision,
-					"node":     n,
-				}, nil
-			}
-		}
-		return nil, kernel.NotFound("画布中不存在该节点: " + nodeID)
+	if err := json.Unmarshal([]byte(row.PayloadJSON), &doc); err != nil {
+		return nil, kernel.BadAuthRequest("画布内容无法解析")
 	}
-
-	full := strings.EqualFold(strings.TrimSpace(opts.Mode), "full")
-	if full {
+	title := firstNonEmpty(row.Title, doc.Title, doc.Name, row.ID)
+	if nodeID := strings.TrimSpace(opts.NodeID); nodeID != "" {
+		node := cloudAgentNodeByID(doc.Nodes, nodeID)
+		if node == nil {
+			return nil, kernel.NotFound("画布中不存在该节点: " + nodeID)
+		}
 		return map[string]any{
-			"id":              row.ID,
-			"mode":            "full",
-			"title":           title,
-			"description":     doc.Description,
-			"revision":        row.Revision,
-			"nodeCount":       len(doc.Nodes),
-			"connectionCount": len(doc.Connections),
-			"truncatedNodes":  false,
-			"nodes":           doc.Nodes,
-			"connections":     doc.Connections,
-			"updatedAt":       row.UpdatedAt.UTC().Format(time.RFC3339),
+			"canvasId": row.ID,
+			"title":    title,
+			"revision": row.Revision,
+			"node":     bridgeCanvasNodeView(node, true),
 		}, nil
 	}
 
-	// 摘要模式：保留紧凑体积同时补充 resourceId 方便 CLI/Agent 进一步读取。
-	nodes := make([]map[string]any, 0, min(len(doc.Nodes), 120))
-	for i, n := range doc.Nodes {
-		if i >= 120 {
-			break
-		}
-		content := ""
-		if c, ok := n["content"].(string); ok {
-			content = truncateRunes(c, 240)
-		}
-		item := map[string]any{
-			"id":       n["id"],
-			"type":     n["type"],
-			"title":    n["title"],
-			"content":  content,
-			"position": n["position"],
-		}
-		if resID := extractNodeResourceID(n); resID != "" {
-			item["resourceId"] = resID
-		}
-		nodes = append(nodes, item)
+	mode := "summary"
+	if strings.EqualFold(strings.TrimSpace(opts.Mode), "full") {
+		mode, nodeLimit, edgeLimit = "full", len(doc.Nodes), len(doc.Connections)
+	}
+	nodes := doc.Nodes[:min(len(doc.Nodes), nodeLimit)]
+	for i, node := range nodes {
+		nodes[i] = bridgeCanvasNodeView(node, mode == "full")
 	}
 	return map[string]any{
-		"id":              row.ID,
-		"mode":            "summary",
-		"title":           title,
-		"description":     doc.Description,
-		"revision":        row.Revision,
-		"nodeCount":       len(doc.Nodes),
-		"connectionCount": len(doc.Connections),
-		"truncatedNodes":  len(doc.Nodes) > 120,
-		"nodes":           nodes,
-		"connections":     doc.Connections[:min(len(doc.Connections), 200)],
-		"updatedAt":       row.UpdatedAt.UTC().Format(time.RFC3339),
+		"id":                   row.ID,
+		"mode":                 mode,
+		"title":                title,
+		"description":          doc.Description,
+		"revision":             row.Revision,
+		"nodeCount":            len(doc.Nodes),
+		"connectionCount":      len(doc.Connections),
+		"truncatedNodes":       len(doc.Nodes) > nodeLimit,
+		"truncatedConnections": len(doc.Connections) > edgeLimit,
+		"nodes":                nodes,
+		"connections":          doc.Connections[:min(len(doc.Connections), edgeLimit)],
+		"updatedAt":            row.UpdatedAt.UTC().Format(time.RFC3339),
 	}, nil
 }
 
-func extractNodeResourceID(node map[string]any) string {
-	for _, key := range []string{"resourceId", "imageResourceId", "videoResourceId", "audioResourceId"} {
-		if v := strings.TrimSpace(stringValue(node[key])); v != "" {
-			return v
+// 仅在读出的副本上投影 CLI 字段。媒体节点的正文是提示词，不能把产物 URL 当成提示词。
+func bridgeCanvasNodeView(node map[string]any, full bool) map[string]any {
+	meta, _ := node["metadata"].(map[string]any)
+	content, ok := meta["content"].(string)
+	if !ok {
+		content, _ = node["content"].(string)
+	}
+	if cap, known := cloudAgentNodeCapabilityForNode(node); known && cap.GenerationMode != "" {
+		spec, _ := meta["generationSpec"].(map[string]any)
+		if prompt, ok := spec["prompt"].(string); ok {
+			content = prompt
+		} else {
+			content, _ = meta["prompt"].(string)
 		}
 	}
-	if data, ok := node["data"].(map[string]any); ok {
+	item := node
+	if !full {
+		item = map[string]any{
+			"id":       node["id"],
+			"type":     node["type"],
+			"title":    node["title"],
+			"position": node["position"],
+			"width":    node["width"],
+			"height":   node["height"],
+			"locked":   meta["locked"] == true,
+		}
+		preview := truncateRunes(content, 240)
+		item["contentTruncated"] = preview != content
+		content = preview
+	}
+	if item != nil {
+		item["content"] = content
+		if resID := extractNodeResourceID(node); resID != "" {
+			item["resourceId"] = resID
+		}
+	}
+	return item
+}
+
+func extractNodeResourceID(node map[string]any) string {
+	meta, _ := node["metadata"].(map[string]any)
+	if id := canvasResourceID(stringValue(meta["storageKey"])); id != "" {
+		return id
+	}
+	switch node["type"] {
+	case "image", "video", "audio", "model", "file":
+		if id := canvasResourceID(stringValue(meta["content"])); id != "" {
+			return id
+		}
+	}
+	data, _ := node["data"].(map[string]any)
+	for _, fields := range []map[string]any{meta, node, data} {
 		for _, key := range []string{"resourceId", "imageResourceId", "videoResourceId", "audioResourceId"} {
-			if v := strings.TrimSpace(stringValue(data[key])); v != "" {
-				return v
+			if id := validCanvasResourceID(stringValue(fields[key])); id != "" {
+				return id
 			}
 		}
 	}
@@ -230,7 +251,7 @@ func extractNodeResourceID(node map[string]any) string {
 // ===== 短剧项目域 =====
 
 func (s *Service) BridgeListDramas(device *model.BridgeDevice, status string, page, limit int) (map[string]any, error) {
-	if err := s.requireActiveBridgeDevice(device); err != nil {
+	if err := s.requireBridgeDrama(device); err != nil {
 		return nil, err
 	}
 	if page <= 0 {
@@ -243,7 +264,7 @@ func (s *Service) BridgeListDramas(device *model.BridgeDevice, status string, pa
 }
 
 func (s *Service) BridgeGetDrama(device *model.BridgeDevice, projectID string) (DramaSummary, error) {
-	if err := s.requireActiveBridgeDevice(device); err != nil {
+	if err := s.requireBridgeDrama(device); err != nil {
 		return DramaSummary{}, err
 	}
 	return s.DramaSummary(device.UserID, strings.TrimSpace(projectID))
@@ -251,35 +272,49 @@ func (s *Service) BridgeGetDrama(device *model.BridgeDevice, projectID string) (
 
 // BridgeGetDramaEpisode 支持通过 episodeId 或 1-based 集号读取单集剧本、镜头与剧情段详情。
 func (s *Service) BridgeGetDramaEpisode(device *model.BridgeDevice, projectID, episodeRef string) (DramaEpisodeDetail, error) {
-	if err := s.requireActiveBridgeDevice(device); err != nil {
+	if err := s.requireBridgeDrama(device); err != nil {
 		return DramaEpisodeDetail{}, err
 	}
+	return s.externalDramaEpisode(device.UserID, projectID, episodeRef)
+}
+
+func (s *Service) externalDramaEpisode(userID, projectID, episodeRef string) (DramaEpisodeDetail, error) {
 	pid := strings.TrimSpace(projectID)
 	ref := strings.TrimSpace(episodeRef)
 	if num, err := strconv.Atoi(ref); err == nil && num > 0 {
-		summary, sErr := s.DramaSummary(device.UserID, pid)
-		if sErr != nil {
-			return DramaEpisodeDetail{}, sErr
+		if _, _, err := s.dramaForUser(userID, pid); err != nil {
+			return DramaEpisodeDetail{}, err
 		}
-		for _, ep := range summary.Episodes {
-			if ep.Number == num {
-				ref = ep.ID
-				break
-			}
+		episode, err := s.repo.DramaEpisodeByNumber(pid, num)
+		if err != nil {
+			return DramaEpisodeDetail{}, dramaLookupError(err)
 		}
+		ref = episode.ID
 	}
-	return s.DramaEpisodeDetail(device.UserID, pid, ref)
+	return s.DramaEpisodeDetail(userID, pid, ref)
 }
 
 func (s *Service) BridgeListDramaCasts(device *model.BridgeDevice, projectID, kind string) (map[string]any, error) {
-	if err := s.requireActiveBridgeDevice(device); err != nil {
+	if err := s.requireBridgeDrama(device); err != nil {
 		return nil, err
 	}
-	project, _, err := s.dramaForUser(device.UserID, strings.TrimSpace(projectID))
+	return s.externalDramaCasts(device.UserID, projectID, kind, true)
+}
+
+func (s *Service) externalDramaCasts(userID, projectID, kind string, resources bool) (map[string]any, error) {
+	project, _, err := s.dramaForUser(userID, strings.TrimSpace(projectID))
 	if err != nil {
 		return nil, err
 	}
 	casts, err := s.repo.DramaCasts(project.ID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, 2*len(casts))
+	for _, c := range casts {
+		ids = append(ids, c.ImageResourceID, c.VoiceSampleResourceID)
+	}
+	files, err := s.externalDramaResources(userID, resources, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -300,40 +335,48 @@ func (s *Service) BridgeListDramaCasts(device *model.BridgeDevice, projectID, ki
 			"appearance":            c.Appearance,
 			"voiceInstructions":     c.VoiceInstructions,
 			"imageStatus":           c.ImageStatus,
-			"imageResourceId":       c.ImageResourceID,
-			"voiceSampleResourceId": c.VoiceSampleResourceID,
+			"imageResourceId":       files[c.ImageResourceID],
+			"voiceSampleResourceId": files[c.VoiceSampleResourceID],
 			"locked":                c.Locked,
 		})
 	}
 	return map[string]any{"projectId": project.ID, "casts": out}, nil
 }
 
-func (s *Service) BridgeCreateDrama(device *model.BridgeDevice, req CreateDramaRequest) (DramaSummary, error) {
-	if err := s.requireActiveBridgeDevice(device); err != nil {
-		return DramaSummary{}, err
-	}
-	return s.CreateDrama(device.UserID, req)
-}
-
-func (s *Service) BridgeDramaAction(device *model.BridgeDevice, projectID string, req BridgeDramaActionRequest) (any, error) {
-	if err := s.requireActiveBridgeDevice(device); err != nil {
+func (s *Service) BridgeQuoteDrama(device *model.BridgeDevice, args map[string]any) (any, error) {
+	if err := s.requireBridgeDrama(device); err != nil {
 		return nil, err
 	}
-	pid := strings.TrimSpace(projectID)
-	switch strings.ToLower(strings.TrimSpace(req.Action)) {
-	case "start":
-		return s.SetDramaRunning(device.UserID, pid, true)
-	case "pause":
-		return s.SetDramaRunning(device.UserID, pid, false)
-	case "retry":
-		scope := strings.TrimSpace(req.Scope)
-		if scope == "" {
-			scope = "all"
-		}
-		return s.RetryFailedDrama(device.UserID, pid, scope)
-	default:
-		return nil, kernel.BadAuthRequest("不支持的短剧操作: " + req.Action + "（支持 start / pause / retry）")
+	return s.externalDramaQuote(device.UserID, args)
+}
+
+func (s *Service) BridgeCreateDrama(ctx context.Context, device *model.BridgeDevice, args map[string]any) (any, error) {
+	if err := s.requireBridgeDrama(device); err != nil {
+		return nil, err
 	}
+	return s.prepareBridgeWork(ctx, device, "drama_create", args)
+}
+
+func (s *Service) BridgeDramaAction(ctx context.Context, device *model.BridgeDevice, projectID string, req BridgeDramaActionRequest) (any, error) {
+	if err := s.requireBridgeDrama(device); err != nil {
+		return nil, err
+	}
+	action, scope := strings.ToLower(strings.TrimSpace(req.Action)), strings.TrimSpace(string(req.Scope))
+	if action != "start" && action != "pause" && action != "retry" {
+		return nil, kernel.BadAuthRequest("短剧操作仅支持 start、pause 或 retry")
+	}
+	args := map[string]any{"projectId": strings.TrimSpace(projectID), "idempotencyKey": req.IdempotencyKey}
+	if action == "retry" {
+		args["scope"] = firstNonEmpty(scope, "all")
+	} else if scope != "" && scope != "all" {
+		return nil, kernel.BadAuthRequest("仅失败重试支持指定范围")
+	}
+	if action != "pause" {
+		args["maxCredits"] = float64(req.MaxCredits)
+	} else if req.MaxCredits != 0 {
+		return nil, kernel.BadAuthRequest("暂停无需提供积分上限")
+	}
+	return s.prepareBridgeWork(ctx, device, "drama_"+action, args)
 }
 
 // ===== 资源库域 =====
@@ -437,6 +480,19 @@ func bridgeResourceView(r model.Resource) map[string]any {
 
 // ===== 模型能力动态探索域（对标 LibTV model search） =====
 
+type bridgeModelOption struct {
+	DramaModelOption
+	ModelRef string `json:"modelRef"`
+}
+
+// 只编码稳定的目录身份，避免型号中的斜线被路由当作路径分隔符。
+// 查询时仍从当前账号可见的目录匹配，引用本身不授予模型访问权。
+func bridgeModelView(option DramaModelOption) bridgeModelOption {
+	choice := option.Choice
+	identity, _ := json.Marshal([4]string{option.Capability, choice.LogicalModelID, choice.ChannelID, choice.ModelKey})
+	return bridgeModelOption{DramaModelOption: option, ModelRef: "bm1_" + base64.RawURLEncoding.EncodeToString(identity)}
+}
+
 func (s *Service) BridgeListModels(device *model.BridgeDevice, capability, search string) (map[string]any, error) {
 	if err := s.requireActiveBridgeDevice(device); err != nil {
 		return nil, err
@@ -447,19 +503,19 @@ func (s *Service) BridgeListModels(device *model.BridgeDevice, capability, searc
 	}
 	capFilter := strings.ToLower(strings.TrimSpace(capability))
 	kw := strings.ToLower(strings.TrimSpace(search))
-	items := []DramaModelOption{}
-	for capName, list := range catalog.Options {
+	items := []bridgeModelOption{}
+	for _, capName := range dramaCapabilities {
 		if capFilter != "" && capName != capFilter {
 			continue
 		}
-		for _, opt := range list {
+		for _, opt := range catalog.Options[capName] {
 			if kw != "" {
 				hay := strings.ToLower(opt.Label + " " + opt.Choice.ModelKey + " " + opt.Choice.LogicalModelID + " " + capName)
 				if !strings.Contains(hay, kw) {
 					continue
 				}
 			}
-			items = append(items, opt)
+			items = append(items, bridgeModelView(opt))
 		}
 	}
 	return map[string]any{"models": items, "total": len(items)}, nil
@@ -469,17 +525,32 @@ func (s *Service) BridgeGetModelSchema(device *model.BridgeDevice, modelRef stri
 	if err := s.requireActiveBridgeDevice(device); err != nil {
 		return nil, err
 	}
+	target := strings.TrimSpace(modelRef)
+	if target == "" {
+		return nil, kernel.BadAuthRequest("请提供模型标识")
+	}
 	catalog, err := s.DramaModelCatalog(device.UserID)
 	if err != nil {
 		return nil, err
 	}
-	target := strings.TrimSpace(modelRef)
-	for _, list := range catalog.Options {
-		for _, opt := range list {
+	var matches []bridgeModelOption
+	for _, capability := range dramaCapabilities {
+		for _, opt := range catalog.Options[capability] {
+			item := bridgeModelView(opt)
+			if item.ModelRef == target {
+				return map[string]any{"model": item}, nil
+			}
 			if opt.Choice.LogicalModelID == target || opt.Choice.ModelKey == target || opt.Label == target {
-				return map[string]any{"model": opt}, nil
+				matches = append(matches, item)
 			}
 		}
 	}
-	return nil, kernel.NotFound("未找到可用模型: " + target)
+	switch len(matches) {
+	case 0:
+		return nil, kernel.NotFound("未找到可用模型: " + target)
+	case 1:
+		return map[string]any{"model": matches[0]}, nil
+	default:
+		return nil, kernel.BadAuthRequest("匹配到多个模型，请从模型列表选择对应渠道的 modelRef 后重试")
+	}
 }

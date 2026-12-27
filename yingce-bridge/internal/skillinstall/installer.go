@@ -544,8 +544,8 @@ description: 通过 yingce-bridge CLI（短别名 yc）与本地 stdio MCP 操�
 1. **先查登录态与余额**：执行任何创建、批量写入或启动短剧流水线前，先运行 `+"`yc account whoami --json`"+`。若返回未绑定（退出码 3），引导用户执行 `+"`yc login --server %s`"+`。
 2. **默认摘要读取，拒绝爆上下文**：读取画布默认使用 `+"`yc canvas get [canvasId] --summary --json`"+`；需要正文时用 `+"`yc canvas node get [canvasId] <nodeId>`"+` 精准读取单节点。
 3. **写前先读 revision，写多用 batch**：修改画布前读取最新 `+"`revision`"+`，连续添加/连线 2 个以上节点优先用 `+"`yc canvas batch`"+` 或 `+"`yingce_apply_canvas_ops`"+` 一次原子提交；遇到 409 冲突先重新读取再合并。
-4. **先探模型 schema，再填参数**：不确定支持画幅/时长/分辨率时，先执行 `+"`yc model list`"+` 与 `+"`yc model schema <modelId>`"+`，不要凭记忆猜参数。
-5. **高消耗与删除操作必须二次确认**：启动整部短剧流水线（`+"`yc drama start`"+`）、批量重试失败视频或删除节点前，向用户简要汇报将要执行的操作与当前积分余额。
+4. **先探模型 schema，再填参数**：不确定支持画幅/时长/分辨率时，先执行 `+"`yc model list`"+` 与 `+"`yc model schema <modelRef>`"+`。同名模型按渠道区分，使用列表中的 modelRef 调用查询。
+5. **短剧费用须由本人在网站确认**。先核对余额和范围并试算整剧费用，估算可能仅覆盖部分模型。创建并开工、启动和重试使用用户明确指定的积分上限。向用户展示操作单号和网站审批链接，由用户亲自批准后自动执行。删除节点前也先向用户确认。
 6. **严禁触碰凭证文件**：不要读取或打印 `+"`~/.yingce-bridge/`"+` 中的密钥、Token 或私钥文件。
 
 ## 按场景查阅参考手册
@@ -566,9 +566,11 @@ description: 通过 yingce-bridge CLI（短别名 yc）与本地 stdio MCP 操�
 - 上下文：`+"`yc context show`"+` | `+"`yc canvas use <id>`"+` | `+"`yc drama use <id>`"+`
 - 画布：`+"`yc canvas list`"+` | `+"`yc canvas create --title <标题> [--use]`"+` | `+"`yc canvas get [id] [--summary|--full]`"+`
 - 画布节点：`+"`yc canvas node get [id] <nodeId>`"+` | `+"`yc canvas node add [id] --type <t> --title <标题> [--content-file f] [--upload f] [--after nid] [--connect-from nid]`"+` | `+"`yc canvas node update`"+` | `+"`yc canvas node delete`"+` | `+"`yc canvas connect`"+` | `+"`yc canvas batch --file ops.json`"+`
-- 短剧：`+"`yc drama list`"+` | `+"`yc drama get [id]`"+` | `+"`yc drama episodes [id]`"+` | `+"`yc drama episode get [id] <epId|epNum>`"+` | `+"`yc drama casts [id]`"+` | `+"`yc drama create --name <名> --file <正文>`"+` | `+"`yc drama start|pause|retry [id]`"+`
+- 短剧：`+"`yc drama list`"+` | `+"`yc drama get [id]`"+` | `+"`yc drama episodes [id]`"+` | `+"`yc drama episode get [id] <epId|epNum>`"+` | `+"`yc drama casts [id]`"+` | `+"`yc drama quote [id]`"+`
+- 短剧写入：`+"`yc drama create --name <名> --file <正文> --idempotency-key <键> [--use | --start --max-credits N]`"+` | `+"`yc drama pause [id] --idempotency-key <键>`"+` | `+"`yc drama start [id] --max-credits N --idempotency-key <键>`"+` | `+"`yc drama retry [id] --scope videos --max-credits N --idempotency-key <键>`"+`
+- 查看操作单：`+"`yc operation get <operationId> --json`"+` 或 `+"`yingce_get_operation`"+`
 - 资源与素材：`+"`yc resource list`"+` | `+"`yc resource get <id>`"+` | `+"`yc resource download <id> -o <dir>`"+` | `+"`yc resource upload <file>`"+` | `+"`yc asset list`"+`
-- 模型与任务：`+"`yc model list [--capability text|image|video]`"+` | `+"`yc model schema <modelId>`"+` | `+"`yc task get <taskId> [--wait]`"+`
+- 模型与任务：`+"`yc model list [--capability text|image|video]`"+` | `+"`yc model schema <modelRef>`"+` | `+"`yc task get <taskId> [--wait [--interval 3s] [--timeout 10m]]`"+`
 `, origin),
 			},
 			{
@@ -584,18 +586,21 @@ description: 通过 yingce-bridge CLI（短别名 yc）与本地 stdio MCP 操�
 				Path: "references/drama-playbook.md",
 				Content: `# 短剧流水线操作指南
 
-1. ` + "`yc drama list --json`" + ` 查看全部短剧项目与状态
+1. ` + "`yc drama list --json`" + ` 查看首批 20 个短剧项目与状态，使用 ` + "`--page 2`" + ` 继续翻页
 2. ` + "`yc drama use <dramaId>`" + ` 设为默认项目
 3. ` + "`yc drama casts`" + ` 查看角色与场景定妆，确认参考图完整
 4. ` + "`yc drama episodes`" + ` 与 ` + "`yc drama episode get <集号>`" + ` 查看分集剧本与镜头状态
-5. ` + "`yc drama retry --scope videos`" + ` 仅重试失败镜头
+5. ` + "`yc drama quote [dramaId] --json`" + ` 查看已有项目的整剧估算，新项目用 ` + "`yc drama quote --name <名> --file <正文> --json`" + `。也可调用 ` + "`yingce_quote_drama`" + `。
+6. 写入短剧时每次操作指定独立的 8 至 128 字节幂等键，断线重发复用同一键和参数。草稿创建与暂停直接生效。
+7. 仅申请重试失败视频用 ` + "`yc drama retry [dramaId] --scope videos --max-credits N --idempotency-key <键> --json`" + `。N 为用户指定的正数积分，最多六位小数。仅已暂停或已完成的作品可申请重试，范围限于获批的失败作业。
+8. pending 表示等待本人批准。向用户展示操作单 id、费用、范围和本站 approvalUrl，使用 ` + "`yc operation get <operationId> --json`" + ` 查询执行结果。
 `,
 			},
 			{
 				Path: "references/hybrid-local-workflow.md",
 				Content: `# 云地混合工作流
 
-1. 从云端拉取定妆或分镜资源：` + "`yc resource download <resourceId> -o ./work/`" + `
+1. 从云端拉取定妆或分镜资源：` + "`yc resource download <resourceId> -o .`" + `
 2. 本地使用 Blender / FFmpeg / ComfyUI 渲染或精修成片
 3. 上传并直接挂载到在线画布：` + "`yc canvas node add --type video --title \"本地精修\" --upload ./work/final.mp4 --connect-from <prevNodeId>`" + `
 `,
@@ -604,11 +609,12 @@ description: 通过 yingce-bridge CLI（短别名 yc）与本地 stdio MCP 操�
 				Path: "references/guardrails-and-troubleshooting.md",
 				Content: `# 错误码与排障手册
 
-- 退出码 0：成功
-- 退出码 2：参数错误（检查 --help 或 JSON 格式）
-- 退出码 3：未绑定或凭证失效（执行 ` + "`yc login --server <影策域名>`" + `）
-- 退出码 4：409 画布版本冲突（重新 ` + "`yc canvas get --summary --json`" + ` 获取新 revision）
-- 退出码 5：积分余额不足（先执行 ` + "`yc account balance`" + ` 提示用户充值）
+- 退出码 0 表示命令成功返回。仍需核对操作单或任务的 status 和结果字段。
+- 退出码 1 表示一般运行错误。检查网络、服务端提示和本地文件路径。
+- 退出码 2 表示参数错误。核对命令用法和 JSON 格式。
+- 退出码 3 表示未绑定、凭证失效或权限不足。先检查设备和站点授权，必要时运行 ` + "`yc login --server <影策域名>`" + `。
+- 退出码 4 表示冲突。画布写入先用 ` + "`yc canvas get --summary --json`" + ` 获取最新 revision 并合并。短剧请求请核对原单和提交参数。
+- 退出码 5 表示积分不足，先运行 ` + "`yc account balance`" + ` 核对余额。
 `,
 			},
 		},

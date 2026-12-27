@@ -230,11 +230,53 @@ func encodeDramaDraft(req CreateDramaRequest) (string, error) {
 
 // CreateDrama 一次性写入项目、小说章节与制作控制面；start=true 时立即进入自动制作，否则保存为草稿。
 func (s *Service) CreateDrama(userID string, req CreateDramaRequest) (DramaSummary, error) {
+	return s.createDrama(userID, req, nil)
+}
+
+func (s *Service) createApprovedDrama(userID, operationID string, req CreateDramaRequest, cap int64) (DramaSummary, error) {
+	if !req.Start || strings.TrimSpace(userID) == "" {
+		return DramaSummary{}, BadAuthRequest("短剧开工审批缺少有效用户或开工指令")
+	}
+	grant, err := newDramaApproval(operationID, cap, req.BudgetMicrocredits, 0)
+	if err != nil {
+		return DramaSummary{}, err
+	}
+	return s.createDrama(userID, req, grant)
+}
+
+func (s *Service) createDrama(userID string, req CreateDramaRequest, grant *dramaApproval) (DramaSummary, error) {
 	creation, err := s.prepareDramaCreation(userID, newID(), req)
 	if err != nil {
 		return DramaSummary{}, err
 	}
-	if err := s.repo.CreateDramaProject(&creation.project, creation.chapters, &creation.production, creation.episodes...); err != nil {
+	persist := func(repo *repository.Repository) error {
+		return repo.CreateDramaProject(&creation.project, creation.chapters, &creation.production, creation.episodes...)
+	}
+	if grant != nil {
+		// 写入运行状态之前把授权与作品绑定，调度器看不到无预算的中间态。
+		stored, readErr := readStoredDramaSettings(creation.production.SettingsJSON)
+		if readErr != nil {
+			return DramaSummary{}, readErr
+		}
+		stored.Approval = grant
+		creation.production.SettingsJSON, err = stored.encode()
+		if err != nil {
+			return DramaSummary{}, err
+		}
+		err = s.repo.Transaction(func(tx *repository.Repository) error {
+			work, err := s.lockApprovedDramaWork(tx, userID, grant.ID, "", "drama_create", "", grant.Cap)
+			if err != nil {
+				return err
+			}
+			if err := persist(tx); err != nil {
+				return err
+			}
+			return persistDramaWorkReceipt(tx, work, dramaWorkResult(&creation.project, &creation.production))
+		})
+	} else {
+		err = persist(s.repo)
+	}
+	if err != nil {
 		if errors.Is(err, repository.ErrProjectNameConflict) {
 			return DramaSummary{}, dramaNameConflict()
 		}

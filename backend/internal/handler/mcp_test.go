@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"gorm.io/gorm"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/kernel"
@@ -382,7 +385,20 @@ func (t mcpServerTestTransport) RoundTrip(req *http.Request) (*http.Response, er
 	return http.DefaultTransport.RoundTrip(copy)
 }
 
-func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
+type mcpServerFixture struct {
+	t       *testing.T
+	db      *gorm.DB
+	svc     *service.Service
+	ctx     context.Context
+	cookie  string
+	request func(method, target, body, token, session string, status int) *httptest.ResponseRecorder
+	connect func(string) *mcp.ClientSession
+	call    func(*mcp.ClientSession, string, any) map[string]any
+	fails   func(*mcp.ClientSession, string, any, bool)
+}
+
+func newMCPServerFixture(t *testing.T) *mcpServerFixture {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	db, err := database.Open(database.Config{Driver: "sqlite", DSN: ":memory:"})
 	if err != nil {
@@ -440,6 +456,64 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 		}
 		return out
 	}
+	var credentials []string
+	connect := func(raw string) *mcp.ClientSession {
+		t.Helper()
+		client := mcp.NewClient(&mcp.Implementation{Name: "yingce-mcp-test", Version: "1"}, nil)
+		session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/api/mcp", HTTPClient: &http.Client{Transport: mcpServerTestTransport{token: raw}}, MaxRetries: -1, DisableStandaloneSSE: true}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		credentials = append(credentials, raw, auth.HashToken(raw))
+		t.Cleanup(func() { _ = session.Close() })
+		return session
+	}
+	call := func(session *mcp.ClientSession, name string, args any) map[string]any {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("tool %s: %v", name, err)
+		}
+		if result.IsError {
+			payload, _ := json.Marshal(result)
+			t.Fatalf("tool %s failed: %s", name, payload)
+		}
+		payload, err := json.Marshal(result.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(credentials, func(secret string) bool { return strings.Contains(string(payload), secret) }) {
+			t.Fatal("tool response disclosed authentication data")
+		}
+		var value map[string]any
+		if err := json.Unmarshal(payload, &value); err != nil {
+			t.Fatalf("tool %s returned non-object structured content: %s", name, payload)
+		}
+		return value
+	}
+	fails := func(session *mcp.ClientSession, name string, args any, requireToolError bool) {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if requireToolError && (err != nil || result == nil || !result.IsError) {
+			t.Fatalf("tool %s should return an MCP isError result; result=%v err=%v", name, result, err)
+		}
+		if err == nil && (result == nil || !result.IsError) {
+			t.Fatalf("tool %s unexpectedly accepted forbidden input", name)
+		}
+		if result != nil {
+			payload, _ := json.Marshal(result)
+			if slices.ContainsFunc(credentials, func(secret string) bool { return strings.Contains(string(payload), secret) }) {
+				t.Fatal("error result disclosed authentication data")
+			}
+		}
+	}
+	return &mcpServerFixture{t: t, db: db, svc: svc, ctx: ctx, cookie: cookie, request: request, connect: connect, call: call, fails: fails}
+}
+
+func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
+	f := newMCPServerFixture(t)
+	db, svc, ctx, cookie := f.db, f.svc, f.ctx, f.cookie
+	request, connect, call, fails := f.request, f.connect, f.call, f.fails
 	request(http.MethodPost, "/api/mcp", `{}`, "", "", http.StatusUnauthorized)
 	request(http.MethodPost, "/api/mcp", `{}`, "", cookie, http.StatusUnauthorized)
 	request(http.MethodPost, "/api/mcp", `{}`, "invalid-test-token", cookie, http.StatusUnauthorized)
@@ -471,56 +545,7 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 	if strings.Contains(listed.Body.String(), created.Data.Token) || strings.Contains(listed.Body.String(), storedToken.TokenHash) {
 		t.Fatal("token list disclosed the credential or hash")
 	}
-	connect := func(raw string) *mcp.ClientSession {
-		t.Helper()
-		client := mcp.NewClient(&mcp.Implementation{Name: "yingce-mcp-test", Version: "1"}, nil)
-		session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/api/mcp", HTTPClient: &http.Client{Transport: mcpServerTestTransport{token: raw}}, MaxRetries: -1, DisableStandaloneSSE: true}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = session.Close() })
-		return session
-	}
 	client := connect(created.Data.Token)
-	call := func(session *mcp.ClientSession, name string, args any) map[string]any {
-		t.Helper()
-		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil {
-			t.Fatalf("tool %s: %v", name, err)
-		}
-		if result.IsError {
-			payload, _ := json.Marshal(result)
-			t.Fatalf("tool %s failed: %s", name, payload)
-		}
-		payload, err := json.Marshal(result.StructuredContent)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(payload), created.Data.Token) || strings.Contains(string(payload), storedToken.TokenHash) {
-			t.Fatal("tool response disclosed authentication data")
-		}
-		var value map[string]any
-		if err := json.Unmarshal(payload, &value); err != nil {
-			t.Fatalf("tool %s returned non-object structured content: %s", name, payload)
-		}
-		return value
-	}
-	fails := func(session *mcp.ClientSession, name string, args any, requireToolError bool) {
-		t.Helper()
-		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-		if requireToolError && (err != nil || result == nil || !result.IsError) {
-			t.Fatalf("tool %s should return an MCP isError result; result=%v err=%v", name, result, err)
-		}
-		if err == nil && (result == nil || !result.IsError) {
-			t.Fatalf("tool %s unexpectedly accepted forbidden input", name)
-		}
-		if result != nil {
-			payload, _ := json.Marshal(result)
-			if strings.Contains(string(payload), created.Data.Token) || strings.Contains(string(payload), storedToken.TokenHash) {
-				t.Fatal("error result disclosed authentication data")
-			}
-		}
-	}
 	tools, err := client.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -849,5 +874,317 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 	}
 	if _, err := client.ListTools(ctx, nil); err == nil {
 		t.Fatal("existing MCP client could still discover tools after revocation")
+	}
+}
+
+// Exercise the cookie-authenticated API separately from the MCP bearer transport.
+func (f *mcpServerFixture) access(method, path, session string, body any, status int) map[string]any {
+	f.t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	out := f.request(method, "/api/mcp-access"+path, string(raw), "", session, status)
+	var envelope struct {
+		Code int
+		Data map[string]any
+	}
+	if err := json.Unmarshal(out.Body.Bytes(), &envelope); err != nil || (status < 400) != (envelope.Code == 0) {
+		f.t.Fatalf("%s %s: invalid business envelope, code=%d err=%v", method, path, envelope.Code, err)
+	}
+	return envelope.Data
+}
+
+func (f *mcpServerFixture) grant(session string, scopes []string, canvases ...string) (*mcp.ClientSession, string, string) {
+	f.t.Helper()
+	data := f.access(http.MethodPost, "/tokens", session, service.MCPAccessTokenInput{
+		Name: "Work test", Scopes: scopes, CanvasIDs: canvases, ExpiresInDays: 1,
+	}, http.StatusOK)
+	raw, _ := data["token"].(string)
+	if raw == "" {
+		f.t.Fatal("MCP token was not issued")
+	}
+	return f.connect(raw), raw, data["accessToken"].(map[string]any)["id"].(string)
+}
+
+func TestMCPServerWorkScopesAndDiscovery(t *testing.T) {
+	f := newMCPServerFixture(t)
+	var admin model.User
+	if err := f.db.First(&admin, "id = ?", "mcp-external-admin").Error; err != nil {
+		t.Fatal(err)
+	}
+	settings, err := f.svc.FeatureAvailability()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.LocalBridgeEnabled, settings.ShortDramaEnabled = true, true
+	settings.EcommerceEnabled, settings.EcommerceVideoEnabled = true, true
+	if _, err := f.svc.UpdateFeatureAvailability(&admin, settings.FeatureAvailability); err != nil {
+		t.Fatal(err)
+	}
+	legacy := []string{"read", "write", "generate", "skills", "resources", "projects", "memory", "ecommerce"}
+	all := append(slices.Clone(legacy), "account", "drama_read", "drama_write", "remake_read", "remake_write", "digital_human_read", "digital_human_write", "transfer", "team_transfer", "bridge_read", "bridge_run")
+	original, _, _ := f.grant(f.cookie, legacy)
+	canvas := f.call(original, "canvas_create", map[string]any{"title": "Scoped", "idempotencyKey": "work-scopes-canvas"})
+	canvasID := canvas["canvasId"].(string)
+	limited, _, _ := f.grant(f.cookie, legacy, canvasID)
+	full, _, _ := f.grant(f.cookie, all)
+	scopes := f.call(full, "capabilities_get", map[string]any{})["scopes"].([]any)
+	if len(scopes) != 19 {
+		t.Fatalf("unexpected scope count %v", scopes)
+	}
+	for _, scope := range all {
+		if !slices.Contains(scopes, any(scope)) {
+			t.Errorf("capabilities_get omitted %s", scope)
+		}
+	}
+	for _, scope := range []string{"drama_write", "remake_write", "digital_human_write", "transfer", "team_transfer", "bridge_run"} {
+		f.access(http.MethodPost, "/tokens", f.cookie, service.MCPAccessTokenInput{
+			Name: "Missing dependency", Scopes: []string{scope}, ExpiresInDays: 1,
+		}, http.StatusBadRequest)
+	}
+	f.access(http.MethodPost, "/tokens", f.cookie, service.MCPAccessTokenInput{
+		Name: "Conflicting scopes", Scopes: all, CanvasIDs: []string{canvasID}, ExpiresInDays: 1,
+	}, http.StatusBadRequest)
+
+	// The preview must agree with all pages of tools/list, including the read-only hints.
+	for _, tc := range []struct {
+		client               *mcp.ClientSession
+		scopes               []string
+		restricted, extended bool
+	}{{original, legacy, false, false}, {limited, all, true, false}, {full, all, false, true}} {
+		preview := f.access(http.MethodPost, "/capabilities/preview", f.cookie, map[string]any{"scopes": tc.scopes, "restricted": tc.restricted}, http.StatusOK)
+		expected, discovered := map[string]bool{}, map[string]bool{}
+		for _, item := range preview["items"].([]any) {
+			tool := item.(map[string]any)
+			name := tool["name"].(string)
+			if _, duplicate := expected[name]; duplicate {
+				t.Fatalf("duplicate tool %s", name)
+			}
+			expected[name] = tool["readOnly"].(bool)
+		}
+		for tool, err := range tc.client.Tools(f.ctx, nil) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tool.Annotations == nil || tool.InputSchema == nil {
+				t.Fatalf("incomplete MCP definition for %s", tool.Name)
+			}
+			discovered[tool.Name] = tool.Annotations.ReadOnlyHint
+		}
+		t.Logf("discovered %d tools (restricted=%t extended=%t)", len(discovered), tc.restricted, tc.extended)
+		if !maps.Equal(expected, discovered) {
+			t.Fatalf("preview differs from discovery, expected %v, got %v", expected, discovered)
+		}
+		for _, name := range []string{
+			"account_whoami", "account_balance", "model_catalog", "model_schema", "model_quote", "work_get", "work_list", "work_task_list",
+			"drama_list", "drama_start", "remake_template_save", "remake_analyze", "persona_save", "persona_generate",
+			"transfer_export", "transfer_team_copy", "bridge_device_list", "bridge_media_inspect",
+		} {
+			if _, ok := discovered[name]; ok != tc.extended {
+				t.Errorf("tool %s visible=%t, want %t", name, ok, tc.extended)
+			}
+		}
+		if !discovered["drama_get_context"] {
+			t.Error("existing canvas drama context is missing")
+		}
+		if !tc.extended {
+			f.fails(tc.client, "account_whoami", map[string]any{}, false)
+			f.fails(tc.client, "bridge_device_list", map[string]any{}, false)
+		}
+	}
+	if user := f.call(full, "account_whoami", map[string]any{}); user["userId"] != "mcp-external-user" {
+		t.Fatal("MCP account did not match the grant owner")
+	}
+	if devices := f.call(full, "bridge_device_list", map[string]any{}); len(devices["devices"].([]any)) != 0 {
+		t.Fatal("unpaired user saw a device")
+	}
+}
+
+func (f *mcpServerFixture) pendingWork(work map[string]any, consent bool) (string, map[string]any) {
+	f.t.Helper()
+	id, _ := work["workId"].(string)
+	if id == "" || work["status"] != "pending" {
+		f.t.Fatalf("expected a pending work receipt, got %v", work)
+	}
+	path := "/works/" + id
+	detail := f.access(http.MethodGet, path, f.cookie, nil, http.StatusOK)
+	summary, _ := detail["summary"].(map[string]any)
+	fingerprint, _ := detail["fingerprint"].(string)
+	if detail["id"] != id || detail["status"] != "pending" || fingerprint == "" || summary["personConsent"] != consent ||
+		summary["amountMicrocredits"] != float64(0) || summary["capMicrocredits"] != float64(0) {
+		f.t.Fatalf("invalid approval detail: %v", detail)
+	}
+	return path, map[string]any{
+		"decision": "approve", "fingerprint": fingerprint, "personConsent": consent,
+		"amountMicrocredits": 0, "capMicrocredits": 0,
+	}
+}
+
+func TestMCPServerWorkSweepAfterRestart(t *testing.T) {
+	f := newMCPServerFixture(t)
+	repo := repository.New(f.db)
+	now := time.Now().UTC()
+	stale := now.Add(-10 * time.Minute)
+	cases := []struct {
+		id, status, want    string
+		lastUpdate, expires time.Time
+	}{
+		{"abandoned", "executing", "failed", stale, stale},
+		{"recent", "executing", "executing", now, stale},
+		{"eligible", "executing", "executing", stale, now.Add(time.Minute)},
+		{"approval", "pending", "expired", stale, stale},
+		{"transfer", "awaiting_web", "expired", stale, stale},
+		{"queued", "submitted", "submitted", stale, stale},
+	}
+	for _, tc := range cases {
+		row := model.MCPWorkAction{ID: tc.id, UserID: "mcp-external-user", SourceType: "mcp", SourceID: "source", IdempotencyKey: tc.id, ArgumentsJSON: "{}", Status: tc.status, UpdatedAt: tc.lastUpdate, ExpiresAt: tc.expires}
+		if err := f.db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := repo.SweepMCPWork(now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range cases {
+		row, err := repo.MCPWorkAction("mcp-external-user", tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.Status != tc.want || (row.ArgumentsJSON == "") != (tc.status != tc.want) {
+			t.Errorf("%s status=%s, arguments cleared=%t", tc.id, row.Status, row.ArgumentsJSON == "")
+		}
+	}
+}
+
+func TestMCPServerWorkTemplateApprovalAndReplay(t *testing.T) {
+	f := newMCPServerFixture(t)
+	const otherCookie = "work-other.other-test"
+	if err := f.db.Create(&model.AuthSession{ID: "work-other", UserID: "mcp-external-other", TokenHash: auth.HashToken("other-test"), ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	scopes := []string{"remake_read", "remake_write"}
+	client, token, grantID := f.grant(f.cookie, scopes)
+	second, _, _ := f.grant(f.cookie, scopes)
+	foreign, _, _ := f.grant(otherCookie, scopes)
+	create := map[string]any{
+		"name": "试用", "idempotencyKey": "records-test-001",
+		"data": map[string]any{"kind": "text", "plan": map[string]any{
+			"kind": "text", "summary": "演示", "prompt": "介绍{{主题}}", "shots": []any{},
+		}},
+	}
+	first := f.call(client, "remake_template_save", create)
+	result, _ := first["result"].(map[string]any)
+	id, _ := result["recordId"].(string)
+	if id == "" || first["status"] != "completed" || result["version"] != float64(1) || result["name"] != "试用" {
+		t.Fatalf("template was not created directly: %v", first)
+	}
+	retry := f.call(client, "remake_template_save", create)
+	if retry["workId"] != first["workId"] || !reflect.DeepEqual(result, retry["result"]) {
+		t.Fatalf("creation retry did not return the same receipt: %v", retry)
+	}
+	if rows := f.call(client, "remake_template_list", map[string]any{})["items"].([]any); len(rows) != 1 {
+		t.Fatalf("creation retry left %d templates", len(rows))
+	}
+	create["name"] = "更换内容"
+	f.fails(client, "remake_template_save", create, true)
+	record := map[string]any{"recordId": id}
+	f.fails(foreign, "remake_template_get", record, true)
+	rename := map[string]any{"recordId": id, "version": 1, "name": "演示模板", "idempotencyKey": "records-test-002"}
+	f.fails(foreign, "remake_template_save", rename, true)
+	pending := f.call(client, "remake_template_save", rename)
+	path, approve := f.pendingWork(pending, false)
+	decision := path + "/decision"
+	work := map[string]any{"workId": pending["workId"]}
+	if replay := f.call(client, "remake_template_save", rename); replay["workId"] != pending["workId"] || replay["status"] != "pending" {
+		t.Fatalf("pending retry created a second approval: %v", replay)
+	}
+	f.fails(second, "work_get", work, true)
+	f.fails(foreign, "work_get", work, true)
+	if items := f.call(second, "work_list", map[string]any{})["items"].([]any); len(items) != 0 {
+		t.Fatal("a second grant saw another grant's receipts")
+	}
+	page := f.access(http.MethodGet, "/works?status=pending", f.cookie, nil, http.StatusOK)
+	if items := page["items"].([]any); len(items) != 1 || items[0].(map[string]any)["id"] != pending["workId"] {
+		t.Fatalf("wrong pending work page: %v", page)
+	}
+	if other := f.access(http.MethodGet, "/works", otherCookie, nil, http.StatusOK); len(other["items"].([]any)) != 0 {
+		t.Fatal("another account saw private work")
+	}
+	f.access(http.MethodGet, path, otherCookie, nil, http.StatusNotFound)
+	f.access(http.MethodPost, decision, otherCookie, approve, http.StatusNotFound)
+	body, _ := json.Marshal(approve)
+	f.request(http.MethodPost, "/api/mcp-access"+decision, string(body), token, "", http.StatusUnauthorized)
+	for field, value := range map[string]any{"amountMicrocredits": 1, "capMicrocredits": 1, "fingerprint": strings.Repeat("0", 64)} {
+		invalid := maps.Clone(approve)
+		invalid[field] = value
+		f.access(http.MethodPost, decision, f.cookie, invalid, http.StatusConflict)
+	}
+	if current := f.call(client, "remake_template_get", record); current["version"] != float64(1) || current["name"] != "试用" {
+		t.Fatalf("unapproved rename was applied: %v", current)
+	}
+
+	// Both proposals reference v1. Approving the rename must invalidate the older deletion.
+	remove := map[string]any{"recordId": id, "version": 1, "idempotencyKey": "records-test-delete-v1"}
+	stalePath, staleApproval := f.pendingWork(f.call(client, "remake_template_delete", remove), false)
+	approved := f.access(http.MethodPost, decision, f.cookie, approve, http.StatusOK)
+	for _, receipt := range []map[string]any{
+		approved,
+		f.access(http.MethodPost, decision, f.cookie, approve, http.StatusOK),
+		f.call(client, "work_get", work),
+		f.call(client, "remake_template_save", rename),
+	} {
+		saved, _ := receipt["result"].(map[string]any)
+		if receipt["workId"] != pending["workId"] || receipt["status"] != "completed" || saved["recordId"] != id || saved["version"] != float64(2) || saved["name"] != "演示模板" {
+			t.Fatalf("expected the approved v2 receipt on replay: %v", receipt)
+		}
+	}
+	f.access(http.MethodPost, stalePath+"/decision", f.cookie, staleApproval, http.StatusConflict)
+	rename["idempotencyKey"] = "records-test-stale"
+	f.fails(client, "remake_template_save", rename, true)
+	versions := f.call(client, "remake_template_versions", record)["items"].([]any)
+	if len(versions) != 2 || versions[0].(map[string]any)["version"] != float64(2) || versions[1].(map[string]any)["version"] != float64(1) {
+		t.Fatalf("approval replay changed the revision history: %v", versions)
+	}
+	before := f.call(client, "remake_template_get", map[string]any{"recordId": id, "version": 1})
+	after := f.call(client, "remake_template_get", record)
+	if before["name"] != "试用" || after["name"] != "演示模板" || !reflect.DeepEqual(before["data"], after["data"]) {
+		t.Fatalf("renaming lost template content or history: before=%v after=%v", before, after)
+	}
+
+	remove["version"], remove["idempotencyKey"] = 2, "records-test-delete-v2"
+	revokedPath, revokedApproval := f.pendingWork(f.call(client, "remake_template_delete", remove), false)
+	f.access(http.MethodDelete, "/tokens/"+grantID, f.cookie, nil, http.StatusOK)
+	f.access(http.MethodPost, revokedPath+"/decision", f.cookie, revokedApproval, http.StatusConflict)
+	if current := f.call(second, "remake_template_get", record); current["version"] != float64(2) {
+		t.Fatal("revoked approval changed the template")
+	}
+}
+
+func TestMCPServerWorkPersonaRequiresOwnerConsent(t *testing.T) {
+	f := newMCPServerFixture(t)
+	client, _, _ := f.grant(f.cookie, []string{"digital_human_read", "digital_human_write", "resources"})
+	profile := map[string]any{"source": "authorized", "consent": true}
+	args := map[string]any{"name": "授权人物", "profile": profile, "idempotencyKey": "persona-test-consent"}
+	f.fails(client, "persona_save", args, true)
+	delete(profile, "consent")
+	path, approve := f.pendingWork(f.call(client, "persona_save", args), true)
+	decision := path + "/decision"
+	approve["personConsent"] = false
+	f.access(http.MethodPost, decision, f.cookie, approve, http.StatusBadRequest)
+	reject := maps.Clone(approve)
+	reject["decision"] = "reject"
+	if result := f.access(http.MethodPost, decision, f.cookie, reject, http.StatusOK); result["status"] != "rejected" {
+		t.Fatalf("persona proposal was not rejected: %v", result)
+	}
+	approve["personConsent"] = true
+	f.access(http.MethodPost, decision, f.cookie, approve, http.StatusConflict)
+	if retry := f.call(client, "persona_save", args); retry["status"] != "rejected" {
+		t.Fatal("replay reopened a rejected persona proposal")
+	}
+	if rows := f.call(client, "persona_record_list", map[string]any{})["items"].([]any); len(rows) != 0 {
+		t.Fatal("a persona was saved without explicit owner consent")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,11 +63,12 @@ func FetchText(url string) (string, error) {
 }
 
 func SelfUpdateHint(baseURL, version string) string {
-	ext := ".tar.gz"
-	if runtime.GOOS == "windows" {
-		ext = ".exe"
+	hint := fmt.Sprintf("当前版本 v%s。此命令仅提供更新指引。请前往影策网站 /bridge 查看可用的安装包和命令。", version)
+	base, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
+		return hint + "\n请使用不含凭据、查询参数和片段的 HTTPS 下载目录。"
 	}
-	return fmt.Sprintf("桌面版请在客户端自动更新，无头版可执行：\n  curl -fsSL %s/install.sh | sh\n目标文件：yingce-bridge_%s_%s_%s%s", strings.TrimRight(baseURL, "/"), version, runtime.GOOS, runtime.GOARCH, ext)
+	return hint + "\n可在安装前核对所指定目录的校验清单 " + base.JoinPath("SHA256SUMS").String()
 }
 
 func ReplaceBinary(newBinaryPath string) error {

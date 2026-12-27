@@ -20,6 +20,9 @@ type CanvasTransferExportRequest struct {
 	CanvasIDs []string                              `json:"canvasIds"`
 	Mode      string                                `json:"mode"`
 	Drawings  map[string]map[string]json.RawMessage `json:"drawings,omitempty"`
+	WorkID    string                                `json:"workId,omitempty"`
+	Revisions map[string]int64                      `json:"revisions,omitempty"`
+	teamCopy  bool
 }
 
 type CanvasTransferTarget = canvastransfer.Target
@@ -75,6 +78,9 @@ func (s *Service) CreateCanvasTransferExport(userID string, req CanvasTransferEx
 	if len(req.CanvasIDs) == 0 || len(req.CanvasIDs) > 100 {
 		return result, BadAuthRequest("请选择 1–100 张画布")
 	}
+	if (req.WorkID != "" || req.Revisions != nil) && len(req.Revisions) != len(req.CanvasIDs) {
+		return result, BadAuthRequest("请为每张导出画布提供已确认的修订号")
+	}
 	projects := make([]canvastransfer.Document, 0, len(req.CanvasIDs))
 	for _, id := range req.CanvasIDs {
 		raw, err := s.UserCanvasProject(userID, id)
@@ -84,6 +90,12 @@ func (s *Service) CreateCanvasTransferExport(userID string, req CanvasTransferEx
 		var project canvastransfer.Document
 		if err = json.Unmarshal(raw, &project); err != nil {
 			return result, err
+		}
+		if req.Revisions != nil {
+			revision, ok := project["revision"].(float64)
+			if !ok || req.Revisions[id] <= 0 || float64(req.Revisions[id]) != revision {
+				return result, transferError(409, "transfer_source_conflict", "来源画布已变化，请重新核对版本")
+			}
 		}
 		if nodes, ok := project["nodes"].([]any); ok {
 			for _, value := range nodes {
@@ -110,6 +122,14 @@ func (s *Service) CreateCanvasTransferExport(userID string, req CanvasTransferEx
 				}
 				if metadata["drawingDocument"] == nil {
 					return result, transferError(409, "transfer_dependency_unavailable", "缺少本机绘图文档，请在保存绘图的设备上导出")
+				}
+				if req.WorkID != "" {
+					document, valid := metadata["drawingDocument"].(map[string]any)
+					revision, hasRevision := metadata["drawingRevision"].(float64)
+					updated, _ := metadata["drawingUpdatedAt"].(string)
+					if !valid || hasRevision && document["revision"] != revision || updated != "" && document["updatedAt"] != updated {
+						return result, transferError(409, "transfer_dependency_unavailable", "画稿与审批版本不一致，请在保存该版本的设备上导出")
+					}
 				}
 			}
 		}
@@ -163,6 +183,12 @@ func (s *Service) CreateCanvasTransferExport(userID string, req CanvasTransferEx
 	now := time.Now().UTC()
 	record := model.CanvasTransferExport{ID: newID(), UserID: userID, Mode: req.Mode, ClaimHash: transferDigest(claim), SnapshotJSON: transferJSON(snapshot), ResourcesJSON: transferJSON(resources), Enabled: true, ExpiresAt: now.Add(30 * 24 * time.Hour), CreatedAt: now}
 	err = scope.storageWrite(s.repo, func(tx *repository.Repository) error {
+		if req.WorkID != "" {
+			if err := s.checkMCPTransferExport(tx, scope, req); err != nil {
+				return err
+			}
+			record.ID = mcpTransferExportID(scope.actorID, req.WorkID)
+		}
 		if err := validateTransferMetadataLimit(tx, userID, int64(len(record.SnapshotJSON)+len(record.ResourcesJSON))); err != nil {
 			return err
 		}

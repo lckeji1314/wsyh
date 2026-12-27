@@ -17,6 +17,7 @@ type BridgeWhoAmIResponse = app.BridgeWhoAmIResponse
 type BridgeWalletBalance = app.BridgeWalletBalance
 type BridgeCreateCanvasRequest = app.BridgeCreateCanvasRequest
 type BridgeGetCanvasOptions = app.BridgeGetCanvasOptions
+type BridgeDramaPayload = app.BridgeDramaPayload
 type BridgeDramaActionRequest = app.BridgeDramaActionRequest
 type BridgeSkillFile = app.BridgeSkillFile
 type BridgeSkillBundlePayload = app.BridgeSkillBundlePayload

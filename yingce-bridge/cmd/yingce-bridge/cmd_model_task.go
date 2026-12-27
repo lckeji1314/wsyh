@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -9,7 +10,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"time"
+
+	"yingce/bridge/internal/cloudapi"
 )
 
 func runModel(ctx context.Context, args []string, opts outputOpts) error {
@@ -30,8 +32,8 @@ func runModelList(ctx context.Context, args []string, opts outputOpts) error {
 	fs := flag.NewFlagSet("model list", flag.ContinueOnError)
 	capability := fs.String("capability", "", "按能力过滤：text | image | video")
 	search := fs.String("search", "", "按模型 ID 或名称搜索")
-	if err := fs.Parse(args); err != nil {
-		return badArgs("%v", err)
+	if err := parseFlags(fs, args, 0); err != nil {
+		return err
 	}
 	_, client, err := newCloudClient()
 	if err != nil {
@@ -56,12 +58,24 @@ func runModelList(ctx context.Context, args []string, opts outputOpts) error {
 		return printRawJSON(raw)
 	}
 	var res struct {
-		Models []map[string]any `json:"models"`
+		Models []struct {
+			ModelRef string `json:"modelRef"`
+			Choice   struct {
+				LogicalModelID string `json:"logicalModelId"`
+				ChannelID      string `json:"channelId"`
+				ModelKey       string `json:"modelKey"`
+			} `json:"choice"`
+			Capability string `json:"capability"`
+			Label      string `json:"label"`
+			PriceLabel string `json:"priceLabel"`
+		} `json:"models"`
 	}
-	_ = json.Unmarshal(raw, &res)
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return err
+	}
 	if opts.Quiet {
 		for _, m := range res.Models {
-			fmt.Println(strFromMap(m, "id"))
+			fmt.Println(cmp.Or(m.ModelRef, m.Choice.LogicalModelID, m.Choice.ModelKey))
 		}
 		return nil
 	}
@@ -70,13 +84,11 @@ func runModelList(ctx context.Context, args []string, opts outputOpts) error {
 		return nil
 	}
 	tw := newTabWriter()
-	fmt.Fprintln(tw, "MODEL ID\t能力\t名称\t供应商")
+	fmt.Fprintln(tw, "MODEL REF\t能力\t名称\t渠道 ID\t价格")
 	for _, m := range res.Models {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n",
-			strFromMap(m, "id"),
-			strFromMap(m, "capability"),
-			truncateDisplay(strFromMap(m, "name"), 30),
-			strFromMap(m, "provider"),
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
+			cmp.Or(m.ModelRef, m.Choice.LogicalModelID, m.Choice.ModelKey),
+			m.Capability, truncateDisplay(m.Label, 30), m.Choice.ChannelID, m.PriceLabel,
 		)
 	}
 	_ = tw.Flush()
@@ -84,8 +96,8 @@ func runModelList(ctx context.Context, args []string, opts outputOpts) error {
 }
 
 func runModelSchema(ctx context.Context, args []string, opts outputOpts) error {
-	if len(args) < 1 || strings.TrimSpace(args[0]) == "" {
-		return badArgs("用法: yingce-bridge model schema <modelId>")
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+		return badArgs("用法: yingce-bridge model schema <modelRef>（从 yc model list 获取）")
 	}
 	_, client, err := newCloudClient()
 	if err != nil {
@@ -99,71 +111,56 @@ func runModelSchema(ctx context.Context, args []string, opts outputOpts) error {
 }
 
 func runTask(ctx context.Context, args []string, opts outputOpts) error {
-	if len(args) == 0 {
-		return badArgs("用法: yingce-bridge task get <taskId> [--wait] [--interval 3s] [--timeout 10m]")
-	}
-	sub := args[0]
-	rest := args[1:]
-	if sub != "get" {
-		// Convenience: allow `yc task <taskId>`
-		rest = args
+	if len(args) > 0 && args[0] == "get" {
+		args = args[1:]
 	}
 	fs := flag.NewFlagSet("task get", flag.ContinueOnError)
-	wait := fs.Bool("wait", false, "持续轮询直到任务进入终态")
-	interval := fs.Duration("interval", 3*time.Second, "轮询间隔")
-	timeout := fs.Duration("timeout", 10*time.Minute, "等待超时上限")
-	if err := fs.Parse(rest); err != nil {
-		return badArgs("%v", err)
+	var query cloudapi.TaskQuery
+	fs.BoolVar(&query.Wait, "wait", false, "持续轮询直到任务进入终态")
+	fs.StringVar(&query.Interval, "interval", "", "轮询间隔（默认 3s）")
+	fs.StringVar(&query.Timeout, "timeout", "", "等待超时上限（默认 10m）")
+	if err := parseFlags(fs, args, 1); err != nil {
+		return err
 	}
-	if fs.NArg() < 1 {
-		return badArgs("请提供 <taskId>")
+	if fs.NArg() != 1 {
+		return badArgs("用法: yingce-bridge task get <taskId> [--wait [--interval 3s] [--timeout 10m]]")
 	}
-	taskID := strings.TrimSpace(fs.Arg(0))
+	query.TaskID = fs.Arg(0)
 	_, client, err := newCloudClient()
 	if err != nil {
 		return err
 	}
-
-	deadline := time.Now().Add(*timeout)
-	for {
-		raw, err := client.DoRaw(ctx, http.MethodGet, "/tasks/"+url.PathEscape(taskID), nil)
-		if err != nil {
-			return err
-		}
-		var task map[string]any
-		_ = json.Unmarshal(raw, &task)
-		status := strings.ToLower(strFromMap(task, "status"))
-		terminal := status == "completed" || status == "succeeded" || status == "failed" || status == "cancelled" || status == "error"
-		if !*wait || terminal {
-			if opts.JSON {
-				return printRawJSON(raw)
-			}
-			if opts.Quiet {
-				fmt.Println(status)
-				return nil
-			}
-			fmt.Printf("任务: %s | 类型=%s | 状态=%s | 阶段=%s | 进度=%s%%\n",
-				strFromMap(task, "id"),
-				strFromMap(task, "type"),
-				status,
-				strFromMap(task, "stage"),
-				strFromMap(task, "progress"),
-			)
-			if errMsg := strFromMap(task, "error"); errMsg != "" {
-				fmt.Printf("错误: %s\n", errMsg)
-			}
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("等待任务 %s 超时（当前状态：%s）", taskID, status)
-		}
+	task, err := client.GetTask(ctx, query, func(t cloudapi.TaskResult) {
 		if !opts.JSON && !opts.Quiet {
-			fmt.Fprintf(os.Stderr, "[task %s] status=%s stage=%s progress=%s%%\n", taskID, status, strFromMap(task, "stage"), strFromMap(task, "progress"))
+			fmt.Fprintf(os.Stderr, "[task %s] status=%s stage=%s progress=%d%%\n", t.ID, t.Status, t.Stage, t.Progress)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(max(*interval, time.Second)):
-		}
+	})
+	if err != nil {
+		return err
 	}
+	if opts.JSON {
+		return printRawJSON(task.Raw)
+	}
+	if opts.Quiet {
+		fmt.Println(task.Status)
+		return nil
+	}
+	fmt.Printf("任务 %s | 类型=%s | 状态=%s | 阶段=%s | 进度=%d%% | 结果=%s\n",
+		task.ID, task.Type, task.Status, task.Stage, task.Progress, task.ResultStatus)
+	if task.Error != "" {
+		fmt.Printf("错误 %s\n", task.Error)
+	}
+	if task.Text != "" {
+		fmt.Println(task.Text)
+	}
+	if task.TextTruncated {
+		fmt.Println("文本已截断，请到网站查看完整内容。")
+	}
+	for _, r := range task.Resources {
+		fmt.Printf("资源 %s | %s | %s\n", r.ResourceID, r.MediaType, r.MimeType)
+	}
+	if task.ResourcesTruncated {
+		fmt.Println("资源列表已截断，请到网站查看全部结果。")
+	}
+	return nil
 }

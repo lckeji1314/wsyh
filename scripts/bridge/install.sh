@@ -17,15 +17,19 @@ ASSET="yingce-bridge_${VERSION}_${OS}_${ARCH}.tar.gz"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-echo "正在下载 ${ASSET} 与 SHA256SUMS ..."
-curl -fsSL "${BASE_URL}/${ASSET}" -o "${TMP}/${ASSET}"
-curl -fsSL "${BASE_URL}/SHA256SUMS" -o "${TMP}/SHA256SUMS"
+echo "正在核对 ${ASSET} 的 SHA256SUMS ..."
+curl -fsSL "${BASE_URL%/}/SHA256SUMS" -o "${TMP}/SHA256SUMS"
 
-EXPECTED="$(grep " ${ASSET}\$" "${TMP}/SHA256SUMS" | awk '{print $1}' | head -n1)"
+EXPECTED="$(awk -v file="$ASSET" '
+  { sub(/\r$/, "") }
+  length($1) == 64 && $1 ~ /^[0-9A-Fa-f]+$/ && NF == 2 && ($2 == file || $2 == "*" file) { hash = tolower($1); count++ }
+  END { if (count == 1) print hash }
+' "${TMP}/SHA256SUMS")"
 if [ -z "$EXPECTED" ]; then
-  echo "SHA256SUMS 中未找到 ${ASSET}" >&2
+  echo "SHA256SUMS 中没有 ${ASSET} 的唯一有效记录" >&2
   exit 1
 fi
+curl -fsSL "${BASE_URL%/}/${ASSET}" -o "${TMP}/${ASSET}"
 if command -v sha256sum >/dev/null 2>&1; then
   ACTUAL="$(sha256sum "${TMP}/${ASSET}" | awk '{print $1}')"
 else

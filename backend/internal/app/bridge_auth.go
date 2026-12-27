@@ -1,11 +1,15 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -166,6 +170,7 @@ func (s *Service) bridgeWalletForUser(user *model.User, userID string) (*BridgeW
 }
 
 type BridgeReleaseArtifact struct {
+	Kind      string `json:"kind"`
 	Platform  string `json:"platform"`
 	Arch      string `json:"arch"`
 	Label     string `json:"label"`
@@ -645,66 +650,134 @@ func (s *Service) AuthenticateBridgeDevice(accessToken string) (*model.BridgeDev
 	return dev, nil
 }
 
+const (
+	defaultBridgeVersion   = "2.1.0"
+	bridgeChecksumsLimit   = 64 << 10
+	bridgeChecksumsTimeout = 4 * time.Second
+)
+
+var bridgeVersionPattern = regexp.MustCompile("^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
+
+// 下载源是站点级配置。合并并发读取并短暂缓存不可用状态，避免每次打开指南都回源。
+var bridgeChecksumsCache = platform.NewBoundedReadCache[string, string](1, bridgeChecksumsLimit, 1, time.Minute)
+
 func (s *Service) BridgeLatestRelease() BridgeReleaseManifest {
 	version := strings.TrimSpace(os.Getenv("CANVAS_BRIDGE_VERSION"))
 	if version == "" {
-		version = "2.0.0-alpha.1"
+		version = defaultBridgeVersion
 	}
+	unavailable := BridgeReleaseManifest{Version: version, Artifacts: []BridgeReleaseArtifact{}}
 	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("CANVAS_BRIDGE_DOWNLOAD_BASE_URL")), "/")
-	downloadReady := baseURL != ""
-	if baseURL == "" {
-		baseURL = "https://github.com/ddcat-ai/open-ai-canvas/releases/download/bridge-v" + version
+	base, err := url.Parse(baseURL)
+	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil ||
+		strings.ContainsAny(baseURL, "?#'\\") || !bridgeVersionPattern.MatchString(version) {
+		return unavailable
 	}
-	return BridgeReleaseManifest{
-		Version:       version,
-		BaseURL:       baseURL,
-		InstallScript: fmt.Sprintf("%s/install.sh", baseURL),
-		WindowsScript: fmt.Sprintf("%s/install.ps1", baseURL),
-		ChecksumsURL:  fmt.Sprintf("%s/SHA256SUMS", baseURL),
-		DownloadReady: downloadReady,
-		UnsignedNotice: func() string {
-			if strings.EqualFold(strings.TrimSpace(os.Getenv("CANVAS_BRIDGE_SIGNED")), "true") {
-				return ""
+
+	baseURL = base.String()
+	ctx, cancel := context.WithTimeout(context.Background(), bridgeChecksumsTimeout)
+	defer cancel()
+	sums, err := bridgeChecksumsCache.Get(ctx, baseURL, func(ctx context.Context) (string, int, error) {
+		// 出站策略中的 DNS 预检也必须受本次等待时限约束。
+		done := make(chan string, 1)
+		go func() { done <- fetchBridgeChecksums(ctx, baseURL+"/SHA256SUMS") }()
+		select {
+		case body := <-done:
+			return body, len(body), nil
+		case <-ctx.Done():
+			return "", 0, nil
+		}
+	})
+	if err != nil || sums == "" {
+		return unavailable
+	}
+	return bridgeReleaseFromChecksums(version, baseURL, sums)
+}
+
+func fetchBridgeChecksums(ctx context.Context, rawURL string) string {
+	if _, err := ValidateOutboundURL(rawURL); err != nil || ctx.Err() != nil {
+		return ""
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return ""
+	}
+	ApplyDefaultOutboundHeaders(req)
+	client := OutboundHTTPClient(bridgeChecksumsTimeout)
+	checkRedirect := client.CheckRedirect
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if next.URL.Scheme != "https" {
+			return http.ErrUseLastResponse
+		}
+		return checkRedirect(next, via)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, bridgeChecksumsLimit+1))
+	if err != nil || len(body) > bridgeChecksumsLimit {
+		return ""
+	}
+	return string(body)
+}
+
+func bridgeReleaseFromChecksums(version, baseURL, sums string) BridgeReleaseManifest {
+	manifest := BridgeReleaseManifest{Version: version, Artifacts: []BridgeReleaseArtifact{}}
+	// sha256sum 使用两个空格或「空格 + *」分隔。Tauri 原始文件名可能含空格。
+	files := make(map[string]bool)
+	for line := range strings.SplitSeq(sums, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if len(line) <= 66 || (line[64:66] != "  " && line[64:66] != " *") {
+			continue
+		}
+		if _, err := hex.DecodeString(line[:64]); err != nil {
+			continue
+		}
+		name := line[66:]
+		_, duplicate := files[name]
+		files[name] = !duplicate
+	}
+
+	add := func(kind, platform, arch, label, format string, names ...string) {
+		for _, filename := range names {
+			if !files[filename] {
+				continue
 			}
-			return "内测阶段安装包尚未配置商业代码签名，首次打开时 macOS Gatekeeper / Windows SmartScreen 可能提示确认，请核对 SHA256SUMS 后运行。"
-		}(),
-		Artifacts: []BridgeReleaseArtifact{
-			{
-				Platform:  "windows",
-				Arch:      "amd64",
-				Label:     "Windows 安装包 (64 位)",
-				Format:    "NSIS .exe",
-				Filename:  fmt.Sprintf("Yingce-Bridge_%s_x64-setup.exe", version),
-				URL:       fmt.Sprintf("%s/Yingce-Bridge_%s_x64-setup.exe", baseURL, version),
-				SizeLabel: "约 18 MB",
-			},
-			{
-				Platform:  "darwin",
-				Arch:      "arm64",
-				Label:     "macOS Apple 芯片 (M1–M4)",
-				Format:    ".dmg",
-				Filename:  fmt.Sprintf("Yingce-Bridge_%s_aarch64.dmg", version),
-				URL:       fmt.Sprintf("%s/Yingce-Bridge_%s_aarch64.dmg", baseURL, version),
-				SizeLabel: "约 16 MB",
-			},
-			{
-				Platform:  "darwin",
-				Arch:      "amd64",
-				Label:     "macOS Intel 芯片",
-				Format:    ".dmg",
-				Filename:  fmt.Sprintf("Yingce-Bridge_%s_x64.dmg", version),
-				URL:       fmt.Sprintf("%s/Yingce-Bridge_%s_x64.dmg", baseURL, version),
-				SizeLabel: "约 17 MB",
-			},
-			{
-				Platform:  "linux",
-				Arch:      "amd64",
-				Label:     "Linux 无头版 / GPU 算力机",
-				Format:    ".tar.gz",
-				Filename:  fmt.Sprintf("yingce-bridge_%s_linux_amd64.tar.gz", version),
-				URL:       fmt.Sprintf("%s/yingce-bridge_%s_linux_amd64.tar.gz", baseURL, version),
-				SizeLabel: "约 12 MB",
-			},
-		},
+			manifest.Artifacts = append(manifest.Artifacts, BridgeReleaseArtifact{
+				Kind: kind, Platform: platform, Arch: arch, Label: label, Format: format,
+				Filename: filename, URL: baseURL + "/" + url.PathEscape(filename),
+			})
+			if kind == "cli" {
+				if platform == "windows" && files["install.ps1"] {
+					manifest.WindowsScript = baseURL + "/install.ps1"
+				} else if platform != "windows" && files["install.sh"] {
+					manifest.InstallScript = baseURL + "/install.sh"
+				}
+			}
+			return
+		}
 	}
+	winSuffix := "_" + version + "_x64-setup.exe"
+	add("desktop", "windows", "amd64", "Windows 64 位", "NSIS .exe", "Yingce-Bridge"+winSuffix, "Yingce Bridge"+winSuffix, "Yingce.Bridge"+winSuffix)
+	add("desktop", "darwin", "arm64", "macOS Apple 芯片", ".dmg", "Yingce-Bridge_"+version+"_aarch64.dmg")
+	add("desktop", "darwin", "amd64", "macOS Intel 芯片", ".dmg", "Yingce-Bridge_"+version+"_x64.dmg")
+	add("cli", "linux", "amd64", "Linux x64 无头版", ".tar.gz", "yingce-bridge_"+version+"_linux_amd64.tar.gz")
+	add("cli", "darwin", "arm64", "macOS Apple 芯片", ".tar.gz", "yingce-bridge_"+version+"_darwin_arm64.tar.gz")
+	add("cli", "darwin", "amd64", "macOS Intel 芯片", ".tar.gz", "yingce-bridge_"+version+"_darwin_amd64.tar.gz")
+	add("cli", "windows", "amd64", "Windows 64 位", ".exe", "yingce-bridge_"+version+"_windows_amd64.exe")
+	if len(manifest.Artifacts) == 0 {
+		return manifest
+	}
+	manifest.DownloadReady = true
+	manifest.BaseURL = baseURL
+	manifest.ChecksumsURL = baseURL + "/SHA256SUMS"
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("CANVAS_BRIDGE_SIGNED")), "true") {
+		manifest.UnsignedNotice = "本站尚未确认安装包已签名，首次打开时系统可能提示确认。请核对 SHA256SUMS 后运行。"
+	}
+	return manifest
 }

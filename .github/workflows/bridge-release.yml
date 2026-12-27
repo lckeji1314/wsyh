@@ -66,7 +66,7 @@ jobs:
         shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#bridge-v}"
-          if [[ "$VERSION" == "$GITHUB_REF_NAME" ]]; then VERSION="2.0.0-alpha.1"; fi
+          if [[ "$VERSION" == "$GITHUB_REF_NAME" ]]; then VERSION="2.1.0"; fi
           mkdir -p stage-linux
           cp "dist-bridge/yingce-bridge-${{ matrix.target }}" stage-linux/yingce-bridge
           tar -czf "dist-bridge/yingce-bridge_${VERSION}_linux_amd64.tar.gz" -C stage-linux yingce-bridge
@@ -76,7 +76,7 @@ jobs:
         shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#bridge-v}"
-          if [[ "$VERSION" == "$GITHUB_REF_NAME" ]]; then VERSION="2.0.0-alpha.1"; fi
+          if [[ "$VERSION" == "$GITHUB_REF_NAME" ]]; then VERSION="2.1.0"; fi
           if [[ "${{ matrix.goos }}" == "windows" ]]; then
             cp "dist-bridge/yingce-bridge-${{ matrix.target }}.exe" "dist-bridge/yingce-bridge_${VERSION}_windows_amd64.exe"
           else
@@ -121,7 +121,7 @@ jobs:
         shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#bridge-v}"
-          if [[ "$VERSION" == "$GITHUB_REF_NAME" ]]; then VERSION="2.0.0-alpha.1"; fi
+          if [[ "$VERSION" == "$GITHUB_REF_NAME" ]]; then VERSION="2.1.0"; fi
           APP_PATH="yingce-bridge-desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos/Yingce Bridge.app"
           STAGE_DIR="$(mktemp -d)"
           if [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]]; then

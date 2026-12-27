@@ -46,6 +46,7 @@ func Models() []any {
 		&model.MCPClientCredential{},
 		&model.MCPInstallGrant{},
 		&model.MCPOperation{},
+		&model.MCPWorkAction{},
 		&model.User{},
 		&model.UserGroup{},
 		&model.UserGroupChannel{},

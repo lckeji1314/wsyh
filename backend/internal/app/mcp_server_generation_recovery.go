@@ -79,6 +79,9 @@ func (s *Service) expireMCPGeneration(userID, id string) error {
 }
 
 func invalidateMCPTokenApprovals(repo *repository.Repository, userID, tokenID string) error {
+	if err := repo.RevokeMCPWork(userID, tokenID); err != nil {
+		return err
+	}
 	ids, err := repo.MCPUnsubmittedGenerationIDs(userID, tokenID)
 	if err != nil {
 		return err
