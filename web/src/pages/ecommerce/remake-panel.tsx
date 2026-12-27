@@ -17,10 +17,11 @@ import { quoteModel } from "@/services/api/logical-models";
 import { ApiError } from "@/services/api/request";
 import { refreshResource, resourceStorageKey, resolveResourceVariantUrl, uploadResourceFile } from "@/services/api/resources";
 import { createGenerationTask, isGenerationTaskTerminalError, waitForGenerationTask } from "@/services/api/task-center";
-import { imageSizeLabel, formatCommerceCredits } from "./catalog";
+import { displayImageSizeChoices, formatCommerceCredits, imageSizeLabel } from "./catalog";
 import { importCommerceImageTransfer, remainingCommerceImages, type CommerceImageTransfer } from "./image-transfer";
 import { commercePlanningReferenceCount } from "./model-context";
 import { commerceInputSignature, parsePlannerOutput } from "./planner";
+import { RatioPicker } from "./ratio-picker";
 import { ReferenceModePanel } from "./reference-mode-panel";
 import { advertisingGoals, readVideoRemake, videoRemakePrompt, type VideoRemakeCandidate, type VideoRemakeSource, type VideoScriptDraft, type VideoSource } from "./video-script-plan";
 import { commerceMinimumImageReferenceCount, prepareCommercePlanningPayload } from "./workflow";
@@ -424,6 +425,14 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
     const enabled = !busy && !issue && price?.cost != null;
     const originalId = isVideo ? video?.resourceId : images.length === 1 ? images[0].resourceId : undefined;
     if (!ready) return <p role="status">正在读取本机复刻草稿…</p>;
+    const ratioLabel = isVideo ? "视频比例" : "图片比例";
+    const ratioChoices = isVideo ? options(["9:16", "16:9", "1:1", "3:4", "4:3"]) : displayImageSizeChoices(ratios, imageRatio);
+    const ratioField = (
+        <div className="ecs-field">
+            <span>{ratioLabel}</span>
+            <RatioPicker label={ratioLabel} value={settings.ratio} disabled={busy} options={[{ value: "follow", label: "自动", title: isVideo ? "跟随原片" : "跟随参考图" }, ...ratioChoices]} onChange={(ratio) => change({ ratio })} />
+        </div>
+    );
     return (
         <section className="ecs-body ecs-remake" aria-label={isVideo ? "商品视频复刻" : "商品图片复刻"} data-canvas-wheel-scroll>
             <div className="ecs-main" data-canvas-wheel-scroll>
@@ -496,13 +505,15 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
                                     )}
                                 </>
                             )}
-                            <div className="ecs-remake-row">
-                                <Button icon={<Plus size={16} />} onClick={() => file.current?.click()}>
+                            <div className="ecs-reference-sources">
+                                <button type="button" className="ecommerce-reference-upload-button" disabled={busy} onClick={() => file.current?.click()}>
+                                    <Plus size={18} aria-hidden="true" />
                                     {video ? "更换视频" : "本地上传"}
-                                </Button>
-                                <Button icon={<FolderOpen size={16} />} onClick={() => setLibrary(true)}>
+                                </button>
+                                <button type="button" className="ecommerce-reference-upload-button" disabled={busy} onClick={() => setLibrary(true)}>
+                                    <FolderOpen size={18} aria-hidden="true" />
                                     素材库
-                                </Button>
+                                </button>
                                 <input
                                     hidden
                                     ref={file}
@@ -594,10 +605,7 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
                                     <span>广告目标</span>
                                     <Select aria-label="广告目标" value={settings.goal} options={options(advertisingGoals)} onChange={(goal) => change({ goal })} />
                                 </div>
-                                <div className="ecs-field">
-                                    <span>视频比例</span>
-                                    <Select aria-label="视频比例" value={settings.ratio} onChange={(ratio) => change({ ratio })} options={[{ label: "跟随原片", value: "follow" }, ...options(["9:16", "16:9", "1:1", "3:4", "4:3"])]} />
-                                </div>
+                                {ratioField}
                                 <div className="ecs-field">
                                     <span>成片时长</span>
                                     <SegmentedControl
@@ -679,15 +687,7 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
                                         onChange={(imageModel) => change({ imageModel, ratio: "follow" })}
                                     />
                                 </div>
-                                <div className="ecs-field">
-                                    <span>图片比例</span>
-                                    <Select
-                                        aria-label="图片比例"
-                                        value={settings.ratio}
-                                        onChange={(ratio) => change({ ratio })}
-                                        options={[{ value: "follow", label: "跟随参考图" }, ...ratios.map((value) => ({ value, label: imageSizeLabel(value) === value ? value : imageSizeLabel(value) + " · " + value }))]}
-                                    />
-                                </div>
+                                {ratioField}
                                 {settings.imageType === "single" ? (
                                     <label className="ecs-field">
                                         <span>生成数量</span>

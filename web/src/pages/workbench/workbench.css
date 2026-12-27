@@ -2274,11 +2274,6 @@ html.dark:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb
     border-radius: var(--r-md);
     font-size: var(--fs-ui);
 }
-.wb-product-empty-actions .ant-btn:first-child:not(:disabled) {
-    color: var(--control-selected-fg);
-    background: var(--control-selected-bg);
-    border-color: var(--control-selected-border);
-}
 .wb-product-materials :is(img, video) {
     width: 100%;
     height: 100%;

@@ -30,18 +30,47 @@
 .ecs-shell > [hidden] {
     display: none;
 }
-.ecs-creation-method {
+.ecs-shell > .ecs-creation-method {
     display: flex;
-    flex: 0 0 auto;
-    align-items: center;
     justify-content: center;
-    padding: var(--space-2) var(--ecs-gutter);
+    flex: none;
+    padding-inline: var(--ecs-gutter);
     border-bottom: var(--ecs-divider);
+    background: var(--user-surface);
 }
-.ecs-creation-method .app-segmented {
-    max-width: 100%;
-    overflow-x: auto;
-    scrollbar-width: thin;
+.ecs-shell .ecs-creation-method > .app-segmented.is-sm {
+    display: flex;
+    align-items: stretch;
+    width: min(100%, 384px);
+    height: auto;
+    min-height: 44px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+.ecs-shell .ecs-creation-method .app-segmented.is-sm .app-segmented-item {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: var(--space-1);
+    gap: var(--space-1);
+    font-size: var(--fs-ui);
+    border-radius: 0;
+}
+.ecs-creation-method .app-segmented-item:focus-visible {
+    outline-offset: -3px;
+}
+.ecs-shell .ecs-creation-method .app-segmented.is-sm .app-segmented-thumb {
+    inset-block: auto 0;
+    height: 2px;
+    border-radius: var(--r-full);
+    background: var(--user-studio-accent);
+    box-shadow: none;
+    clip-path: inset(0 20% round var(--r-full));
+}
+.ecs-shell .ecs-creation-method .app-segmented-item[aria-checked="true"] {
+    color: var(--user-studio-accent);
 }
 .ecs-view-tabs {
     min-width: 0;
@@ -249,27 +278,9 @@
     padding: 0;
     border: 0;
 }
-.ecs-new-project {
-    display: inline-flex;
-    width: auto;
-    height: 34px;
-    padding-inline: var(--space-3);
-    gap: 6px;
-    align-items: center;
-    border-color: var(--user-border-strong);
-    background: var(--user-surface-muted);
-    color: var(--user-ink);
-    font-size: var(--fs-ui);
-    font-weight: 500;
-    white-space: nowrap;
-}
 .ecs-icon-button:hover:not(:disabled) {
     background: var(--user-surface-muted);
     color: var(--user-ink);
-}
-.ecs-new-project:hover:not(:disabled) {
-    background: var(--user-surface-hover);
-    border-color: var(--user-ink-soft);
 }
 .ecs-icon-button:disabled {
     cursor: not-allowed;
@@ -287,10 +298,6 @@
     flex: none;
     border-bottom: var(--ecs-divider);
     background: var(--user-surface);
-}
-.ecs-shell > .ecs-product-bar[data-empty="true"] {
-    background: color-mix(in srgb, var(--user-studio-accent) 6%, var(--user-surface));
-    border-bottom-color: color-mix(in srgb, var(--user-studio-accent) 24%, var(--user-border));
 }
 .ecs-product-bar-main {
     display: flex;
@@ -326,68 +333,22 @@
     object-fit: cover;
 }
 .ecs-product-bar-text {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     min-width: 0;
     flex: 1 1 0;
+    gap: 2px;
 }
-.ecs-product-bar-text strong {
-    flex: 0 1 auto;
-    overflow: hidden;
+.ecs-product-bar .ecs-product-bar-text strong {
     font-size: var(--fs-body);
-    font-weight: 600;
-    line-height: var(--lh-heading);
     color: var(--user-ink);
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 .ecs-product-bar-text span {
-    flex: 1 1 0;
-    min-width: 0;
     overflow: hidden;
     color: var(--user-ink-muted);
     font-size: var(--fs-caption);
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-.ecs-product-bar-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    flex: none;
-}
-.ecs-product-bar-cta {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 32px;
-    padding: 0 var(--space-3);
-    border: 1px solid var(--user-border);
-    border-radius: var(--r-md);
-    background: var(--user-surface);
-    color: var(--user-ink);
-    font-size: var(--fs-ui);
-    font-weight: 500;
-    white-space: nowrap;
-    cursor: pointer;
-    transition:
-        background-color var(--ecs-motion),
-        border-color var(--ecs-motion),
-        color var(--ecs-motion);
-}
-.ecs-product-bar-cta:hover {
-    background: var(--user-surface-hover);
-    border-color: var(--user-border-strong);
-}
-.ecs-product-bar-cta.is-primary {
-    border-color: color-mix(in srgb, var(--user-studio-accent) 48%, var(--user-border));
-    background: color-mix(in srgb, var(--user-studio-accent) 12%, var(--user-surface));
-    color: var(--user-studio-accent);
-}
-.ecs-product-bar-cta.is-primary:hover {
-    border-color: var(--user-studio-accent);
-    background: color-mix(in srgb, var(--user-studio-accent) 18%, var(--user-surface));
 }
 .ecs-project-line strong {
     overflow: hidden;
@@ -1086,7 +1047,7 @@
         background-color var(--ecs-motion),
         color var(--ecs-motion);
 }
-.ecs-choice:hover,
+.ecs-choice:hover:not(:disabled),
 .ecs-segment button:hover:not(:disabled) {
     background: var(--user-surface-hover);
     color: var(--user-ink);
@@ -1097,6 +1058,7 @@
     box-shadow: inset 0 0 0 1px var(--control-selected-border);
     color: var(--control-selected-fg);
 }
+.ecs-choice:disabled,
 .ecs-segment button:disabled {
     cursor: not-allowed;
     opacity: 0.45;
@@ -1658,6 +1620,18 @@
     }
 }
 @container ecs-shell (max-width:760px) {
+    .ecs-product-bar > .app-segmented {
+        order: 1;
+        width: 100%;
+        margin-inline-start: 0;
+    }
+    .ecs-shell > .ecs-product-bar:has(> .app-segmented) {
+        flex-wrap: wrap;
+    }
+    .ecs-product-bar > .app-segmented .app-segmented-item {
+        flex: 1;
+        min-width: 0;
+    }
     .ecs-stage .commerce-flow ol {
         display: none;
     }
@@ -1739,21 +1713,19 @@
     .ecs-composer-head .ecs-head-actions {
         gap: var(--space-1);
     }
-    .ecs-new-project {
-        height: 36px;
-        padding-inline: var(--space-2);
-    }
     .ecs-shell > .ecs-project-line {
         flex-wrap: wrap;
         gap: var(--space-2);
     }
-    .ecs-product-bar-text {
-        flex-direction: column;
-        gap: 2px;
+    .ecs-product-bar .ecs-product-bar-text strong {
+        font-size: var(--fs-ui);
     }
-    .ecs-product-bar-cta {
-        height: 34px;
-        padding-inline: var(--space-2);
+    .ecs-product-bar-text span {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
     .ecs-product-slot .commerce-reference-list:has(.ecs-photo-strip) {
         grid-template-columns: minmax(0, 1fr) auto;
@@ -1775,6 +1747,9 @@
     }
 }
 @container ecs-shell (max-width:325px) {
+    .ecs-creation-method .app-segmented-item svg {
+        display: none;
+    }
     .ecs-composer .ecs-scene-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
