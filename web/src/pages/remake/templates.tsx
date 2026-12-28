@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, Popconfirm, Select, Spin } from "antd";
 import { ArrowRight, BookMarked, Clapperboard, Copy, FileText, History, Image as ImageIcon, Layers, Pencil, Plus, RotateCcw, Save, Search, Trash2 } from "lucide-react";
+import { CollectionToolbar } from "@/components/layout/collection-toolbar";
+import { ListSearchInput } from "@/components/ui/base/list-search-input";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { Callout } from "@/components/ui/product/callout";
 import { EmptyState } from "@/components/ui/product/empty-state";
@@ -45,6 +47,36 @@ function startEditor(draft: RemakeDraft): Editor {
 
 function validRecord(record: RecordItem) {
     return record?.kind === "template" && typeof record.name === "string" && isTemplate(record.data) && Boolean(record.id) && Number.isSafeInteger(record.version) && record.version > 0;
+}
+
+function TemplateList({ items, selected, disabled, onSelect }: { items: RecordItem[]; selected?: string; disabled: boolean; onSelect: (id: string) => void }) {
+    return (
+        <aside className="rm-template-nav" aria-label="复刻模板列表">
+            <div className="rm-template-list">
+                {items.map((row) => {
+                    const { kind, plan, slots } = row.data;
+                    const Icon = icons[kind];
+                    const count = plan.shots.length;
+                    const unit = kind === "video" ? "镜" : kind === "image" ? "张" : "段";
+                    return (
+                        <button key={row.id} type="button" disabled={disabled} aria-pressed={selected === row.id} className="rm-template-item" onClick={() => onSelect(row.id)}>
+                            <span className="rm-template-icon">
+                                <Icon size={18} aria-hidden />
+                            </span>
+                            <span className="rm-template-copy">
+                                <strong title={row.name}>{row.name}</strong>
+                                <small>
+                                    {labels[kind]}
+                                    {count ? " · " + count + " " + unit : ""} · {slots.length} 个变量
+                                </small>
+                            </span>
+                            <span className="rm-template-version-tag">v{row.version}</span>
+                        </button>
+                    );
+                })}
+            </div>
+        </aside>
+    );
 }
 
 function slotIssue(keys: string[], values: Fields) {
@@ -113,11 +145,11 @@ function TemplateEditor({ editor, busy, onCancel, onSave }: { editor: Editor; bu
     };
     return (
         <div className="rm-template-panel">
-            <div className="rm-template-row">
+            <div className="rm-template-row rm-template-title">
                 <h3>{editor.base ? "编辑模板" : "保存为模板"}</h3>
                 <span className="rm-template-note">{describe(plan)}</span>
             </div>
-            <Callout>只复用构图、节奏与表现手法。请将商品、人物和当次文案换成变量，保留可以反复使用的内容。</Callout>
+            <p className="rm-template-note">将商品、人物和本次文案换成变量，保留构图、节奏和表现手法。</p>
             <label className="rm-template-label">
                 <span>模板名称</span>
                 <Input aria-label="模板名称" value={name} maxLength={120} disabled={busy} onChange={(event) => setName(event.target.value)} />
@@ -134,7 +166,7 @@ function TemplateEditor({ editor, busy, onCancel, onSave }: { editor: Editor; bu
                 <span>总提示词</span>
                 <Input.TextArea aria-label="模板总提示词" autoSize={{ minRows: 3, maxRows: 8 }} value={plan.prompt} disabled={busy} onFocus={() => setTarget(-1)} onChange={(event) => changePrompt(-1, event.target.value)} />
             </label>
-            <p className="rm-template-note">可直接输入 {"{{场景}}"} 等自定义变量。相同名称只需填写一次。</p>
+            <p className="rm-template-note">可输入 {"{{场景}}"} 等变量，同名变量只需填写一次。</p>
             <label className="rm-template-label">
                 <span>{plan.kind === "text" ? "写作结构" : "整体风格"}</span>
                 <Input.TextArea aria-label="模板风格" autoSize={{ minRows: 1, maxRows: 4 }} value={plan.style} disabled={busy} onFocus={() => setTarget(-2)} onChange={(event) => changePrompt(-2, event.target.value)} />
@@ -227,6 +259,7 @@ function TemplateDetail({
         enabled: history,
     });
     const selected = history && version ? versions.data?.find((row) => row.version === version && validRecord(row)) : record;
+    const displayed = selected ?? record;
     const previous = Boolean(selected && selected.version !== record.version);
     const data = selected && reusableTemplate(selected.data);
     const issue = data ? slotIssue(data.slots, values) : "版本无法读取";
@@ -234,11 +267,11 @@ function TemplateDetail({
     const editor = selected && data && { name: selected.name, template: data };
     return (
         <div className="rm-template-panel">
-            <div className="rm-template-heading">
+            <div className="rm-template-heading rm-template-title">
                 <div>
-                    <h3>{selected?.name || record.name}</h3>
+                    <h3>{displayed.name}</h3>
                     <p className="rm-template-note">
-                        {labels[record.data.kind]} · {describe(record.data.plan)} · v{selected?.version || record.version} · {record.data.origin === "commerce" ? "电商影棚" : "智能复刻"}
+                        {displayed.data.origin === "commerce" ? "电商影棚" : "智能复刻"} · {describe(displayed.data.plan)} · v{displayed.version}
                     </p>
                 </div>
                 <div className="rm-template-row">
@@ -296,10 +329,22 @@ function TemplateDetail({
             )}
             {data && plan && selected ? (
                 <>
-                    <SlotFields keys={data.slots} values={values} onChange={setValues} />
-                    <h4>套用预览</h4>
-                    <Preview plan={plan} />
+                    {data.slots.length > 0 && (
+                        <section className="rm-template-section">
+                            <h4>替换内容</h4>
+                            <SlotFields keys={data.slots} values={values} onChange={setValues} />
+                        </section>
+                    )}
+                    <section className="rm-template-section">
+                        <h4>套用预览</h4>
+                        <Preview plan={plan} />
+                    </section>
                     <div className="rm-template-actions">
+                        {issue && (
+                            <p className="rm-template-note" role="status">
+                                {issue}
+                            </p>
+                        )}
                         {!previous && batchSlot(data) && (
                             <Button icon={<Layers size={15} />} disabled={busy} onClick={onBatch}>
                                 批量复刻
@@ -309,7 +354,6 @@ function TemplateDetail({
                             套用并编辑
                         </Button>
                     </div>
-                    <p className="rm-template-note">{issue || "可继续调整分镜和提示词，确认后再生成。"}</p>
                 </>
             ) : (
                 <Callout tone="warning">版本已更新，请重新选择。</Callout>
@@ -355,9 +399,9 @@ function TemplateBatch({ items, initial, onBatch, uploading, setUploading }: { i
     const count = products.length * chosen.length;
     return (
         <div className="rm-template-panel">
-            <div className="rm-template-heading">
+            <div className="rm-template-heading rm-template-title">
                 <h3>批量复刻</h3>
-                <span className="rm-template-note">一个模板套用多件商品，或一件商品尝试多个模板</span>
+                <span className="rm-template-note">一套模板配多件商品，或一件商品配多套模板</span>
             </div>
             <label className="rm-template-label">
                 <span>选择模板</span>
@@ -379,7 +423,7 @@ function TemplateBatch({ items, initial, onBatch, uploading, setUploading }: { i
                 <span className="rm-template-note">每张图片对应一件商品</span>
             </div>
             <ProductInputs value={products} onChange={setProducts} onBusyChange={setUploading} maxCount={ids.length > 1 ? 1 : undefined} />
-            <div className="rm-template-heading">
+            <div className="rm-template-actions">
                 <p className="rm-template-note" role="status">
                     {uploading ? "正在准备商品图片" : warning || chosen.length + " 个模板 × " + products.length + " 件商品，共 " + count + " 组。下一步将预览并估价。"}
                 </p>
@@ -464,35 +508,42 @@ function Library({ scope, draft, initial, startSaving, onUse, onBatch }: Props &
         setBatch(id ? { templateIds: [id], products: [] } : undefined);
         setMode("batch");
     };
+    const empty = !editor && (mode === "single" ? !filtered.length : !items.length && !batch);
+    const searching = mode === "single" && !!filter.trim();
     return (
         <div className="rm-template-library">
-            <div className="rm-template-heading">
+            <CollectionToolbar
+                label="模板库工具栏"
+                trailing={
+                    draft && (
+                        <Button
+                            icon={<Plus size={16} />}
+                            disabled={disabled}
+                            onClick={() => {
+                                setMode("single");
+                                setEditor(startEditor(draft));
+                            }}
+                        >
+                            保存当前方案
+                        </Button>
+                    )
+                }
+            >
                 <SegmentedControl
                     value={mode}
                     ariaLabel="模板模式"
                     disabled={disabled}
                     options={[
-                        { value: "single", label: "我的模板" },
-                        { value: "batch", label: "批量复刻" },
+                        { value: "single", label: "我的模板", icon: <BookMarked size={15} /> },
+                        { value: "batch", label: "批量复刻", icon: <Layers size={15} /> },
                     ]}
                     onChange={(value) => {
                         if (value === "batch") chooseBatch();
                         else setMode("single");
                     }}
                 />
-                {draft && (
-                    <Button
-                        icon={<Plus size={16} />}
-                        disabled={disabled}
-                        onClick={() => {
-                            setMode("single");
-                            setEditor(startEditor(draft));
-                        }}
-                    >
-                        保存当前方案
-                    </Button>
-                )}
-            </div>
+                {mode === "single" && <ListSearchInput className="rm-template-search" aria-label="搜索复刻模板" value={filter} onValueChange={setFilter} placeholder="搜索名称或变量" disabled={disabled} />}
+            </CollectionToolbar>
             {library.isError && (
                 <Callout
                     tone="error"
@@ -507,41 +558,25 @@ function Library({ scope, draft, initial, startSaving, onUse, onBatch }: Props &
                 </Callout>
             )}
             {rows.length > items.length && <Callout tone="warning">有 {rows.length - items.length} 份模板内容不完整，已跳过。</Callout>}
-            {mode === "batch" ? (
+            {empty ? (
+                library.isPending ? (
+                    <div className="rm-template-loading" role="status" aria-label="加载模板">
+                        <Spin />
+                    </div>
+                ) : (
+                    !library.isError && <EmptyState className="rm-template-empty" icon={searching ? Search : BookMarked} title={searching ? "没有匹配的模板" : "暂无模板"} />
+                )
+            ) : mode === "batch" ? (
                 <TemplateBatch items={items} initial={batch} uploading={uploading} setUploading={setUploading} onBatch={onBatch} />
             ) : (
                 <div className="rm-template-grid">
-                    <aside className="rm-template-nav">
-                        <Input aria-label="搜索复刻模板" prefix={<Search size={15} />} value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="搜索名称或变量" allowClear disabled={disabled} />
-                        <div className="rm-template-list">
-                            {library.isPending && <Spin size="small" />}
-                            {filtered.map((row) => {
-                                const Icon = icons[row.data.kind];
-                                return (
-                                    <button key={row.id} type="button" disabled={disabled} aria-pressed={current?.id === row.id && !editor} className="rm-template-item" onClick={() => setSelection(row.id)}>
-                                        <Icon size={18} aria-hidden />
-                                        <span>
-                                            <strong>{row.name}</strong>
-                                            <small>
-                                                {describe(row.data.plan)} · v{row.version}
-                                            </small>
-                                        </span>
-                                    </button>
-                                );
-                            })}
-                            {!library.isPending && !filtered.length && <p className="rm-template-note">{filter ? "没有匹配的模板" : "还没有模板"}</p>}
-                        </div>
-                    </aside>
+                    {filtered.length > 0 && <TemplateList items={filtered} selected={editor ? undefined : current?.id} disabled={disabled} onSelect={setSelection} />}
                     {editor ? (
                         <TemplateEditor editor={editor} busy={busy} onSave={save} onCancel={() => setEditor(undefined)} />
                     ) : current ? (
                         <TemplateDetail key={current.id + ":" + current.version} record={current} busy={busy} onFilling={setFilling} onUse={onUse} onEdit={setEditor} onDelete={remove} onSave={save} onBatch={() => chooseBatch(current.id)} />
                     ) : (
-                        <EmptyState
-                            icon={BookMarked}
-                            title={library.isPending ? "正在读取模板" : selection && !filter ? "选中的模板不可用" : filter ? "未找到模板" : "把喜欢的拍法留给下一次创作"}
-                            description={selection || filter ? "可从列表重新选择。" : draft ? "将当前方案保存为模板，下次只需替换变量。" : "分析参考素材或在电商影棚保存方案后，即可在这里套用和批量制作。"}
-                        />
+                        <EmptyState className="rm-template-empty" icon={BookMarked} title="选中的模板不可用" />
                     )}
                 </div>
             )}

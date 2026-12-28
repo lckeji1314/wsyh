@@ -8,8 +8,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/repository"
 )
 
@@ -37,6 +39,7 @@ type mcpPersonaPlan struct {
 	AudioConsent bool                `json:"audioConsent,omitempty"`
 	Segments     []mcpPersonaSegment `json:"segments"`
 	Jobs         []mcpCreativeJob    `json:"-"`
+	promptLimit  int
 }
 
 func (p *mcpPersonaPlan) mode() string {
@@ -65,9 +68,9 @@ func (p *mcpPersonaPlan) brief(text string) string {
 				break
 			}
 		}
-		lines = append(lines, "以指定形象参考图锁定身份、体态、服装与配饰。换角度时保持比例和材质，遮挡后保持朝向与持物手。")
+		lines = append(lines, prompts.PersonaRules("identity"))
 		if person.LockBackground {
-			lines = append(lines, "沿用该形象参考图的原始背景、机位和照明关系，保持空间结构稳定，避免另造背景。")
+			lines = append(lines, prompts.PersonaRules("background"))
 		}
 	}
 	if !person.LockBackground {
@@ -75,28 +78,39 @@ func (p *mcpPersonaPlan) brief(text string) string {
 	}
 	add("动作与表演：", person.Performance)
 	add("摄影：", person.Camera)
-	if p.UseMotion {
-		lines = append(lines, "参考视频只用于动作、速度和姿态，保留指定人物与造型。")
+	video := p.mode() == "video"
+	if p.UseMotion && video {
+		lines = append(lines, prompts.PersonaRules("motion"))
 	}
-	switch p.Format {
-	case "image":
-		lines = append(lines, "单人定妆照，面部清晰，手部自然，服装纹理可辨，保留完整轮廓，无文字和水印。")
-	case "silent":
-		lines = append(lines, "以肢体和眼神表达，不说话，闭口，无对白和配乐。")
-	case "drive":
-		lines = append(lines, "使用参考音频的原始内容、停顿和节奏安排发声和表情，尽量保持声画同步，不添加台词。")
-	case "speak":
-		lines = append(lines, mcpPersonaJoin("自然换气，逐字说出指定台词，不改词，不配乐。", person.Language, person.VoiceInstructions))
-		text = "台词：" + text
+	add("", prompts.PersonaRules(p.Format))
+	if p.Format == "speak" || p.Format == "act" {
+		add(prompts.PersonaRules("voice")+"：", mcpPersonaJoin(person.Language, person.VoiceInstructions))
+	}
+
+	// 可选的表演指导优先让出字符额度，人物设定和原文不截断。
+	details := []string{p.Format + "Detail"}
+	if video {
+		if p.Format == "act" || p.Format == "silent" || p.UseMotion {
+			details = append(details, "contact")
+		}
+		details = append(details, "camera")
+	}
+	extra := len(lines)
+	add("", prompts.PersonaRules(details...))
+	if video {
+		lines = append(lines, prompts.PersonaRules("take"))
 	}
 	add("", p.Direction)
-	if p.Format != "drive" {
+	if p.Format == "speak" {
+		add("台词：", text)
+	} else if p.Format != "drive" {
 		add("", text)
 	}
-	if p.mode() == "video" {
-		lines = append(lines, "不生成字幕、标题或画面文字。动作过程连贯，结束自然停稳。")
+	result := strings.Join(lines, "\n")
+	if p.promptLimit > 0 && utf8.RuneCountInString(result) > p.promptLimit {
+		return strings.Join(append(lines[:extra], lines[extra+1:]...), "\n")
 	}
-	return strings.Join(lines, "\n")
+	return result
 }
 
 var mcpPersonaSentence = regexp.MustCompile(`[^。！？!?；;，,]+[。！？!?；;，,]*|[。！？!?；;，,]+`)
@@ -300,12 +314,16 @@ func (s *Service) mcpPersonaVisual(userID string, p *mcpPersonaPlan, args, optio
 	}
 	p.Ratio, p.Resolution = stringValue(options["size"]), stringValue(options[resolution])
 	if p.mode() == "image" {
+		if profile.Image != nil {
+			p.promptLimit = profile.Image.References.PromptMaxChars
+		}
 		return nil, nil
 	}
 	v := profile.Video
 	if v == nil || v.Processing != nil {
 		return nil, InvalidModelSelection("请选择视频生成模型")
 	}
+	p.promptLimit = v.References.PromptMaxChars
 	if p.Format == "drive" && options["durationSeconds"] != nil {
 		return nil, BadAuthRequest("音频参考会按各段时长匹配视频档位，请移除 durationSeconds")
 	}

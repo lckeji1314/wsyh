@@ -91,7 +91,7 @@ func validateEcommerceDraftCounts(draft *EcommerceDraft) error {
 	if len(draft.References)+len(draft.ReserveReferences)+len(draft.LayoutReferences) > ecommerceMaxReferences || len(draft.Skus) > ecommerceMaxSkus {
 		return BadAuthRequest("参考图片或SKU数量超出限制")
 	}
-	if len(draft.SkillIDs) > ecommerceMaxSkills {
+	if len(draft.SkillIDs) > ecommerceMaxSkills || len(draft.VideoSkillIDs) > ecommerceMaxSkills {
 		return BadAuthRequest("每轮最多选择 8 个 Skills")
 	}
 	return validateEcommerceCreativeOptions(draft.CreativeOptions)

@@ -222,6 +222,7 @@ func (s *Service) StartWorker() {
 	s.startBillingAutoRefundWorker()
 	s.startArkPortraitWorker()
 	s.startDramaScheduler()
+	s.startVideoSeriesScheduler()
 	s.startConsumptionReportWorker()
 	s.startEmailBatchWorker()
 	s.startFeishuFeedbackWorker()

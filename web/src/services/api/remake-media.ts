@@ -18,10 +18,15 @@ export type RemakeMediaAnalysis = {
 };
 export type RemakeMediaOptions = {
     signal?: AbortSignal;
+    /** 共享同一后台任务的页面可只停止当前轮询，保留其他页面的分析。 */
+    cancelOnAbort?: boolean;
     extractAudio?: boolean;
     onProgress?: (stage: string) => void;
 };
 type MediaJob = { id: string; status: "running" | "completed" | "failed" | "cancelled"; stage: string; result?: RemakeMediaAnalysis };
+
+/** 仅用于服务端明确报告的抽帧失败。取消、鉴权和响应格式错误保留各自语义。 */
+export class RemakeMediaUnavailableError extends Error {}
 
 function waitForPoll(signal?: AbortSignal) {
     return new Promise<void>((resolve, reject) => {
@@ -44,26 +49,30 @@ export async function analyzeRemakeMedia(resourceId: string, options: RemakeMedi
     const id = resourceIdFromStorageKey(resourceId.trim().replace(/^resource:\/\//, "resource:"));
     if (!id) throw new Error("请先将视频上传至个人素材库");
     const session = captureUserSession();
-    const { signal, extractAudio = false, onProgress } = options;
+    const { signal, extractAudio = false, cancelOnAbort = true, onProgress } = options;
     signal?.throwIfAborted();
     let job = await http.post<MediaJob>("/remake/media", { resourceId: id, extractAudio }, { signal });
     assertCurrentUserSession(session);
-    if (!job.id) throw new Error("未收到视频分析任务编号，请重新分析");
-    const endpoint = `/remake/media/${encodeURIComponent(job.id)}`;
+    const jobId = job?.id;
+    if (typeof jobId !== "string" || !jobId.trim()) throw new Error("未收到视频分析任务编号，请重新分析");
+    const endpoint = `/remake/media/${encodeURIComponent(jobId)}`;
     try {
         while (job.status === "running") {
             onProgress?.(job.stage);
             await waitForPoll(signal);
             assertCurrentUserSession(session);
-            job = await http.get<MediaJob>(endpoint, { signal });
+            const next = await http.get<MediaJob>(endpoint, { signal });
             assertCurrentUserSession(session);
+            if (next?.id !== jobId) throw new Error("视频分析任务编号不匹配，请重新分析");
+            job = next;
         }
         signal?.throwIfAborted();
         if (job.status === "cancelled") throw new DOMException("已取消分析", "AbortError");
-        if (job.status !== "completed" || !job.result || job.result.resourceId !== id || !job.result.shots.length) throw new Error(job.stage || "视频分析失败");
+        if (job.status === "failed" && typeof job.stage === "string" && job.stage.trim() && job.result == null) throw new RemakeMediaUnavailableError(job.stage);
+        if (job.status !== "completed" || !job.result || job.result.resourceId !== id || !Array.isArray(job.result.shots) || !job.result.shots.length) throw new Error("视频分析结果无效，请重新分析");
         return job.result;
     } catch (error) {
-        if (signal?.aborted && !session.signal.aborted && job.status === "running") {
+        if (cancelOnAbort && signal?.aborted && !session.signal.aborted && job.status === "running") {
             try {
                 await http.delete<MediaJob>(endpoint, { timeout: 5000 });
             } catch (cause) {

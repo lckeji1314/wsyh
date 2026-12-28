@@ -17,6 +17,9 @@ export type RemakeJob = {
     kind: RemakeKind;
     model: string;
     prompt: string;
+    // 仅供制作记录区分自动追加的尾部指引和上版成品图，不进入模型请求。
+    renderHints?: { offset: number; mode: boolean; guard: boolean; overrides?: Partial<Record<"product" | "mode" | "guard", string>> };
+    revisionImageId?: string;
     ratio?: string;
     seconds?: string;
     resolution?: string;
@@ -38,13 +41,22 @@ export function remakeModels(base: AiConfig, kind: RemakeKind) {
     });
 }
 
+// 提示词中的图序、模型能力判断和最终提交共用实际附件顺序。普通单张参考图不能冒充首帧。
+export function remakeImageInputs(job: Partial<RemakeJob>) {
+    const inputs: { resourceId: string; role: "first_frame" | "last_frame" | "reference" }[] = [];
+    if (job.firstResourceId) inputs.push({ resourceId: job.firstResourceId, role: "first_frame" });
+    if (job.lastResourceId) inputs.push({ resourceId: job.lastResourceId, role: "last_frame" });
+    for (const resourceId of job.imageResourceIds ?? []) inputs.push({ resourceId, role: "reference" });
+    return inputs;
+}
+
 function referenceCounts(job: Partial<RemakeJob>) {
-    const references = job.imageResourceIds?.length ?? 0;
+    const images = remakeImageInputs(job);
     return {
         textCount: 1,
         characterCount: 0,
-        imageCount: references + Number(!!job.firstResourceId) + Number(!!job.lastResourceId),
-        referenceImageCount: references,
+        imageCount: images.length,
+        referenceImageCount: images.filter((item) => item.role === "reference").length,
         videoCount: Number(!!job.videoResourceId),
         audioCount: Number(!!job.audioResourceId),
     };
@@ -125,9 +137,9 @@ export async function prepareRemakeJob(base: AiConfig, job: RemakeJob, signal: A
     signal.throwIfAborted();
     if (workspaceTeamId) throw new Error("请在个人工作区复刻作品");
     const session = captureUserSession();
-    const { kind, model } = job;
-    const prompt = job.prompt.trim();
-    if (!prompt) throw new Error("请先填写创作提示词");
+    // 报价和提交都使用制作清单中已展示的最终文本。用户改稿或恢复历史时不再次加工。
+    const { kind, model, prompt } = job;
+    if (!prompt.trim()) throw new Error("请先填写创作提示词");
     if (job.lastResourceId && !job.firstResourceId) throw new Error("使用尾帧时请先指定首帧");
     if (kind !== "video" && (job.firstResourceId || job.lastResourceId || job.audioResourceId)) throw new Error("只有视频生成支持首尾帧和音频参考");
     if (kind === "image" && job.videoResourceId) throw new Error("图片生成不能直接使用参考视频，请选择关键帧");
@@ -150,10 +162,9 @@ export async function prepareRemakeJob(base: AiConfig, job: RemakeJob, signal: A
     if (videoRefs && input.imageCount < videoRefs.minImages) throw new Error("当前模型至少需要 " + videoRefs.minImages + " 张参考图");
 
     const referenceImages = [];
-    if (job.firstResourceId) referenceImages.push({ ...(await readReference(job.firstResourceId, "image", "首帧", refs?.maxImageBytes, signal)), role: "first_frame" as const });
-    if (job.lastResourceId) referenceImages.push({ ...(await readReference(job.lastResourceId, "image", "尾帧", refs?.maxImageBytes, signal)), role: "last_frame" as const });
-    for (const [index, id] of (job.imageResourceIds ?? []).entries()) {
-        referenceImages.push({ ...(await readReference(id, "image", "参考图 " + (index + 1), refs?.maxImageBytes, signal)), role: "reference" as const });
+    for (const [index, { resourceId, role }] of remakeImageInputs(job).entries()) {
+        const name = role === "first_frame" ? "首帧" : role === "last_frame" ? "尾帧" : "参考图 " + (index + 1);
+        referenceImages.push({ ...(await readReference(resourceId, "image", name, refs?.maxImageBytes, signal)), role });
     }
     const referenceVideos = job.videoResourceId ? [await readReference(job.videoResourceId, "video", "参考视频", refs && "maxVideoBytes" in refs ? refs.maxVideoBytes : undefined, signal)] : [];
     const referenceAudios = job.audioResourceId ? [await readReference(job.audioResourceId, "audio", "参考音频", videoRefs?.maxAudioBytes, signal)] : [];

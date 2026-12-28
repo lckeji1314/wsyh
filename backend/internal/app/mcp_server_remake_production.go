@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"yingce/backend/internal/prompts"
 )
 
 type mcpRemakeSettings struct {
@@ -90,7 +93,9 @@ func (d *mcpRemakeDraft) personPrompt(useImage bool) string {
 	}
 	add("身份：", "identity")
 	add("形象特征：", "appearance")
-	if image := stringValue(person["imageResourceId"]); useImage && image != "" {
+	lockBackground := person["lockBackground"] != false
+	replaceScene := d.Replacements["sceneResourceId"] != ""
+	if image := stringValue(person["imageResourceId"]); image != "" {
 		outfits, _ := person["outfits"].([]any)
 		for _, v := range outfits {
 			outfit, _ := v.(map[string]any)
@@ -99,12 +104,14 @@ func (d *mcpRemakeDraft) personPrompt(useImage bool) string {
 				break
 			}
 		}
-		parts = append(parts, "以指定形象图锁定身份、体态、服饰和比例。")
-		if person["lockBackground"] == true && d.Replacements["sceneResourceId"] == "" {
-			parts = append(parts, "保留参考图的原始背景、机位和照明关系。")
+		if useImage {
+			parts = append(parts, prompts.PersonaRules("identity"))
+			if lockBackground && !replaceScene {
+				parts = append(parts, prompts.PersonaRules("background"))
+			}
 		}
 	}
-	if person["lockBackground"] != true && d.Replacements["sceneResourceId"] == "" {
+	if !lockBackground && !replaceScene {
 		add("场景：", "background")
 	}
 	add("动作与表演：", "performance")
@@ -140,7 +147,7 @@ func (d *mcpRemakeDraft) jobReferences(settings *mcpRemakeSettings, t *mcpRemake
 	case "source":
 		if d.Source.Kind == "video" && job.Kind == "video" && d.Source.ResourceID != "" {
 			job.Video = d.Source.ResourceID
-			directions = append(directions, "参考原片节奏、景别变化与运镜，优先保留指定替换素材。")
+			directions = append(directions, "视频1为原片，参考节奏、景别变化与运镜，主体、商品和场景优先采用指定替换素材。")
 			if t != nil && t.EndMs > t.StartMs {
 				directions = append(directions, fmt.Sprintf("仅参考原片 %d 至 %d 毫秒的内容。", t.StartMs, t.EndMs))
 			}
@@ -162,7 +169,7 @@ func (d *mcpRemakeDraft) jobReferences(settings *mcpRemakeSettings, t *mcpRemake
 			if job.Video == "" {
 				return "", BadAuthRequest("未提供已授权的动作参考视频")
 			}
-			directions = append(directions, "动作视频只参考姿态和节奏，保持指定数字人身份。")
+			directions = append(directions, "视频1为动作参考，只取姿态和运动节奏，保持指定数字人身份。")
 		}
 	case "first", "pair":
 		if len(job.Images) > 1 || settings.Mode == "pair" && len(job.Images) > 0 {
@@ -180,13 +187,16 @@ func (d *mcpRemakeDraft) jobReferences(settings *mcpRemakeSettings, t *mcpRemake
 		if job.First == "" {
 			return "", BadAuthRequest("缺少视频首帧")
 		}
-		directions = append(directions, "从指定首帧开始，保持人物和空间朝向连续。")
+		directions = append(directions, "图1为首帧，保持人物和空间朝向连续。")
+		if purposes := roles[job.First]; len(purposes) > 0 {
+			directions = append(directions, "图1同时用于"+strings.Join(purposes, "、")+"。")
+		}
 		if settings.Mode == "pair" {
 			if last == nil || last.LastResourceID == "" || last.LastResourceID == job.First {
 				return "", BadAuthRequest("首尾帧须为两张不同的图片")
 			}
 			job.Last = last.LastResourceID
-			directions = append(directions, "让动作自然衔接至指定尾帧。")
+			directions = append(directions, "图2为尾帧，动作自然衔接至该画面。")
 		}
 	default:
 		return "", BadAuthRequest("生成参考方式无效")
@@ -225,12 +235,24 @@ func (d *mcpRemakeDraft) productionPrompt(t *mcpRemakeShot, shared, person, refs
 			parts = append(parts, "结束画面："+t.LastPrompt)
 		}
 		duration = t.duration()
+		if p.Kind == "video" && duration > 0 {
+			parts = append(parts, fmt.Sprintf("本镜目标时长 %g 秒。", float64(duration)/1000))
+		}
 	} else {
 		detail := firstNonEmpty(p.Prompt, p.Summary)
 		parts = append(parts, detail)
 		hasContent := p.Prompt != "" || p.Copy != "" || d.Source.Text != ""
+		timed := true
 		for index, shot := range p.Shots {
 			text := shot.text()
+			if p.Kind == "video" {
+				if shot.FirstPrompt != "" {
+					text = mcpRemakeJoin("\n", text, "起始画面："+shot.FirstPrompt)
+				}
+				if shot.LastPrompt != "" {
+					text = mcpRemakeJoin("\n", text, "结束画面："+shot.LastPrompt)
+				}
+			}
 			if text != "" {
 				hasContent = true
 			}
@@ -241,7 +263,12 @@ func (d *mcpRemakeDraft) productionPrompt(t *mcpRemakeShot, shared, person, refs
 			switch p.Kind {
 			case "video":
 				label := fmt.Sprintf("镜头 %d", index+1)
-				if shot.duration() > 0 {
+				// 按改编后的目标时长累计。中途缺少时长时，后续只标明已知的单镜时长。
+				if shot.duration() <= 0 {
+					timed = false
+				} else if timed {
+					label += fmt.Sprintf(" · %g–%g 秒", float64(duration-shot.duration())/1000, float64(duration)/1000)
+				} else {
 					label += fmt.Sprintf(" · %g 秒", float64(shot.duration())/1000)
 				}
 				text = mcpRemakeJoin(" · ", label, text)
@@ -253,7 +280,19 @@ func (d *mcpRemakeDraft) productionPrompt(t *mcpRemakeShot, shared, person, refs
 		if !hasContent {
 			return "", 0, BadAuthRequest("请先分析素材或填写创作提示词")
 		}
-		parts = append(parts, p.Copy, p.Hook)
+		// 总览中的新文案和原片字幕可能不同。仅逐镜文字完整覆盖时省去重复项。
+		var copyLines []string
+		for _, shot := range p.Shots {
+			if line := strings.TrimSpace(shot.Copy); line != "" {
+				copyLines = append(copyLines, line)
+			}
+		}
+		if strings.TrimSpace(p.Copy) != strings.Join(copyLines, "\n") {
+			parts = append(parts, p.Copy)
+		}
+		if p.Kind == "text" {
+			parts = append(parts, p.Hook)
+		}
 	}
 	parts = append(parts, p.Style, p.Continuity, person, refs)
 	prompt := mcpRemakeJoin("\n", parts...)
@@ -261,6 +300,60 @@ func (d *mcpRemakeDraft) productionPrompt(t *mcpRemakeShot, shared, person, refs
 		return "", 0, BadAuthRequest("请补全未填写的模板字段")
 	}
 	return prompt, duration, nil
+}
+
+var mcpRemakeHasGuard = regexp.MustCompile(`【(负面|禁止)|(^|\n)(避免|禁止|负面约束)|【连续性】[^\n]*禁止`)
+
+// 按本次实际发送的附件选规则。保留完整的用户要求和素材分工，额外指导只在有余量时加入。
+func (j *mcpRemakeJob) withProductionRules(prompt string, profile *ModelCapabilityConfig, reserved int) string {
+	var mode, guard string
+	limit := 0
+	switch j.Kind {
+	case "image":
+		mode, guard = "renderImage", "imageGuard"
+		if profile != nil && profile.Image != nil {
+			limit = profile.Image.References.PromptMaxChars
+		}
+	case "video":
+		guard = "videoGuard"
+		switch {
+		case j.Last != "":
+			mode = "videoPair"
+		case j.First != "":
+			mode = "videoFirst"
+		case len(j.Images) > 0 || j.Video != "":
+			mode = "videoRefs"
+		default:
+			mode = "videoText"
+		}
+		if profile != nil && profile.Video != nil {
+			limit = profile.Video.References.PromptMaxChars
+		}
+	default:
+		return prompt
+	}
+	if len(j.Images) == 0 && j.First == "" {
+		for _, field := range mcpRemakeFields {
+			if field.image {
+				prompt = strings.ReplaceAll(prompt, field.label+"参考图中的"+field.label, field.label)
+			}
+		}
+	}
+	keys := []string{mode}
+	if !mcpRemakeHasGuard.MatchString(prompt) {
+		keys = append(keys, guard)
+	}
+	for _, key := range keys {
+		rule := prompts.RemakeRules(key)
+		if rule == "" || strings.Contains(prompt, rule) {
+			continue
+		}
+		if limit > 0 && reserved+utf8.RuneCountInString(prompt)+1+utf8.RuneCountInString(rule) > limit {
+			break
+		}
+		prompt += "\n" + rule
+	}
+	return prompt
 }
 
 // 整片选可容纳完整时间表的最短档，逐镜选最近档。时长目标始终留在清单供质检。
@@ -318,7 +411,7 @@ func (s *Service) buildRemakeProduction(ctx context.Context, userID string, data
 		return err
 	}
 	budget := 2 << 20
-	rows, err := d.productionRows(ctx, settings, profile, &budget)
+	rows, err := d.productionRows(ctx, settings, profile, &budget, 0)
 	if err != nil {
 		return err
 	}
@@ -348,7 +441,7 @@ func (s *Service) remakeSettings(userID, kind string, args map[string]any) (*mcp
 	return settings, profile, nil
 }
 
-func (d *mcpRemakeDraft) productionRows(ctx context.Context, settings *mcpRemakeSettings, profile *ModelCapabilityConfig, budget *int) ([]mcpRemakeRow, error) {
+func (d *mcpRemakeDraft) productionRows(ctx context.Context, settings *mcpRemakeSettings, profile *ModelCapabilityConfig, budget *int, reserved int) ([]mcpRemakeRow, error) {
 	model, kind := settings.Model, d.Plan.Kind
 	perShot := settings.Range == "shots" && len(d.Plan.Shots) > 0
 	count := 1
@@ -379,6 +472,7 @@ func (d *mcpRemakeDraft) productionRows(ctx context.Context, settings *mcpRemake
 		if err != nil {
 			return nil, err
 		}
+		prompt = row.Job.withProductionRules(prompt, profile, reserved)
 		*budget -= len(prompt) + len(row.Title) + len(model) + 80
 		if *budget < 0 {
 			return nil, BadAuthRequest("制作清单超过 2 MB，请缩短通用提示词")

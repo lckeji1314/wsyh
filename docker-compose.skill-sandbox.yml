@@ -1,0 +1,16 @@
+# Optional overlay for an already provisioned Linux worker. No Docker socket,
+# business data volume or network listener is shared with the worker.
+services:
+  backend:
+    environment:
+      CANVAS_SKILL_PYTHON_ENABLED: "${CANVAS_SKILL_PYTHON_ENABLED:-false}"
+      CANVAS_SKILL_PYTHON_WORKER_UID: "${CANVAS_SKILL_PYTHON_WORKER_UID:?configure the dedicated worker UID}"
+    group_add:
+      - "${CANVAS_SKILL_PYTHON_WORKER_GID:?configure the dedicated IPC group GID}"
+    volumes:
+      - type: bind
+        source: /run/yingce-skill-sandbox
+        target: /run/yingce-skill-sandbox
+        read_only: true
+        bind:
+          create_host_path: false

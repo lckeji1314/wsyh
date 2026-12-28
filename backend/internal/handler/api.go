@@ -38,6 +38,7 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service) {
 	RegisterCreationRoutes(api, svc)
 	RegisterCreativeLibraryRoutes(api, svc)
 	RegisterRemakeMediaRoutes(api, svc)
+	RegisterVideoSeriesRoutes(api, svc)
 	RegisterPaymentRoutes(api, svc)
 	RegisterPaymentInvoiceRoutes(api, svc)
 	RegisterReferralRoutes(api, svc)

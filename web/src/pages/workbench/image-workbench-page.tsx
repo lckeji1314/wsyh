@@ -5,6 +5,8 @@ import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, u
 
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
 import { DigitalHumanPicker } from "@/components/digital-human/picker";
+import { VideoSeriesEntry } from "@/components/video-series";
+import type { VideoSeriesSeed } from "@/services/api/video-series";
 import { ImageSizePicker } from "@/components/image-size-picker";
 import { ModelPicker } from "@/components/model-picker";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
@@ -13,6 +15,7 @@ import { formatCredits } from "@/constant/credits";
 import { normalizeCanvasNodeMentionTokens, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { audioUploadTitleFromFileName } from "@/lib/audio-upload-title";
 import { createClientUUID } from "@/lib/client-id";
+import { removeCommerceSkill } from "@/pages/ecommerce/skill-selection";
 import { togglePromptPhrase } from "@/lib/prompt-phrases";
 import { compileWorkbenchTemplate, mergeWorkbenchTemplateValues } from "@/lib/workbench-template";
 import { imageQualityLabel } from "@/lib/image-quality";
@@ -70,6 +73,7 @@ import { missingWorkbenchInput, workbenchPromptRequired, workbenchVideoOperation
 import { WORKBENCH_INSPIRATIONS, WORKBENCH_SPEC_TIPS, workbenchQuickTools, workbenchRatioUsage } from "./workbench-presets";
 import { SceneLibraryModal } from "./workbench-scene-library";
 import { WorkbenchViewer } from "./workbench-viewer";
+import { withSeriesAudioDuration, workbenchContinuationSeed, workbenchSeriesSeed } from "./workbench-video-series";
 import { WorkbenchTemplateForm } from "./workbench-template-form";
 import "./workbench.css";
 
@@ -97,6 +101,8 @@ type ProductStudio = {
     onRemake?: (output: WorkbenchOutput) => void;
     onSoundtrack?: (output: WorkbenchOutput) => void;
     shotSubmitRef?: RefObject<ProductShotSubmit | null>;
+    seriesSeedRef?: RefObject<((shots: ProductShotRequest[]) => VideoSeriesSeed) | null>;
+    seriesPrefix?: string;
 };
 
 /** 提交那一刻冻结的请求；“继续提交剩余”使用同一份参数，不受之后编辑影响。 */
@@ -1253,7 +1259,7 @@ export function WorkbenchPage({
                 setLoadedShot(shot);
                 chooseTool(null);
                 setAssetPicker(null);
-                setPrompt(shot.prompt);
+                setPrompt(productStudio && kind === "video" ? removeCommerceSkill(shot.prompt) : shot.prompt);
                 setCount(1);
                 if (resourceId && previewUrl) {
                     setReferences([{ id: createClientUUID(), kind: "image", name: "商品图", resourceId, previewUrl, progress: 100, uploading: false, role: "first_frame" }]);
@@ -1332,15 +1338,15 @@ export function WorkbenchPage({
                                 ? `请重新获取${kindLabel}报价`
                                 : undefined;
 
-    const buildBatchRequest = (shot?: ProductShotRequest): BatchRequest | string => {
+    const buildBatchRequest = (shot?: ProductShotRequest, forSeries = false): BatchRequest | string => {
         if (!shot && staleTemplate) return "模板已更新或停用，请选择当前模板后再提交";
         if (!shot && settingsError) return settingsError;
         if (!shot && templateActive && templateResult.issues.length) return templateResult.issues[0];
         const submittedPrompt = shot ? shot.prompt.trim() : templateActive ? prompt.trim() : normalizeCanvasNodeMentionTokens(prompt.trim(), promptReferences);
-        if ((shot || promptRequired) && !submittedPrompt) return "请填写画面描述";
+        if ((shot || (!forSeries && promptRequired)) && !submittedPrompt) return "请填写画面描述";
         if (!selectedModel || !models.includes(selectedModel)) return `请选择可用的${kindLabel}模型`;
         if (!isAiConfigReady(config, selectedModel)) return "当前模型配置不完整，请先完成模型设置";
-        if (submittedPrompt.length > promptMaxChars) return "描述超过当前模型支持的长度";
+        if (!forSeries && submittedPrompt.length > promptMaxChars) return "描述超过当前模型支持的长度";
         // 分镜是独立请求，不能带入创作区未提交的模板、首尾帧或参考视频。
         const requestTool = shot ? null : tool;
         const readyReferences: WorkbenchReference[] = !shot
@@ -1552,6 +1558,45 @@ export function WorkbenchPage({
         }
     };
     useImperativeHandle(productStudio?.shotSubmitRef, () => submitShots);
+
+    const seriesProjectId = kind === "video" && productStudio ? ecommerceProjectId : undefined;
+    const assertSeriesProject = () => {
+        const { features } = useUserStore.getState();
+        if (!seriesProjectId || currentEcommerceProject.current !== seriesProjectId || !features.ecommerceEnabled || !features.ecommerceVideoEnabled) {
+            throw new Error("当前商品已切换或商品视频不可用，请重新打开");
+        }
+        return seriesProjectId;
+    };
+    const notifySeriesWatermark = (model: string, requested: unknown) => {
+        const policy = modelCapabilityConfigFor(config, model).video?.watermark;
+        if (policy?.supported && typeof requested === "boolean" && requested !== policy.default) {
+            message.warning(`长视频按渠道默认设置${policy.default ? "添加" : "不添加"}水印，单段水印开关仅用于普通生成。`);
+        }
+    };
+    const prepareSeries = (shots?: ProductShotRequest[]) => {
+        const projectId = assertSeriesProject();
+        if (!videoProfile || !settingsReady || busy || shotLock.current) throw new Error("请等待视频模型配置和当前提交完成");
+        if (!shots && (receivingFrame || assigning || restoring || directoryLoading)) throw new Error("正在载入商品素材，请稍候");
+        if (shots && (!shots.length || new Set(shots.map((shot) => shot.shotId)).size !== shots.length)) throw new Error("请重新选择要生成的镜头");
+        const requests = (shots || [undefined]).map((shot) => {
+            const request = buildBatchRequest(shot, true);
+            if (typeof request === "string") throw new Error(shot ? `镜头 ${shot.ordinal} · ${request}` : request);
+            return request;
+        });
+        const seed = workbenchSeriesSeed(projectId, selectedModel, productStudio?.seriesPrefix, requests, shots);
+        notifySeriesWatermark(selectedModel, requests[0].parameters.watermark);
+        return seed;
+    };
+    useImperativeHandle(productStudio?.seriesSeedRef, () => (shots: ProductShotRequest[]) => prepareSeries(shots));
+    const openSeries = async () => {
+        const session = captureUserSession();
+        const epoch = composerEpoch.current;
+        const seed = await withSeriesAudioDuration(prepareSeries());
+        assertCurrentUserSession(session);
+        assertSeriesProject();
+        if (epoch !== composerEpoch.current) throw new Error("创作内容已切换，请重新打开长视频");
+        return seed;
+    };
 
     const runBatchSubmission = async (batchId: string, indices: number[]) => {
         const ownerEpoch = composerEpoch.current;
@@ -1771,7 +1816,8 @@ export function WorkbenchPage({
         setTemplateRefreshRequired(false);
         templateCarry.current = { fields: [], values: {} };
         setPresetPending(null);
-        setPrompt(snapshot.renderedPrompt || detail.prompt || first.prompt || "");
+        const restoredPrompt = snapshot.renderedPrompt || detail.prompt || first.prompt || "";
+        setPrompt(productStudio && kind === "video" ? removeCommerceSkill(restoredPrompt) : restoredPrompt);
         setUploadSlotKey(undefined);
         referencesRef.current.forEach(revokeReferencePreview);
         setReferences(restoredReferences);
@@ -1940,6 +1986,19 @@ export function WorkbenchPage({
     const viewerBatch = viewer ? galleryBatches.find((batch) => batch.key === viewer.batchKey) || null : null;
     const viewerOutput = viewerBatch?.outputs.find((output) => output.key === viewer?.outputKey);
     const viewerDetail = viewerOutput ? details[viewerOutput.taskId] : undefined;
+    const viewerTask = viewerBatch?.tasks.find((task) => task.id === viewerOutput?.taskId);
+    const continueSeries = async (output: WorkbenchOutput) => {
+        const projectId = assertSeriesProject();
+        const session = captureUserSession();
+        const epoch = composerEpoch.current;
+        const task = await queryGenerationTask(output.taskId, { signal: session.signal });
+        assertCurrentUserSession(session);
+        assertSeriesProject();
+        if (epoch !== composerEpoch.current) throw new Error("商品已切换，请重新打开作品");
+        const seed = workbenchContinuationSeed(config, models, projectId, productStudio?.seriesPrefix, output, task);
+        notifySeriesWatermark(seed.model, workbenchTaskSnapshot(task)?.parameters.watermark);
+        return seed;
+    };
 
     // ---------- 文案 ----------
     const unit = kind === "image" ? "张" : "条";
@@ -1990,6 +2049,10 @@ export function WorkbenchPage({
             )}
         </div>
     );
+    const seriesAction =
+        seriesProjectId && active && !productStudio?.works ? (
+            <VideoSeriesEntry key={seriesProjectId} source="ecommerce" projectId={seriesProjectId} compact disabled={busy || !settingsReady || receivingFrame || assigning || restoring || directoryLoading} buildSeed={openSeries} />
+        ) : null;
     const specControls =
         kind === "image" && imageProfile ? (
             <>
@@ -2010,7 +2073,8 @@ export function WorkbenchPage({
             <>
                 {videoProfile.durationSupported !== false && durationOptions.length ? (
                     <ChoiceChips
-                        label="时长"
+                        label={seriesProjectId ? "单段时长" : "时长"}
+                        action={seriesAction}
                         value={seconds}
                         options={durationOptions}
                         onChange={(value) => {
@@ -2018,6 +2082,11 @@ export function WorkbenchPage({
                             rememberVideoSettings({ seconds: value });
                         }}
                     />
+                ) : seriesAction ? (
+                    <div className="wb-field-heading">
+                        <span className="wb-field-label">单段 · 模型默认时长</span>
+                        {seriesAction}
+                    </div>
                 ) : null}
                 {videoProfile.ratios.length ? (
                     <ChoiceChips
@@ -2279,6 +2348,7 @@ export function WorkbenchPage({
                     <WorkbenchGallery
                         kind={kind}
                         productVideo={Boolean(productStudio && kind === "video")}
+                        seriesHistory={seriesProjectId && active ? <VideoSeriesEntry key={seriesProjectId} source="ecommerce" projectId={seriesProjectId} historyOnly compact label="本商品长视频记录" /> : undefined}
                         batches={galleryBatches}
                         loading={tasksLoading}
                         filter={filter}
@@ -2341,6 +2411,11 @@ export function WorkbenchPage({
                 onMakeVideo={makeVideo}
                 onRemake={galleryActions.remake}
                 onSoundtrack={galleryActions.soundtrack}
+                continuation={
+                    active && seriesProjectId && viewerOutput?.resourceId && viewerTask?.projectId === seriesProjectId && viewerTask.status === "succeeded" ? (
+                        <VideoSeriesEntry key={viewerOutput.key} source="ecommerce" projectId={seriesProjectId} label="继续生成" buildSeed={() => continueSeries(viewerOutput)} />
+                    ) : undefined
+                }
                 onReuse={(task) => viewerBatch && requestRestore(viewerBatch, task)}
                 onCopyPrompt={(text) => void copyText(text)}
             />

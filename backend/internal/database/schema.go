@@ -187,6 +187,8 @@ func Models() []any {
 		&model.CreativeRevision{},
 		&model.CreativeResource{},
 		&model.RemakeMediaJob{},
+		&model.VideoSeries{},
+		&model.VideoSeriesResource{},
 		&model.TaskTextDelta{},
 		&model.TaskLog{},
 		&model.Result{},

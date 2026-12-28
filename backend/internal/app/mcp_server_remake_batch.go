@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type mcpRemakeTemplateRef struct {
@@ -104,7 +105,9 @@ func mcpRemakeBatchRows(ctx context.Context, settings *mcpRemakeSettings, profil
 				return nil, err
 			}
 			draft := mcpRemakeDraft{Plan: plan, Replacements: map[string]string{"productResourceId": product.id}}
-			rows, err := draft.productionRows(ctx, settings, profile, &budget)
+			// 先为每行末尾的商品名称和保真要求留出篇幅，再按余量添加可选规则。
+			instruction := "只展示本次商品「" + product.name + "」，商品细节以本次实拍图为准，不沿用案例中的品牌、价格和功效承诺。"
+			rows, err := draft.productionRows(ctx, settings, profile, &budget, 1+utf8.RuneCountInString(instruction))
 			if err != nil {
 				return nil, err
 			}
@@ -112,7 +115,6 @@ func mcpRemakeBatchRows(ctx context.Context, settings *mcpRemakeSettings, profil
 				row.ID = strconv.Itoa(len(data.Rows) + 1)
 				row.Title = mcpRemakeJoin(" · ", t.name, product.name, row.Title)
 				row.Template, row.SourceResourceID = &t.ref, product.id
-				instruction := "只展示本次商品「" + product.name + "」，商品细节以本次实拍图为准，不沿用案例中的品牌、价格和功效承诺。"
 				budget -= len(instruction) + len(t.name) + len(product.name)
 				if budget < 0 {
 					return nil, BadAuthRequest("制作清单过大，请减少模板或商品数量")

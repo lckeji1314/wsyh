@@ -143,7 +143,7 @@ function ProductionPanel({ draft, shotId, batch, resumeId, originalModel, onHist
     const data = useMemo(() => {
         const original = source.data;
         if (!original || !Object.keys(edits).length) return original;
-        return { ...original, rows: original.rows.map((row) => (Object.hasOwn(edits, row.id) && (row.state === "ready" || row.state === "failed") ? { ...row, job: { ...row.job, prompt: edits[row.id] } } : row)) };
+        return { ...original, rows: original.rows.map((row) => (Object.hasOwn(edits, row.id) && (row.state === "ready" || row.state === "failed") ? { ...row, job: { ...row.job, prompt: edits[row.id], renderHints: undefined } } : row)) };
     }, [source.data, edits]);
     const rows = data?.rows ?? [];
     const ready = rows.filter((r) => r.state === "ready");

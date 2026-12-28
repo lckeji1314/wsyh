@@ -1,5 +1,5 @@
 // 复刻参考与商品素材共用上传区。复用素材库和资源服务，工作区颜色随主题切换。
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button, Input } from "antd";
 import { FileVideo, FolderOpen, ImagePlus, Upload, X } from "lucide-react";
 
@@ -17,9 +17,9 @@ const categories = { all: "全部素材", ...ASSET_CATEGORY_LABELS };
 type Media = { resourceId: string; name: string };
 type Kind = "image" | "video";
 type Control = { disabled?: boolean; onBusyChange?: (busy: boolean) => void };
-type Single = Control & { kind: Kind; value?: Media; onChange: (value: Media | undefined) => void; compact?: boolean; label?: string };
+type Single = Control & { fromLink?: boolean; kind: Kind; value?: Media; onChange: (value: Media | undefined) => void; compact?: boolean; label?: string };
 type Multiple = Control & { value: Media[]; onChange: (value: Media[]) => void; maxCount?: number };
-type InputProps = Multiple & { kind: Kind; multiple?: boolean; compact?: boolean; label: string };
+type InputProps = Multiple & { fromLink?: boolean; kind: Kind; multiple?: boolean; compact?: boolean; label: string };
 
 function storedId(asset: Asset | undefined, kind: Kind) {
     return asset && asset.kind === kind ? resourceIdFromStorageKey(asset.data.storageKey) : "";
@@ -44,7 +44,8 @@ function Preview({ kind, item, small }: { kind: Kind; item: Media; small: boolea
     return failed ? fallback : <video controls playsInline preload="metadata" aria-label={item.name} src={resolveResourceVariantUrl(storageKey, "playback")} onError={() => setFailed(true)} />;
 }
 
-function AssetArea({ kind, value, onChange, label, compact = false, multiple = false, maxCount, disabled, onBusyChange }: InputProps) {
+function AssetArea({ kind, value, onChange, label, fromLink = false, compact = false, multiple = false, maxCount, disabled, onBusyChange }: InputProps) {
+    const fileId = useId();
     const fileRef = useRef<HTMLInputElement>(null);
     const active = useRef<AbortController | null>(null);
     const [picker, setPicker] = useState(false);
@@ -54,7 +55,7 @@ function AssetArea({ kind, value, onChange, label, compact = false, multiple = f
     const current = !multiple ? value[0] : undefined;
     const limit = multiple ? (maxCount == null ? Infinity : Math.max(0, maxCount - value.length)) : 1;
     const locked = !!disabled || !!progress;
-    const blocked = locked || !limit;
+    const blocked = locked || !limit || fromLink;
     const mediaName = kind === "image" ? "图片" : "视频";
     const Icon = kind === "image" ? ImagePlus : FileVideo;
     const notify = useRef(onBusyChange);
@@ -152,9 +153,15 @@ function AssetArea({ kind, value, onChange, label, compact = false, multiple = f
         return () => document.removeEventListener("paste", paste);
     });
 
+    const symbol = (
+        <span className="rm-asset-symbol">
+            <Icon aria-hidden="true" strokeWidth={1.6} />
+        </span>
+    );
     return (
         <section className="rm-asset-area" aria-label={label} data-compact={compact}>
             <input
+                id={fileId}
                 hidden
                 type="file"
                 ref={fileRef}
@@ -201,17 +208,19 @@ function AssetArea({ kind, value, onChange, label, compact = false, multiple = f
                     <div className="rm-asset-preview">
                         <Preview key={current.resourceId} kind={kind} item={current} small={compact} />
                     </div>
-                ) : (
+                ) : compact ? (
                     <button type="button" className="rm-asset-choose" disabled={blocked} onClick={() => fileRef.current?.click()}>
-                        <span className="rm-asset-symbol">
-                            <Icon aria-hidden="true" strokeWidth={1.6} />
-                        </span>
+                        {symbol}
                         <span>
                             <strong>{dragging ? "松开即可上传" : multiple ? "添加商品图" : `上传${label}`}</strong>
-                            {!compact && <span className="rm-asset-muted">点击上传，也可以拖放或粘贴</span>}
                             {multiple && <span className="rm-asset-muted">{!limit ? "已达到当前可选数量" : limit === 1 ? "点击、拖放或粘贴一张商品图" : "支持多选、拖放或粘贴"}</span>}
                         </span>
                     </button>
+                ) : (
+                    <label htmlFor={fileId} className="rm-asset-choose" data-disabled={blocked}>
+                        {symbol}
+                        <strong>{dragging ? "松开即可上传" : `拖放或粘贴${mediaName}`}</strong>
+                    </label>
                 )}
                 {current && (
                     <span className="rm-asset-name" title={current.name}>
@@ -227,14 +236,16 @@ function AssetArea({ kind, value, onChange, label, compact = false, multiple = f
                     </div>
                 ) : (
                     <div className="rm-asset-actions">
-                        {current && (
-                            <Button type="text" size="small" icon={<Upload size={15} />} disabled={disabled} aria-label={`替换${label}`} onClick={() => fileRef.current?.click()}>
-                                替换
+                        {!fromLink && (current || !compact) && (
+                            <Button type={current ? "text" : "default"} size={current ? "small" : "middle"} icon={<Upload size={15} />} disabled={blocked} aria-label={current ? `替换${label}` : undefined} onClick={() => fileRef.current?.click()}>
+                                {current ? "替换" : "本地上传"}
                             </Button>
                         )}
-                        <Button size={compact || current ? "small" : "middle"} type={compact || current ? "text" : "default"} icon={<FolderOpen size={16} />} disabled={blocked} onClick={() => setPicker(true)}>
-                            {compact ? "素材库" : "从素材库选择"}
-                        </Button>
+                        {!fromLink && (
+                            <Button size={compact || current ? "small" : "middle"} type={compact || current ? "text" : "default"} icon={<FolderOpen size={16} />} disabled={blocked} onClick={() => setPicker(true)}>
+                                素材库
+                            </Button>
+                        )}
                         {current && (
                             <IconButton
                                 icon={X}

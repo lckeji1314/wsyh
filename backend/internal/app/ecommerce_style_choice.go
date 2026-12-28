@@ -199,6 +199,8 @@ func (s *Service) ecommerceStyleStrategy(userID string, item *model.EcommerceCre
 	// The draft only refines the knowledge query; the category alone still works.
 	var draft EcommerceDraft
 	_ = json.Unmarshal([]byte(project.DraftJSON), &draft)
+	draft.clearSkillSelection()
+	delete(strategy, "skillMode")
 	req := ecommerceWorkbenchDirectionsRequest(item.ProjectID, draft)
 	knowledgeRequest := req
 	knowledgeRequest.Category = item.ProductCategory

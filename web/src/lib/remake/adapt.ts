@@ -76,11 +76,77 @@ export function hasAdaptation(draft: RemakeDraft, options: AdaptOptions) {
     return fields.some((key) => changedField(draft, options, key)) || options.enhance !== "none" || options.format !== "original" || options.seconds !== undefined || options.continuity;
 }
 
-// 一次匹配原稿中的所有词，不让 A→B 再被 B→C 误替换。原始 facts、uncertainty、素材 ID 不参与。
-function substitution(plan: RemakePlan, options: AdaptOptions) {
+// 整体替换只借用结构化字段能定位的旧称谓。不给普通动作、方位或同场道具猜身份。
+function sourceAliases(draft: RemakeDraft, o: AdaptOptions) {
+    const aliases = new Map<string, string>();
+    const oldCopy = new Set<string>();
+    const whole = (key: "subject" | "product") => changedField(draft, o, key) && !o.changes[key]?.from?.trim() && fieldTarget(o, key);
+    const subject = whole("subject");
+    const product = whole("product");
+    if (!subject && !product) return { aliases, oldCopy };
+    const fixed = o.continuity ? o.fixed.trim() : "";
+    const remember = (name: string, replacement: string) => {
+        if (name.length < 2 || name.length > 48 || fixed.includes(name) || /^(?:主体|人物|主角|模特|商品|产品|道具|物体|角色|包装|画面|手部|双手|左手|右手)$/u.test(name)) return;
+        if (!aliases.has(name)) aliases.set(name, replacement);
+    };
+    if (subject && draft.persona) remember(draft.persona.name, "主体");
+    const firstName = (text: string) =>
+        text
+            .split(/[。；，、,;\n（(]|位于|站在|坐在|身穿|身着|正在|手持|手握|手中|拿起|看向|走向|走进|走出|抬手|转身|打开|伸手|放下|(?:从|向)(?:画面)?[左右前后]/u, 1)[0]
+            .replace(/^(?:主体|人物|角色|商品|产品)[：:]\s*/u, "")
+            .trim();
+    const merchandise = /商品|产品|包装|瓶身|品牌|商标|[^招]牌/u;
+    for (const shot of draft.original.shots) {
+        const head = firstName(usable(shot.subject));
+        const props = usable(shot.props);
+        const item = firstName(props);
+        if (product && (merchandise.test(head) || (head && head === item && head === props))) remember(head, "目标商品");
+        else if (subject && !/(?:^在|前景|中景|背景|左侧|右侧|居中|镜头)/u.test(head)) remember(head, "主体");
+        if (product) {
+            if (merchandise.test(item)) remember(item, "目标商品");
+            for (const value of [props, shot.subject, shot.prompt]) {
+                for (const match of value?.matchAll(/(?:品牌|商标|标识|品名|型号)(?:为|是|[：:]|(?=[“「"]))\s*[“「"]?([^“”「」"，、；。,\n\s]{2,32})/gu) ?? []) remember(match[1], "目标商品标识");
+            }
+        }
+    }
+    // 参考商品的原宣传句不得借更名套给新商品。仅剔除与旧标识或售价直接相关的原句。
+    if (product && !o.changes.copy?.from?.trim() && !/(?:文案|台词|字幕|原文)/u.test(fixed)) {
+        const labels = [...aliases].filter(([, role]) => role.startsWith("目标商品")).map(([name]) => name);
+        for (const copy of [draft.original.copy, ...draft.original.shots.map((shot) => shot.copy)]) {
+            for (const line of copy?.split(/\r?\n/u) ?? []) {
+                const text = usable(line);
+                if (!text || text.length > 512 || fixed.includes(text)) continue;
+                if (labels.some((name) => text.includes(name)) || /[¥￥$]\s*\d|\d+(?:\.\d+)?\s*(?:元|折)/u.test(text)) oldCopy.add(text);
+            }
+        }
+    }
+    return { aliases, oldCopy };
+}
+
+function matchTerms(pairs: Map<string, string>, explicit?: Map<string, string>) {
+    if (!pairs.size) return (text: string) => text;
+    const terms = Array.from(pairs.keys())
+        .sort((a, b) => b.length - a.length)
+        .map((term) => term.replace(/[.*+?^$()|[\]{}\\]/g, "\\$&"));
+    const pattern = new RegExp(terms.join("|"), "g");
+    return (text: string) =>
+        text.replace(pattern, (match, index: number) => {
+            if (explicit && !explicit.has(match)) {
+                // 外文称谓不可截取更长单词中的一部分。
+                if (/^\w/.test(match) && index && /\w/.test(text[index - 1])) return match;
+                if (/\w$/.test(match) && /\w/.test(text[index + match.length] || "")) return match;
+            }
+            return pairs.get(match)!;
+        });
+}
+
+// 一次匹配，避免 A→B 又被 B→C 改写。改过的场景、动作或文案只接受用户明确指定的精确替换。
+function substitution(draft: RemakeDraft, options: AdaptOptions) {
+    const { plan } = draft;
     const pairs = new Map<string, string>();
     const originals = [...planFields.map((k) => plan[k]), ...plan.shots.flatMap((shot) => shotFields.map((k) => shot[k]))];
     for (const key of fields) {
+        if (!changedField(draft, options, key)) continue;
         const target = fieldTarget(options, key);
         const from = options.changes[key]?.from?.trim();
         if (!from && !target) continue;
@@ -90,19 +156,46 @@ function substitution(plan: RemakePlan, options: AdaptOptions) {
         if (from) pairs.set(from, target);
         pairs.set("{{" + adaptFields[key] + "}}", target);
     }
-    if (!pairs.size) return (text: string) => text;
-    const terms = Array.from(pairs.keys())
-        .sort((a, b) => b.length - a.length)
-        .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    const pattern = new RegExp(terms.join("|"), "g");
-    return (text: string) => text.replace(pattern, (match) => pairs.get(match)!);
+    const { aliases, oldCopy } = sourceAliases(draft, options);
+    // 用户选定的短词可处于更长的自动称谓中，仍应优先按用户要求替换。
+    for (const word of pairs.keys()) {
+        for (const alias of aliases.keys()) if (alias.includes(word)) aliases.delete(alias);
+        for (const line of oldCopy) if (line.includes(word)) oldCopy.delete(line);
+    }
+    const explicit = matchTerms(pairs);
+    const inherited = aliases.size ? matchTerms(new Map([...aliases, ...pairs]), pairs) : explicit;
+    const fixed = options.continuity ? options.fixed.trim() : "";
+    const keepCopy = /文案|台词|字幕|原文/u.test(fixed);
+    const scrub = new Map(aliases);
+    for (const old of oldCopy) scrub.set(old, "只保留文字版位");
+    const cleanPrompt = oldCopy.size ? matchTerms(new Map([...scrub, ...pairs]), pairs) : inherited;
+    return (value: string, source: unknown, key: string) => {
+        if (value !== source || (value && fixed.includes(value))) return explicit(value);
+        if (key === "scene" || (key === "action" && /动作/u.test(fixed)) || (keepCopy && (key === "copy" || key === "sound"))) return explicit(value);
+        if (aliases.has(value.trim()) && (key === "action" || key === "motion" || key === "rhythm" || key === "light")) return explicit(value);
+        if (key === "copy" && oldCopy.size)
+            return inherited(
+                value
+                    .split(/\r?\n/)
+                    .filter((line) => !oldCopy.has(line.trim()))
+                    .join("\n"),
+            );
+        if (key === "sound" && oldCopy.size)
+            return inherited(
+                value
+                    .split("；")
+                    .filter((line) => !oldCopy.has(line.replace(/^(?:台词|旁白) · /u, "").trim()))
+                    .join("；"),
+            );
+        return /^(?:prompt|firstPrompt|lastPrompt|summary|hook)$/u.test(key) ? cleanPrompt(value) : inherited(value);
+    };
 }
 
-function editFields<T extends object>(row: T, keys: readonly (keyof T)[], replace: (value: string) => string): T {
+function editFields<T extends object>(row: T, original: T | undefined, keys: readonly (keyof T)[], replace: ReturnType<typeof substitution>): T {
     const next = { ...row };
     for (const key of keys) {
         const value = row[key];
-        if (typeof value === "string") next[key] = replace(value) as T[keyof T];
+        if (typeof value === "string") next[key] = replace(value, original?.[key], String(key)) as T[keyof T];
     }
     return next;
 }
@@ -116,18 +209,19 @@ function directive(text: string, label: string, body: string) {
 
 function continuityText(o: AdaptOptions, video: boolean) {
     return [
-        "固定元素为" + (o.fixed.trim() || "主体外形、比例、材质与空间关系"),
+        "固定元素为" + (o.fixed.trim() || "主体轮廓、服装、道具比例与空间方位"),
         "允许变化的部分为" + (o.variable.trim() || "已指定的动作、视角和景别"),
         "禁止" + (o.forbidden.trim() || "无故换装、道具变形、位置跳变或左右翻转"),
-        video && "前镜结束时的朝向、视线、持物手和动作落点衔接下一镜，保留明确的场景转换",
+        video && "连续动作从前镜收势接起，保持视线、出入画方向、持物手和道具开合状态。明确换场时按新场景处理",
     ]
         .filter(Boolean)
         .join("。");
 }
 
 function visualText(o: AdaptOptions, video: boolean) {
-    if (o.enhance === "cinematic") return ["让主光方向和阴影对应，以明暗层次分开主体与背景，沿用已定色调，焦点跟随视觉重点", video && "镜头随动作自然起落，按动作停顿留出剪辑点，保留指定的对白与环境声"].filter(Boolean).join("。");
-    if (o.enhance === "realism") return ["让高光随材质粗糙度变化，保留细微纹理、接触阴影和真实遮挡", video && "行动有重心转移，物体受力后有惯性与回弹，接触时发声"].filter(Boolean).join("。");
+    if (o.enhance === "cinematic") return ["沿用指定构图、留白与透视，按主光方向统一投影和轮廓光。用亮暗层次分离前后景，保留高光和暗部的材质细节", video && "焦点随主体移动，起落幅服从动作节拍，保留指定对白和环境声"].filter(Boolean).join("。");
+    if (o.enhance === "realism")
+        return ["分清物体本色、受光与曝光。高光宽度随表面粗糙度变化，接触处有投影和遮挡。保留局部纹理，柔化不抹掉关键轮廓", video && "按重心转移表现起势与收势，接触后再受力。硬物保持形状，柔性材质随受力变形、卸力回弹"].filter(Boolean).join("。");
     return "";
 }
 
@@ -141,7 +235,13 @@ function enhancePrompt(prompt: string, draft: RemakeDraft, o: AdaptOptions, copy
         if (key === "copy" || !changedField(draft, o, key)) continue;
         if (o.changes[key]?.from?.trim() && !fieldImageChanged(draft, o, key)) continue;
         const target = fieldTarget(o, key);
-        const constraint = key === "product" ? "。保持已提供的包装、比例和文字，不添加未经证实的卖点" : key === "style" ? "。仅改变画面质感与色彩，保留主体身份" : "";
+        const constraint = {
+            subject: "。沿用原来占幅和动作，外形以新主体为准，不混入旧身份",
+            product: "。只使用本次商品的外观、包装与已核实信息，不沿用案例品牌、价格和功效",
+            style: "。只迁移配色、受光与成像质感，保留主体身份和固有材质",
+            scene: "。按新空间的透视、光向和遮挡关系放置主体",
+            composition: "",
+        }[key];
         prompt = directive(prompt, "改编" + adaptFields[key], target ? "以此设定为准，" + target + constraint : "");
     }
     if (copy) prompt = directive(prompt, "改编文案", copy);
@@ -196,15 +296,23 @@ export function adaptDraft(draft: RemakeDraft, o: AdaptOptions): RemakeDraft {
         if (o.references.subject) throw new Error("数字人与主体图只能保留一个，以免形象冲突");
     }
     if (o.format === "character" && (o.references.scene || o.changes.scene?.to?.trim() || o.changes.copy?.to?.trim() || o.changes.composition?.to?.trim())) throw new Error("三视图使用统一底色和三栏构图，请先移除额外场景、构图与文案要求");
-    const replace = substitution(draft.plan, o);
-    let plan = editFields(draft.plan, planFields, replace);
+    const replace = substitution(draft, o);
+    let plan = editFields(draft.plan, draft.original, planFields, replace);
     const copy = o.changes.copy?.from?.trim() ? undefined : o.changes.copy?.to?.trim();
     const lines = copy?.split(/\r?\n/).map((line) => line.trim());
     const byShot = plan.kind === "video" && plan.shots.length > 1 && o.format === "original";
     if (copy && byShot && (lines?.length !== plan.shots.length || lines.some((line) => !line))) throw new Error(`请按镜头顺序填写 ${plan.shots.length} 行文案，无台词的镜头写“无”；也可填写原词，仅替换对应文字`);
     if (copy) {
         const previous = usable(plan.copy);
-        if (previous) plan.prompt = plan.prompt.replaceAll(previous, () => copy);
+        const sentences = new Map<string, string>();
+        if (previous) sentences.set(previous, copy);
+        for (const [index, shot] of plan.shots.entries()) {
+            const prior = usable(shot.copy);
+            if (prior.length < 2 || prior.length > 512 || prior === previous) continue;
+            const line = byShot ? lines![index] : copy;
+            sentences.set(prior, sentences.has(prior) && sentences.get(prior) !== line ? "按本镜文案" : line);
+        }
+        plan.prompt = matchTerms(sentences)(plan.prompt);
         plan.copy = copy;
     }
     plan.prompt = enhancePrompt(plan.prompt, draft, o, copy);
@@ -213,12 +321,14 @@ export function adaptDraft(draft: RemakeDraft, o: AdaptOptions): RemakeDraft {
     const before = initialAdaptOptions(draft);
     const originalShots = new Map(draft.original.shots.map((shot) => [shot.id, shot]));
     plan.shots = plan.shots.map((shot, i) => {
-        const next = editFields(shot, shotFields, replace);
+        const next = editFields(shot, originalShots.get(shot.id), shotFields, replace);
         const line = byShot ? lines?.[i] : copy;
         const previous = usable(next.copy);
         if (line) {
             if (previous) {
                 next.prompt = next.prompt.replaceAll(previous, () => line);
+                if (next.firstPrompt) next.firstPrompt = next.firstPrompt.replaceAll(previous, () => line);
+                if (next.lastPrompt) next.lastPrompt = next.lastPrompt.replaceAll(previous, () => line);
                 if (next.sound) next.sound = next.sound.replaceAll(previous, () => line);
             }
             next.copy = line;

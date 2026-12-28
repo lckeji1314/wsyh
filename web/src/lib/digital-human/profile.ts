@@ -1,6 +1,7 @@
 import type { CreativeRecord } from "@/services/api/creative-library";
 import type { ProjectCharacterDetail } from "@/services/api/projects";
 import { createClientUUID } from "@/lib/client-id";
+import { personaRules } from "./prompt-rules";
 
 export type DigitalHumanOutfit = { id: string; name: string; imageResourceId: string; clothing?: string };
 export type VisualPreset = { model: string; ratio?: string; resolution?: string; seconds?: string };
@@ -114,15 +115,16 @@ export function fromCharacter({ asset, character }: ProjectCharacterDetail): Per
     };
 }
 
-export function digitalHumanPrompt(profile: DigitalHumanProfile) {
+export function digitalHumanPrompt(profile: DigitalHumanProfile, options: { useImage?: boolean; replaceScene?: boolean } = {}) {
+    const image = !!profile.imageResourceId && options.useImage !== false;
     const outfit = profile.outfits.find((o) => o.imageResourceId === profile.imageResourceId);
     return [
         "角色「" + profile.name + "」" + (profile.identity ? "，" + profile.identity : ""),
         profile.appearance && "形象特征：" + profile.appearance,
         outfit && "本次造型：" + [outfit.name, outfit.clothing].filter(Boolean).join("，"),
-        profile.imageResourceId && "以指定形象参考图锁定身份、体态、服装与配饰。换角度时保持比例和材质，遮挡后保持朝向与持物手。",
-        profile.lockBackground && profile.imageResourceId && "沿用该形象参考图的原始背景、机位和照明关系，保持空间结构稳定，避免另造背景。",
-        !profile.lockBackground && profile.background && "场景：" + profile.background,
+        image && personaRules("identity"),
+        image && !options.replaceScene && profile.lockBackground !== false && personaRules("background"),
+        !options.replaceScene && profile.lockBackground === false && profile.background && "场景：" + profile.background,
         profile.performance && "动作与表演：" + profile.performance,
         profile.camera && "摄影：" + profile.camera,
     ]

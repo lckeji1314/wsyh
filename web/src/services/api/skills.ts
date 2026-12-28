@@ -378,6 +378,34 @@ export function installGitHubSkill(input: InstallGitHubSkillInput) {
     return withSkillAdministrationAccess(() => http.post<{ skill: Skill }>("/skills/install/github", input).finally(invalidateAddedSkillsCache));
 }
 
+export type SkillContextRequest = {
+    profile: "canvas" | "creation" | "shortDrama" | "director";
+    prompt: string;
+    roots: { skillId: string; versionId?: string; path: string }[];
+};
+
+export type SkillContextEntry = {
+    skillId: string;
+    name: string;
+    versionId: string;
+    version: string;
+    files: { path: string; content: string; sha256?: string; truncated?: boolean }[];
+};
+
+export type SkillContextResult = { entries: SkillContextEntry[]; warnings: string[] };
+
+/** 单次只读准备，版本和依赖由服务端统一校验。 */
+export function resolveSkillContext(input: SkillContextRequest, signal?: AbortSignal) {
+    return withSkillLibraryAccess(() => http.post<SkillContextResult>("/skills/context", input, { signal }));
+}
+
+// 只有用户明确请求运行时才调用。技能加载、审批预览和普通生成均不触发脚本。
+export type SkillScriptRequest = { skillId: string; versionId: string; path: string; sha256: string; input: Record<string, unknown> };
+
+export function runApprovedSkillScript({ skillId, versionId, path, sha256, input }: SkillScriptRequest, signal?: AbortSignal) {
+    return withSkillLibraryAccess(() => http.post<{ output: Record<string, unknown> }>("/skills/scripts/run", { skillId, versionId, path, sha256, input }, { signal, timeout: 20000 }));
+}
+
 export function listSkillFiles(id: string) {
     return withSkillLibraryAccess(() => http.get<{ files: SkillPackageFile[] }>(`/skills/${encodeURIComponent(id)}/files`));
 }

@@ -4,6 +4,8 @@ import { Film } from "lucide-react";
 import { cutSrt } from "@/lib/drama/cut-captions";
 import { cutLayout, type CutOverlay } from "@/lib/drama/episode-cut";
 import { captureUserSession } from "@/lib/user-scope";
+import { createClientUUID } from "@/lib/client-id";
+import { ContinueVideo, type LocalMovie } from "./continue-video";
 import { mixTimeline, prepareMix } from "@/pages/ecommerce/video-mix";
 import { resourceStorageKey } from "@/services/api/resources";
 import { MediaInput } from "./media";
@@ -18,7 +20,7 @@ function download(blob: Blob, name: string) {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-export function Finish({ record }: { record: Production }) {
+export function Finish({ record, disabled }: { record: Production; disabled: boolean }) {
     const { data } = record;
     const [captions, setCaptions] = useState(() => data.segments.map((v) => (data.format === "speak" || data.format === "drive" ? v.text : "")));
     const [inserts, setInserts] = useState<Record<number, string>>({});
@@ -34,12 +36,19 @@ export function Finish({ record }: { record: Production }) {
     const [warnings, setWarnings] = useState<string[]>([]);
     const [checks, setChecks] = useState<string[]>([]);
     const controller = useRef<AbortController | null>(null);
+    // 修改任一影响导出画面的选项后，立即撤下旧成片的续拍入口并释放本机对象。
+    const signature = JSON.stringify([record.id, record.version, captions, inserts, pip, insetIndex, corner, extra, music, bgmLevel, voice, level]);
+    const [rendered, setRendered] = useState<{ signature: string; movie: LocalMovie }>();
+    useEffect(() => {
+        setRendered((current) => (current?.signature === signature ? current : undefined));
+    }, [signature]);
     const { message } = App.useApp();
     useEffect(() => () => controller.current?.abort(), []);
     async function compose(subtitlesOnly = false) {
         if (controller.current) return;
         const abort = (controller.current = new AbortController());
         const signal = AbortSignal.any([abort.signal, captureUserSession().signal]);
+        if (!subtitlesOnly) setRendered(undefined);
         setProgress("核对媒体时长…");
         setWarnings([]);
         try {
@@ -77,9 +86,11 @@ export function Finish({ record }: { record: Production }) {
             }
             setWarnings(prepared.warnings);
             const { renderEpisodeCut } = await import("@/services/drama-cut-render");
-            const { blob } = await renderEpisodeCut(cut, prepared.session.scope, prepared.ratio, signal, (p) => setProgress(p.label + (p.kind === "determinate" ? " " + Math.round(p.percent) + "%" : "")));
+            const { blob, durationMs } = await renderEpisodeCut(cut, prepared.session.scope, prepared.ratio, signal, (p) => setProgress(p.label + (p.kind === "determinate" ? " " + Math.round(p.percent) + "%" : "")));
             signal.throwIfAborted();
-            download(blob, record.name + ".mp4");
+            const fileName = record.name + ".mp4";
+            download(blob, fileName);
+            setRendered({ signature, movie: { blob, durationMs, session: prepared.session, fileName, uploadKey: createClientUUID() } });
             message.success("已导出成片，请在本机查看");
         } catch (error) {
             if (!signal.aborted) message.error(error instanceof Error ? error.message : "合成失败");
@@ -166,6 +177,12 @@ export function Finish({ record }: { record: Production }) {
                                     </>
                                 )}
                             </div>
+                            {rendered && rendered.signature === signature && (
+                                <div className="dh-stack">
+                                    <p>继续生成时上传本次导出的成片，用它的结尾续拍。修改合成设置后请重新导出。</p>
+                                    <ContinueVideo key={rendered.movie.uploadKey} data={data} source={rendered.movie} disabled={disabled || !!progress} />
+                                </div>
+                            )}
                             <strong>
                                 人工复核 · {checks.length} / {criteria.length}
                             </strong>

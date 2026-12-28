@@ -1,6 +1,6 @@
 import { useDeferredValue, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Checkbox, Collapse, Input, Segmented, Select, Slider } from "antd";
+import { Button, Checkbox, Collapse, ConfigProvider, Input, Segmented, Select, Slider } from "antd";
 import { Check, Mic2, PersonStanding, Shirt } from "lucide-react";
 import { type DigitalHumanProfile, type PersonaData, fromCharacter, personaFromRecord } from "@/lib/digital-human/profile";
 import { createClientUUID } from "@/lib/client-id";
@@ -8,9 +8,57 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import { listCreativeVersions } from "@/services/api/creative-library";
 import { listCharacters, listVoiceProfiles } from "@/services/api/projects";
 import { ttsModels } from "@/services/voice-generation";
-import { modelSelectionLabel, useEffectiveConfig } from "@/stores/use-config-store";
-import { MediaInput, Preview } from "./media";
+import { ModelPicker } from "@/components/model-picker";
+import { type AiConfig, useEffectiveConfig } from "@/stores/use-config-store";
+import { MediaInput, Preview, type Medium } from "./media";
 import { usePersonaVoice } from "./voice";
+
+// 沿用创作台的系列和渠道选择，候选范围由数字人生成与配音流程决定。
+export function PersonaModelSelect({
+    config,
+    label,
+    models,
+    value,
+    capability,
+    compact = false,
+    disabled,
+    placeholder,
+    onChange,
+}: {
+    config: AiConfig;
+    label: string;
+    models: string[];
+    value?: string;
+    capability: Medium;
+    compact?: boolean;
+    disabled?: boolean;
+    placeholder: string;
+    onChange: (model: string) => void;
+}) {
+    const { componentDisabled } = ConfigProvider.useConfig();
+    const blocked = disabled || componentDisabled;
+    const allowed = new Set(models);
+    return (
+        <ModelPicker
+            config={config}
+            capability={capability}
+            className="creation-model-picker"
+            variant="creation"
+            fullWidth={!compact}
+            preferGroupListOnMobile
+            ariaLabel={label}
+            placeholder={placeholder}
+            disabled={blocked}
+            value={value}
+            modelFilter={(model) => allowed.has(model)}
+            showSelectedPrice={false}
+            showOptionPrices
+            onChange={(next) => {
+                if (!blocked && next !== value && allowed.has(next)) onChange(next);
+            }}
+        />
+    );
+}
 
 export function addOutfit(person: DigitalHumanProfile, id: string) {
     const outfits = person.outfits.some((v) => v.imageResourceId === id) ? person.outfits : [...person.outfits, { id: createClientUUID(), imageResourceId: id, name: "造型 " + (person.outfits.length + 1) }];
@@ -50,12 +98,14 @@ function VoiceSettings({ person, patch }: { person: DigitalHumanProfile; patch: 
     const voice = usePersonaVoice(config, missing ? "" : model, person);
     return (
         <div className="dh-stack">
-            <label>配音模型</label>
-            <Select
-                aria-label="配音模型"
+            <span className="dh-setting-label">配音模型</span>
+            <PersonaModelSelect
+                config={config}
+                capability="audio"
+                models={models}
+                label="配音模型"
                 value={missing ? undefined : model}
                 placeholder={models.length ? "请重新选择配音模型" : "没有可用的配音模型"}
-                options={models.map((value) => ({ value, label: modelSelectionLabel(config, value) }))}
                 onChange={(voiceModel) => patch({ voiceModel, ...(person.voiceId ? { consent: false } : {}) })}
             />
             {voice.loading ? (

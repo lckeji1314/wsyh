@@ -19,6 +19,7 @@ type CreationGuard struct {
 }
 type CreationRequest struct {
 	CreationGuard
+	skillChain           bool               // 仅由服务端组装已核验的有序步骤，外部请求不可设置。
 	ClientKey            string             `json:"clientKey"`
 	CanvasID             string             `json:"canvasId"`
 	Revision             int64              `json:"revision"`
@@ -146,6 +147,9 @@ func validateCreationContent(decoded any) error {
 	return nil
 }
 func (s *Service) CreateCreationRun(userID string, req CreationRequest) (*CreationDetail, error) {
+	if !req.skillChain && (strings.HasPrefix(req.ClientKey, skillChainPrefix) || req.State["kind"] == "skill-chain") {
+		return nil, BadAuthRequest("请从技能接力入口创建计划")
+	}
 	if strings.TrimSpace(userID) == "" || strings.TrimSpace(req.ClientKey) == "" || len(req.ClientKey) > 120 {
 		return nil, BadAuthRequest("缺少稳定会话键")
 	}
@@ -207,6 +211,9 @@ func (s *Service) ChangeCreationRun(userID, id, action string, req CreationReque
 	}
 	var out any
 	err := s.repo.MutateCreationRun(userID, id, func(run *model.CreationRun, repo *repository.Repository) error {
+		if err := guardSkillChainMutation(repo, run, action, &req); err != nil {
+			return err
+		}
 		previousBytes := len(run.StateJSON) + len(run.ApprovedOperationsJSON) + len(run.ApprovedCanvasJSON)
 		now := time.Now()
 		if action == "claim" {
@@ -573,6 +580,9 @@ func (s *Service) PrepareCreationSubmission(userID, id string, req CreationReque
 	if err = validateCreationGuard(run, req.CreationGuard); err != nil {
 		return nil, err
 	}
+	if isSkillChain(run) != req.skillChain {
+		return nil, creationConflict("请使用接力计划中的指定步骤准备任务")
+	}
 	if err = validateCreationSubmissionScope(run, req.ProposalVersion, req.Request); err != nil {
 		return nil, err
 	}
@@ -602,6 +612,9 @@ func (s *Service) PrepareCreationSubmission(userID, id string, req CreationReque
 				return nil
 			}
 		}
+		if e = checkChainSubmission(repo, current, &item); e != nil {
+			return e
+		}
 		if e = s.validateCreationStorage(repo, userID, false, int64(len(item.RequestJSON)+len(item.QuoteJSON)+len(item.PriceSignature))); e != nil {
 			return e
 		}
@@ -626,6 +639,9 @@ func (s *Service) buildCreationSubmission(userID string, run *model.CreationRun,
 	}
 	task, order, signature, err := s.prepareCreationTask(userID, normalized)
 	if err != nil {
+		return model.CreationSubmission{}, normalized, err
+	}
+	if err = s.checkChainTaskBudget(s.repo, run, task); err != nil {
 		return model.CreationSubmission{}, normalized, err
 	}
 	expires := time.Now().Add(5 * time.Minute)
@@ -712,6 +728,9 @@ func (s *Service) RefreshCreationSubmission(userID, id string, req CreationReque
 		if fresh.ProposalVersion > 0 && fresh.ProposalHash != current.ApprovedProposalHash {
 			return repository.ErrCreationConflict
 		}
+		if e = checkChainSubmission(repo, current, &item); e != nil {
+			return e
+		}
 		if e = s.validateCreationStorage(repo, userID, false, int64(len(item.RequestJSON)+len(item.QuoteJSON)+len(item.PriceSignature))); e != nil {
 			return e
 		}
@@ -789,6 +808,12 @@ func (s *Service) ApproveCreationSubmissions(userID, id string, req CreationRequ
 			}
 			if item.ProposalVersion > 0 && item.ProposalHash != run.ApprovedProposalHash {
 				return repository.ErrCreationConflict
+			}
+			if e = checkChainSubmission(repo, run, item); e != nil {
+				return e
+			}
+			if e = s.checkChainTaskBudget(repo, run, prepared[sid]); e != nil {
+				return e
 			}
 			if e = checkCreationPriceSignature(repo, prepared[sid], signatures[sid]); e != nil {
 				return e
@@ -892,6 +917,16 @@ func (s *Service) ExecuteCreationSubmission(userID, id string, req CreationReque
 		}
 		if fresh.ProposalVersion > 0 && fresh.ProposalHash != current.ApprovedProposalHash {
 			return repository.ErrCreationConflict
+		}
+		if e = checkChainSubmission(repo, current, fresh); e != nil {
+			return e
+		}
+		if e = s.checkChainTaskBudget(repo, current, task); e != nil {
+			return e
+		}
+		if isSkillChain(current) && order != nil {
+			order.ChargeLimitSet, order.ChargeLimitMicrocredits = true, order.AmountMicrocredits
+			task.AuthorizedChargeMicrocredits = order.AmountMicrocredits
 		}
 		if e = checkCreationPriceSignature(repo, task, signature); e != nil {
 			return e

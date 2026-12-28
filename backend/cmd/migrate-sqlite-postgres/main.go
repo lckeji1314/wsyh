@@ -599,6 +599,8 @@ func migrations() []tableMigration {
 		migrateTable[model.CreativeRevision]("creative_revisions"),
 		migrateTable[model.CreativeResource]("creative_resources"),
 		migrateTable[model.RemakeMediaJob]("remake_media_jobs"),
+		migrateTable[model.VideoSeries]("video_series"),
+		migrateTable[model.VideoSeriesResource]("video_series_resources"),
 		migrateTable[model.Task]("tasks"),
 		migrateTable[model.TaskResourceReference]("task_resource_references"),
 		migrateTable[model.WorkbenchTool]("workbench_tools"),

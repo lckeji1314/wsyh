@@ -18,6 +18,63 @@ func RegisterSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
 	admin := r.Group("", requireSkillAdministration(svc))
 	r = r.Group("", requireSkillAccess(svc))
 	registerSkillCurationRoutes(r, admin, svc)
+
+	r.POST("/skills/context", withUser(svc, func(c *gin.Context, user *model.User) {
+		var req service.SkillContextRequest
+		if err := decodeStrictJSON(c, &req, 256<<10); err != nil {
+			failBind(c, err)
+			return
+		}
+		result, err := svc.ResolveSkillContext(c.Request.Context(), user.ID, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	}))
+
+	r.POST("/skill-chains", withUser(svc, func(c *gin.Context, user *model.User) {
+		var req service.SkillChainRequest
+		if err := decodeStrictJSON(c, &req, 1<<20); err != nil {
+			failBind(c, err)
+			return
+		}
+		result, err := svc.CreateSkillChain(c.Request.Context(), user.ID, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	}))
+
+	r.POST("/skill-chains/:id/prepare", withUser(svc, func(c *gin.Context, user *model.User) {
+		var req service.SkillChainPrepareRequest
+		if err := decodeStrictJSON(c, &req, 16<<10); err != nil {
+			failBind(c, err)
+			return
+		}
+		result, err := svc.PrepareSkillChainStep(c.Request.Context(), user.ID, c.Param("id"), req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	}))
+
+	r.POST("/skills/scripts/run", withUser(svc, func(c *gin.Context, user *model.User) {
+		var req service.SkillScriptRequest
+		if err := decodeStrictJSON(c, &req, 160<<10); err != nil {
+			failBind(c, err)
+			return
+		}
+		result, err := svc.RunSkillScript(c.Request.Context(), user.ID, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	}))
+
 	admin.POST("/skills/install", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {

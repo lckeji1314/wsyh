@@ -27,9 +27,9 @@ func (r *Repository) DeleteCanvasShare(userID string, projectID string) error {
 	return r.db.Delete(&model.CanvasShare{}, "user_id = ? AND project_id = ?", userID, projectID).Error
 }
 
-func (r *Repository) PromptTemplates() ([]model.PromptTemplate, error) {
+func (r *Repository) PromptTemplates(operations []string) ([]model.PromptTemplate, error) {
 	var templates []model.PromptTemplate
-	err := r.db.Order("operation asc, version desc").Find(&templates).Error
+	err := r.db.Where("operation IN ?", operations).Order("operation asc, version desc").Find(&templates).Error
 	return templates, err
 }
 

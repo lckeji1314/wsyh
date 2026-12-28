@@ -4,7 +4,7 @@ import { ChevronDown, Clock3, SlidersHorizontal } from "lucide-react";
 
 import { Switch } from "@/components/ui/base/switch";
 import { formatVideoResolutionLabel as videoResolutionLabel } from "@/lib/video-generation-options";
-import { videoDurationOptions, type VideoCapabilityConfig } from "@/lib/model-capabilities";
+import { videoDurationAllowed, videoDurationOptions, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { preserveVideoSettings as normalizeVideoValue } from "@/lib/media-settings";
 
 // 创作端与后台模型预览共用的视频参数控件：选项来自模型 capabilityConfig，
@@ -43,48 +43,94 @@ export function VideoSettingsMenu({
     onOpenChange?: (open: boolean) => void;
     popoverClassName?: string;
 }) {
-    const [open, setOpen] = useState(false);
-    useEffect(() => {
-        onOpenChange?.(open);
-    }, [open, onOpenChange]);
-    const ratios = profile.ratios;
-    const resolutions = profile.resolutions.map((value) => ({ value: value.replace(/p$/i, ""), label: videoResolutionLabel(value) }));
-    const ratioSupported = ratios.length > 0;
-    const resolutionSupported = resolutions.length > 0;
-    const summary = [...(ratioSupported ? [ratio] : []), ...(resolutionSupported ? [videoResolutionLabel(videoQuality)] : [])].join(" · ");
-    const panel = (
-        <div className="creation-parameter-menu">
-            {ratioSupported ? (
-                <ParameterSettingSection title="画幅" value={ratio}>
-                    <div className="creation-choice-grid is-ratio">
-                        {ratios.map((value) => (
-                            <button key={value} type="button" aria-pressed={value === ratio} className={value === ratio ? "is-selected" : ""} onClick={() => onRatioChange(value)}>
-                                <span className="creation-ratio-preview">
-                                    <span style={ratioPreviewStyle(value)} />
-                                </span>
-                                <span>{value}</span>
-                            </button>
-                        ))}
-                    </div>
-                </ParameterSettingSection>
-            ) : null}
-            {resolutionSupported ? (
-                <ParameterSettingSection title="清晰度" value={videoResolutionLabel(videoQuality)}>
-                    <div className="creation-choice-grid is-resolution">
-                        {resolutions.map((option) => (
-                            <button key={option.value} type="button" aria-pressed={option.value === videoQuality} className={option.value === videoQuality ? "is-selected" : ""} onClick={() => onVideoQualityChange(option.value)}>
-                                {option.label}
-                            </button>
-                        ))}
-                    </div>
-                </ParameterSettingSection>
-            ) : null}
+    return (
+        <FrameSettingsMenu
+            ratios={profile.ratios}
+            ratio={ratio}
+            onRatioChange={onRatioChange}
+            resolutions={profile.resolutions.map((value) => value.replace(/p$/i, ""))}
+            resolution={videoQuality}
+            onResolutionChange={onVideoQualityChange}
+            resolutionLabel={videoResolutionLabel}
+            onOpenChange={onOpenChange}
+            popoverClassName={popoverClassName}
+        >
             {profile.promptOptimization?.supported && onVideoPromptOptimizationChange ? (
                 <label className="flex items-center justify-between gap-3 text-[var(--fs-sm)]">
                     <span>提示词优化</span>
                     <Switch aria-label="提示词优化" checked={videoPromptOptimization === "true"} onChange={(checked) => onVideoPromptOptimizationChange(String(checked))} />
                 </label>
             ) : null}
+        </FrameSettingsMenu>
+    );
+}
+
+// 共用创作台的画幅与清晰度弹层。只格式化显示文案，回写模型原始档位。
+export function FrameSettingsMenu({
+    ratios,
+    ratio,
+    onRatioChange,
+    ratioLabel = (value) => value,
+    resolutions,
+    resolution,
+    onResolutionChange,
+    resolutionLabel,
+    disabled = false,
+    onOpenChange,
+    popoverClassName,
+    children,
+}: {
+    ratios: string[];
+    ratio: string;
+    onRatioChange: (value: string) => void;
+    ratioLabel?: (value: string) => string;
+    resolutions: string[];
+    resolution: string;
+    onResolutionChange: (value: string) => void;
+    resolutionLabel: (value: string) => string;
+    disabled?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    popoverClassName?: string;
+    children?: ReactNode;
+}) {
+    const [open, setOpen] = useState(false);
+    useEffect(() => {
+        if (disabled) setOpen(false);
+    }, [disabled]);
+    useEffect(() => {
+        onOpenChange?.(open);
+    }, [open, onOpenChange]);
+    const ratioSupported = ratios.length > 0;
+    const resolutionSupported = resolutions.length > 0;
+    const summary = [ratioSupported && ratioLabel(ratio), resolutionSupported && resolutionLabel(resolution)].filter(Boolean).join(" · ");
+    const panel = (
+        <div className="creation-parameter-menu">
+            {ratioSupported ? (
+                <ParameterSettingSection title="画幅" value={ratioLabel(ratio)}>
+                    <div className="creation-choice-grid is-ratio">
+                        {ratios.map((value) => (
+                            <button key={value} type="button" aria-pressed={value === ratio} className={value === ratio ? "is-selected" : ""} onClick={() => onRatioChange(value)}>
+                                <span className="creation-ratio-preview">
+                                    <span style={ratioPreviewStyle(value)} />
+                                </span>
+                                <span>{ratioLabel(value)}</span>
+                            </button>
+                        ))}
+                    </div>
+                </ParameterSettingSection>
+            ) : null}
+            {resolutionSupported ? (
+                <ParameterSettingSection title="清晰度" value={resolutionLabel(resolution)}>
+                    <div className="creation-choice-grid is-resolution">
+                        {resolutions.map((value) => (
+                            <button key={value} type="button" aria-pressed={value === resolution} className={value === resolution ? "is-selected" : ""} onClick={() => onResolutionChange(value)}>
+                                {resolutionLabel(value)}
+                            </button>
+                        ))}
+                    </div>
+                </ParameterSettingSection>
+            ) : null}
+            {children}
         </div>
     );
     return (
@@ -97,7 +143,7 @@ export function VideoSettingsMenu({
             classNames={{ root: `creation-control-popover${popoverClassName ? ` ${popoverClassName}` : ""}`, container: "creation-control-popover-surface", content: "creation-control-popover-content" }}
             content={panel}
         >
-            <button type="button" className="creation-chat-control is-parameter is-action" aria-label={`生成设置：${summary}`}>
+            <button type="button" disabled={disabled} className="creation-chat-control is-parameter is-action" aria-label={`生成设置：${summary}`}>
                 <SlidersHorizontal />
                 <span>{summary}</span>
                 <ChevronDown className={open ? "is-open" : ""} />
@@ -110,6 +156,9 @@ export function VideoDurationMenu({
     profile,
     seconds,
     onChange,
+    disabled = false,
+    validOnly = false,
+    durationLabel,
     protocol,
     popoverClassName,
     onOpenChange,
@@ -117,11 +166,20 @@ export function VideoDurationMenu({
     profile: VideoCapabilityConfig;
     seconds: string;
     onChange: (value: string) => void;
+    disabled?: boolean;
+    /** 调用方的状态直接用于档案和报价时，未输入完整的秒数只留在输入框。 */
+    validOnly?: boolean;
+    durationLabel?: string;
     protocol?: string;
     popoverClassName?: string;
     onOpenChange?: (open: boolean) => void;
 }) {
     const [open, setOpen] = useState(false);
+    const [editingSeconds, setEditingSeconds] = useState<string>();
+    useEffect(() => {
+        if (disabled) setOpen(false);
+        if (!open || disabled) setEditingSeconds(undefined);
+    }, [disabled, open]);
     useEffect(() => {
         onOpenChange?.(open);
     }, [open, onOpenChange]);
@@ -148,10 +206,18 @@ export function VideoDurationMenu({
                             max={max}
                             step={step}
                             inputMode="numeric"
-                            value={seconds}
+                            value={editingSeconds ?? seconds}
                             onFocus={(event) => event.currentTarget.select()}
-                            onBlur={() => onChange(String(value))}
-                            onChange={(event) => onChange(event.target.value)}
+                            onBlur={() => {
+                                if (validOnly) setEditingSeconds(undefined);
+                                else onChange(String(value));
+                            }}
+                            onChange={(event) => {
+                                const next = event.target.value;
+                                if (!validOnly) return onChange(next);
+                                setEditingSeconds(next);
+                                if (/^\d+$/.test(next) && videoDurationAllowed(profile, Number(next))) onChange(String(Number(next)));
+                            }}
                             aria-label="自定义视频时长，单位秒"
                         />
                         <em>秒</em>
@@ -178,14 +244,14 @@ export function VideoDurationMenu({
             content={
                 <div className="creation-duration-menu">
                     <div className="creation-duration-heading">
-                        <span>时长</span>
+                        <span>{durationLabel ?? "时长"}</span>
                         <strong>{value} 秒</strong>
                     </div>
                     {durationControl}
                 </div>
             }
         >
-            <button type="button" className="creation-chat-control is-duration is-parameter is-action" aria-label={`视频时长：${value}秒`}>
+            <button type="button" disabled={disabled} className="creation-chat-control is-duration is-parameter is-action" aria-label={`${durationLabel ?? "视频时长"}：${value}秒`}>
                 <Clock3 />
                 <span>{value}s</span>
                 <ChevronDown className={open ? "is-open" : ""} />

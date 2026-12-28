@@ -1,9 +1,44 @@
 import { App, Button, Image } from "antd";
-import { Check, CheckCircle2, Copy, Download, FileText, ImageIcon, Music, Play, RotateCcw, Subtitles } from "lucide-react";
+import { Check, CheckCircle2, Copy, Download, FileText, FolderPlus, ImageIcon, Music, Play, RotateCcw, ScanLine, Subtitles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { parseCredits, toSRT } from "@/lib/media-parse";
 import type { ParsedMedia, ParsedWork, Subtitle } from "@/services/api/media-parse";
 import { saveAs } from "file-saver";
+
+export type MediaParseActions = {
+    busy: boolean;
+    onMedia: (item: ParsedMedia, action: "save" | "remake") => void;
+    onText: (text: string) => void;
+};
+
+function MediaActions({ actions, item, label, darkroom }: { actions?: MediaParseActions; item: ParsedMedia; label: string; darkroom?: boolean }) {
+    if (!actions) return null;
+    const style = darkroom ? "mp-action-btn is-darkroom" : "mp-action-btn is-default";
+    return (
+        <div className="mp-handoff" role="group" aria-label={label}>
+            <button type="button" className={style} disabled={actions.busy} title={`将${label}存入素材库`} onClick={() => actions.onMedia(item, "save")}>
+                <FolderPlus size={14} aria-hidden />
+                <span>存入素材库</span>
+            </button>
+            {item.kind !== "audio" && (
+                <button type="button" className={style} disabled={actions.busy} title={`将${label}用于复刻`} onClick={() => actions.onMedia(item, "remake")}>
+                    <ScanLine size={14} aria-hidden />
+                    <span>用于复刻</span>
+                </button>
+            )}
+        </div>
+    );
+}
+
+function AnalyzeText({ actions, text, label }: { actions?: MediaParseActions; text: string; label: string }) {
+    if (!actions || !text.trim()) return null;
+    return (
+        <button type="button" className="mp-action-btn is-default" disabled={actions.busy} onClick={() => actions.onText(text)}>
+            <ScanLine size={14} aria-hidden />
+            <span>{label}</span>
+        </button>
+    );
+}
 
 function formatClock(seconds: number) {
     const total = Math.max(0, Math.floor(seconds));
@@ -55,17 +90,18 @@ function DownloadLink({ url, label, variant = "default" }: { url: string; label:
     );
 }
 
-function PhotoCard({ item, index }: { item: ParsedMedia; index: number }) {
+function PhotoCard({ item, index, actions }: { item: ParsedMedia; index: number; actions?: MediaParseActions }) {
     const [failed, setFailed] = useState(false);
     const [liveOpen, setLiveOpen] = useState(false);
     const hasLive = Boolean(item.liveUrl);
+    const selected: ParsedMedia = liveOpen && item.liveUrl ? { kind: "video", url: item.liveUrl } : item;
     const title = hasLive ? `实况照片 ${index + 1}` : `图片 ${index + 1}`;
 
     return (
         <article className="mp-photo-card">
             <div className="mp-photo-stage">
                 {hasLive && (
-                    <button type="button" className="mp-live-pill" aria-pressed={liveOpen} onClick={() => setLiveOpen((open) => !open)}>
+                    <button type="button" className="mp-live-pill" disabled={actions?.busy} aria-pressed={liveOpen} onClick={() => setLiveOpen((open) => !open)}>
                         <Play size={11} />
                         <span>{liveOpen ? "返回静态图" : "LIVE 实况"}</span>
                     </button>
@@ -86,6 +122,7 @@ function PhotoCard({ item, index }: { item: ParsedMedia; index: number }) {
                 <DownloadLink url={liveOpen && item.liveUrl ? item.liveUrl : item.url} label={liveOpen && item.liveUrl ? "下载实况视频" : "下载原图"} />
                 <CopyAction value={liveOpen && item.liveUrl ? item.liveUrl : item.url} label="链接" variant="compact" />
             </div>
+            <MediaActions actions={actions} item={selected} label={selected.kind === "video" ? `实况视频 ${index + 1}` : `原图 ${index + 1}`} />
         </article>
     );
 }
@@ -98,6 +135,7 @@ function InspectorPanel({
     audios,
     covers,
     previewAudio,
+    actions,
     onSaveText,
 }: {
     text: string;
@@ -105,6 +143,7 @@ function InspectorPanel({
     audios: ParsedMedia[];
     covers: ParsedMedia[];
     previewAudio: boolean;
+    actions?: MediaParseActions;
     onSaveText: (content: string, extension: string) => void;
 }) {
     const caption = useMemo(() => subtitles.map((s) => s.text).join("\n"), [subtitles]);
@@ -127,7 +166,7 @@ function InspectorPanel({
         <div className="mp-inspector-tabs">
             <div className="mp-tablist" role="tablist" aria-label="解析附属内容">
                 {tabs.map((tab) => (
-                    <button key={tab.key} type="button" role="tab" aria-selected={currentTab === tab.key} className="mp-tab-btn" onClick={() => setActiveTab(tab.key)}>
+                    <button key={tab.key} type="button" role="tab" disabled={actions?.busy} aria-selected={currentTab === tab.key} className="mp-tab-btn" onClick={() => setActiveTab(tab.key)}>
                         {tab.key === "copy" && <FileText size={13} />}
                         {tab.key === "subtitles" && <Subtitles size={13} />}
                         {tab.key === "audio" && <Music size={13} />}
@@ -146,6 +185,7 @@ function InspectorPanel({
                             <Download size={14} />
                             <span>下载 TXT</span>
                         </button>
+                        <AnalyzeText actions={actions} text={text} label="分析文案" />
                     </div>
                 </div>
             )}
@@ -166,6 +206,7 @@ function InspectorPanel({
                             <Download size={14} />
                             <span>下载 SRT</span>
                         </button>
+                        <AnalyzeText actions={actions} text={caption} label="分析字幕" />
                     </div>
                 </div>
             )}
@@ -186,6 +227,7 @@ function InspectorPanel({
                                     <div className="mp-panel-actions">
                                         <DownloadLink url={audio.url} label="下载音频" />
                                         <CopyAction value={audio.url} label="链接" variant="compact" />
+                                        <MediaActions actions={actions} item={audio} label={`音频 ${i + 1}`} />
                                     </div>
                                 )}
                             </div>
@@ -208,6 +250,7 @@ function InspectorPanel({
                                     <DownloadLink url={cover.url} label="下载封面" />
                                     <CopyAction value={cover.url} label="链接" variant="compact" />
                                 </div>
+                                <MediaActions actions={actions} item={cover} label={`封面 ${i + 1}`} />
                             </div>
                         ))}
                     </div>
@@ -256,7 +299,7 @@ async function saveAlbum(images: ParsedMedia[], name: string) {
     saveAs(new Blob([new Uint8Array(zipSync(entries, { level: 0 }))], { type: "application/zip" }), name + ".zip");
 }
 
-export function MediaParseResult({ work, onReset }: { work: ParsedWork; onReset?: () => void }) {
+export function MediaParseResult({ work, onReset, actions }: { work: ParsedWork; onReset?: () => void; actions?: MediaParseActions }) {
     const [zipping, setZipping] = useState(false);
     const [zipFailed, setZipFailed] = useState(false);
     const [videoIndex, setVideoIndex] = useState(0);
@@ -278,6 +321,8 @@ export function MediaParseResult({ work, onReset }: { work: ParsedWork; onReset?
     const activeVideo = videos[videoIndex] ?? videos[0];
     const activeAudio = audios[audioIndex] ?? audios[0];
     const primaryCover = covers[0];
+    // 仅有试听及其封面、说明时不开放入库和复刻，混合作品仍可使用实际图片或视频。
+    const availableActions = work.preview && !videos.length && !images.length ? undefined : actions;
 
     async function pack() {
         setZipping(true);
@@ -312,7 +357,7 @@ export function MediaParseResult({ work, onReset }: { work: ParsedWork; onReset?
                 <div className="mp-result-ribbon-right">
                     <span className="mp-help">直链具时效性，请及时下载保存</span>
                     {onReset && (
-                        <button type="button" className="mp-ghost-btn mp-reset-btn" onClick={onReset}>
+                        <button type="button" className="mp-ghost-btn mp-reset-btn" disabled={actions?.busy} onClick={onReset}>
                             <RotateCcw size={13} />
                             <span>解析新链接</span>
                         </button>
@@ -332,7 +377,7 @@ export function MediaParseResult({ work, onReset }: { work: ParsedWork; onReset?
                             {activeVideo && videos.length > 1 && (
                                 <div className="mp-darkroom-switcher">
                                     {videos.map((v, idx) => (
-                                        <button key={v.url} type="button" aria-pressed={idx === videoIndex} onClick={() => setVideoIndex(idx)}>
+                                        <button key={v.url} type="button" disabled={actions?.busy} aria-pressed={idx === videoIndex} onClick={() => setVideoIndex(idx)}>
                                             {idx + 1}
                                         </button>
                                     ))}
@@ -341,7 +386,7 @@ export function MediaParseResult({ work, onReset }: { work: ParsedWork; onReset?
                             {!activeVideo && audios.length > 1 && (
                                 <div className="mp-darkroom-switcher">
                                     {audios.map((a, idx) => (
-                                        <button key={a.url} type="button" aria-pressed={idx === audioIndex} onClick={() => setAudioIndex(idx)}>
+                                        <button key={a.url} type="button" disabled={actions?.busy} aria-pressed={idx === audioIndex} onClick={() => setAudioIndex(idx)}>
                                             {idx + 1}
                                         </button>
                                     ))}
@@ -382,6 +427,7 @@ export function MediaParseResult({ work, onReset }: { work: ParsedWork; onReset?
                                     <DownloadLink url={activeVideo.url} label="下载原视频" variant="darkroom-primary" />
                                     <CopyAction value={activeVideo.url} label="直链" variant="darkroom" />
                                     {primaryCover && <DownloadLink url={primaryCover.url} label="下载封面" variant="darkroom-ghost" />}
+                                    <MediaActions actions={availableActions} item={activeVideo} darkroom label={`视频 ${videoIndex + 1}`} />
                                 </>
                             ) : activeAudio ? (
                                 work.preview ? (
@@ -391,6 +437,7 @@ export function MediaParseResult({ work, onReset }: { work: ParsedWork; onReset?
                                         <DownloadLink url={activeAudio.url} label="下载音频" variant="darkroom-primary" />
                                         <CopyAction value={activeAudio.url} label="直链" variant="darkroom" />
                                         {primaryCover && <DownloadLink url={primaryCover.url} label="下载封面" variant="darkroom-ghost" />}
+                                        <MediaActions actions={availableActions} item={activeAudio} darkroom label={`音频 ${audioIndex + 1}`} />
                                     </>
                                 )
                             ) : null}
@@ -404,7 +451,7 @@ export function MediaParseResult({ work, onReset }: { work: ParsedWork; onReset?
                         </div>
 
                         {text || subtitles.length > 0 || (activeVideo && audios.length > 0) || covers.length > 0 ? (
-                            <InspectorPanel text={text} subtitles={subtitles} audios={activeVideo ? audios : []} covers={covers} previewAudio={work.preview} onSaveText={saveText} />
+                            <InspectorPanel text={text} subtitles={subtitles} audios={activeVideo ? audios : []} covers={covers} previewAudio={work.preview} actions={availableActions} onSaveText={saveText} />
                         ) : (
                             <p className="mp-help">已提取高清媒体直链，可在左侧直接预览或下载到设备。</p>
                         )}
@@ -438,7 +485,7 @@ export function MediaParseResult({ work, onReset }: { work: ParsedWork; onReset?
                     <Image.PreviewGroup>
                         <div className="mp-gallery-grid">
                             {images.map((item, index) => (
-                                <PhotoCard key={item.url} item={item} index={index} />
+                                <PhotoCard key={item.url} item={item} index={index} actions={availableActions} />
                             ))}
                         </div>
                     </Image.PreviewGroup>
@@ -453,7 +500,7 @@ export function MediaParseResult({ work, onReset }: { work: ParsedWork; onReset?
                             <h2>{work.title || "解析结果"}</h2>
                         </div>
                     )}
-                    <InspectorPanel text={text} subtitles={subtitles} audios={audios} covers={covers} previewAudio={work.preview} onSaveText={saveText} />
+                    <InspectorPanel text={text} subtitles={subtitles} audios={audios} covers={covers} previewAudio={work.preview} actions={availableActions} onSaveText={saveText} />
                 </div>
             )}
         </section>

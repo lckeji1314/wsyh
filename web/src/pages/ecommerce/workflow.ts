@@ -5,7 +5,7 @@ import { resourceStorageKey, resourceIdFromStorageKey, resolveResourceVariantUrl
 import { imageResultAsset } from "./flow";
 import type { EcommerceExportItem } from "./export";
 import { createWorkbenchTask } from "@/services/api/workbench";
-import { normalizeEcommerceReferenceGroups, saveEcommerceProject, type EcommerceDraft, type EcommercePlan, type EcommercePlanImage, type EcommerceProject } from "@/services/api/ecommerce";
+import { automaticCommerceDraft, normalizeEcommerceReferenceGroups, saveEcommerceProject, type EcommerceDraft, type EcommercePlan, type EcommercePlanImage, type EcommerceProject } from "@/services/api/ecommerce";
 import { logicalModelIDForConfig, modelOptionName, resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 import { plannerPrompt, assertCommercePlanCurrent, assertCommerceClaimsGrounded, groundCommerceClaims, assertCommerceDetailRhythm } from "./planner";
 import { commerceDisplayDirective } from "./display-slots";
@@ -82,7 +82,7 @@ export function commercePlanningSource(task: GenerationTask): EcommerceDraft {
     const input = task.inputJson ? JSON.parse(task.inputJson) : null;
     const source = input?.metadata?.ecommerceDraft;
     if (!source || !Array.isArray(source.references) || !Array.isArray(source.skus) || typeof source.productName !== "string") throw new Error("策划任务缺少提交时的参数快照，请重新策划");
-    return { ...normalizeEcommerceReferenceGroups(source), creativeOptions: normalizeCreativeOptions(source) } as EcommerceDraft;
+    return { ...automaticCommerceDraft(normalizeEcommerceReferenceGroups(source)), creativeOptions: normalizeCreativeOptions(source) } as EcommerceDraft;
 }
 
 /** Shared commercial-photography bar for every generated image. */

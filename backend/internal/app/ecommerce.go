@@ -11,7 +11,6 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/ecommerceagent"
-	"yingce/backend/internal/ecommerceskills"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -85,7 +84,10 @@ type EcommerceDraft struct {
 	StylePrompt              string                     `json:"stylePrompt"`
 	Fidelity                 string                     `json:"fidelity"`
 	Instruction              string                     `json:"instruction"`
+	SkillMode                string                     `json:"skillMode,omitempty"`
 	SkillIDs                 []string                   `json:"skillIds,omitempty"`
+	VideoSkillMode           string                     `json:"videoSkillMode,omitempty"`
+	VideoSkillIDs            []string                   `json:"videoSkillIds,omitempty"`
 	ModelEnabled             bool                       `json:"modelEnabled"`
 	PrimaryModelResourceID   string                     `json:"primaryModelResourceId,omitempty"`
 	PlanningTaskID           string                     `json:"planningTaskId,omitempty"`
@@ -101,6 +103,12 @@ type EcommerceDraft struct {
 	ReserveReferences        []EcommerceReference       `json:"reserveReferences,omitempty"`
 	LayoutReferences         []EcommerceReference       `json:"layoutReferences"`
 	Skus                     []EcommerceSku             `json:"skus"`
+}
+
+// 旧草稿和在途任务仍能解码原字段。发起新创作或保存草稿时不再继承手选项。
+func (d *EcommerceDraft) clearSkillSelection() {
+	d.SkillMode, d.VideoSkillMode = "", ""
+	d.SkillIDs, d.VideoSkillIDs = nil, nil
 }
 
 // Only ordered shot text and duration are synced. The editable draft, media,
@@ -219,56 +227,6 @@ type DeleteEcommerceProjectsRequest struct {
 	ExpectedTotal *int64   `json:"expectedTotal"`
 }
 
-// EcommerceSkillPrompt reads only installed, active skills owned by this user.
-func (s *Service) EcommerceSkillPrompt(userID string, ids []string) (string, error) {
-	if len(ids) > 0 {
-		if err := s.RequireSkillAccess(userID); err != nil {
-			return "", err
-		}
-	}
-	if len(ids) > 8 {
-		return "", BadAuthRequest("每轮最多选择 8 个 Skills")
-	}
-	seen := make(map[string]bool, len(ids))
-	parts := make([]string, 0, len(ids))
-	total := 0
-	for _, id := range ids {
-		id = strings.TrimSpace(id)
-		if id == "" || seen[id] {
-			return "", BadAuthRequest("技能 ID 不能为空或重复")
-		}
-		seen[id] = true
-		skill, err := s.SkillDetail(userID, id)
-		if err != nil {
-			return "", err
-		}
-		if !skill.IsAdded {
-			return "", BadAuthRequest("只能使用已安装且启用的技能")
-		}
-		file, err := s.SkillPackageFile(userID, id, "SKILL.md")
-		if err != nil {
-			return "", err
-		}
-		body, err := s.ecommerceSkillContext(userID, id, file)
-		if err != nil {
-			return "", err
-		}
-		latest, err := s.SkillDetail(userID, id)
-		if err != nil {
-			return "", err
-		}
-		if !latest.IsAdded || latest.VersionID != skill.VersionID || latest.ContentHash != skill.ContentHash {
-			return "", creationConflict("技能在读取时已更新，请重新策划")
-		}
-		total += len(body)
-		if total > ecommerceskills.MaxPlanningTextBytes {
-			return "", BadAuthRequest("所选技能及引用文本合计超过 8 MiB，请减少选择")
-		}
-		parts = append(parts, fmt.Sprintf("技能 %q（版本 %s）：\n%s", skill.SkillName, skill.VersionID, body))
-	}
-	return strings.Join(parts, "\n\n"), nil
-}
-
 func (s *Service) CreateEcommerceProject(userID string) (*model.EcommerceProject, error) {
 	if err := s.RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
@@ -305,6 +263,8 @@ func (s *Service) EcommerceProjectView(userID, id string, activeOnly bool) (*mod
 					if json.Unmarshal(raw, &source) == nil {
 						source.DirectionsTaskID, source.PlanningTaskID = "", ""
 						current := draft
+						source.clearSkillSelection()
+						current.clearSkillSelection()
 						current.DirectionsTaskID, current.PlanningTaskID = "", ""
 						a, _ := json.Marshal(source)
 						b, _ := json.Marshal(current)
@@ -524,6 +484,7 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 	if req.Revision != project.Revision {
 		return nil, BadAuthRequest("项目已在其他窗口更新，请刷新后重试")
 	}
+	req.Draft.clearSkillSelection()
 	if err := s.validateSaveEcommerceProject(userID, project, &req); err != nil {
 		return nil, err
 	}

@@ -6,13 +6,14 @@ import { ChevronRight, CircleUserRound, Copy, History, Pause, Plus, Save, Trash2
 import { AppDrawer } from "@/components/ui/product/app-drawer";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { usePersonas } from "@/components/digital-human/picker";
+import { VideoSeriesEntry } from "@/components/video-series";
 import { manualSyncRows, useCreativeRecord } from "@/hooks/use-creative-record";
 import { type DigitalHumanProfile, type PersonaData, emptyPersona, personaFromRecord, personaIssue } from "@/lib/digital-human/profile";
 import { captureUserSession, getActiveUserScope } from "@/lib/user-scope";
 import { deleteCreativeRecord, listCreativeRecords, saveCreativeRecord, type CreativeRecord } from "@/services/api/creative-library";
 import { modelSelectionLabel, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { Composer, draftFromPerformance, freshDraft, type Draft } from "./composer";
+import { Composer, draftFromPerformance, draftFromVoice, freshDraft, type Draft } from "./composer";
 import { addOutfit, ProfileEditor } from "./profile-editor";
 import { checkPrice, formats, medium, models, prepareBatch, runBatch, type PerformanceData, type Production } from "./production";
 import { Results } from "./results";
@@ -42,6 +43,11 @@ function isProduction(record: StudioRecord): record is Production & { kind: "per
         data.segments.length > 0 &&
         data.segments.every((segment) => typeof segment?.text === "string" && ["ready", "pending", "done", "failed"].includes(segment.state))
     );
+}
+
+function clearVoiceContext(draft: Draft): Draft {
+    if (!draft.videoSetup && !draft.tracks && !draft.audioId) return draft;
+    return { ...freshDraft(draft.format), text: draft.text };
 }
 
 function waitingForResult(row: StudioRecord) {
@@ -109,8 +115,10 @@ function Studio() {
         if (blocked) return;
         if (row && record && row.id === record.id && row.version > record.version && isProduction(row)) setRecord(row);
         // 固定当前档案，避免新版排序将编辑中的人物切换为另一人。
-        if (!changed && newer) setEdited(newer);
-        else if (!edited && people.data?.length) setEdited(people.data.find((p) => p.id === record?.data.person.id) ?? people.data[0]);
+        if (!changed && newer) {
+            setEdited(newer);
+            setDraft(clearVoiceContext);
+        } else if (!edited && people.data?.length) setEdited(people.data.find((p) => p.id === record?.data.person.id) ?? people.data[0]);
     }, [requested, latest.data, latest.isPending, latest.error, blocked, record, people.data, changed, newer, edited, message]);
     function edit(next: DigitalHumanProfile) {
         setEdited(next);
@@ -120,7 +128,7 @@ function Studio() {
         setEdited(next);
         setChanged(false);
         setRecord(undefined);
-        setDraft((prev) => ({ ...prev, model: undefined, resolution: undefined, ratio: undefined, seconds: undefined, motion: false, consent: false }));
+        setDraft((prev) => ({ ...clearVoiceContext(prev), model: undefined, resolution: undefined, ratio: undefined, seconds: undefined, motion: false, consent: false }));
     }
     function ifClean(action: () => void) {
         if (!changed) return action();
@@ -339,7 +347,17 @@ function Studio() {
                             />
                             <div inert={blocked}>
                                 <ConfigProvider componentDisabled={blocked}>
-                                    <ProfileEditor key={person.id || "new"} person={person} onChange={edit} onReplace={(next) => ifClean(() => edit(next))} />
+                                    <ProfileEditor
+                                        key={person.id || "new"}
+                                        person={person}
+                                        onChange={edit}
+                                        onReplace={(next) =>
+                                            ifClean(() => {
+                                                edit(next);
+                                                setDraft(clearVoiceContext);
+                                            })
+                                        }
+                                    />
                                 </ConfigProvider>
                             </div>
                             <div className="dh-stack dh-person-save">
@@ -411,7 +429,7 @@ function Studio() {
                                         setDraft(freshDraft());
                                         message.success("已选为本次造型，可保存至档案");
                                     }}
-                                    onVoice={(indices) => reuse(record, { ...freshDraft("drive"), tracks: indices.map((i) => ({ text: record.data.segments[i].text, audioResourceId: record.data.segments[i].resourceId! })) })}
+                                    onVoice={(indices) => reuse(record, draftFromVoice(record.data, indices))}
                                 />
                             ) : (
                                 <>
@@ -434,7 +452,6 @@ function Studio() {
                                             message.info("已填入当前档案，保存后下次生效");
                                         }}
                                         onQuote={quote}
-                                        onAudition={() => setDraft({ ...freshDraft("audio"), text: draft.text, direction: draft.direction })}
                                     />
                                 </>
                             )}
@@ -444,6 +461,7 @@ function Studio() {
             </div>
             <AppDrawer open={historyOpen} title="制作记录" size="min(460px, 100vw)" onClose={() => setHistoryOpen(false)}>
                 <div className="dh-stack">
+                    <VideoSeriesEntry source="digital-human" historyOnly label="长视频记录" disabled={blocked} />
                     {history.isFetching && <Spin />}
                     {history.isError && <Button onClick={() => void history.refetch()}>加载失败，重新读取</Button>}
                     {history.data?.length === 0 && <p>确认生成后，可以在这里查看结果或继续制作。</p>}

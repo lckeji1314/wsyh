@@ -1,14 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
-import { App, Button, Input, Spin } from "antd";
+import { App, Input } from "antd";
 import { AlertCircle, Check, ClipboardPaste, LayoutGrid, Link2, Loader2, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { WorkspacePage } from "@/components/layout/workspace-page";
+import type { RemakeSource } from "@/lib/remake/types";
+import { createParsedMediaImporter } from "@/pages/remake/parsed-media-import";
+import { assertCurrentUserSession, captureUserSession } from "@/lib/user-scope";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { useWalletBalance } from "@/hooks/use-wallet-balance";
 import { openWorkspaceWallet } from "@/lib/workspace-wallet";
 import { identifyPlatform, matchPlatform, parseCredits, platformCategories, platformGuide, platformIcon, splitPlatformTracks, type PlatformCategory } from "@/lib/media-parse";
 import { ApiError } from "@/services/api/request";
-import { mediaParseQuery, submitMediaParse, type ParsedWork, type ParserConfig, type PublicPlatform } from "@/services/api/media-parse";
+import { submitMediaParse, type ParsedMedia, type ParsedWork, type ParserConfig, type PublicPlatform } from "@/services/api/media-parse";
 import { useUserStore } from "@/stores/use-user-store";
 import { MediaParseResult } from "./media-parse-result";
 import "./media-parse.css";
@@ -301,12 +302,27 @@ function ParsingProgress({ platform, onCancel }: { platform?: PublicPlatform; on
     );
 }
 
-function ParseForm({ config, refresh, userID }: { config: ParserConfig; refresh: () => void; userID: string }) {
+// 仅由当前工作台持有。切换到改编或历史时保留本次结果，不持久化带时效的源地址。
+export type LinkResult = { userID: string; work: ParsedWork; importItem: ReturnType<typeof createParsedMediaImporter> };
+export type LinkSession = { linkResult?: LinkResult; onLinkResult: (result?: LinkResult) => void };
+
+type LinkSourceProps = LinkSession & {
+    config: ParserConfig;
+    refresh: () => void;
+    userID: string;
+    visible: boolean;
+    onBusyChange: (busy: boolean) => void;
+    onUse: (source: RemakeSource) => void;
+};
+
+export default function LinkSource({ config, refresh, userID, visible, onBusyChange, onUse, linkResult, onLinkResult }: LinkSourceProps) {
     const { message } = App.useApp();
     const [text, setText] = useState("");
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState("");
-    const [work, setWork] = useState<ParsedWork>();
+    const { work, importItem } = linkResult?.userID === userID ? linkResult : {};
+    const [moving, setMoving] = useState(false);
+    const mediaRoot = useRef<HTMLDivElement>(null);
     const active = useRef<AbortController | null>(null);
     const box = useRef<HTMLTextAreaElement>(null);
 
@@ -318,11 +334,18 @@ function ParseForm({ config, refresh, userID }: { config: ParserConfig; refresh:
     const detected = identifyPlatform(text, config.platforms);
     const platform = detected.platform;
     const invalid = platform?.state === "maintenance" ? `${platform.name}正在维护，请稍后再试` : detected.problem;
-    const enabledCount = useMemo(() => config.platforms.filter((p) => p.state === "enabled").length, [config.platforms]);
+    useEffect(() => {
+        onBusyChange(busy || moving);
+        return () => onBusyChange(false);
+    }, [busy, moving, onBusyChange]);
+    useEffect(() => {
+        if (!visible) mediaRoot.current?.querySelectorAll<HTMLMediaElement>("audio,video").forEach((el) => el.pause());
+    }, [visible]);
 
     useEffect(
         () => () => {
             active.current?.abort();
+            active.current = null;
         },
         [],
     );
@@ -330,15 +353,16 @@ function ParseForm({ config, refresh, userID }: { config: ParserConfig; refresh:
     function change(next: string) {
         setText(next);
         setProblem("");
-        setWork(undefined);
+        if (work) onLinkResult(undefined);
     }
 
     function reset() {
+        if (moving) return;
         active.current?.abort();
         active.current = null;
         setBusy(false);
         change("");
-        box.current?.focus();
+        window.requestAnimationFrame(() => box.current?.focus());
     }
 
     function cancelParse() {
@@ -363,7 +387,7 @@ function ParseForm({ config, refresh, userID }: { config: ParserConfig; refresh:
     }
 
     async function submit() {
-        if (active.current) return;
+        if (!visible || active.current || work) return;
         if (insufficient) {
             openWorkspaceWallet({ tab: "topup", category: "credits" });
             return;
@@ -377,10 +401,13 @@ function ParseForm({ config, refresh, userID }: { config: ParserConfig; refresh:
         active.current = controller;
         setProblem("");
         setBusy(true);
-        setWork(undefined);
         try {
-            const result = await submitMediaParse(text.trim(), price, controller.signal);
-            if (!controller.signal.aborted) setWork(result);
+            const session = captureUserSession();
+            if (session.userId !== userID) return;
+            const result = await submitMediaParse(text.trim(), price, AbortSignal.any([session.signal, controller.signal]));
+            controller.signal.throwIfAborted();
+            assertCurrentUserSession(session);
+            onLinkResult({ userID, work: result, importItem: createParsedMediaImporter() });
         } catch (e) {
             if (!controller.signal.aborted) {
                 setProblem(e instanceof Error ? e.message : "解析失败，请稍后重试");
@@ -395,159 +422,158 @@ function ParseForm({ config, refresh, userID }: { config: ParserConfig; refresh:
         }
     }
 
+    function analyzeCopy(value: string) {
+        if (!visible || active.current || !work) return;
+        const text = value.trim();
+        if (!text || text.length > 30000) {
+            message.warning("请选择 1 至 30000 字的文案或字幕");
+            return;
+        }
+        onUse({ kind: "text", text, name: text.slice(0, 30) });
+    }
+
+    async function transferMedia(item: ParsedMedia, action: "save" | "remake") {
+        if (!visible || !work || !importItem || active.current || (item.kind === "audio" && (work.preview || action === "remake"))) return;
+        const controller = new AbortController();
+        active.current = controller;
+        setMoving(true);
+        const close = message.loading(action === "save" ? "正在存入素材库…" : "正在导入参考素材…", 0);
+        try {
+            const session = captureUserSession();
+            if (session.userId !== userID) return;
+            const result = await importItem(item, action, work.title || work.platform, AbortSignal.any([controller.signal, session.signal]));
+            controller.signal.throwIfAborted();
+            assertCurrentUserSession(session);
+            if (action === "save") {
+                message.success("已存入素材库");
+            } else if (result.kind !== "audio") {
+                onUse({ kind: result.kind, name: result.name, resourceId: result.resourceId });
+            }
+        } catch (e) {
+            if (!controller.signal.aborted) message.error(e instanceof Error ? e.message : "导入失败，请下载后本地上传");
+        } finally {
+            close();
+            if (active.current === controller) {
+                active.current = null;
+                setMoving(false);
+            }
+        }
+    }
+
     const composerState = !text.trim() ? "idle" : invalid ? "error" : platform ? "detected" : "idle";
 
     return (
-        <div className="mp-flow">
-            <header className="mp-hero">
-                <div className="mp-hero-eyebrow">
-                    <span className="mp-live-dot" aria-hidden="true" />
-                    <span>{enabledCount > 0 ? `支持 ${enabledCount} 个主流平台 · ` : ""}视频 / 图集 / 实况 / 音频 / 字幕</span>
-                </div>
-                <div className="mp-hero-heading">
-                    <span className="mp-mark" aria-hidden="true">
-                        <Link2 size={20} />
-                    </span>
-                    <h1>素材解析</h1>
-                </div>
-                <p className="mp-intro">点「分享」→「复制链接」，将链接或整段分享口令粘贴到下方即可提取高清原素材。</p>
-            </header>
-
-            <section className="mp-composer" data-state={composerState}>
-                <textarea
-                    aria-label="作品分享链接或完整分享文案"
-                    ref={box}
-                    rows={3}
-                    maxLength={2048}
-                    value={text}
-                    readOnly={busy}
-                    spellCheck={false}
-                    placeholder="粘贴作品链接或整段分享文案（如抖音口令、小红书笔记、B站视频、即梦AI链接…）"
-                    onChange={(e) => change(e.target.value)}
-                    onKeyDown={(e) => {
-                        if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !busy) {
-                            e.preventDefault();
-                            void submit();
-                        }
-                    }}
-                />
-                <div className="mp-composer-dock">
-                    <div className="mp-detect" aria-live="polite">
-                        {!text.trim() ? (
-                            <span className="mp-help">支持提取：视频 · 图集 · 实况照片 · 音频 · 文案 · 字幕</span>
-                        ) : invalid ? (
-                            <span className="mp-warning">
-                                <AlertCircle size={15} />
-                                {invalid}
-                            </span>
-                        ) : (
-                            platform && (
-                                <div className="mp-detected-group">
-                                    <span className="mp-identified">
-                                        <img width={18} height={18} src={platformIcon(platform.id)} alt="" />
-                                        <span>已识别 · {platform.name}</span>
-                                    </span>
-                                    <div className="mp-detected-kinds">
-                                        {platform.kinds.slice(0, 4).map((kind) => (
-                                            <span key={kind} className="mp-kind-chip">
-                                                {kind}
-                                            </span>
-                                        ))}
-                                    </div>
-                                </div>
-                            )
-                        )}
-                    </div>
-
-                    <div className="mp-composer-actions">
-                        {text ? (
-                            <button
-                                className="mp-ghost-btn"
-                                type="button"
-                                disabled={busy}
-                                onClick={() => {
-                                    change("");
-                                    box.current?.focus();
+        <div className="mp-wrap" ref={mediaRoot}>
+            <div className="mp-flow">
+                {!work && (
+                    <>
+                        <section className="mp-composer" data-state={composerState}>
+                            <textarea
+                                aria-label="作品分享链接或完整分享文案"
+                                ref={box}
+                                rows={3}
+                                maxLength={2048}
+                                value={text}
+                                readOnly={busy}
+                                spellCheck={false}
+                                placeholder="粘贴作品链接或整段分享文案（如抖音口令、小红书笔记、B站视频、即梦AI链接…）"
+                                onChange={(e) => change(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !busy) {
+                                        e.preventDefault();
+                                        void submit();
+                                    }
                                 }}
-                            >
-                                <X size={14} />
-                                <span>清空</span>
-                            </button>
-                        ) : (
-                            <button className="mp-ghost-btn" type="button" onClick={() => void paste()}>
-                                <ClipboardPaste size={14} />
-                                <span>一键粘贴</span>
-                            </button>
-                        )}
+                            />
+                            <div className="mp-composer-dock">
+                                <div className="mp-detect" aria-live="polite">
+                                    {!text.trim() ? (
+                                        <span className="mp-help">支持提取：视频 · 图集 · 实况照片 · 音频 · 文案 · 字幕</span>
+                                    ) : invalid ? (
+                                        <span className="mp-warning">
+                                            <AlertCircle size={15} />
+                                            {invalid}
+                                        </span>
+                                    ) : (
+                                        platform && (
+                                            <div className="mp-detected-group">
+                                                <span className="mp-identified">
+                                                    <img width={18} height={18} src={platformIcon(platform.id)} alt="" />
+                                                    <span>已识别 · {platform.name}</span>
+                                                </span>
+                                                <div className="mp-detected-kinds">
+                                                    {platform.kinds.slice(0, 4).map((kind) => (
+                                                        <span key={kind} className="mp-kind-chip">
+                                                            {kind}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )
+                                    )}
+                                </div>
 
-                        <button type="button" className="mp-primary" aria-busy={busy} disabled={busy || Boolean(text.trim() && invalid)} onClick={() => void submit()}>
-                            {busy ? (
-                                <>
-                                    <Loader2 size={15} className="mp-spin" />
-                                    <span>正在解析…</span>
-                                </>
-                            ) : insufficient ? (
-                                "积分不足，去充值"
-                            ) : price > 0 ? (
-                                `立即解析 · ${parseCredits(price)} 积分`
-                            ) : (
-                                "免费解析"
-                            )}
+                                <div className="mp-composer-actions">
+                                    {text ? (
+                                        <button
+                                            className="mp-ghost-btn"
+                                            type="button"
+                                            disabled={busy}
+                                            onClick={() => {
+                                                change("");
+                                                box.current?.focus();
+                                            }}
+                                        >
+                                            <X size={14} />
+                                            <span>清空</span>
+                                        </button>
+                                    ) : (
+                                        <button className="mp-ghost-btn" type="button" onClick={() => void paste()}>
+                                            <ClipboardPaste size={14} />
+                                            <span>一键粘贴</span>
+                                        </button>
+                                    )}
+
+                                    <button type="button" className="mp-primary" aria-busy={busy} disabled={busy || Boolean(text.trim() && invalid)} onClick={() => void submit()}>
+                                        {busy ? (
+                                            <>
+                                                <Loader2 size={15} className="mp-spin" />
+                                                <span>正在解析…</span>
+                                            </>
+                                        ) : insufficient ? (
+                                            "积分不足，去充值"
+                                        ) : price > 0 ? (
+                                            `立即解析 · ${parseCredits(price)} 积分`
+                                        ) : (
+                                            "免费解析"
+                                        )}
+                                    </button>
+                                </div>
+                            </div>
+                        </section>
+
+                        <div className="mp-subline">
+                            <span className="mp-help">{price > 0 ? "每次解析成功后扣费，失败不扣费" : "当前免费使用"}</span>
+                        </div>
+                    </>
+                )}
+
+                {problem && (
+                    <div className="mp-alert" role="alert">
+                        <AlertCircle size={16} />
+                        <span>{problem}</span>
+                        <button type="button" className="mp-icon-btn" aria-label="关闭错误提示" onClick={() => setProblem("")}>
+                            <X size={14} />
                         </button>
                     </div>
-                </div>
-            </section>
-
-            <div className="mp-subline">
-                <span className="mp-help">{price > 0 ? "每次解析成功后扣费，失败不扣费" : "当前免费使用"}</span>
-            </div>
-
-            {problem && (
-                <div className="mp-alert" role="alert">
-                    <AlertCircle size={16} />
-                    <span>{problem}</span>
-                    <button type="button" className="mp-icon-btn" aria-label="关闭错误提示" onClick={() => setProblem("")}>
-                        <X size={14} />
-                    </button>
-                </div>
-            )}
-
-            {busy && <ParsingProgress platform={platform} onCancel={cancelParse} />}
-
-            {work && <MediaParseResult work={work} onReset={reset} />}
-
-            {!work && !busy && <PlatformsShowcase platforms={config.platforms} />}
-        </div>
-    );
-}
-
-export default function MediaParsePage() {
-    const query = useQuery(mediaParseQuery);
-    const userID = useUserStore((s) => s.user?.id);
-    return (
-        <WorkspacePage className="mp-page">
-            <div className="mp-wrap">
-                {query.isLoading ? (
-                    <div className="mp-center-state">
-                        <Spin />
-                    </div>
-                ) : query.isError && !query.data ? (
-                    <div className="mp-empty-box" role="alert">
-                        <p>{query.error.message}</p>
-                        <Button onClick={() => void query.refetch()}>重新加载</Button>
-                    </div>
-                ) : query.data?.enabled && userID ? (
-                    <ParseForm key={userID} config={query.data} refresh={() => void query.refetch()} userID={userID} />
-                ) : (
-                    <div className="mp-empty-box">
-                        <span className="mp-mark" aria-hidden="true">
-                            <Link2 size={20} />
-                        </span>
-                        <h1>素材解析暂未开放</h1>
-                        <p className="mp-intro">请稍后再来。</p>
-                    </div>
                 )}
+
+                {busy && <ParsingProgress platform={platform} onCancel={cancelParse} />}
+
+                {work && <MediaParseResult work={work} onReset={reset} actions={{ busy: moving, onMedia: transferMedia, onText: analyzeCopy }} />}
+
+                {!work && !busy && <PlatformsShowcase platforms={config.platforms} />}
             </div>
-        </WorkspacePage>
+        </div>
     );
 }

@@ -644,8 +644,16 @@ function normalizeUploadError(error: unknown): ResourceUploadError {
     return new ResourceUploadError(error instanceof Error ? error.message : "上传失败", { permanent: false, cause: error });
 }
 
-export async function importResourceFromUrl(url: string, kind: "image" | "video" | "audio" | "file", meta?: Omit<ResourceUploadMeta, "fileName">) {
-    const data = await http.post<{ resource: RemoteResource }>("/resources/import", { url, kind, width: meta?.width, height: meta?.height, durationMs: meta?.durationMs }, uploadRequestConfig(meta?.idempotencyKey));
+export async function importResourceFromUrl(url: string, kind: "image" | "video" | "audio" | "file", meta?: Omit<ResourceUploadMeta, "fileName"> & { timeoutMs?: number }) {
+    const session = meta?.signal || meta?.expectedUserId ? captureUserSession() : undefined;
+    const config = uploadRequestConfig(meta?.idempotencyKey);
+    if (meta?.timeoutMs && meta.timeoutMs > 0) config.timeout = meta.timeoutMs;
+    const data = await http.post<{ resource: RemoteResource }>("/resources/import", { url, kind, width: meta?.width, height: meta?.height, durationMs: meta?.durationMs }, session ? scopedUploadConfig(meta, config) : config);
+    if (session) {
+        assertCurrentUserSession(session);
+        meta?.signal?.throwIfAborted();
+        if (meta?.expectedUserId && data.resource.userId !== meta.expectedUserId) throw new Error("导入的素材不属于当前工作区");
+    }
     resourceCache.set(resourceCacheKey(data.resource.id), data.resource);
     return data.resource;
 }

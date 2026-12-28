@@ -14,6 +14,7 @@ import (
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/prompts"
 )
 
 const ecommerceProductAnchor = ecommerceagent.ProductAnchor
@@ -299,21 +300,33 @@ func (s *Service) storeEcommerceWorkbenchDirections(userID, projectID string, dr
 		return nil, err
 	}
 	req := ecommerceWorkbenchDirectionsRequest(projectID, draft)
-	knowledgeRequest := req
-	knowledgeRequest.Category = analysis.Brief.Category
-	_, knowledge, err := s.ecommerceCreativeContext(knowledgeRequest)
-	if err != nil {
-		return nil, err
+	// 旧版已入队的方向任务沿用提交时的规则，新的草稿在送入分析前已清空历史选择。
+	var knowledge []model.EcommerceKnowledgeEntry
+	var plans []ecommerceDirectionPlan
+	if draft.SkillMode != "manual" {
+		knowledgeRequest := req
+		knowledgeRequest.Category = analysis.Brief.Category
+		var err error
+		_, knowledge, err = s.ecommerceCreativeContext(knowledgeRequest)
+		if err != nil {
+			return nil, err
+		}
+		productAnalysis := runEcommerceProductAnalysis(ecommerceProductCategory(knowledgeRequest), req, knowledge)
+		plans = planEcommerceDirectionInputs(ecommerceWorkbenchDirectionInputs(analysis.Recommendations), knowledge, productAnalysis, "creative-directions")
 	}
 	item := &model.EcommerceCreativeRecommendation{ID: "ecr-" + newID(), UserID: userID, ProjectID: projectID, InputSignature: ecommerceRecommendationSignature(req), ProductCategory: analysis.Brief.Category, Platform: draft.Platform, Region: draft.Region, Language: draft.Language, Status: "ready"}
 	directions := make([]EcommerceCreativeDirection, 0, 4)
 	stored := make([]ecommerceStoredDirection, 0, 4)
-	productAnalysis := runEcommerceProductAnalysis(ecommerceProductCategory(knowledgeRequest), req, knowledge)
-	plans := planEcommerceDirectionInputs(ecommerceWorkbenchDirectionInputs(analysis.Recommendations), knowledge, productAnalysis, "creative-directions")
 	for i, rec := range analysis.Recommendations {
 		id := fmt.Sprintf("%s-direction-%d", item.ID, i+1)
 		strategy := map[string]any{"engine": "ecommerce-agent", "brief": analysis.Brief, "direction": rec, "contentType": draft.ImageType, "imageCount": draft.Count, "verifiedFacts": nonEmptyFacts(req), "platform": draft.Platform, "instruction": draft.Instruction, "knowledgeEntryIds": knowledgeIDs(knowledge), "knowledgeContext": knowledgeContext(knowledge), "knowledgeVersion": ecommerceagent.CreativeKnowledgeVersion}
-		plans[i].attach(strategy)
+		if draft.SkillMode == "manual" {
+			strategy["skillMode"] = "manual"
+			delete(strategy, "knowledgeEntryIds")
+			delete(strategy, "knowledgeContext")
+		} else {
+			plans[i].attach(strategy)
+		}
 		tags := append(append([]string{}, rec.VisualSystem.Palette...), rec.AspectRatio)
 		summary := rec.Style + "；" + rec.Why
 		visual := ecommerceDirectionVisualFrom(rec)
@@ -396,6 +409,7 @@ func (s *Service) RecommendEcommerceCreativeDirectionsContext(ctx context.Contex
 	if err := json.Unmarshal([]byte(project.DraftJSON), &draft); err != nil {
 		return nil, BadAuthRequest("商品草稿数据损坏")
 	}
+	draft.clearSkillSelection()
 	// The endpoint carries the current text fields; only the owned saved project
 	// supplies resource identities. Layout/model references never become product facts.
 	draft.ProductName, draft.Category, draft.Description = req.ProductName, req.Category, req.Description
@@ -524,6 +538,22 @@ func (draft EcommerceDraft) groupPrompt() string {
 	return b.String()
 }
 
+func commerceRemakePlanningRule(focus string) string {
+	// 商品图决定身份。分项借鉴时仅加入选中范围的观察规则，避免把参考图的其余内容带入成品。
+	var keys []string
+	switch focus {
+	case "layout":
+		keys = []string{"layout"}
+	case "style":
+		keys = []string{"light", "look"}
+	case "copy":
+		keys = []string{"copy"}
+	default:
+		keys = []string{"layout", "light", "look"}
+	}
+	return "\n【本次复刻要求优先于通用拍摄与版式示例】商品身份、包装和已核实资料仅来自自己的商品。按用户选定的范围观察案例，不移植参考品牌、原句和承诺。逐图记录可观察依据，模糊处不补全。referenceSummary 只记录原图观察，商品改编写入 images。\n" + prompts.RemakeRules(keys...)
+}
+
 // Prepare before billing/admission so the persisted task, model routing and
 // worker use one input snapshot and one normal task charge. No nested Agent run.
 func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]any, prompt string, pending ...*ecommerceSkillPlan) (string, error) {
@@ -531,8 +561,30 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 	if stringValue(metadata["source"]) != "ecommerce-agent" || stringValue(input["mode"]) != "text" {
 		return prompt, nil
 	}
-	delete(metadata, "ecommerceSkillWarnings")
+	// 新任务只使用后台匹配结果，不接受旧草稿或客户端回传的技能选择、执行记录。
+	_, hadSelection := metadata["ecommerceSkillIds"]
+	mode := stringValue(metadata["ecommerceSkillMode"])
+	for _, key := range []string{"ecommerceSkillIds", "ecommerceSkillMode", "ecommerceSkillWarnings", "ecommerceSkillProvenance", "ecommerceManagedSkills", "ecommerceSkillTrace"} {
+		delete(metadata, key)
+	}
+	var plan *ecommerceSkillPlan
+	if len(pending) > 0 && pending[0] != nil {
+		plan = pending[0]
+		plan.query = prompt
+	}
 	stage := stringValue(metadata["stage"])
+	if stage == "video-script" {
+		if !hadSelection && mode == "" {
+			return prompt, nil
+		}
+		metadata["ecommerceSkillMode"] = "auto"
+		resolved, err := s.commerceAutoVideoMethod(userID, stringValue(metadata["ecommerceProjectId"]), prompt, metadata, plan)
+		if err != nil {
+			return "", err
+		}
+		input["prompt"] = resolved
+		return resolved, nil
+	}
 	// The workbench sends directions as a one-line request and reads back
 	// {recommendationId, directions}; only this adapter writes that contract.
 	// The task runs on its own routed model and charge, so AI_MODE (the
@@ -553,6 +605,7 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 	if err := json.Unmarshal([]byte(project.DraftJSON), &draft); err != nil {
 		return "", BadAuthRequest("商品草稿数据损坏")
 	}
+	draft.clearSkillSelection()
 	// 复刻只创建候选稿，采用前不会把当前项目切到下一轮。
 	if stage == "planning" && metadata["ecommerceDraft"] != nil {
 		var candidate SaveEcommerceProjectRequest
@@ -561,26 +614,24 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 			return "", BadAuthRequest("策划草稿数据无效")
 		}
 		if candidate.Draft.CloneOptions["kind"] != "" {
+			candidate.Draft.clearSkillSelection()
 			candidate.Draft.CreativeRecommendationID, candidate.Draft.CreativeDirectionID = "", ""
 			candidate.Draft.PlanningTaskID, candidate.Draft.DirectionsTaskID = "", ""
 			if _, err := s.validateEcommerceDraft(userID, projectID, &candidate); err != nil {
 				return "", err
 			}
 			draft = candidate.Draft
-			metadata["ecommerceDraft"] = draft
 		}
+		metadata["ecommerceDraft"] = draft
 	}
-	var plan *ecommerceSkillPlan
-	if len(pending) > 0 && pending[0] != nil {
-		plan = pending[0]
+	if plan != nil {
 		plan.query = ecommerceSkillQuery(draft) + " " + prompt
 	}
-	const remakeRule = "\n【本次复刻要求优先于通用拍摄与版式示例】商品身份、包装和已核实资料仅来自自己的商品。按用户选定的借鉴范围观察案例，价值主张和文案用当前商品资料重写，不移植原品牌和承诺。允许保留对应参考图的构图、机位或光线。referenceSummary 只记录原图观察，商品改编写入 images。"
 	if legacy {
 		// Keep the existing workbench task, output contract and pricing. Use the
 		// same approved reference material without running a second model step.
 		if draft.CloneOptions["kind"] != "" {
-			prompt += remakeRule
+			prompt += commerceRemakePlanningRule(draft.CloneOptions["focus"])
 		}
 		prompt += "\n" + ecommerceagent.PlatformKnowledgePrompt(draft.Platform, draft.Region, draft.ImageType, draft.TypeOptions["purpose"])
 		request := ecommerceDraftKnowledgeRequest(draft)
@@ -633,19 +684,14 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 		if draft.Count < 1 || draft.Count > 30 {
 			return "", BadAuthRequest("请选择 1 到 30 张图片")
 		}
-		// Directions use a short prompt so the vision model answers in seconds.
-		// The reviewed knowledge base is applied in planning, where it shapes
-		// each page; here it only feeds the skill trace and stored strategy.
+		contentType := ecommerceDirectionsContentType(draft)
+		// Automatic matching uses a short prompt. The full knowledge is applied during planning.
 		knowledgeRequest := ecommerceDraftKnowledgeRequest(draft)
 		_, entries, err := s.ecommerceCreativeContext(knowledgeRequest)
 		if err != nil {
 			return "", err
 		}
 		productAnalysis := runEcommerceProductAnalysis(ecommerceProductCategory(knowledgeRequest), knowledgeRequest, entries)
-		// The system names the real content type, the brief adds the platform's
-		// reading habits, and the inspiration line keeps a repeated request from
-		// sending identical text.
-		contentType := ecommerceDirectionsContentType(draft)
 		prompt = ecommerceagent.FastDirectionsSystemFor(contentType) + "\n" + ecommerceFastDirectionsRequest(draft) + ecommerceagent.PlatformDirectionsBrief(draft.Platform, contentType) + "\n" + ecommerceagent.DirectionsInspirationLine(ecommerceDesignRand())
 		metadata["ecommerceSkillTrace"] = []any{productAnalysis.Invocation}
 		var previous model.EcommercePlan
@@ -779,18 +825,25 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 			metadata["ecommerceShotAssignments"] = assignments
 			prompt += "\n【逐屏拍摄与购买叙事·必须执行】按实际张数建立完整叙事，每屏回答不同购买问题、使用独立机位，不可循环同一机位。" + copyRule + "下列机位优先于前面的随机版式示例，视觉风格仍继承已选方向。\n" + strings.Join(assignments, "\n")
 		}
-		if draft.CloneOptions["kind"] != "" {
-			prompt += remakeRule
-		} else {
-			prompt += "\n" + ecommerceConversationMemory(project, draft)
-		}
-		prompt += "\n\n" + ecommerceagent.LayoutSafetyRule
-		prompt += draft.groupPrompt()
+		prompt += ecommercePlanningConstraints(project, draft)
 	}
-	prompt += "\n" + ecommerceagent.PlatformKnowledgePrompt(draft.Platform, draft.Region, draft.ImageType, draft.TypeOptions["purpose"])
-	prompt += ecommerceArtworkConstraints(draft)
+	prompt += ecommercePublicationConstraints(draft)
 	input["prompt"] = prompt
 	return prompt, nil
+}
+
+func ecommercePlanningConstraints(project *model.EcommerceProject, draft EcommerceDraft) string {
+	var extra string
+	if draft.CloneOptions["kind"] != "" {
+		extra = commerceRemakePlanningRule(draft.CloneOptions["focus"])
+	} else {
+		extra = "\n" + ecommerceConversationMemory(project, draft)
+	}
+	return extra + "\n\n" + ecommerceagent.LayoutSafetyRule + draft.groupPrompt()
+}
+
+func ecommercePublicationConstraints(draft EcommerceDraft) string {
+	return "\n" + ecommerceagent.PlatformKnowledgePrompt(draft.Platform, draft.Region, draft.ImageType, draft.TypeOptions["purpose"]) + ecommerceArtworkConstraints(draft)
 }
 
 const ecommerceWorkbenchAdapter = "workbench-v1"
@@ -835,13 +888,13 @@ func (s *Service) validateEcommerceWorkbenchDirections(userID string, input canv
 			}
 		}
 	}
-	if parseErr != nil {
+	if parseErr != nil && draft.SkillMode != "manual" {
 		if fallback, ok := ecommerceRecoverDirections(text, draft); ok {
 			analysis, parseErr, recovered = fallback, nil, true
 			slog.Info("ecommerce directions recovered from complete observations", "model", input.Config.Model)
 		}
 	}
-	if parseErr == nil && len(analysis.Recommendations) < 4 {
+	if draft.SkillMode != "manual" && parseErr == nil && len(analysis.Recommendations) < 4 {
 		if completed, ok := ecommerceCompleteDirections(analysis, draft); ok {
 			analysis, recovered = completed, true
 		}
@@ -984,11 +1037,14 @@ func appendMissingEcommercePromptRules(input canvasGenerationInput, draft Ecomme
 	if !strings.Contains(image.Prompt, ecommerceProductAnchor) {
 		image.Prompt = ecommerceProductAnchor + ", " + image.Prompt
 	}
-	if ecommercePeopleAllowed(draft) && !ecommerceHandsOnly(draft) && !strings.Contains(image.Prompt, ecommerceagent.HumanPhotographyKnowledge) {
+	if draft.SkillMode != "manual" && ecommercePeopleAllowed(draft) && !ecommerceHandsOnly(draft) && !strings.Contains(image.Prompt, ecommerceagent.HumanPhotographyKnowledge) {
 		image.Prompt += "\n" + ecommerceagent.HumanPhotographyKnowledge
 	}
 	if !strings.Contains(image.Prompt, ecommerceagent.LayoutSafetyRule) {
 		image.Prompt += "\n" + ecommerceagent.LayoutSafetyRule
+	}
+	if draft.SkillMode == "manual" {
+		return
 	}
 	if rules := ecommerceManagedImageRules(input.Metadata); rules != "" && !strings.Contains(image.Prompt, rules) {
 		image.Prompt += "\n" + rules
@@ -1057,6 +1113,9 @@ func appendEcommercePlatformQualityChecks(platform string, plan *model.Ecommerce
 }
 
 func applyEcommerceShotAssignments(input canvasGenerationInput, draft EcommerceDraft, plan *model.EcommercePlan) error {
+	if draft.SkillMode == "manual" {
+		return nil
+	}
 	raw, err := json.Marshal(input.Metadata["ecommerceShotAssignments"])
 	if err != nil {
 		return nil

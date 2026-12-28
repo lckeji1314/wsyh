@@ -906,7 +906,7 @@ func TestEcommerceSkillModelBudgetPreservesOrderAndRelevantText(t *testing.T) {
 	if room.tokens >= 16000-2048-4096-1024-4096 {
 		t.Fatal("missing output, system or reference reserve")
 	}
-	draft := EcommerceDraft{Count: 9, ImageType: "detail"}
+	draft := EcommerceDraft{Count: 9, SkillMode: "manual", ImageType: "detail"}
 	previous := room
 	if err := room.reserveBatches(canvasGenerationInput{Mode: "text", Metadata: map[string]any{"source": "ecommerce-agent", "stage": "planning", "ecommerceAgentAdapter": "workbench-v1", "ecommerceDraft": draft}}); err != nil || room.tokens >= previous.tokens || room.chars >= previous.chars {
 		t.Fatal("batch reserve", room, err)
@@ -935,34 +935,44 @@ func TestEcommerceSkillLongMethodsAtAdmission(t *testing.T) {
 	if err != nil || len(list) != 2 {
 		t.Fatal(err)
 	}
-	draft := EcommerceDraft{ProductName: "手冲咖啡", Category: "咖啡", Platform: "taobao", ImageType: "detail", Count: 1, Instruction: "咖啡手冲"}
-	if err := db.Model(project).Update("draft_json", mustJSON(draft)).Error; err != nil {
-		t.Fatal(err)
-	}
-	req := creationTextRequest()
-	req.Input["metadata"] = map[string]any{"source": "ecommerce-agent", "stage": "planning", "ecommerceProjectId": project.ID}
-	task, err := svc.CreateTask("user", req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stored, err := svc.repo.TaskForUser("user", task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var in canvasGenerationInput
-	if err := json.Unmarshal([]byte(stored.InputJSON), &in); err != nil {
-		t.Fatal(err)
-	}
-	if in.Prompt != task.Prompt || stored.Prompt != task.Prompt || strings.Contains(stored.InputJSON, "[[ecommerce-skill-") || utf8.RuneCountInString(task.Prompt) > 32000 || !strings.Contains(task.InputJSON, ecommerceSkillExcerptWarning) {
-		t.Fatal("inconsistent prompt", utf8.RuneCountInString(task.Prompt))
-	}
-	for _, item := range list {
-		if !strings.Contains(task.Prompt, item.Name+"保留原始标记。") {
-			t.Fatal("lost method", item.Name)
+	// 旧项目中即使残留已失效的手选项，新策划也应按商品自动匹配两份手册。
+	ids := []string{"managed:unavailable-legacy-method", "no-longer-installed"}
+	for _, mode := range []string{"manual", "auto"} {
+		draft := EcommerceDraft{ProductName: "手冲咖啡", Category: "咖啡", Platform: "taobao", ImageType: "detail", Count: 1, Instruction: "咖啡手冲", SkillMode: mode}
+		if mode == "manual" {
+			draft.SkillIDs = ids
 		}
-	}
-	var orders int64
-	if err := db.Model(&model.BillingOrder{}).Where("task_id = ?", task.ID).Count(&orders).Error; err != nil || orders != 1 {
-		t.Fatal("unexpected orders", orders, err)
+		if err := db.Model(project).Update("draft_json", mustJSON(draft)).Error; err != nil {
+			t.Fatal(err)
+		}
+		req := creationTextRequest()
+		req.Input["metadata"] = map[string]any{"source": "ecommerce-agent", "stage": "planning", "ecommerceProjectId": project.ID}
+		task, err := svc.CreateTask("user", req)
+		if err != nil {
+			t.Fatal(mode, err)
+		}
+		stored, err := svc.repo.TaskForUser("user", task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var in canvasGenerationInput
+		if err := json.Unmarshal([]byte(stored.InputJSON), &in); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(task.Prompt, ids[0]) || strings.Contains(task.Prompt, ids[1]) || !strings.Contains(stored.InputJSON, "ecommerceManagedSkills") {
+			t.Fatal("expected automatic matching without old choices", mode)
+		}
+		if in.Prompt != task.Prompt || stored.Prompt != task.Prompt || strings.Contains(stored.InputJSON, "[[ecommerce-skill-") || utf8.RuneCountInString(task.Prompt) > 32000 || !strings.Contains(task.InputJSON, ecommerceSkillExcerptWarning) {
+			t.Fatal("inconsistent prompt", mode, utf8.RuneCountInString(task.Prompt))
+		}
+		for _, item := range list {
+			if !strings.Contains(task.Prompt, item.Name+"保留原始标记。") {
+				t.Fatal(mode, "lost method", item.Name)
+			}
+		}
+		var orders int64
+		if err := db.Model(&model.BillingOrder{}).Where("task_id = ?", task.ID).Count(&orders).Error; err != nil || orders != 1 {
+			t.Fatal("unexpected orders", orders, err)
+		}
 	}
 }

@@ -1,4 +1,4 @@
-import { ChevronRight, Image as ImageIcon, Link2, PanelLeftClose, ScanFace, ScanLine, ShoppingBag, Users, Wallet } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, PanelLeftClose, ScanFace, ScanLine, ShoppingBag, Users, Wallet } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
@@ -45,6 +45,7 @@ const COLLAPSED_TITLE_KEYS: Record<string, string> = {
     home: "nav.collapsed.home",
     projects: "nav.collapsed.projects",
     canvas: "nav.collapsed.canvas",
+    remake: "nav.collapsed.remake",
     assets: "nav.collapsed.assets",
     skills: "nav.collapsed.skills",
     plugins: "nav.collapsed.plugins",
@@ -64,8 +65,8 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction,
                 { ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") },
                 ...(features.shortDramaEnabled ? [{ ...toolItem("projects", "/projects", t), title: t("nav.sidebar.projects"), tag: "New" as const }] : []),
                 { ...toolItem("canvas", "/canvas", t), title: t("nav.sidebar.canvas") },
-                ...(!isGuest ? [{ id: "remake", title: t("nav.sidebar.remake"), icon: ScanLine, to: "/remake" }] : []),
-                ...(!isGuest ? [{ id: "digital-human", title: t("nav.sidebar.digitalHuman"), icon: ScanFace, to: "/digital-human" }] : []),
+                ...(!isGuest || showParser ? [{ id: "remake", title: t("nav.sidebar.remake"), icon: ScanLine, to: isGuest ? "/toolbox/media-parse" : "/remake", tag: "Hot" as const }] : []),
+                { id: "digital-human", title: t("nav.sidebar.digitalHuman"), icon: ScanFace, to: "/digital-human", tag: "New" },
                 ...(features.ecommerceEnabled || isGuest ? [{ id: "ecommerce", title: t("nav.sidebar.ecommerce"), icon: ShoppingBag, to: "/ecommerce", tag: "Hot" as const }] : []),
             ],
         },
@@ -74,9 +75,8 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction,
             items: [
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
                 ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
-                ...(!isGuest ? [{ ...toolItem("mcp", "/mcp", t), title: t("nav.sidebar.mcp"), tag: "New" as const }] : []),
+                { ...toolItem("mcp", "/mcp", t), title: t("nav.sidebar.mcp"), tag: "New" },
                 { ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") },
-                ...(showParser ? [{ id: "toolbox-media-parse", title: t("nav.pageTitles.mediaParse"), icon: Link2, to: "/toolbox/media-parse" }] : []),
                 ...(!isGuest && features.taskCenterEnabled ? [{ id: "tasks", title: t("nav.sidebar.history"), icon: ImageIcon, to: "/tasks" }] : []),
             ],
         },
@@ -289,7 +289,7 @@ function NavGroup({ group, activeId, onNavigate, onLogout, collapsed }: { group:
 export function workspaceNavActiveId(pathname: string, section?: string | null) {
     const [slug = "home", tool] = pathname.split("/").filter(Boolean);
     if (slug === "create") return "home";
-    if (slug === "toolbox" && tool === "media-parse") return "toolbox-media-parse";
+    if (slug === "toolbox" && tool === "media-parse") return "remake";
     return slug === "settings" && section ? `settings:${section}` : slug;
 }
 
@@ -301,7 +301,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onExpand, onCollaps
     const { handleLogout } = useWorkspaceLogout();
     const { t, i18n } = useTranslation();
     const teamId = features.teamsEnabled ? teamIdFromPath(pathname) : undefined;
-    const { data: parser } = useQuery({ ...mediaParseQuery, enabled: !teamIdFromPath(pathname) });
+    const { data: parser } = useQuery({ ...mediaParseQuery, enabled: !user && !teamIdFromPath(pathname) });
     const showParser = parser?.enabled === true;
     const personalGroups = useMemo(() => buildNav(features, !user, t, showParser), [features, user, t, i18n.language, showParser]);
     const base = teamId ? `/teams/${encodeURIComponent(teamId)}` : "";

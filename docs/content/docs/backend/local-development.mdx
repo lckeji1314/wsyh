@@ -96,6 +96,39 @@ docker compose -f docker-compose.local.yml exec backend ffprobe -version
 
 验证时用一段尚未分析过、有明显切换的短视频，确认能查看各镜头的时间范围和关键帧。后端健康检查不执行抽帧。若任务显示“后台需安装 FFmpeg 和 ffprobe”或“后台视频分析需要安装 Python 3”，请在执行任务的后端环境中补齐工具，再重新分析。
 
+## 可选的技能脚本隔离服务
+
+默认关闭。技能安装、文档读取、联合提示与顺序任务均不执行 Python。原复刻服务的内嵌抽帧程序不走这条通道。只有显式的 `POST /api/skills/scripts/run` 可请求运行一个已审批的单文件脚本。脚本通过标准输入读取一个 JSON 对象，只能向标准输出返回一个 JSON 对象。输入上限 128 KiB，输出上限 1 MiB。不传目录、依赖包、其他技能、凭据或媒体文件，不支持联网、安装依赖和访问业务目录。需要外部服务或 FFmpeg 的脚本应另行评估。
+
+### 隔离与审批
+
+1. 仅在专用 Linux 环境部署，使用独立的非 root 账号 `yingce-sandbox` 和同名 IPC 组。该账号没有业务目录和业务密钥的权限。配置 [Rootless Docker 与 cgroup v2 资源委派](https://docs.docker.com/engine/security/rootless/tips/#limiting-resources)，包括 CPU、内存、交换空间和进程数。Docker CLI 为 `/usr/bin/docker`，守护进程套接字为该账号的 `/run/user/<UID>/docker.sock`。在该无根引擎注册 [gVisor runsc](https://gvisor.dev/docs/user_guide/systemd/) 为名为 `runsc` 的运行时，使用 root 所有的 `/usr/bin/runsc` 或 `/usr/local/bin/runsc` 绝对路径。先确认[无根运行时的设备访问控制](https://gvisor.dev/docs/user_guide/rootless/)可以正常启用。执行器会核对运行时、容器配置和实际生效的 cgroup 限额，不接受普通运行时替代。
+2. 从 `backend` 目录构建 `go build -trimpath -o yingce-skill-sandbox ./cmd/skill-sandbox`，由管理员将二进制置于 `/usr/local/bin`。使用 `backend/skill-sandbox/yingce-skill-sandbox.service` 作为独立 systemd 单元。安装前将 `__SANDBOX_UID__` 替换成专用执行器在宿主机上的数字 UID。先启动该账号的无根 Docker 引擎。单元使用 [ProtectHome 与定向挂载](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#ProtectHome=) 隐藏用户目录，仅让独立执行器连接该账号的引擎套接字。引擎重建套接字时须重启此单元。检查服务账户、目录权限和资源上限，仅将业务后端接入 IPC 组。不要把 Docker 套接字交给业务容器、前端或 Agent。
+3. 以执行器专用账号从已审核、已固定镜像摘要的本地 Python 3.13 slim 基础镜像构建 `backend/skill-sandbox/Dockerfile`。构建上下文限于 `backend/skill-sandbox/`，通过构建参数 `PYTHON_BASE` 传入已审核的镜像名及摘要，禁用构建网络。确认镜像包含 `/usr/bin/timeout` 和 `/usr/local/bin/python3`，没有额外卷、代理或密钥。审批文件使用构建后本地镜像的完整 ID（`sha256:` 加 64 位小写十六进制），运行时禁止拉取。
+4. 管理员逐项离线审查脚本源文件和输入输出用途。在 root 所有且不可由组或其他用户写入的 `/etc/yingce/skill-sandbox.json` 保存审批。仅 root 可写，执行器可读。下面的占位值不能直接启用。每次运行重新读取，脚本或版本变更需重新审核。撤销时移除对应条目，空列表、无效策略、未知版本均拒绝。
+
+```json
+{
+  "image": "sha256:<已审核镜像 ID>",
+  "allow": [
+    {
+      "skillId": "<已启用技能的 ID>",
+      "versionId": "<当前版本 ID>",
+      "path": "scripts/transform.py",
+      "sha256": "<该文件原始字节的 SHA256 小写十六进制>"
+    }
+  ]
+}
+```
+
+### 启用与验收
+
+- 在 root 管理的 `/etc/yingce/skill-sandbox.env` 指定 `CANVAS_SKILL_PYTHON_CLIENT_UID`，值为宿主机上可见的业务进程非零 UID。后端设置 `CANVAS_SKILL_PYTHON_WORKER_UID`，值为后端可见的专用执行器非零 UID。双方使用不同 UID，按内核提供的对端身份相互验证。用户命名空间映射不匹配时保持关闭。
+- 仓库根目录的 `docker-compose.skill-sandbox.yml` 是可选叠加配置，仅为后端加入 IPC 组并只读挂载 `/run/yingce-skill-sandbox`。将 `CANVAS_SKILL_PYTHON_WORKER_GID` 指定为该专用组的 GID。先启动独立服务并检查套接字。若 systemd 重建运行目录，需重新挂载后端目录。
+- 双方的 `CANVAS_SKILL_PYTHON_ENABLED` 均须显式设置为 `true`。先在独立验收环境用已审核的无害 JSON 转换程序验证授权和正常返回，核对未审批、版本变化、未加入、超时、超量输入输出、超并发、停服和取消请求时的失败与清理。监测容器资源限制及回收。未通过验收时保持生产开关关闭。
+- 网站单用户并发 1、每分钟 6 次，全局并发 2、每分钟 30 次。每次限 15 秒、0.5 CPU、256 MiB 内存、64 个进程、64 MiB 临时空间。容器以非 root 运行，无网络，只读根文件系统，无业务挂载。脚本无权请求更多资源。
+- 停用时先关闭后端开关，再停独立服务或撤销批准。不得改为宿主机调用 Python 来绕开隔离检查。
+
 ## 时间线字幕转写（whisper.cpp）
 
 时间线“字幕转写”由**本地 whisper.cpp server** 执行：后端将片段音频预处理为 16k mono wav 后，POST 到 `CANVAS_WHISPER_BASE_URL/inference`（whisper server 原生接口，`response_format=verbose_json`）。未配置该地址时，转写任务会立即明确失败，提示“撰写失败未配置本地转写服务”。

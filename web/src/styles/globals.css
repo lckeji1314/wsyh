@@ -19981,12 +19981,6 @@ html:not(.dark) .creation-custom-value {
     background: var(--user-page-bg);
 }
 
-:root:not([data-skin="longying-ink"]) .app-user-workspace .app-workspace-shell.is-spatial:not(.is-creation-workspace) .app-workspace-stage {
-    position: relative;
-    background-image: var(--user-stage-horizon);
-    background-repeat: no-repeat;
-}
-
 :root:not([data-skin="longying-ink"]) .app-user-workspace .app-workspace-shell.is-spatial:not(.is-creation-workspace) :is(.app-user-content, .app-workspace-grid, .workspace-route-content, .wb-shell, .ecs-shell, .plugins-page) {
     background: transparent;
 }

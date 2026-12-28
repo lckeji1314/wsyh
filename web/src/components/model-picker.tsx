@@ -33,6 +33,9 @@ type ModelPickerProps = {
     fullWidth?: boolean;
     disabled?: boolean;
     placeholder?: string;
+    ariaLabel?: string;
+    /** 窄屏隐藏侧栏时，有多个系列则先显示系列列表。 */
+    preferGroupListOnMobile?: boolean;
     onMissingConfig?: () => void;
     showSelectedPrice?: boolean;
     showOptionPrices?: boolean;
@@ -68,6 +71,8 @@ export function ModelPicker({
     fullWidth = false,
     disabled = false,
     placeholder = "选择模型",
+    ariaLabel = placeholder,
+    preferGroupListOnMobile = false,
     onMissingConfig,
     showSelectedPrice = true,
     showOptionPrices = showSelectedPrice,
@@ -99,7 +104,7 @@ export function ModelPicker({
     }, [open, onOpenChange]);
     const popoverRef = usePopoverAnchorAlign(open);
     const [availableHeight, setAvailableHeight] = useState(0);
-    const [activeGroupKey, setActiveGroupKey] = useState<string | null>(null);
+    const [requestedGroupKey, setActiveGroupKey] = useState<string | null>(null);
     const menuRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
     // 画布编辑器里的弹窗要和节点面板同色；其余入口跟随工作台浮层表面。
@@ -121,6 +126,8 @@ export function ModelPicker({
         return () => (groups ??= groupModelsForPicker(config, options));
     }, [config, options]);
     const optionGroups = open ? getOptionGroups() : [];
+    // 目录刷新可能撤掉当前系列，窄屏需要回到可选系列列表。
+    const activeGroupKey = optionGroups.find((group) => group.key === requestedGroupKey)?.key ?? null;
     const storedCurrent = value?.trim() || "";
     // 参数档位会在选中模型后由调用方归一到其能力配置，不能因为旧模型留下的参数而禁止切换。
     const selectionRequirements = requirements ? { ...requirements, videoSeconds: undefined, imageSize: undefined, options: undefined } : undefined;
@@ -179,8 +186,9 @@ export function ModelPicker({
         if (nextOpen && !options.length && !catalogPending) onMissingConfig?.();
         if (nextOpen) window.dispatchEvent(new CustomEvent("model-picker-open", { detail: pickerId }));
         if (nextOpen) {
-            const optionGroups = getOptionGroups();
-            setActiveGroupKey(optionGroups.find((group) => group.models.some((item) => item.models.includes(current)))?.key ?? null);
+            const groups = getOptionGroups();
+            const showSeries = preferGroupListOnMobile && groups.length > 1 && window.matchMedia?.("(max-width: 720px)").matches;
+            setActiveGroupKey(showSeries ? null : (groups.find((group) => group.models.some((item) => item.models.includes(current)))?.key ?? null));
         }
         setOpen(nextOpen);
     };
@@ -316,7 +324,7 @@ export function ModelPicker({
             className={cn("canvas-model-picker-menu creation-model-picker-menu max-w-[calc(100vw-24px)]", activeGroupKey === null ? "is-brand-list" : "is-model-list")}
             style={{ "--canvas-model-picker-available-height": `${availableHeight}px` } as CSSProperties}
             role="listbox"
-            aria-label={placeholder}
+            aria-label={ariaLabel}
             onKeyDown={handleMenuKeyDown}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
@@ -465,7 +473,7 @@ export function ModelPicker({
                     disabled={disabled}
                     aria-haspopup="listbox"
                     aria-expanded={open}
-                    aria-label={placeholder}
+                    aria-label={ariaLabel}
                     title={current ? pickerModelOptionLabel(config, current, showConfiguredModelName) : placeholder}
                     onKeyDown={handleTriggerKeyDown}
                 >

@@ -66,6 +66,10 @@ func ecommercePlanningBatchable(input canvasGenerationInput) (EcommerceDraft, bo
 }
 
 func ecommerceBatchOutline(metadata map[string]any, draft EcommerceDraft) []string {
+	// 仅兼容已入队的旧任务，避免给原有快照补入未确认的九屏大纲。
+	if draft.SkillMode == "manual" {
+		return nil
+	}
 	if len(draft.ProductionGroups) == 0 {
 		return ecommerceDetailOutline(metadata, draft.Count)
 	}
@@ -106,6 +110,9 @@ func ecommercePlanningBatchRanges(count int) [][2]int {
 // ecommercePlanningBatchPrompt asks one batch for its page range of the shared
 // whole-set outline (one entry per page).
 func ecommercePlanningBatchPrompt(prompt string, outline []string, span [2]int) string {
+	if outline == nil {
+		return fmt.Sprintf("%s\n\n【分批策划】先按手选方法规划整套图，遵守各分组的用途、张数、顺序和画幅。只输出整套中的第 %d–%d 张，images 恰好 %d 项，id 依次为 image-%d 至 image-%d。其余字段仍按整套撰写，详情图的 informationComponent 保留约定的分类和具体说明。", prompt, span[0], span[1], span[1]-span[0]+1, span[0], span[1])
+	}
 	count := len(outline)
 	var b strings.Builder
 	b.WriteString(prompt)

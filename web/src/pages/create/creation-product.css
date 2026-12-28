@@ -34,6 +34,7 @@
     padding-top: var(--workspace-reference-topbar);
     background-image: none !important;
 }
+:root[data-skin="classic"] .app-user-workspace .creation-home[data-empty],
 .dark .app-user-workspace .creation-home[data-empty] {
     --creation-home-bg: var(--user-page-bg);
 }

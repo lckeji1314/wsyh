@@ -625,28 +625,39 @@ export function PromptSection({
 
 export function ChoiceChips({
     label,
+    action,
     value,
     options,
     onChange,
     columns,
 }: {
     label: string;
+    action?: ReactNode;
     value: string;
     options: Array<{ value: string; label: string; caption?: string; title?: string; ratio?: number }>;
     onChange: (value: string) => void;
     columns?: number;
 }) {
+    const heading = action ? (
+        <div className="wb-field-heading">
+            <span className="wb-field-label">{label}</span>
+            {action}
+        </div>
+    ) : (
+        <span className="wb-field-label">{label}</span>
+    );
     if (options.length > 8) {
+        const Field = action ? "div" : "label";
         return (
-            <label className="wb-field">
-                <span className="wb-field-label">{label}</span>
+            <Field className="wb-field">
+                {heading}
                 <Select aria-label={label} value={value} onChange={onChange} options={options.map((option) => ({ value: option.value, label: option.caption ? `${option.label} · ${option.caption}` : option.label }))} />
-            </label>
+            </Field>
         );
     }
     return (
         <div className="wb-field">
-            <span className="wb-field-label">{label}</span>
+            {heading}
             <div className={cn("wb-choice-grid", options.some((option) => option.caption) && "has-caption")} role="radiogroup" aria-label={label} style={columns ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : undefined}>
                 {options.map((option) => (
                     <button key={option.value} type="button" role="radio" aria-checked={value === option.value} className={cn("wb-choice", value === option.value && "is-active")} title={option.title} onClick={() => onChange(option.value)}>

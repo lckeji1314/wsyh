@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -100,6 +101,42 @@ func mcpRemakeWithoutPrinted(value string, printed map[string]bool) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
+var mcpRemakeFactSeparator = regexp.MustCompile(`\]\s*\+\s*\[`)
+
+// 只有全部选中项都因当前证据缺失而无法判断时，才允许保留一个无文字的镜头。
+func (b mcpRemakeAnalysisBatch) unavailable(input mcpRemakeShotInput) bool {
+	if b.Options.Mode != "custom" || len(b.Options.Modules) == 0 {
+		return false
+	}
+	missing := false
+	for _, module := range b.Options.Modules {
+		switch module {
+		case "关键帧提取":
+			continue
+		case "运镜分析", "动作分析":
+			if input.motion {
+				return false
+			}
+		case "剪辑节奏":
+			if input.motion && input.adjacent {
+				return false
+			}
+		case "声音分析":
+			if input.audible {
+				return false
+			}
+		case "首尾帧提示词":
+			if input.first || input.last {
+				return false
+			}
+		default:
+			return false
+		}
+		missing = true
+	}
+	return missing
+}
+
 func (b mcpRemakeAnalysisBatch) parse(raw string, draft *mcpRemakeDraft) (mcpRemakePlan, error) {
 	p := mcpRemakePlan{Kind: draft.Source.Kind}
 	body := strings.TrimSpace(raw)
@@ -115,7 +152,10 @@ func (b mcpRemakeAnalysisBatch) parse(raw string, draft *mcpRemakeDraft) (mcpRem
 	}
 	wants := b.Options.wants
 	video, visual := p.Kind == "video", p.Kind != "text"
-	sound := video && b.Video && draft.Evidence.HasAudio && wants("声音分析")
+	var inputs []mcpRemakeShotInput
+	if video {
+		inputs = b.shotInputs(draft.Evidence)
+	}
 	printed := map[string]bool{}
 	for i, row := range parsed.Shots {
 		index := b.From + i
@@ -128,35 +168,70 @@ func (b mcpRemakeAnalysisBatch) parse(raw string, draft *mcpRemakeDraft) (mcpRem
 		if video {
 			shot := draft.Evidence.Shots[index-1]
 			t = mcpRemakeEvidence(shot)
-			frames := remakeAnalysisFrames(shot, b.FrameLimit)
-			if b.Video || len(frames) > 1 {
+			input := inputs[i]
+			t.AnalysisEvidence = input.evidence
+			if !b.Video {
+				if draft.Evidence.HasAudio {
+					t.AnalysisEvidence += "（未送音频）"
+				} else {
+					t.AnalysisEvidence += "（原片无音轨）"
+				}
+				if b.Options.continuity() && (index == b.From && b.From > 1 || index == b.To && b.To < len(draft.Evidence.Shots)) {
+					t.Uncertainty = "批次外的镜头未送入本次分析，跨批衔接需核对原片"
+				}
+				if input.motion && (wants("运镜分析") || wants("动作分析")) {
+					t.Uncertainty = mcpRemakeJoin("；", t.Uncertainty, "取样间的完整轨迹与速度待核实")
+				}
+				if input.motion && wants("剪辑节奏") {
+					note := "缺少相邻镜头边界画面，无法确认转场"
+					if input.adjacent {
+						note = "相邻端帧不足以确认转场类型"
+					}
+					t.Uncertainty = mcpRemakeJoin("；", t.Uncertainty, note)
+				}
+			}
+			if input.motion {
 				if wants("运镜分析") {
 					t.Motion = mcpRemakeText(row.Core.Motion)
 				}
 				if wants("动作分析") {
 					t.Action = mcpRemakeText(row.Core.Action)
 				}
-				if wants("剪辑节奏") {
+				if input.adjacent && wants("剪辑节奏") {
 					t.Rhythm = mcpRemakeText(row.Core.Rhythm)
 				}
 			} else {
-				t.Uncertainty = "单帧无法核实运动过程"
+				t.Uncertainty = mcpRemakeJoin("；", t.Uncertainty, "仅单一画面，无法核实运动过程或转场")
 			}
 			if wants("首尾帧提示词") {
-				if b.Video || slices.ContainsFunc(frames, func(f mcpRemakeSample) bool { return f.role == "首" }) {
+				if input.first {
 					t.FirstPrompt = mcpRemakeText(row.FirstPrompt)
+				} else {
+					t.Uncertainty = mcpRemakeJoin("；", t.Uncertainty, "未提供首帧")
 				}
-				if b.Video || slices.ContainsFunc(frames, func(f mcpRemakeSample) bool { return f.role == "尾" }) {
+				if input.last {
 					t.LastPrompt = mcpRemakeText(row.LastPrompt)
+				} else {
+					t.Uncertainty = mcpRemakeJoin("；", t.Uncertainty, "未提供尾帧")
 				}
 			}
-			if sound {
+			if b.Video && draft.Evidence.HasAudio && !input.audible && wants("声音分析") {
+				t.Uncertainty = mcpRemakeJoin("；", t.Uncertainty, "整镜检测为静音，未据画面补写声音")
+			}
+			if input.audible && wants("声音分析") {
 				for _, track := range [][2]string{{"台词", row.Core.Dialogue}, {"旁白", row.Core.Narration}, {"环境音", row.Core.Audio.Environment}, {"拟音", row.Core.Audio.Effects}, {"背景音乐", row.Core.Audio.Music}} {
 					if v := mcpRemakeText(track[1]); v != "" {
 						t.Sound = mcpRemakeJoin("；", t.Sound, track[0]+" · "+v)
 					}
 				}
+				if t.Sound == "" {
+					t.Uncertainty = mcpRemakeJoin("；", t.Uncertainty, "含音轨，未确认可辨声音")
+				}
 			}
+		} else if visual {
+			t.AnalysisEvidence = "图1 · 原始图片"
+		} else {
+			t.AnalysisEvidence = "仅原文"
 		}
 		if title := mcpRemakeText(row.Title); title != "" {
 			t.Title = title
@@ -168,8 +243,17 @@ func (b mcpRemakeAnalysisBatch) parse(raw string, draft *mcpRemakeDraft) (mcpRem
 		}
 		if visual {
 			if strings.HasPrefix(t.Facts, "[") && strings.HasSuffix(t.Facts, "]") {
-				if parts := strings.Split(t.Facts[1:len(t.Facts)-1], "]+["); len(parts) == 5 {
-					t.Facts = mcpRemakeJoin("；", parts[:4]...)
+				if parts := mcpRemakeFactSeparator.Split(t.Facts[1:len(t.Facts)-1], 6); len(parts) == 5 {
+					if !wants("色彩风格") {
+						parts[0] = ""
+					}
+					if !video || !inputs[i].motion || !wants("运镜分析") {
+						parts[2] = ""
+					}
+					if !video || !inputs[i].motion || !wants("动作分析") {
+						parts[3] = ""
+					}
+					t.Facts = mcpRemakeJoin("；", mcpRemakeText(parts[0]), mcpRemakeText(parts[1]), mcpRemakeText(parts[2]), mcpRemakeText(parts[3]))
 				}
 			}
 			if wants("角色提取") {
@@ -200,7 +284,7 @@ func (b mcpRemakeAnalysisBatch) parse(raw string, draft *mcpRemakeDraft) (mcpRem
 				t.Copy = mcpRemakeWithoutPrinted(copyText, here)
 			}
 		}
-		if mcpRemakeJoin("", t.Facts, t.Prompt, t.Subject, t.Scene, t.Props, t.Light, t.Motion, t.Action, t.Rhythm, t.Sound, t.Copy, t.FirstPrompt, t.LastPrompt) == "" {
+		if !(video && b.unavailable(inputs[i])) && mcpRemakeJoin("", t.Facts, t.Prompt, t.Subject, t.Scene, t.Props, t.Light, t.Motion, t.Action, t.Rhythm, t.Sound, t.Copy, t.FirstPrompt, t.LastPrompt) == "" {
 			return p, BadAuthRequest(fmt.Sprintf("第 %d 镜没有可用分析内容", index))
 		}
 		p.Shots = append(p.Shots, t)
@@ -210,7 +294,7 @@ func (b mcpRemakeAnalysisBatch) parse(raw string, draft *mcpRemakeDraft) (mcpRem
 	if visual && wants("色彩风格") {
 		p.Style = mcpRemakeText(o.Style)
 	}
-	if video && (wants("视频分镜") || wants("角色提取") || wants("动作分析") || wants("场景提取") || wants("道具提取")) {
+	if video && b.Options.continuity() {
 		p.Continuity = mcpRemakeText(o.Continuity)
 	}
 	if wants("文案拆解") {
@@ -282,6 +366,11 @@ func mcpApplyRemakeAnalysis(data map[string]any, results []string, tasks []model
 		part, err := b.parse(results[i], &draft)
 		if err != nil {
 			return err
+		}
+		if len(tasks) > 1 {
+			for j := range part.Shots {
+				part.Shots[j].AnalysisEvidence = fmt.Sprintf("第 %d 批 · %s", i+1, part.Shots[j].AnalysisEvidence)
+			}
 		}
 		p.Shots = append(p.Shots, part.Shots...)
 		dst, src := []*string{&p.Summary, &p.Style, &p.Continuity, &p.Hook, &p.Uncertainty}, []string{part.Summary, part.Style, part.Continuity, part.Hook, part.Uncertainty}

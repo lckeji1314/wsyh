@@ -21,6 +21,8 @@ const (
 )
 
 type (
+	EcommerceSkillContext                  = app.EcommerceSkillContext
+	EcommerceSkillSource                   = app.EcommerceSkillSource
 	SaveEcommerceProjectRequest            = app.SaveEcommerceProjectRequest
 	EcommerceMCPScriptRequest              = app.EcommerceMCPScriptRequest
 	EcommerceCreativeDirectionsRequest     = app.EcommerceCreativeDirectionsRequest
@@ -365,6 +367,14 @@ type (
 	AdminSkillPackageEditResult            = app.AdminSkillPackageEditResult
 	ShotRevisionInput                      = app.ShotRevisionInput
 	SkillCategory                          = app.SkillCategory
+	SkillChainPrepareRequest               = app.SkillChainPrepareRequest
+	SkillChainRequest                      = app.SkillChainRequest
+	SkillChainStep                         = app.SkillChainStep
+	SkillContextEntry                      = app.SkillContextEntry
+	SkillContextFile                       = app.SkillContextFile
+	SkillContextRef                        = app.SkillContextRef
+	SkillContextRequest                    = app.SkillContextRequest
+	SkillContextResult                     = app.SkillContextResult
 	SkillLibraryCategory                   = app.SkillLibraryCategory
 	SkillLibraryCategoryList               = app.SkillLibraryCategoryList
 	SkillLibraryCategoryMutationRequest    = app.SkillLibraryCategoryMutationRequest
@@ -385,6 +395,8 @@ type (
 	SkillPackageFileContent                = app.SkillPackageFileContent
 	SkillPackageFileItem                   = app.SkillPackageFileItem
 	SkillPreset                            = app.SkillPreset
+	SkillScriptRequest                     = app.SkillScriptRequest
+	SkillScriptResult                      = app.SkillScriptResult
 	SkillShowcaseMedia                     = app.SkillShowcaseMedia
 	StorageMigrationSummary                = app.StorageMigrationSummary
 	StyleProfileFavoriteRequest            = app.StyleProfileFavoriteRequest
@@ -452,6 +464,13 @@ type (
 	VideoCapabilityConfig                  = app.VideoCapabilityConfig
 	VideoDurationConfig                    = app.VideoDurationConfig
 	VideoReferenceConfig                   = app.VideoReferenceConfig
+	VideoSeriesPart                        = app.VideoSeriesPart
+	VideoSeriesPartState                   = app.VideoSeriesPartState
+	VideoSeriesPerformance                 = app.VideoSeriesPerformance
+	VideoSeriesPlan                        = app.VideoSeriesPlan
+	VideoSeriesReference                   = app.VideoSeriesReference
+	VideoSeriesState                       = app.VideoSeriesState
+	VideoSeriesView                        = app.VideoSeriesView
 	VoiceProfileSummary                    = app.VoiceProfileSummary
 	VoiceSelection                         = app.VoiceSelection
 	VoiceRateRequest                       = app.VoiceRateRequest

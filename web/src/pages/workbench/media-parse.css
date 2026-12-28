@@ -1,14 +1,8 @@
-/* 素材解析页（/toolbox/media-parse）：消费全站 --user-* / --product-accent-* / --r-* / --motion-* token。 */
-
-.mp-page {
-    background: radial-gradient(680px 260px at 50% -48px, color-mix(in srgb, var(--product-accent-violet) 12%, transparent), transparent 72%), var(--user-page-bg);
-}
-
+/* 解析与复刻工作台的分享链接面板。 */
 .mp-wrap {
     --mp-accent: var(--product-accent-violet);
     --mp-motion: var(--motion-dur-base) var(--motion-ease-out);
-    width: min(920px, 100%);
-    margin: clamp(16px, 5vh, 52px) auto 40px;
+    width: 100%;
     color: var(--user-ink);
     font-size: var(--fs-body);
     line-height: 1.6;
@@ -19,18 +13,6 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 18px;
-}
-
-.mp-center-state,
-.mp-empty-box {
-    display: grid;
-    place-items: center;
-    gap: 12px;
-    padding: 48px 24px;
-    text-align: center;
-    border: 1px solid var(--user-border);
-    border-radius: var(--r-2xl);
-    background: var(--user-surface);
 }
 
 .mp-help {
@@ -48,72 +30,6 @@
     font-weight: 500;
 }
 
-/* ---------- Hero ---------- */
-.mp-hero {
-    display: grid;
-    justify-items: center;
-    gap: 10px;
-    text-align: center;
-    margin-bottom: 4px;
-}
-
-.mp-hero-eyebrow {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 12px;
-    border: 1px solid var(--user-border);
-    border-radius: var(--r-full);
-    background: var(--user-surface);
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-}
-
-.mp-live-dot {
-    position: relative;
-    width: 7px;
-    height: 7px;
-    border-radius: var(--r-full);
-    background: var(--mp-accent);
-    flex-shrink: 0;
-}
-
-.mp-live-dot::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: var(--r-full);
-    background: var(--mp-accent);
-    animation: mp-pulse-ring 2.4s var(--motion-ease-out) infinite;
-}
-
-@keyframes mp-pulse-ring {
-    0% {
-        transform: scale(1);
-        opacity: 0.65;
-    }
-    70%,
-    100% {
-        transform: scale(2.3);
-        opacity: 0;
-    }
-}
-
-.mp-hero-heading {
-    display: inline-flex;
-    align-items: center;
-    gap: 12px;
-}
-
-.mp-hero-heading h1,
-.mp-empty-box h1 {
-    margin: 0;
-    font-size: clamp(22px, 3cqw, 28px);
-    font-weight: 650;
-    letter-spacing: var(--ls-title);
-    line-height: 1.25;
-}
-
 .mp-mark {
     display: grid;
     width: 40px;
@@ -129,14 +45,6 @@
 .mp-mark-sm {
     width: 36px;
     height: 36px;
-}
-
-.mp-intro {
-    margin: 0;
-    max-width: 640px;
-    text-wrap: balance;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-body);
 }
 
 /* ---------- Command Composer ---------- */
@@ -1478,7 +1386,6 @@
     .mp-marquee-dup {
         display: none;
     }
-    .mp-live-dot::after,
     .mp-scan-beam {
         animation: none;
     }
@@ -1500,7 +1407,6 @@
     display: none;
 }
 
-.no-motion .mp-live-dot::after,
 .no-motion .mp-scan-beam {
     animation: none;
 }
@@ -1541,12 +1447,43 @@
 }
 
 @media (max-width: 640px) {
-    .mp-wrap {
-        margin-top: 8px;
-        padding-bottom: 72px;
-    }
     .mp-gallery-card,
     .mp-extra-card {
         padding: 14px;
     }
+}
+
+/* 每组操作只作用于当前选中的媒体，窄屏可换行，避免挤压原有下载区。 */
+.mp-handoff {
+    display: flex;
+    gap: var(--space-2);
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.mp-darkroom-actions > .mp-handoff {
+    flex-basis: 100%;
+}
+
+.mp-handoff > .mp-action-btn {
+    flex: 1 1 6rem;
+    white-space: nowrap;
+    padding-inline: var(--space-2);
+}
+
+.mp-photo-card > .mp-handoff {
+    gap: var(--space-1);
+    padding: 0 10px var(--space-2);
+    background: var(--user-surface);
+}
+
+.mp-photo-card > .mp-handoff > .mp-action-btn {
+    flex-basis: 5.75rem;
+    padding-inline: var(--space-1);
+    font-size: var(--fs-caption);
+}
+
+.mp-result :is(.mp-action-btn, .mp-tab-btn, .mp-live-pill, .mp-darkroom-switcher button):disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
 }

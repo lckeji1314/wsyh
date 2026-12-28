@@ -289,13 +289,36 @@ export class EcommerceDraftParseError extends Error {
 }
 
 // 只有历史卡片、已提交需求等只读预览可跳过损坏的草稿。恢复和写入不能用空草稿覆盖原项目。
+// 旧项目和浏览器缓存可能含已下线的手选字段。只清理新一轮的工作副本。
+export function automaticCommerceDraft(draft: EcommerceDraft): EcommerceDraft {
+    const current = { ...draft, skillIds: [] } as EcommerceDraft & { skillMode?: string; videoSkillMode?: string; videoSkillIds?: string[] };
+    delete current.skillMode;
+    delete current.videoSkillMode;
+    delete current.videoSkillIds;
+    return current;
+}
+
+// 与原方案的比较只忽略下线的选项，不重写作品、已提交的提示词或其他输入。
+export function automaticCommercePlan(plan: EcommercePlan | null): EcommercePlan | null {
+    if (!plan?.inputSignature) return plan;
+    try {
+        const signature = JSON.parse(plan.inputSignature);
+        if (!Array.isArray(signature?.skillIds) || (!signature.skillIds.length && !signature.skillMode)) return plan;
+        signature.skillIds = [];
+        delete signature.skillMode;
+        return { ...plan, inputSignature: JSON.stringify(signature) };
+    } catch {
+        return plan;
+    }
+}
+
 export function projectDraft(project: EcommerceProject, mode?: "restore"): EcommerceDraft;
 export function projectDraft(project: EcommerceProject, mode: "preview"): EcommerceDraft | undefined;
 export function projectDraft(project: EcommerceProject, mode: "restore" | "preview" = "restore"): EcommerceDraft | undefined {
     try {
         const saved = JSON.parse(project.draftJson);
         if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error("草稿格式无效");
-        return { ...emptyEcommerceDraft(), ...normalizeEcommerceReferenceGroups(saved), creativeOptions: { ...defaultEcommerceCreativeOptions, ...saved.creativeOptions } };
+        return { ...emptyEcommerceDraft(), ...automaticCommerceDraft(normalizeEcommerceReferenceGroups(saved)), creativeOptions: { ...defaultEcommerceCreativeOptions, ...saved.creativeOptions } };
     } catch (cause) {
         if (mode === "preview") return undefined;
         throw new EcommerceDraftParseError(project.id, cause);
@@ -305,7 +328,7 @@ export function projectDraft(project: EcommerceProject, mode: "restore" | "previ
 export function projectPlan(project: EcommerceProject, mode?: "restore"): EcommercePlan | null {
     try {
         const plan = JSON.parse(project.planJson);
-        if (validEcommercePlanImages(plan)) return plan;
+        if (validEcommercePlanImages(plan)) return automaticCommercePlan(plan);
         if (plan?.images === null && validImageList(plan.previousImages ?? [])) return null;
         if (plan && typeof plan === "object" && !Array.isArray(plan) && !Object.keys(plan).length) return null;
     } catch {
@@ -348,7 +371,7 @@ export function saveEcommerceProject(project: EcommerceProject, draft: Ecommerce
     return http.put<EcommerceProject>(`/ecommerce/projects/${encodeURIComponent(project.id)}`, {
         revision: project.revision,
         name: draft.productName || project.name,
-        draft: { ...draft, skillIds: hasSkillLibraryAccess() ? draft.skillIds : [] },
+        draft: automaticCommerceDraft(draft),
         // Round-mode saves never upload archived rounds. The active plan is the
         // only plan the server stores on the project row.
         ...(plan ? { plan: options?.historyMode === "rounds" ? { ...plan, previousImages: undefined } : plan } : {}),

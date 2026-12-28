@@ -8,14 +8,18 @@ import { SegmentedControl } from "@/components/ui/base/segmented-control/segment
 import { AppModal } from "@/components/ui/product/app-modal";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { systemModelQuoteRequest } from "@/lib/model-pricing";
+import { modelPromptLengthError } from "@/lib/model-selection";
+import { validateSource } from "@/lib/remake/analyze";
 import { assertCurrentUserSession, captureUserSession, getActiveUserScope } from "@/lib/user-scope";
+import { workspaceTeamId } from "@/lib/workspace-routes";
 import { useEffectiveConfig } from "@/stores/use-config-store";
 import { ecommerceRemakeStorage } from "@/services/ecommerce-session";
-import { defaultEcommerceCreativeOptions, getEcommerceSkillPrompt, type EcommerceDraft, type EcommercePlan, type EcommerceReference } from "@/services/api/ecommerce";
+import { defaultEcommerceCreativeOptions, type EcommerceDraft, type EcommercePlan, type EcommerceReference } from "@/services/api/ecommerce";
 import { parseBackendGenerationResult, prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { quoteModel } from "@/services/api/logical-models";
+import { analyzeRemakeMedia, RemakeMediaUnavailableError } from "@/services/api/remake-media";
 import { ApiError } from "@/services/api/request";
-import { refreshResource, resourceStorageKey, resolveResourceVariantUrl, uploadResourceFile } from "@/services/api/resources";
+import { refreshResource, resourceIdFromStorageKey, resourceStorageKey, resolveResourceVariantUrl, uploadResourceFile, type RemoteResource } from "@/services/api/resources";
 import { createGenerationTask, isGenerationTaskTerminalError, waitForGenerationTask } from "@/services/api/task-center";
 import { displayImageSizeChoices, formatCommerceCredits, imageSizeLabel } from "./catalog";
 import { importCommerceImageTransfer, remainingCommerceImages, type CommerceImageTransfer } from "./image-transfer";
@@ -23,7 +27,7 @@ import { commercePlanningReferenceCount } from "./model-context";
 import { commerceInputSignature, parsePlannerOutput } from "./planner";
 import { RatioPicker } from "./ratio-picker";
 import { ReferenceModePanel } from "./reference-mode-panel";
-import { advertisingGoals, readVideoRemake, videoRemakePrompt, type VideoRemakeCandidate, type VideoRemakeSource, type VideoScriptDraft, type VideoSource } from "./video-script-plan";
+import { advertisingGoals, readVideoRemake, videoRemakePrompt, videoRemakeTimeline, type VideoRemakeCandidate, type VideoRemakeSource, type VideoScriptDraft, type VideoSource } from "./video-script-plan";
 import { commerceMinimumImageReferenceCount, prepareCommercePlanningPayload } from "./workflow";
 import "./remake.css";
 
@@ -97,21 +101,49 @@ function imageRequest(draft: EcommerceDraft, settings: Settings, planningModel: 
     };
 }
 
-async function videoReference(video: VideoInput, check: () => void) {
+function videoReferenceKey(video?: VideoInput) {
+    return JSON.stringify([video?.resourceId, video?.startMs, video?.endMs]);
+}
+
+async function videoReference(video: VideoInput, check: () => void, signal: AbortSignal, clip?: RemoteResource) {
     let { resourceId, name, size } = video;
     const { startMs, endMs, durationMs, width, height } = video;
     if (startMs !== 0 || endMs !== durationMs) {
-        const { trimVideoSegment } = await import("@/lib/canvas/canvas-video-segment");
-        check();
-        const blob = await trimVideoSegment({ storageKey: resourceStorageKey(resourceId) }, { startMs, endMs }, durationMs);
-        check();
         name = "参考片段.mp4";
-        const clip = await uploadResourceFile(blob, "video", { fileName: name, durationMs: endMs - startMs, width, height });
-        if (clip.kind !== "video" || clip.status !== "ready" || !clip.id) throw new Error("片段上传未完成，请稍后重试");
+        if (!clip) {
+            const { trimVideoSegment } = await import("@/lib/canvas/canvas-video-segment");
+            check();
+            const blob = await trimVideoSegment({ storageKey: resourceStorageKey(resourceId) }, { startMs, endMs }, durationMs, undefined, signal);
+            check();
+            clip = await uploadResourceFile(blob, "video", { fileName: name, durationMs: endMs - startMs, width, height, signal });
+        }
+        check();
+        if (!clip.id || clip.id === resourceId || clip.kind !== "video" || clip.status !== "ready" || (!workspaceTeamId && clip.userId !== getActiveUserScope())) throw new Error("参考片段不可用，请重新选择");
         resourceId = clip.id;
         size = clip.size;
     }
     return { id: resourceId, storageKey: resourceStorageKey(resourceId), name, url: "", type: "video", width, height, bytes: size, durationMs: endMs - startMs };
+}
+
+// 取证与模型读取同一份视频或裁片。原片绝对起点只在 readVideoRemake 回填一次。
+async function referenceTimeline(media: Awaited<ReturnType<typeof videoReference>>, signal: AbortSignal, onProgress: (stage: string) => void) {
+    if (workspaceTeamId || !resourceIdFromStorageKey(media.id) || media.durationMs > 600_000 || media.bytes > 512 * 1024 * 1024 || media.width * media.height > 8192 * 4320) return;
+    onProgress("正在核对参考视频切点");
+    try {
+        const evidence = await analyzeRemakeMedia(media.id, { signal, extractAudio: false, cancelOnAbort: false, onProgress });
+        validateSource({ kind: "video", resourceId: media.id, name: media.name }, evidence);
+        if (Math.abs(evidence.durationMs - media.durationMs) > 500) throw new Error("视频时长与参考片段不符，请重新选择");
+        return videoRemakeTimeline(evidence);
+    } catch (error) {
+        signal.throwIfAborted();
+        // 暂时无法拆镜时仍可直接分析视频。权限、取消、素材或证据不匹配均须中止。
+        if (error instanceof RemakeMediaUnavailableError) return;
+        if (error instanceof ApiError) {
+            const status = error.status && error.status !== 200 ? error.status : error.code;
+            if (status === 429 || status === 42901 || status === 502 || status === 503 || status === 504) return;
+        }
+        throw error;
+    }
 }
 
 export function RemakePanel({ kind, projectId, draft, plan, planningModel, sources, uploader, product, disabled, hasPlan, example, onExampleHandled, onAdoptImage, onAdoptVideo }: Props) {
@@ -136,10 +168,13 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
     const player = useRef<HTMLVideoElement>(null);
     const summary = useRef<HTMLElement>(null);
     const mounted = useRef(false);
+    const videoPreparation = useRef<AbortController | undefined>(undefined);
+    const cachedClip = useRef<{ scope: string; referenceKey: string; id: string } | undefined>(undefined);
     const locked = useRef(false);
     const available = () => mounted.current && getActiveUserScope() === scope;
     const change = (patch: Partial<Settings>) => {
         const next = { ...latest.current, ...patch };
+        if (cachedClip.current && cachedClip.current.referenceKey !== videoReferenceKey(next.video)) cachedClip.current = undefined;
         latest.current = next;
         if (available()) setSettings(next);
         void storage.write(JSON.stringify(next)).catch(() => {
@@ -167,6 +202,8 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
         return () => {
             current = false;
             mounted.current = false;
+            videoPreparation.current?.abort();
+            cachedClip.current = undefined;
         };
     }, [storage]);
 
@@ -186,7 +223,7 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
     const selectedRange = !!video && (video.startMs > 0 || video.endMs < video.durationMs);
     const validVideo = video && video.durationMs > 0 && video.width > 0 && video.height > 0 && video.startMs >= 0 && video.endMs <= video.durationMs && video.endMs - video.startMs >= 100;
     const duration = settings.duration ?? (video ? Math.max(1, Math.round((video.endMs - video.startMs) / 1000)) : 0);
-    const referenceKey = JSON.stringify(isVideo ? [video?.resourceId, video?.startMs, video?.endMs] : images.map((item) => item.resourceId));
+    const referenceKey = isVideo ? videoReferenceKey(video) : JSON.stringify(images.map((item) => item.resourceId));
     const signature = isVideo ? JSON.stringify([commerceInputSignature(draft), referenceKey, settings.ratio, duration, settings.goal, settings.videoFocus, settings.brief, plan?.confirmedFacts, planningModel]) : commerceInputSignature(requestDraft);
     const current = candidate?.signature === signature && candidate.kind === kind;
     const sameReference = candidate?.referenceKey === referenceKey && candidate.kind === kind;
@@ -338,36 +375,62 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
         setError("");
         setReconnect(false);
         setStage("正在准备参考素材");
-        const identity = captureUserSession();
-        const check = () => {
-            assertCurrentUserSession(identity);
-            if (!available()) throw new Error("已离开复刻工作区");
-        };
         try {
+            const identity = captureUserSession();
+            const check = () => {
+                assertCurrentUserSession(identity);
+                videoPreparation.current?.signal.throwIfAborted();
+                if (!available()) throw new Error("已离开复刻工作区");
+                if (isVideo && videoReferenceKey(latest.current.video) !== referenceKey) throw new Error("参考片段已变化，请重新分析");
+            };
             const base = { projectId, mode: "text" as const, config: { ...config, model: planningModel, taskWorkflowProvider: "model" as const } };
             const metadata = { source: "ecommerce-agent", ecommerceProjectId: projectId };
             let input: Awaited<ReturnType<typeof prepareBackendGenerationTask>>;
             let snapshot: Pending;
             if (isVideo && video) {
-                if (selectedRange) setStage("正在截取参考片段");
-                const media = await videoReference(video, check);
+                videoPreparation.current = new AbortController();
+                const signal = AbortSignal.any([identity.signal, videoPreparation.current.signal]);
+                const cached = cachedClip.current;
+                let clip: RemoteResource | undefined;
+                if (selectedRange && cached?.scope === identity.scope && cached.referenceKey === referenceKey) {
+                    setStage("正在核对参考片段");
+                    clip = await refreshResource(cached.id).catch((error) => {
+                        if (error instanceof ApiError && (error.status === 404 || error.code === 404)) cachedClip.current = undefined;
+                        throw error;
+                    });
+                    check();
+                    cachedClip.current = undefined;
+                    if (clip.id !== cached.id || clip.userId !== identity.userId) throw new Error("参考片段与当前账号或选段不符，请重新选择");
+                } else if (selectedRange) setStage("正在截取参考片段");
+                const media = await videoReference(video, check, signal, clip);
                 check();
+                if (selectedRange && !workspaceTeamId) cachedClip.current = { scope: identity.scope, referenceKey, id: media.id };
                 if (videoLimit && media.bytes > videoLimit) throw new Error("片段超过模型限制，请缩短选取范围");
-                const source = { resourceId: video.resourceId, name: video.name, startMs: video.startMs, endMs: video.endMs, ratio: settings.ratio === "follow" ? imageSizeLabel(video.width + "x" + video.height) : settings.ratio };
+                const timeline = await referenceTimeline(media, signal, setStage);
+                check();
+                const source = {
+                    resourceId: video.resourceId,
+                    name: video.name,
+                    startMs: video.startMs,
+                    endMs: video.endMs,
+                    ratio: settings.ratio === "follow" ? imageSizeLabel(video.width + "x" + video.height) : settings.ratio,
+                    ...(timeline?.silent ? { silent: true } : {}),
+                };
                 const script: VideoScriptDraft = { duration, goal: settings.goal, brief: settings.brief.trim(), platform: draft.platform, shots: [] };
                 const prompt = videoRemakePrompt(draft, plan, script, frames, imageCount, source, settings.videoFocus, sourceSummary);
+                const enriched = timeline ? timeline.text + "\n" + prompt : prompt;
                 input = await prepareBackendGenerationTask({
                     ...base,
-                    prompt,
+                    signal,
+                    prompt: timeline && modelPromptLengthError(config, planningModel, "text", enriched) ? prompt : enriched,
                     referenceVideos: [media],
                     referenceImages: frames.slice(0, imageCount).map(({ resourceId, label }) => ({ id: resourceId, name: label, type: "image/*", dataUrl: "", storageKey: resourceStorageKey(resourceId) })),
-                    metadata: { ...metadata, stage: "video-script" },
+                    metadata: { ...metadata, stage: "video-script", ecommerceSkillMode: "auto" },
                 });
                 snapshot = { kind: "video", signature, referenceKey, source, script, sourceIds: frames.map((item) => item.resourceId), taskId: "" };
             } else {
-                const skill = requestDraft.skillIds.length ? await getEcommerceSkillPrompt(requestDraft.skillIds) : "";
                 check();
-                const payload = await prepareCommercePlanningPayload(requestDraft, maxImages, skill, check);
+                const payload = await prepareCommercePlanningPayload(requestDraft, maxImages, "", check);
                 check();
                 if (payload.referenceImages.length !== imageCount) {
                     change({ images: payload.draft.layoutReferences || images });
@@ -396,6 +459,7 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
         } catch (cause) {
             if (available()) setError(errorText(cause));
         } finally {
+            videoPreparation.current = undefined;
             locked.current = false;
             if (available()) setStage("");
         }

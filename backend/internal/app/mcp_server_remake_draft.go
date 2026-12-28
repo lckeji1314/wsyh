@@ -64,6 +64,7 @@ type mcpRemakeShot struct {
 	Title            string `json:"title"`
 	Prompt           string `json:"prompt"`
 	Facts            string `json:"facts,omitempty"`
+	AnalysisEvidence string `json:"analysisEvidence,omitempty"`
 	Uncertainty      string `json:"uncertainty,omitempty"`
 	Motion           string `json:"motion,omitempty"`
 	Action           string `json:"action,omitempty"`

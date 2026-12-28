@@ -319,27 +319,22 @@ func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"status": req.Status})
 	}))
-	r.POST("/ecommerce/skills/prompt", requireSkillAccess(svc), func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
+	r.POST("/ecommerce/skills/prompt", requireSkillAccess(svc), withUser(svc, func(c *gin.Context, user *model.User) {
 		var req struct {
 			SkillIDs []string `json:"skillIds"`
 		}
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := decodeStrictJSON(c, &req, 8<<10); err != nil {
 			failBind(c, err)
 			return
 		}
-		prompt, err := svc.EcommerceSkillPrompt(user.ID, req.SkillIDs)
+		prepared, err := svc.PrepareEcommerceSkills(c.Request.Context(), user.ID, req.SkillIDs)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"prompt": prompt})
-	})
+		c.Header("Cache-Control", "private, no-store")
+		ok(c, prepared)
+	}))
 	r.GET("/ecommerce/projects", withUser(svc, func(c *gin.Context, user *model.User) {
 		page, pageErr := strconv.Atoi(c.DefaultQuery("page", "1"))
 		pageSize, sizeErr := strconv.Atoi(c.DefaultQuery("pageSize", "100"))

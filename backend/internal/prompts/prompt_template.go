@@ -118,11 +118,17 @@ func (s *Service) AdminPromptTemplates(actor *model.User) ([]model.PromptTemplat
 	if err := s.requireAdmin(actor); err != nil {
 		return nil, nil, err
 	}
-	templates, err := s.repo.PromptTemplates()
+	// 已下线的规则仍可存在于旧数据库中。只加载当前目录允许管理的通用模板。
+	definitions := promptDefinitions()
+	operations := make([]string, 0, len(definitions))
+	for _, definition := range definitions {
+		operations = append(operations, definition.Operation)
+	}
+	templates, err := s.repo.PromptTemplates(operations)
 	if err != nil {
 		return nil, nil, err
 	}
-	return templates, promptDefinitions(), nil
+	return templates, definitions, nil
 }
 
 func (s *Service) CreatePromptTemplate(actor *model.User, req PromptTemplateRequest) (*model.PromptTemplate, error) {
@@ -197,6 +203,9 @@ func (s *Service) DeletePromptTemplate(actor *model.User, id string) error {
 	template, err := s.repo.PromptTemplate(id)
 	if err != nil {
 		return err
+	}
+	if _, ok := PromptDefinition(template.Operation); !ok {
+		return kernel.BadAuthRequest("提示词模板类型已经失效")
 	}
 	if template.Enabled {
 		return kernel.BadAuthRequest("启用中的版本不能删除，请先启用同类型的其他版本")

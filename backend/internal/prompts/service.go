@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -21,8 +22,8 @@ func New(repo *repository.Repository, admin AdminGate) *Service {
 }
 
 func (s *Service) requireAdmin(user *model.User) error {
-	if s == nil || s.admin == nil {
-		return nil
+	if s == nil || s.admin == nil || user == nil || user.ID == "" {
+		return kernel.Forbidden("需要管理员权限")
 	}
 	return s.admin.RequireAdmin(user)
 }

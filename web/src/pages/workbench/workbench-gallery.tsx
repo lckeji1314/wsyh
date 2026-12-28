@@ -406,6 +406,7 @@ const BatchCard = memo(function BatchCard({ batch, kind, actions, busyTaskIds, p
 export function WorkbenchGallery({
     kind,
     productVideo,
+    seriesHistory,
     batches,
     loading,
     filter,
@@ -422,6 +423,7 @@ export function WorkbenchGallery({
 }: {
     kind: WorkbenchKind;
     productVideo?: boolean;
+    seriesHistory?: ReactNode;
     batches: GalleryBatch[];
     loading: boolean;
     filter: GalleryFilter;
@@ -461,6 +463,7 @@ export function WorkbenchGallery({
             onFilterChange={onFilterChange}
             search={{ value: query, onChange: onQueryChange }}
             onRefresh={onRefresh}
+            beforeContent={seriesHistory && <div className="wb-series-history">{seriesHistory}</div>}
         >
             {loading && !batches.length ? (
                 <div className="artwork-gallery-batches" aria-busy="true" aria-label="正在加载作品">

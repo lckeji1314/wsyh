@@ -1,12 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useLocation } from "react-router";
 import { Alert, Button, Checkbox, Input, Select, Segmented, Spin } from "antd";
-import { Film, Image as Picture, LetterText, ScanLine, ArrowRight, ChevronRight, Clock3 } from "lucide-react";
+import { ArrowLeft, Film, Images, Image as Picture, LetterText, Link2, ScanLine, ArrowRight, ChevronRight, Clock3 } from "lucide-react";
 import { analysisModels, prepareAnalysis } from "@/lib/remake/analyze";
 import type { AnalysisOptions, RemakeDraft, RemakeKind, RemakePlan, RemakeSource } from "@/lib/remake/types";
 import { analyzeRemakeMedia, type RemakeMediaAnalysis } from "@/services/api/remake-media";
 import { refreshResource, resourceFileUrl } from "@/services/api/resources";
 import { modelDisplayName, useEffectiveConfig } from "@/stores/use-config-store";
+import { mediaParseQuery } from "@/services/api/media-parse";
+import { useUserStore } from "@/stores/use-user-store";
+import { workspaceTeamId } from "@/lib/workspace-routes";
+import type { LinkSession } from "../workbench/media-parse-page";
 import { AssetInput } from "./asset-input";
+
+const LinkSource = lazy(() => import("../workbench/media-parse-page"));
+type Origin = "link" | "media" | "text";
+type SourceView = Origin | "parsed";
 
 const visual = ["提示词反推", "构图与光影", "色彩风格", "角色提取", "场景提取", "道具提取", "字幕识别", "文案拆解", "爆款结构分析"];
 const modules = {
@@ -20,11 +30,6 @@ const examples = {
     text: ["拆解开头和转折", "反推创作提示词", "分析叙事节奏"],
 };
 export const sourceLabel = { video: "视频", image: "图片", text: "文案" };
-const description = {
-    smart: "根据素材和你的目标选择分析内容。",
-    full: "逐项分析可获取的信息，保留不确定项。",
-    custom: "只分析勾选的内容。视频可单独提取关键帧。",
-};
 type Quote = Awaited<ReturnType<typeof prepareAnalysis>>;
 type Mode = AnalysisOptions["mode"];
 
@@ -72,9 +77,27 @@ function EvidenceStrip({ media }: { media: RemakeMediaAnalysis }) {
     );
 }
 
-export function AnalysisPanel({ initial, onResult, onLock, active }: { active: boolean; initial?: RemakeSource; onResult: (draft: RemakeDraft) => void; onLock: (locked: boolean) => void }) {
+export function AnalysisPanel({ initial, onResult, onLock, active, linkResult, onLinkResult }: LinkSession & { active: boolean; initial?: RemakeSource; onResult: (draft: RemakeDraft) => void; onLock: (locked: boolean) => void }) {
     const base = useEffectiveConfig();
+    const userID = useUserStore((state) => state.user?.id);
+    const legacyLink = useLocation().pathname === "/toolbox/media-parse";
+    const parser = useQuery({ ...mediaParseQuery, enabled: !!userID && !workspaceTeamId && active });
+    const canParse = !!userID && !workspaceTeamId && parser.data?.enabled === true;
     const [source, setSource] = useState<RemakeSource>(initial || { kind: "video", name: "" });
+    const [selectedView, setView] = useState<SourceView | undefined>(initial ? (initial.kind === "text" ? "text" : "media") : undefined);
+    const [linkBusy, setLinkBusy] = useState(false);
+    const [visited, setVisited] = useState(false);
+    const previous = useRef<Partial<Record<RemakeKind, { source: RemakeSource; goal: string }>>>({});
+    const mediaKind = useRef<"image" | "video">(initial?.kind === "image" ? "image" : "video");
+    const view = selectedView ?? (canParse ? "link" : "media");
+    const showLink = canParse && view === "link";
+    const parsed = view === "parsed";
+    const returning = parsed && canParse;
+    const root = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (showLink) setVisited(true);
+        if (selectedView === "link" && !canParse && !parser.isLoading) setView(source.kind === "text" ? "text" : "media");
+    }, [showLink, selectedView, canParse, parser.isLoading, source.kind]);
     const [goal, setGoal] = useState("");
     const [mode, setMode] = useState<Mode>("smart");
     const [chosen, setChosen] = useState(() => modules[source.kind].slice(0, source.kind === "video" ? 5 : 3));
@@ -93,7 +116,7 @@ export function AnalysisPanel({ initial, onResult, onLock, active }: { active: b
     const framesOnly = kind === "video" && mode === "custom" && chosen.length === 1 && chosen[0] === "关键帧提取";
     const ready = kind === "text" ? !!source.text?.trim() : !!source.resourceId;
     const busy = !!progress;
-    const locked = busy || uploading;
+    const locked = busy || uploading || linkBusy;
     const options: AnalysisOptions = { mode, modules: mode === "custom" ? chosen : mode === "full" ? modules[kind] : [], goal, model };
     useEffect(() => {
         onLock(locked);
@@ -110,7 +133,7 @@ export function AnalysisPanel({ initial, onResult, onLock, active }: { active: b
         setQuote(undefined);
     }, [model]);
     useEffect(() => {
-        if (!initial?.resourceId) return;
+        if (!initial?.resourceId || source.resourceId !== initial.resourceId) return;
         let stale = false;
         refreshResource(initial.resourceId)
             .then((item) => {
@@ -122,7 +145,7 @@ export function AnalysisPanel({ initial, onResult, onLock, active }: { active: b
         return () => {
             stale = true;
         };
-    }, [initial]);
+    }, [initial, source.resourceId]);
     function invalidate() {
         setError("");
         setQuote(undefined);
@@ -138,6 +161,24 @@ export function AnalysisPanel({ initial, onResult, onLock, active }: { active: b
         }
         setSource(next);
     }
+    function selectOrigin(origin: Origin) {
+        if (locked) return;
+        if (view !== "link" && !parsed) previous.current[kind] = { source, goal };
+        setView(origin);
+        if (origin === "link") return;
+        const nextKind = origin === "text" ? "text" : mediaKind.current;
+        const saved = previous.current[nextKind];
+        change(saved?.source ?? { kind: nextKind, name: "" });
+        setGoal(saved?.goal ?? "");
+    }
+
+    function acceptParsedSource(next: RemakeSource) {
+        change(next);
+        setView("parsed");
+        // 解析结果可能很长，尤其是图集。选中后回到参考区核对素材和费用。
+        window.requestAnimationFrame(() => root.current?.closest("main")?.scrollTo(0, 0));
+    }
+
     async function start(run?: Quote) {
         if (action.current || uploading) return;
         const controller = new AbortController();
@@ -183,210 +224,266 @@ export function AnalysisPanel({ initial, onResult, onLock, active }: { active: b
         }
     }
     const all = modules[kind];
+    const origins = [
+        ...(canParse ? [{ value: "link" as const, icon: <Link2 size={15} />, label: "分享链接" }] : []),
+        { value: "media" as const, icon: <Images size={15} />, label: "图片与视频" },
+        { value: "text" as const, icon: <LetterText size={15} />, label: "文案" },
+    ];
+    if (!selectedView && parser.isLoading)
+        return (
+            <div className="rm-quiet">
+                <Spin />
+            </div>
+        );
     return (
-        <div className="rm-start">
-            <section className="rm-panel rm-input">
-                <div className="rm-heading">
-                    <h2>参考素材</h2>
-                    <Segmented
-                        aria-label="参考类型"
-                        disabled={locked}
-                        options={[
-                            { value: "video", icon: <Film size={15} />, label: "视频" },
-                            { value: "image", icon: <Picture size={15} />, label: "图片" },
-                            { value: "text", icon: <LetterText size={15} />, label: "文案" },
-                        ]}
-                        value={kind}
-                        onChange={(value) => change({ kind: value as RemakeKind, name: "" })}
-                    />
-                </div>
-                {kind === "text" ? (
-                    <Input.TextArea
-                        className="rm-copy"
-                        disabled={locked}
-                        aria-label="参考文案"
-                        placeholder="粘贴一段文案，提取结构、节奏和创作提示词"
-                        value={source.text}
-                        maxLength={30000}
-                        showCount
-                        onChange={(e) => change({ kind, name: e.target.value.trim().slice(0, 30), text: e.target.value })}
-                    />
-                ) : (
-                    <AssetInput
-                        key={kind}
-                        kind={kind}
-                        disabled={busy || !active}
-                        value={source.resourceId ? { resourceId: source.resourceId, name: source.name } : undefined}
-                        onChange={(asset) => change({ kind, name: asset?.name || "", resourceId: asset?.resourceId })}
-                        onBusyChange={setUploading}
-                    />
-                )}
-                {evidence ? (
-                    <EvidenceStrip media={evidence} />
-                ) : (
-                    <p className="rm-hint">
-                        {kind === "video" ? "先在后台提取关键帧，再按需要分析镜头。仅提取关键帧无需调用模型。" : kind === "image" ? "可以只分析构图与光影，也可以提取完整的画面提示词。" : "分析结果保留原文。你可以编辑改写要求，再决定是否生成。"}
-                    </p>
-                )}
-            </section>
-            <section className="rm-panel rm-config">
-                <h2>你想学到什么？</h2>
-                <Input.TextArea
-                    disabled={locked}
-                    aria-label="分析要求"
-                    value={goal}
-                    placeholder={kind === "video" ? "例如，提取开头三秒的镜头和运镜，稍后换成我的主角" : "可选，写下希望保留或替换的细节"}
-                    autoSize={{ minRows: 3, maxRows: 6 }}
-                    maxLength={1200}
-                    onChange={(e) => {
-                        invalidate();
-                        setGoal(e.target.value);
-                    }}
+        <div ref={root} className="rm-sources">
+            <Segmented<Origin> block className="rm-origins" aria-label="素材来源" options={origins} value={showLink || returning ? "link" : kind === "text" ? "text" : "media"} onChange={selectOrigin} disabled={locked || !active} />
+            {legacyLink && !canParse && !parser.isLoading && view !== "parsed" && (
+                <Alert
+                    showIcon
+                    type="info"
+                    title={parser.isError ? "暂时无法读取解析设置" : "分享链接解析暂未开放"}
+                    action={
+                        <Button type="text" size="small" loading={parser.isFetching} onClick={() => void parser.refetch()}>
+                            刷新
+                        </Button>
+                    }
                 />
-                <div className="rm-examples">
-                    {examples[kind].map((x) => (
-                        <button
-                            type="button"
-                            key={x}
-                            disabled={locked}
-                            aria-pressed={x === goal}
-                            onClick={() => {
-                                invalidate();
-                                setGoal(goal === x ? "" : x);
-                            }}
-                        >
-                            {x}
-                        </button>
-                    ))}
+            )}
+            {canParse && parser.data && userID && (visited || showLink) && (
+                <div hidden={!showLink}>
+                    <Suspense
+                        fallback={
+                            <div className="rm-quiet">
+                                <Spin />
+                            </div>
+                        }
+                    >
+                        <LinkSource
+                            key={userID}
+                            linkResult={linkResult}
+                            onLinkResult={onLinkResult}
+                            config={parser.data}
+                            userID={userID}
+                            visible={active && showLink}
+                            refresh={() => void parser.refetch()}
+                            onBusyChange={setLinkBusy}
+                            onUse={acceptParsedSource}
+                        />
+                    </Suspense>
                 </div>
-                <div className="rm-field">
-                    <label>分析方式</label>
-                    <Segmented
-                        block
-                        disabled={locked}
-                        value={mode}
-                        aria-label="分析方式"
-                        options={[
-                            { value: "smart", label: "智能分析" },
-                            { value: "full", label: "全面分析" },
-                            { value: "custom", label: "自定义" },
-                        ]}
-                        onChange={(v) => {
-                            invalidate();
-                            setMode(v as Mode);
-                            setEvidence(undefined);
-                        }}
-                    />
-                    <p className="rm-hint">{description[mode]}</p>
-                </div>
-                {mode === "custom" && (
-                    <div className="rm-modules">
-                        <Checkbox
+            )}
+            {!showLink && (
+                <div className="rm-start">
+                    <section className="rm-panel rm-input">
+                        <div className="rm-heading">
+                            <h2>{kind === "text" ? "参考文案" : "参考素材"}</h2>
+                            {returning && (
+                                <Button type="text" size="small" icon={<ArrowLeft size={15} />} disabled={locked} onClick={() => selectOrigin("link")}>
+                                    返回解析结果
+                                </Button>
+                            )}
+                            {!parsed && kind !== "text" && (
+                                <Segmented<"image" | "video">
+                                    aria-label="参考类型"
+                                    disabled={locked}
+                                    options={[
+                                        { value: "video", icon: <Film size={15} />, label: "视频" },
+                                        { value: "image", icon: <Picture size={15} />, label: "图片" },
+                                    ]}
+                                    value={kind}
+                                    onChange={(value) => {
+                                        mediaKind.current = value;
+                                        selectOrigin("media");
+                                    }}
+                                />
+                            )}
+                        </div>
+                        {kind === "text" ? (
+                            <Input.TextArea
+                                className="rm-copy"
+                                disabled={locked}
+                                aria-label="参考文案"
+                                placeholder="粘贴一段文案，提取结构、节奏和创作提示词"
+                                value={source.text}
+                                maxLength={30000}
+                                showCount
+                                onChange={(e) => change({ kind, name: e.target.value.trim().slice(0, 30), text: e.target.value })}
+                            />
+                        ) : (
+                            <AssetInput
+                                key={view + kind}
+                                fromLink={returning}
+                                kind={kind}
+                                disabled={busy || !active}
+                                value={source.resourceId ? { resourceId: source.resourceId, name: source.name } : undefined}
+                                onChange={(asset) => {
+                                    if (!asset && returning) selectOrigin("link");
+                                    else change({ kind, name: asset?.name || "", resourceId: asset?.resourceId });
+                                }}
+                                onBusyChange={setUploading}
+                            />
+                        )}
+                        {evidence && <EvidenceStrip media={evidence} />}
+                    </section>
+                    <section className="rm-panel rm-config">
+                        <h2>你想学到什么？</h2>
+                        <Input.TextArea
                             disabled={locked}
-                            checked={chosen.length === all.length}
-                            indeterminate={chosen.length > 0 && chosen.length < all.length}
+                            aria-label="分析要求"
+                            value={goal}
+                            placeholder={kind === "video" ? "例如，提取开头三秒的镜头和运镜，稍后换成我的主角" : "可选，写下希望保留或替换的细节"}
+                            autoSize={{ minRows: 3, maxRows: 6 }}
+                            maxLength={1200}
                             onChange={(e) => {
                                 invalidate();
-                                setEvidence(undefined);
-                                setChosen(e.target.checked ? all : []);
-                            }}
-                        >
-                            全选
-                        </Checkbox>
-                        <Checkbox.Group
-                            disabled={locked}
-                            options={all}
-                            value={chosen}
-                            onChange={(v) => {
-                                invalidate();
-                                if (chosen.includes("声音分析") !== v.includes("声音分析")) setEvidence(undefined);
-                                setChosen(v.map(String));
+                                setGoal(e.target.value);
                             }}
                         />
-                    </div>
-                )}
-                {!framesOnly && (
-                    <div className="rm-field">
-                        <label htmlFor="rm-analysis-model">分析模型</label>
-                        <Select
-                            id="rm-analysis-model"
-                            disabled={locked}
-                            value={model || undefined}
-                            onChange={(v) => {
-                                invalidate();
-                                setSelected(v);
-                            }}
-                            options={available.map((value) => ({ value, label: modelDisplayName(base, value) }))}
-                            placeholder="暂无适用的系统模型"
-                        />
-                        {!model && <p className="rm-hint">{kind === "video" ? "请选择支持视频或图片理解的系统模型，或自定义只提取关键帧。" : "请检查可用的系统模型。"}</p>}
-                    </div>
-                )}
-                <div className="rm-quote" aria-live="polite">
-                    {error && <Alert type="warning" showIcon title={error} />}
-                    {partial && !busy && (
-                        <Alert
-                            type="info"
-                            title={`已完成 ${partial.completed}/${partial.total} 批。重新分析会从头计费。`}
-                            description={
-                                <>
-                                    <details>
-                                        <summary>查看已完成任务编号</summary>
-                                        {partial.ids.join("、")}
-                                    </details>
-                                    <Button onClick={() => onResult(partial.draft)}>保留已完成的分析</Button>
-                                </>
-                            }
-                        />
-                    )}
-
-                    {busy ? (
-                        <>
-                            <div className="rm-progress">
-                                <Spin size="small" />
-                                {progress}
+                        <div className="rm-examples">
+                            {examples[kind].map((x) => (
+                                <button
+                                    type="button"
+                                    key={x}
+                                    disabled={locked}
+                                    aria-pressed={x === goal}
+                                    onClick={() => {
+                                        invalidate();
+                                        setGoal(goal === x ? "" : x);
+                                    }}
+                                >
+                                    {x}
+                                </button>
+                            ))}
+                        </div>
+                        <div className="rm-field">
+                            <label>分析方式</label>
+                            <Segmented
+                                block
+                                disabled={locked}
+                                value={mode}
+                                aria-label="分析方式"
+                                options={[
+                                    { value: "smart", label: "智能分析" },
+                                    { value: "full", label: "全面分析" },
+                                    { value: "custom", label: "自定义" },
+                                ]}
+                                onChange={(v) => {
+                                    invalidate();
+                                    setMode(v as Mode);
+                                    setEvidence(undefined);
+                                }}
+                            />
+                        </div>
+                        {mode === "custom" && (
+                            <div className="rm-modules">
+                                <Checkbox
+                                    disabled={locked}
+                                    checked={chosen.length === all.length}
+                                    indeterminate={chosen.length > 0 && chosen.length < all.length}
+                                    onChange={(e) => {
+                                        invalidate();
+                                        setEvidence(undefined);
+                                        setChosen(e.target.checked ? all : []);
+                                    }}
+                                >
+                                    全选
+                                </Checkbox>
+                                <Checkbox.Group
+                                    disabled={locked}
+                                    options={all}
+                                    value={chosen}
+                                    onChange={(v) => {
+                                        invalidate();
+                                        if (chosen.includes("声音分析") !== v.includes("声音分析")) setEvidence(undefined);
+                                        setChosen(v.map(String));
+                                    }}
+                                />
                             </div>
-                            {executing && <p className="rm-hint">停止后不再提交后续批次，已提交任务仍可能产生费用。</p>}
-                            <Button onClick={() => action.current?.abort()}>停止</Button>
-                        </>
-                    ) : quote ? (
-                        <>
-                            <strong>本次分析 · {quote.count} 批</strong>
-                            <div>{quote.price}</div>
-                            <Button type="primary" size="large" icon={<ScanLine size={16} />} onClick={() => void start(quote)}>
-                                确认分析
-                            </Button>
-                            <Button type="text" onClick={invalidate}>
-                                返回调整
-                            </Button>
-                        </>
-                    ) : (
-                        <Button
-                            block
-                            size="large"
-                            type="primary"
-                            disabled={!ready || uploading || (!framesOnly && !model) || (mode === "custom" && !chosen.length)}
-                            icon={framesOnly ? <Film size={17} /> : <ArrowRight size={17} />}
-                            onClick={() => void start()}
-                        >
-                            {framesOnly ? "提取关键帧" : kind === "video" && !evidence ? "拆镜并查看分析费用" : "查看分析费用"}
-                        </Button>
-                    )}
-                    {!busy && <p className="rm-hint">{framesOnly ? "仅生成镜头时间表和采样帧。" : "分析与作品生成分别计费。分析完成后可以直接导出。"}</p>}
-                    {evidence && !busy && !framesOnly && (
-                        <Button
-                            type="text"
-                            disabled={uploading}
-                            onClick={() => {
-                                const plan = timestamps(evidence);
-                                onResult({ source, evidence, original: plan, plan: structuredClone(plan) });
-                            }}
-                        >
-                            仅使用已提取的镜头和帧 <ChevronRight size={14} />
-                        </Button>
-                    )}
+                        )}
+                        {!framesOnly && (
+                            <div className="rm-field">
+                                <label htmlFor="rm-analysis-model">分析模型</label>
+                                <Select
+                                    id="rm-analysis-model"
+                                    disabled={locked}
+                                    value={model || undefined}
+                                    onChange={(v) => {
+                                        invalidate();
+                                        setSelected(v);
+                                    }}
+                                    options={available.map((value) => ({ value, label: modelDisplayName(base, value) }))}
+                                    placeholder="暂无适用的系统模型"
+                                />
+                                {!model && <p className="rm-hint">{kind === "video" ? "请选择支持视频或图片理解的系统模型，或自定义只提取关键帧。" : "请检查可用的系统模型。"}</p>}
+                            </div>
+                        )}
+                        <div className="rm-quote" aria-live="polite">
+                            {error && <Alert type="warning" showIcon title={error} />}
+                            {partial && !busy && (
+                                <Alert
+                                    type="info"
+                                    title={`已完成 ${partial.completed}/${partial.total} 批。重新分析会从头计费。`}
+                                    description={
+                                        <>
+                                            <details>
+                                                <summary>查看已完成任务编号</summary>
+                                                {partial.ids.join("、")}
+                                            </details>
+                                            <Button onClick={() => onResult(partial.draft)}>保留已完成的分析</Button>
+                                        </>
+                                    }
+                                />
+                            )}
+
+                            {busy ? (
+                                <>
+                                    <div className="rm-progress">
+                                        <Spin size="small" />
+                                        {progress}
+                                    </div>
+                                    {executing && <p className="rm-hint">停止后不再提交后续批次，已提交任务仍可能产生费用。</p>}
+                                    <Button onClick={() => action.current?.abort()}>停止</Button>
+                                </>
+                            ) : quote ? (
+                                <>
+                                    <strong>本次分析 · {quote.count} 批</strong>
+                                    <div>{quote.price}</div>
+                                    <Button type="primary" size="large" icon={<ScanLine size={16} />} onClick={() => void start(quote)}>
+                                        确认分析
+                                    </Button>
+                                    <Button type="text" onClick={invalidate}>
+                                        返回调整
+                                    </Button>
+                                </>
+                            ) : (
+                                <Button
+                                    block
+                                    size="large"
+                                    type="primary"
+                                    disabled={!ready || uploading || (!framesOnly && !model) || (mode === "custom" && !chosen.length)}
+                                    icon={framesOnly ? <Film size={17} /> : <ArrowRight size={17} />}
+                                    onClick={() => void start()}
+                                >
+                                    {framesOnly ? "提取关键帧" : kind === "video" && !evidence ? "拆镜并查看分析费用" : "查看分析费用"}
+                                </Button>
+                            )}
+                            {evidence && !busy && !framesOnly && (
+                                <Button
+                                    type="text"
+                                    disabled={uploading}
+                                    onClick={() => {
+                                        const plan = timestamps(evidence);
+                                        onResult({ source, evidence, original: plan, plan: structuredClone(plan) });
+                                    }}
+                                >
+                                    仅使用已提取的镜头和帧 <ChevronRight size={14} />
+                                </Button>
+                            )}
+                        </div>
+                    </section>
                 </div>
-            </section>
+            )}
         </div>
     );
 }

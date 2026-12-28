@@ -376,15 +376,15 @@ test("普通用户保留已选技能，读取正文后交给规划任务", async
         agentMode: "manual",
         showcaseMedia: [],
     };
-    const file = { path: "SKILL.md", kind: "markdown", mimeType: "text/markdown", size: 50, sha256: "skill-hash" };
+    const file = { path: "SKILL.md", content: "# 图片策划方法\n\n先安排主体，再安排光线。", sha256: "skill-hash", truncated: false };
     const h = harness({ ...initialCreativeState(), selectedSkillIds: [skill.skillId] }, "paused", [], undefined, config);
     const request = spyOn(apiClient, "request").mockImplementation((async (input) => {
         let data: unknown;
-        if (input.method !== "get") throw new Error(`技能使用不应修改技能内容：${input.method}`);
-        if (input.url === "/skills/added") data = { skills: [skill] };
-        else if (input.url === `/skills/${skill.skillId}/files`) data = { files: [file] };
-        else if (input.url === `/skills/${skill.skillId}/file` && input.params?.path === "SKILL.md") data = { file: { file, content: "# 图片策划方法\n\n先安排主体，再安排光线。", binary: false } };
-        else throw new Error(`未知技能读取：${input.url}`);
+        if (input.method === "get" && input.url === "/skills/added") data = { skills: [skill] };
+        else if (input.method === "post" && input.url === "/skills/context") {
+            expect(input.data).toEqual({ profile: "creation", prompt: "帮我规划一张图片", roots: [{ skillId: skill.skillId, versionId: skill.versionId, path: file.path }] });
+            data = { entries: [{ skillId: skill.skillId, name: skill.skillName, versionId: skill.versionId, version: skill.version, files: [file] }], warnings: [] };
+        } else throw new Error(`未知技能读取：${input.method} ${input.url}`);
         return { data: { code: 0, data, msg: "ok" }, status: 200, headers: {} };
     }) as typeof apiClient.request);
     let prepared = 0;
@@ -402,7 +402,7 @@ test("普通用户保留已选技能，读取正文后交给规划任务", async
         expect(h.view().state.selectedSkillIds).toEqual([skill.skillId]);
         expect(JSON.stringify(planningRequest)).toContain("先安排主体，再安排光线。");
         expect(JSON.stringify(planningRequest)).toContain(skill.skillId);
-        expect(request.mock.calls.map(([input]) => input.url).sort()).toEqual(["/skills/added", `/skills/${skill.skillId}/file`, `/skills/${skill.skillId}/files`]);
+        expect(request.mock.calls.map(([input]) => input.url)).toEqual(["/skills/added", "/skills/context"]);
     } finally {
         h.controller.dispose();
         request.mockRestore();

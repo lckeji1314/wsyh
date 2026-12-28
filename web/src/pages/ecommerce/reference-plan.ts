@@ -44,10 +44,10 @@ export function commerceReferenceViewRanges(width: number, height: number) {
 }
 
 const remakeFocus = {
-    overall: "借鉴整体表达，包括主体构图、光影配色、信息层级和图文节奏",
-    layout: "只借鉴构图、位置比例、留白与排版，色彩与场景按当前商品设计",
-    style: "只借鉴色彩、质感、光影与氛围，主体角度与版式独立设计",
-    copy: "只借鉴文案结构、语气与信息顺序，独立设计画面，不照搬原句",
+    overall: "借鉴整体表达，先对齐主体占幅、机位与图文层级，再把原图的光向和色调落实到新商品的真实材质上",
+    layout: "只借鉴构图、位置比例、裁边、前后遮挡与文字留白，按新商品轮廓调整接触面和排版，色彩与场景独立设计",
+    style: "只借鉴光线方向与软硬、曝光层次、色彩和成像质感，保留自家商品的固有色与材质，角度与版式独立设计",
+    copy: "只借鉴文案结构、语气与信息顺序，按本商品已核实信息重写，画面独立设计，不照搬原句",
 };
 
 export function commerceReferenceInstruction(draft: EcommerceDraft): string {

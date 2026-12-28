@@ -1,9 +1,11 @@
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { modelPromptLengthError } from "@/lib/model-selection";
+import { remakeRules } from "./prompt-rules";
 import { digitalHumanPrompt, personaIssue } from "@/lib/digital-human/profile";
 import { assertCurrentUserSession, captureUserSession } from "@/lib/user-scope";
 import { saveCreativeRecord, type CreativeRecord } from "@/services/api/creative-library";
 import type { AiConfig } from "@/stores/use-config-store";
-import { canRetryRemakeJob, prepareRemakeJob, remakeModelOptions, submitRemakeJob, waitRemakeJob, type RemakeJob, type PreparedRemakeJob } from "./generation-adapter";
+import { canRetryRemakeJob, prepareRemakeJob, remakeImageInputs, remakeModelOptions, submitRemakeJob, waitRemakeJob, type RemakeJob, type PreparedRemakeJob } from "./generation-adapter";
 import { fillTemplatePlan } from "./templates";
 import type { RemakeDraft, RemakeKind, RemakePlan, RemakeShot, RemakeTemplate } from "./types";
 
@@ -50,40 +52,135 @@ function duration(shot: RemakeShot) {
     return Math.max(0, shot.durationMs ?? shot.endMs - shot.startMs);
 }
 
-function shotText(shot: RemakeShot) {
-    return [
-        shot.prompt?.trim(),
-        shot.subject && "主体：" + shot.subject,
-        shot.scene && "场景：" + shot.scene,
-        shot.props && "道具：" + shot.props,
-        shot.action && "动作：" + shot.action,
-        shot.motion && "摄影：" + shot.motion,
-        shot.light && "光影：" + shot.light,
-        shot.copy && "文案：" + shot.copy,
-        shot.rhythm && "节奏：" + shot.rhythm,
-        shot.sound && "声音：" + shot.sound,
-    ]
-        .filter(Boolean)
-        .join("\n");
+function joinSections(parts: (string | undefined | false)[]) {
+    return [...new Set(parts.filter((part): part is string => typeof part === "string" && !!part.trim()).map((part) => part.trim()))].join("\n");
 }
 
-function timeline(plan: RemakePlan) {
-    return plan.shots.map((shot, i) => ["镜头 " + (i + 1), duration(shot) > 0 && duration(shot) / 1000 + " 秒", shotText(shot)].filter(Boolean).join(" · ")).join("\n");
+// 只去掉由改编器重复写入的指令。对白和字幕可以有意跨镜重复，不能跨镜按文本去重。
+function shotText(shot: RemakeShot, kind: RemakeKind, common: string) {
+    const seen = new Set(common.split("\n").map((line) => line.trim()));
+    function stripDirectives(value?: string) {
+        return value
+            ?.split("\n")
+            .filter((line) => {
+                const body = line.trim();
+                if (!/^【(?:改编|创意增强|连续性|目标时长)/u.test(body)) return true;
+                if ((shot.copy && body.startsWith("【改编文案】")) || seen.has(body)) return false;
+                seen.add(body);
+                return true;
+            })
+            .join("\n")
+            .trim();
+    }
+    const main = stripDirectives(shot.prompt);
+    const start = kind === "video" && stripDirectives(shot.firstPrompt);
+    const end = kind === "video" && stripDirectives(shot.lastPrompt);
+    const field = (label: string, value?: string | false) => {
+        if (!value || !value.trim()) return "";
+        const line = label + "：" + value.trim();
+        // 同一句话可能同时是画面文案和声音，不能仅按字面重合把不同轨道合并。
+        if (main?.includes(line) || (label !== "文案" && label !== "声音" && main?.includes(value.trim()))) return "";
+        return line;
+    };
+    return joinSections([
+        main,
+        field("主体", shot.subject),
+        field("场景", shot.scene),
+        field("道具", shot.props),
+        field("光影", shot.light),
+        field("起始画面", start),
+        field("动作", shot.action),
+        field("摄影", shot.motion),
+        field("节奏", shot.rhythm),
+        field("结束画面", end),
+        field("文案", shot.copy),
+        field("声音", shot.sound),
+    ]);
+}
+
+// 目标时间轴只使用本稿给出的时长。缺失时长后不再推算其余各镜的绝对位置。
+function timeline(plan: RemakePlan, common: string) {
+    let cursor: number | undefined = 0;
+    return plan.shots
+        .map((shot, index) => {
+            const length = duration(shot);
+            const start: number | undefined = cursor;
+            cursor = length > 0 && start !== undefined ? start + length : undefined;
+            const period = start !== undefined && cursor !== undefined ? start / 1000 + "–" + cursor / 1000 + " 秒" : length > 0 ? length / 1000 + " 秒" : undefined;
+            return ["镜头 " + (index + 1), period, shotText(shot, "video", common)].filter(Boolean).join(" · ");
+        })
+        .join("\n");
 }
 
 // 逐项使用用户编写的全局约束，剔除由电商模板和反推自动拼出的分项清单。
 // 整片时长与整段文案只用于整片，逐镜由各自的时长、台词决定。
 export function sharedPrompt(plan: RemakePlan) {
-    const local = new Set(plan.shots.flatMap((shot) => shot.prompt.split("\n").map((line) => line.trim())));
+    const local = new Set(plan.shots.flatMap((shot) => [shot.prompt, shot.copy].flatMap((value) => value?.split("\n").map((line) => line.trim()) ?? [])));
     return plan.prompt
         .split("\n")
         .filter((line) => {
             const body = line.trim();
             if (!body || body.startsWith("【目标时长】") || body.startsWith("【改编文案】")) return false;
+            if (/^【(?:改编|创意增强|连续性)/u.test(body)) return true;
             const unnumbered = body.replace(/^第\d+(?:张|镜 · [\d.]+ 秒)\s+/u, "");
             return !local.has(unnumbered);
         })
         .join("\n");
+}
+
+function globalCopy(plan: RemakePlan) {
+    const copy = plan.copy?.trim();
+    if (!copy) return "";
+    const segments = plan.shots.map((item) => item.copy?.trim() ?? "").filter(Boolean);
+    // 只消除整段重复，不能因为某镜有字幕就丢掉全局结尾或其他独立文案。
+    const normalize = (text: string) => text.replace(/\s+/gu, " ");
+    return segments.join("") === copy || normalize(segments.join(" ")) === normalize(copy) ? "" : copy;
+}
+
+function renderHints(job: RemakeJob) {
+    const image = job.kind === "image";
+    const mode = image ? "renderImage" : job.videoResourceId || job.imageResourceIds?.length ? "videoRefs" : job.lastResourceId ? "videoPair" : job.firstResourceId ? "videoFirst" : "videoText";
+    return { product: "", mode: remakeRules(mode), guard: remakeRules(image ? "imageGuard" : "videoGuard") };
+}
+
+// 原有正文和本次反馈优先。只在新任务和明确返修时使用，历史任务重试直接沿用定稿。
+function withRenderRules(base: AiConfig, job: RemakeJob, content: string, prior?: ReturnType<typeof renderHints>) {
+    if (job.kind === "text") return content;
+    const hasGuard = /【(?:负面|禁止)|(?:^|\n)(?:避免|禁止|负面约束)|【连续性】[^\n]*禁止/u.test(content);
+    let prompt = content;
+    const marker: NonNullable<RemakeJob["renderHints"]> = { offset: content.length, mode: false, guard: false };
+    const defaults = renderHints(job);
+    const hints = prior ?? defaults;
+    for (const key of ["product", "mode", "guard"] as const) {
+        const rule = hints[key];
+        if (!rule || (!prior && ((key === "guard" && hasGuard) || prompt.includes(rule)))) continue;
+        const next = prompt + "\n" + rule;
+        if (modelPromptLengthError(base, job.model, job.kind, next)) {
+            if (key === "product") continue;
+            break;
+        }
+        if (key !== "product") marker[key] = true;
+        // 历史记录返修时仅沿用已核对的原后缀，新建任务始终使用内置规则。
+        if (prior && rule !== defaults[key]) (marker.overrides ??= {})[key] = rule;
+        prompt = next;
+    }
+    if (prompt !== content) job.renderHints = marker;
+    else delete job.renderHints;
+    return prompt;
+}
+
+function revisionParts(job: RemakeJob) {
+    const marker = job.renderHints;
+    if (marker && Number.isSafeInteger(marker.offset) && marker.offset >= 0) {
+        const original = renderHints(job);
+        const product = marker.overrides?.product ?? "";
+        const mode = marker.mode ? (marker.overrides?.mode ?? original.mode) : "";
+        const guard = marker.guard ? (marker.overrides?.guard ?? original.guard) : "";
+        const suffix = [product, mode, guard].filter(Boolean).join("\n");
+        if (suffix && job.prompt.slice(marker.offset) === "\n" + suffix) return { body: job.prompt.slice(0, marker.offset), hints: { product, mode, guard } };
+    }
+    // 旧记录无标记、用户已编辑、规则已经变化时，整份文字按用户输入保留。
+    return { body: job.prompt, hints: { product: "", mode: "", guard: "" } };
 }
 
 // 仅按本次实际上传顺序标注用途，避免把案例里的商品或人物当成替换对象。
@@ -127,33 +224,48 @@ function composeJob(base: AiConfig, draft: RemakeDraft, plan: RemakePlan, shot: 
         if (kind === "video" && mode === "references" && settings.useMotion && persona?.motionResourceId) job.videoResourceId = persona.motionResourceId;
         if (!job.videoResourceId && !job.imageResourceIds?.length && !job.firstResourceId) throw new Error("没有可用的参考图或动作素材，请选择提示词生成");
     }
-    const character = persona && digitalHumanPrompt({ ...persona, imageResourceId: mode === "prompt" || kind === "text" ? undefined : persona.imageResourceId, lockBackground: !changes?.sceneResourceId && persona.lockBackground });
-    const detail = shot ? shotText(shot) : plan.prompt?.trim() || plan.summary;
-    if (!detail?.trim() && !(plan.copy || plan.shots.length)) throw new Error("请先补充分镜内容或提示词");
-    const content = [
+    const textOnly = mode === "prompt" || kind === "text";
+    const character = persona && digitalHumanPrompt(persona, { useImage: !textOnly, replaceScene: !!changes?.sceneResourceId });
+    const wanted = shot ? duration(shot) : plan.shots.reduce((sum, s) => sum + duration(s), 0);
+    // 整段台词和已编号的时间表不能作为逐镜通用设定再送入模型。
+    const globalText = !plan.shots.length
+        ? plan.prompt?.trim() || plan.summary
+        : shot && kind === "video" && plan.shots.length > 1
+          ? global
+                .split("\n")
+                .filter((line) => !/^\s*(?:(?:镜头\s*\d+|第\s*\d+\s*镜)(?:[\s·：:、.]|$)|\d+(?:\.\d+)?\s*[-–—至]\s*\d+(?:\.\d+)?\s*(?:秒|s)|(?:整段|全片)?(?:台词|对白|旁白|文案|字幕)[：:])/iu.test(line))
+                .join("\n")
+          : global;
+    const common = joinSections([globalText, plan.style, plan.continuity && !globalText?.includes(plan.continuity) && plan.continuity, character]);
+    const detail = shot
+        ? shotText(shot, kind, common)
+        : kind === "video"
+          ? timeline(plan, common)
+          : plan.shots.map((part, index) => [kind === "text" && "第" + (index + 1) + "段（按分段修改优先）", shotText(part, kind, common)].filter(Boolean).join("\n")).join("\n");
+    if (!detail?.trim() && !common && !plan.copy && !plan.shots.length) throw new Error("请先补充分镜内容或提示词");
+    const bindings = remakeImageInputs(job).map(({ resourceId, role }, index) => {
+        const roles = pictures.get(resourceId) ?? [];
+        const anchor = role === "first_frame" ? "首帧" : role === "last_frame" ? "尾帧" : undefined;
+        return "图" + (index + 1) + "用于" + [anchor, ...roles].filter(Boolean).join("、") + "。";
+    });
+    const originalVideo = !!job.videoResourceId && mode === "source";
+    const content = joinSections([
         kind === "text" && "基于下列分析和改编要求重写文案，直接输出成稿，不复述分析或编造事实。",
         kind === "text" && original?.text && "原文素材：" + original.text,
-        shot && global && "全局要求（只制作当前画面）\n" + global,
-        detail,
-        !shot && kind === "video" && timeline(plan),
-        !shot && kind === "image" && plan.shots.map(shotText).filter(Boolean).join("\n"),
-        !shot && kind === "text" && plan.shots.map((part, index) => "第" + (index + 1) + "段（按分段修改优先）\n" + shotText(part)).join("\n"),
-        shot && shot.firstPrompt && "起始画面：" + shot.firstPrompt,
-        shot && shot.lastPrompt && "结束画面：" + shot.lastPrompt,
-        !shot && plan.copy,
-        !shot && plan.hook,
-        plan.style,
-        plan.continuity,
-        character,
-        ...[...pictures.values()].map((roles, index) => "图" + (index + 1) + "用于" + roles.join("、") + "。"),
-        job.videoResourceId && (mode === "source" ? "参考原片节奏、景别变化和运镜，优先保留指定替换素材。" : "动作视频只参考姿态和运动节奏，保持数字人身份。"),
-        job.videoResourceId && mode === "source" && shot && shot.endMs > shot.startMs && "仅参考原片 " + shot.startMs / 1000 + " 至 " + shot.endMs / 1000 + " 秒的内容。",
-        job.firstResourceId && "从指定首帧开始，保持人物和空间朝向连续。",
-        job.lastResourceId && "让动作自然衔接至指定尾帧。",
+        ...bindings,
+        originalVideo && "原片只参考节奏、景别与运镜，主体以当前方案及替换素材为准，不带入原片中的无关人物、商品或标识。",
+        originalVideo && shot && shot.endMs > shot.startMs && "原片取材区间 " + shot.startMs / 1000 + "–" + shot.endMs / 1000 + " 秒。",
+        !originalVideo && !!job.videoResourceId && "动作参考视频只提供姿态与节奏，人物身份按本次造型。",
         product && "只展示本次商品「" + product.name + "」，不用案例中的品牌、价格和功效承诺。商品细节以本次实拍图为准。",
-    ].filter((part): part is string => typeof part === "string" && !!part.trim());
-    job.prompt = [...new Set(content)].join("\n");
-    const wanted = shot ? duration(shot) : plan.shots.reduce((sum, s) => sum + duration(s), 0);
+        common,
+        shot && kind === "video" && wanted > 0 && "只制作本镜，目标时长 " + wanted / 1000 + " 秒。",
+        detail,
+        (!shot || plan.shots.length === 1) && globalCopy(plan),
+        !shot && kind === "text" && plan.hook,
+    ]);
+    // 改编器提供的默认图片占位语只能在实际附图时使用。无图模式沿用本稿的文字描述。
+    const visible = textOnly && kind !== "text" ? content.replace(/^(?:【改编(?:主体|商品|场景|风格)】|(?:主体|场景|道具|光影|起始画面|动作|摄影|结束画面)：).*$/gmu, (line) => line.replace(/(主体|商品|场景|风格)参考图中的\1/gu, "$1")) : content;
+    job.prompt = withRenderRules(base, job, visible);
     if (kind !== "text") {
         const options = remakeModelOptions(base, kind, model, job);
         job.ratio = settings.ratio || options.ratios[0];
@@ -218,17 +330,33 @@ export function buildProduction(base: AiConfig, draft: RemakeDraft, settings: Pr
 export function reviseJob(base: AiConfig, row: ProductionRow, note: string): RemakeJob {
     const job = { ...row.job };
     if (row.state !== "done" || !note.trim()) throw new Error("先选择已完成的作品并填写修改要求");
+    if (job.kind === "text" && row.text) {
+        job.prompt = ["只修订标出的问题，其余段落保留原词、顺序与语气。仅输出完整修订稿。", "本版成稿", row.text, "本次修改", note.trim()].join("\n");
+        return job;
+    }
+    const { body, hints } = revisionParts(job);
+    let previous: string | undefined;
     if (job.kind === "image" && row.resourceId) {
         const images = [...(job.imageResourceIds ?? [])];
         const cap = modelCapabilityConfigFor(base, job.model).image?.references.maxImages ?? 0;
-        if (!images.includes(row.resourceId) && images.length < cap) {
-            images.push(row.resourceId);
+        // 当前版本的成品只放在上轮自动附加的位置，不替换原有角色、商品及风格图。
+        const prior = job.revisionImageId
+            ? images.indexOf(job.revisionImageId)
+            : images.findIndex((id, index) => row.versions?.some((item) => item.resourceId === id) && body.split("\n").includes("图" + (index + 1) + "是上一版成品，优先保持未标注区域。"));
+        if (!images.includes(row.resourceId) && (prior >= 0 || images.length < cap)) {
+            const slot = prior >= 0 ? prior : images.length;
+            images[slot] = row.resourceId;
             job.imageResourceIds = images;
-            job.prompt += "\n图" + images.length + "是上一版成品，保留未提及的部分。";
+            job.revisionImageId = row.resourceId;
+            const image = "图" + (slot + 1);
+            if (!body.split("\n").some((line) => line === image + "：上一版成品。" || line === image + "是上一版成品，优先保持未标注区域。")) previous = image + "：上一版成品。";
         }
-    } else if (job.kind === "text" && row.text) job.prompt += "\n上一版成稿：" + row.text;
-    // 视频仍按已核准的参考及首尾帧重做单镜，不为返修自动切换模型或视频输入模式。
-    job.prompt += "\n仅修正以下问题，其余画面与设定不变。\n" + note.trim();
+    }
+    // 旧正文（包括用户手写的标签）逐字保留。后缀只在加上图号与修订要求后仍有篇幅时沿用。
+    const scope = "仅修正本次标注的问题，保留未涉及的主体、构图与动作。";
+    const edit = [body, previous, !body.includes(scope) && scope, "【本次修订】" + note.trim()].filter(Boolean).join("\n");
+    const required = modelPromptLengthError(base, job.model, job.kind, edit) ? [body, previous, "仅改：" + note.trim()].filter(Boolean).join("\n") : edit;
+    job.prompt = withRenderRules(base, job, required, hints);
     return job;
 }
 

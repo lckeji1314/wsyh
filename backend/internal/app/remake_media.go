@@ -55,7 +55,7 @@ type RemakeMediaStatus struct {
 const (
 	remakeLease   = 45 * time.Second
 	remakeTimeout = 12 * time.Minute
-	remakeVariant = "shots-v1"
+	remakeVariant = "shots-v2"
 )
 
 var remakeMediaSlots = make(chan struct{}, 2)

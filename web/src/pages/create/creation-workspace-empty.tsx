@@ -1,6 +1,7 @@
 // 创作页空态：常用技能快捷推荐与悬停封面预览。
 
-import { ArrowUpRight, Boxes, Check, ChevronRight, Clapperboard, Megaphone, Palette, Puzzle, RefreshCw, ShoppingBag, Sparkles, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, ChevronRight, RefreshCw, Sparkles } from "lucide-react";
+import { CreationSkillLabel, SkillCategoryIcon } from "@/components/skills/creation-skill-label";
 import { useReducedMotion } from "motion/react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Skill } from "@/services/api/skills";
@@ -14,14 +15,6 @@ const skillCategoryKeys: Record<string, string> = {
     creative: "library.skills.category.creative",
     social: "library.skills.category.social",
     others: "library.skills.category.others",
-};
-
-const skillCategoryIcons: Record<string, LucideIcon> = {
-    drama: Clapperboard,
-    ecommerce: ShoppingBag,
-    creative: Palette,
-    social: Megaphone,
-    others: Puzzle,
 };
 
 function sampleSkillIds(ids: string[], previous: string[] = []) {
@@ -200,7 +193,6 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
     const [failedMediaUrl, setFailedMediaUrl] = useState("");
 
     const categoryKey = Object.hasOwn(skillCategoryKeys, skill.tag) ? skillCategoryKeys[skill.tag] : undefined;
-    const CategoryIcon = Object.hasOwn(skillCategoryIcons, skill.tag) ? skillCategoryIcons[skill.tag] : Boxes;
 
     const useSkill = () => {
         previewDismissedRef.current = true;
@@ -288,7 +280,7 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
                                 <img src={activeMedia.showcaseUrl} alt="" decoding="async" onError={() => setFailedMediaUrl(activeMedia.showcaseUrl)} />
                             ) : (
                                 <span className="creation-skill-preview-fallback" aria-hidden="true">
-                                    <CategoryIcon aria-hidden="true" />
+                                    <SkillCategoryIcon tag={skill.tag} />
                                     {categoryKey ? <small>{t(categoryKey)}</small> : null}
                                 </span>
                             )}
@@ -353,10 +345,7 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
                     }
                 }}
             >
-                <span className="creation-skill-check-slot" aria-hidden="true">
-                    {selected ? <Check aria-hidden="true" /> : <CategoryIcon aria-hidden="true" />}
-                </span>
-                <span>{skill.skillName}</span>
+                <CreationSkillLabel name={skill.skillName} tag={skill.tag} selected={selected} />
             </button>
         </Popover>
     );

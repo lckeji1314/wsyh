@@ -34,7 +34,7 @@ export function analysisModels(base: AiConfig, kind: RemakeKind): string[] {
     });
 }
 
-function validateSource(source: RemakeSource, evidence?: RemakeMediaAnalysis) {
+export function validateSource(source: RemakeSource, evidence?: RemakeMediaAnalysis) {
     if (source.kind === "text") {
         if (!source.text?.trim()) throw new Error("请填写需要分析的文案");
         return;
@@ -63,7 +63,10 @@ function selectFrames(shot: RemakeMediaShot, limit: number): Frame[] {
     const samples = shot.samples || [];
     const count = Math.min(samples.length, limit - wanted.length);
     for (let i = 0; i < count; i++) wanted.push(frame("sample", samples[Math.floor(((i + 0.5) * samples.length) / count)]));
-    return Array.from(new Map(wanted.map((value) => [value.timeMs, value])).values()).sort((a, b) => a.timeMs - b.timeMs);
+    // 同一时刻只发一张，补帧不能覆盖已选首尾帧的用途。不同时间的同一资源仍按实际附件保留图号。
+    const sent = new Map<number, Frame>();
+    for (const item of wanted) if (!sent.has(item.timeMs)) sent.set(item.timeMs, item);
+    return [...sent.values()].sort((a, b) => a.timeMs - b.timeMs);
 }
 
 function frameCapacity(config: AiConfig) {
@@ -76,6 +79,43 @@ function frameCapacity(config: AiConfig) {
         else low = n;
     }
     return low;
+}
+
+// 字数紧张时只精简可选规则，保留原文、任务要求、已选附件的取样时间及输出契约。
+function fitPrompt(config: AiConfig, input: ReversePromptInput) {
+    const full = buildReversePrompt(input);
+    return modelPromptLengthError(config, config.model, "text", full) ? buildReversePrompt(input, true) : full;
+}
+
+// 完整镜头先占主帧槽位。剩余图片和提示词容量逐轮分给各镜，补采再密也不单独触发拆批。
+function fillBatch(config: AiConfig, input: ReversePromptInput, capacity: number) {
+    let chosen = { input, prompt: fitPrompt(config, input) };
+    if (capacity <= input.frames.length || capacity < 3) return chosen;
+    const extra = capacity - input.frames.length;
+    const order: number[] = [];
+    for (let round = 0; order.length < extra; round++) {
+        const before = order.length;
+        for (const [i, shot] of input.shots.entries()) {
+            if ((shot.samples?.length ?? 0) > round) order.push(i);
+            if (order.length === extra) break;
+        }
+        if (order.length === before) break;
+    }
+    let low = 0,
+        high = order.length;
+    while (low < high) {
+        const n = high === order.length ? high : Math.ceil((low + high) / 2);
+        const limits = input.shots.map(() => 3);
+        for (let i = 0; i < n; i++) limits[order[i]]++;
+        const trial = { ...input, frames: input.shots.flatMap((shot, i) => selectFrames(shot, limits[i])) };
+        const prompt = fitPrompt(config, trial);
+        if (modelPromptLengthError(config, config.model, "text", prompt)) high = n - 1;
+        else {
+            chosen = { input: trial, prompt };
+            low = n;
+        }
+    }
+    return chosen;
 }
 
 function partition(config: AiConfig, source: RemakeSource, options: AnalysisOptions, evidence: RemakeMediaAnalysis | undefined, resource?: RemoteResource) {
@@ -101,13 +141,14 @@ function partition(config: AiConfig, source: RemakeSource, options: AnalysisOpti
         frames: [],
         video,
         hasAudio,
+        silences: evidence?.silences,
         durationMs: evidence?.durationMs || 0,
         batchIndex: batches.length + 1,
         batchCount: 1,
     });
     let current = nextBatch();
     for (const shot of evidence?.shots || []) {
-        const frames = video ? [] : selectFrames(shot, capacity);
+        const frames = video ? [] : selectFrames(shot, Math.min(capacity, 3));
         if (current.shots.length && (current.shots.length >= shotBudget || current.frames.length + frames.length > capacity)) {
             batches.push(current);
             current = nextBatch();
@@ -121,16 +162,17 @@ function partition(config: AiConfig, source: RemakeSource, options: AnalysisOpti
         const batch = batches[index];
         batch.batchIndex = index + 1;
         batch.batchCount = batches.length;
-        if (batch.shots.length > 1 && modelPromptLengthError(config, config.model, "text", buildReversePrompt(batch))) {
+        if (batch.shots.length > 1 && modelPromptLengthError(config, config.model, "text", fitPrompt(config, batch))) {
             const split = Math.ceil(batch.shots.length / 2);
             const next = batch.shots[split].index;
             batches.splice(index, 1, { ...batch, shots: batch.shots.slice(0, split), frames: batch.frames.filter((f) => f.shotIndex < next) }, { ...batch, shots: batch.shots.slice(split), frames: batch.frames.filter((f) => f.shotIndex >= next) });
+            // 批次数进位也会改变前面已经检查过的提示词长度。
+            if (String(batch.batchCount).length !== String(batches.length).length) index = 0;
             continue;
         }
         index++;
     }
-    for (const batch of batches) batch.batchCount = batches.length;
-    return batches;
+    return batches.map((batch, index) => fillBatch(config, { ...batch, batchIndex: index + 1, batchCount: batches.length }, capacity));
 }
 
 function mediaReferences(input: ReversePromptInput, resource?: RemoteResource) {
@@ -202,10 +244,9 @@ export async function prepareAnalysis(base: AiConfig, source: RemakeSource, evid
     const inputs = partition(config, source, options, evidence, resource);
     const batches: Batch[] = [];
     const quotes = new Map<string, LogicalModelQuote>();
-    for (const input of inputs) {
+    for (const { input, prompt } of inputs) {
         signal.throwIfAborted();
         assertCurrentUserSession(session);
-        const prompt = buildReversePrompt(input);
         const refs = mediaReferences(input, resource);
         const spec = requirements(refs.referenceImages.length, refs.referenceVideos.length);
         const issue = modelPromptLengthError(config, options.model, "text", prompt) || modelCompatibilityError(config, options.model, spec);
@@ -267,9 +308,9 @@ export async function prepareAnalysis(base: AiConfig, source: RemakeSource, evid
                 }
                 // 仅交付解析通过的批次。之后即使核价、提交或解析失败，页面仍持有上一批的独立快照。
                 taskIds.push(created.id);
-                await onPartial?.(structuredClone(mergeResults(parts, inputs[0])), parts.length, batches.length, [...taskIds]);
+                await onPartial?.(structuredClone(mergeResults(parts, inputs[0].input)), parts.length, batches.length, [...taskIds]);
             }
-            return mergeResults(parts, inputs[0]);
+            return mergeResults(parts, inputs[0].input);
         },
     };
 }

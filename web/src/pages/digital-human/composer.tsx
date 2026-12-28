@@ -1,12 +1,18 @@
 import { useMemo, useState } from "react";
 import { Button, Checkbox, Input, Select } from "antd";
-import { AudioLines, Clapperboard, Drama, Headphones, ImagePlus, Mic2, PersonStanding, Scissors } from "lucide-react";
+import { AudioLines, Bookmark, Clapperboard, Drama, Headphones, ImagePlus, Mic2, PersonStanding, Scissors } from "lucide-react";
+import { FrameSettingsMenu, VideoDurationMenu } from "@/components/video-parameter-fields";
+import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
+import { ModelIcon } from "@/components/model-picker";
+import { VideoSeriesEntry } from "@/components/video-series";
+import { captureUserSession } from "@/lib/user-scope";
+import { PersonaModelSelect } from "./profile-editor";
 import { type DigitalHumanProfile, splitSpokenText } from "@/lib/digital-human/profile";
 import { modelCapabilityConfigFor, videoDurationOptions, videoProfileForOperation } from "@/lib/model-capabilities";
 import { inferVideoOperation, resolveModelGenerationDefaults } from "@/lib/model-selection";
 import { modelSelectionLabel, useEffectiveConfig } from "@/stores/use-config-store";
 import { MediaInput, Preview } from "./media";
-import { formats, medium, models, videoInput, type Format, type PerformanceData, type Segment } from "./production";
+import { digitalHumanSeriesSeed, formats, medium, models, videoInput, type Format, type PerformanceData, type Segment } from "./production";
 import { usePersonaVoice } from "./voice";
 
 const scenarios = {
@@ -29,11 +35,39 @@ export type Draft = {
     motion: boolean;
     audioId?: string;
     tracks?: { audioResourceId: string; text: string }[];
+    videoSetup?: PerformanceData["videoSetup"];
     consent?: boolean;
 };
 
 export function freshDraft(format: Format = "act"): Draft {
     return { format, text: "", direction: "", motion: false };
+}
+
+// 配音作品只带回当次视频参数，旧记录沿用人物默认值。时长、音频授权由本次配音重新确定。
+function savedVideoSetup(data: PerformanceData): PerformanceData["videoSetup"] {
+    const setup = data.format === "audio" ? data.videoSetup : undefined;
+    if (!setup || typeof setup.model !== "string" || typeof setup.direction !== "string") return;
+    return {
+        model: setup.model,
+        ratio: typeof setup.ratio === "string" ? setup.ratio : undefined,
+        resolution: typeof setup.resolution === "string" ? setup.resolution : undefined,
+        direction: setup.direction,
+        useMotion: setup.useMotion === true && !!data.person.motionResourceId,
+    };
+}
+
+function videoDraft(format: Format, setup?: PerformanceData["videoSetup"]): Draft {
+    const draft = freshDraft(format);
+    if (!setup) return draft;
+    return { ...draft, model: setup.model, ratio: setup.ratio, resolution: setup.resolution, direction: setup.direction, motion: setup.useMotion };
+}
+
+export function draftFromVoice(data: PerformanceData, indices: number[]): Draft {
+    return {
+        ...videoDraft("drive", savedVideoSetup(data)),
+        tracks: indices.map((i) => ({ text: data.segments[i].text, audioResourceId: data.segments[i].resourceId! })),
+        consent: false,
+    };
 }
 
 export function draftFromPerformance(data: PerformanceData): Draft {
@@ -47,9 +81,20 @@ export function draftFromPerformance(data: PerformanceData): Draft {
         seconds: data.seconds,
         resolution: data.resolution,
         motion: data.useMotion,
+        videoSetup: savedVideoSetup(data),
         audioId: active ? data.audioResourceId : undefined,
         tracks: active && !data.audioResourceId ? data.segments.flatMap((s) => (s.audioResourceId ? [{ audioResourceId: s.audioResourceId, text: s.text }] : [])) : undefined,
     };
+}
+
+function ratioLabel(value: string) {
+    if (value === "adaptive") return "自适应";
+    return value === "auto" ? "自动" : value.replace(/(\d)x(\d)/i, "$1×$2");
+}
+
+function resolutionLabel(value: string, video: boolean) {
+    if (value === "auto") return "自动";
+    return video && /^\d+$/.test(value) ? formatVideoResolutionLabel(value) : value.replace(/(\d)k$/i, "$1K");
 }
 
 // 作品的模型参数来自实际渠道能力。重新选择模型时，清空只对上一模型有效的设置。
@@ -59,7 +104,6 @@ export function Composer({
     disabled,
     onChange,
     onQuote,
-    onAudition,
     onKeep,
 }: {
     draft: Draft;
@@ -67,7 +111,6 @@ export function Composer({
     disabled: boolean;
     onChange: (draft: Draft) => void;
     onQuote: (data: PerformanceData, indices: number[]) => void;
-    onAudition: () => void;
     onKeep: (person: DigitalHumanProfile) => void;
 }) {
     const config = useEffectiveConfig();
@@ -131,25 +174,21 @@ export function Composer({
         segments,
         audioResourceId: drive ? draft.audioId : undefined,
         audioConsent: drive ? draft.consent : undefined,
+        ...(audio && draft.videoSetup ? { videoSetup: draft.videoSetup } : {}),
     };
     const blocked = disabled || !segments.length || missing || (audio && !!voiceIssue) || (drive && (!draft.consent || !(draft.audioId || draft.tracks?.length)));
     function patch(next: Partial<Draft>) {
         onChange({ ...draft, ...next });
     }
+    function audition() {
+        setFocus(0);
+        onChange({ ...freshDraft("audio"), text, videoSetup: { model, ratio, resolution, direction, useMotion } });
+    }
     function switchFormat(to: Format) {
         if (to === format) return;
         setFocus(0);
-        onChange({ ...draft, format: to, model: medium(to) === mode ? draft.model : undefined, ratio: undefined, seconds: undefined, resolution: undefined });
-    }
-    function spec(label: string, options: string[], value: string | undefined, change: (next: string) => void, unit = "") {
-        return (
-            options.length > 0 && (
-                <label className="dh-field">
-                    <span>{label}</span>
-                    <Select<string> aria-label={label} disabled={disabled || options.length === 1} value={value} options={options.map((v) => ({ value: v, label: v + (unit === "p" && !/^\d+$/.test(v) ? "" : unit) }))} onChange={change} />
-                </label>
-            )
-        );
+        if (audio && draft.videoSetup && medium(to) === "video") return onChange({ ...videoDraft(to, draft.videoSetup), text });
+        onChange({ ...draft, format: to, videoSetup: undefined, model: medium(to) === mode ? draft.model : undefined, ratio: undefined, seconds: undefined, resolution: undefined });
     }
     return (
         <div className="dh-stack dh-composer">
@@ -216,7 +255,7 @@ export function Composer({
                     {format === "speak" && (
                         <div className="dh-line">
                             <p className="dh-grow">台词由视频模型演绎。需要指定音色时，先做配音，再带入音频参考。</p>
-                            <Button disabled={disabled} size="small" onClick={onAudition}>
+                            <Button disabled={disabled} size="small" onClick={audition}>
                                 先配音
                             </Button>
                         </div>
@@ -240,7 +279,7 @@ export function Composer({
             )}
             {audio ? (
                 <div className="dh-summary">
-                    <Headphones size={17} />
+                    {missing ? <Headphones size={17} /> : <ModelIcon config={config} model={model} capability="audio" />}
                     <span role="status">{missing ? "请在档案的「声线与语速」中选择配音模型" : voiceIssue || modelSelectionLabel(config, model) + " · " + voice.label + " · " + person.speed + "×"}</span>
                     {voice.error && (
                         <Button size="small" onClick={() => void voice.retry()}>
@@ -249,30 +288,53 @@ export function Composer({
                     )}
                 </div>
             ) : (
-                <div className="dh-specs">
-                    <label className="dh-field dh-model">
-                        <span>生成模型</span>
-                        <Select<string>
-                            aria-label="生成模型"
+                <div className="dh-toolbar" role="group" aria-label="生成参数">
+                    <PersonaModelSelect
+                        compact
+                        config={config}
+                        label="生成模型"
+                        models={available}
+                        capability={mode}
+                        disabled={disabled}
+                        placeholder={available.length ? "请重新选择系统模型" : "暂无可用的系统模型"}
+                        value={missing ? undefined : model}
+                        onChange={(model) => patch({ model, ratio: undefined, seconds: undefined, resolution: undefined })}
+                    />
+                    {(ratios.length > 0 || resolutions.length > 0) && (
+                        <FrameSettingsMenu
+                            key={model}
                             disabled={disabled}
-                            placeholder={available.length ? "请重新选择系统模型" : "暂无可用的系统模型"}
-                            value={missing ? undefined : model}
-                            showSearch={{ optionFilterProp: "label" }}
-                            options={available.map((value) => ({ value, label: modelSelectionLabel(config, value) }))}
-                            onChange={(model) => patch({ model, ratio: undefined, seconds: undefined, resolution: undefined })}
+                            popoverClassName="dh-parameter-popover"
+                            ratios={ratios}
+                            ratio={ratio ?? ""}
+                            ratioLabel={ratioLabel}
+                            onRatioChange={(ratio) => patch({ ratio })}
+                            resolutions={resolutions}
+                            resolution={resolution ?? ""}
+                            resolutionLabel={(value) => resolutionLabel(value, video)}
+                            onResolutionChange={(resolution) => patch({ resolution })}
                         />
-                    </label>
-                    {spec("画幅", ratios, ratio, (ratio) => patch({ ratio }))}
-                    {spec("分辨率", resolutions, resolution, (resolution) => patch({ resolution }), video ? "p" : "")}
-                    {!drive && spec("每段时长", secondsList, seconds, (seconds) => patch({ seconds }), " 秒")}
-                </div>
-            )}
-            {!missing && !audio && (
-                <div className="dh-line">
-                    <Button disabled={disabled} type="text" size="small" onClick={() => onKeep({ ...person, [video ? "videoDefaults" : "imageDefaults"]: { model, ratio, resolution, seconds } })}>
-                        将当前参数加入档案
-                    </Button>
-                    <span className="dh-subtle">保存档案后沿用模型和画面规格</span>
+                    )}
+                    {!drive && videoSpec && seconds && (
+                        <VideoDurationMenu
+                            key={model + ":" + operation}
+                            disabled={disabled || secondsList.length === 1}
+                            profile={videoSpec}
+                            seconds={seconds}
+                            validOnly
+                            durationLabel="每段时长"
+                            popoverClassName="dh-parameter-popover"
+                            onChange={(next) => {
+                                if (secondsList.includes(next)) patch({ seconds: next });
+                            }}
+                        />
+                    )}
+                    {video && <VideoSeriesEntry source="digital-human" compact disabled={disabled || missing} buildSeed={() => digitalHumanSeriesSeed(config, data, captureUserSession().signal)} />}
+                    {!missing && (
+                        <Button className="dh-keep-defaults" disabled={disabled} type="text" icon={<Bookmark size={15} />} onClick={() => onKeep({ ...person, [video ? "videoDefaults" : "imageDefaults"]: { model, ratio, resolution, seconds } })}>
+                            设为档案默认
+                        </Button>
+                    )}
                 </div>
             )}
             {missing && (
@@ -280,7 +342,6 @@ export function Composer({
                     {selected ? "所选模型暂不可用，请重新选择并核价。" : "当前账号没有适用的系统模型，请检查模型权限。"}
                 </p>
             )}
-            {video && !person.imageResourceId && <p>当前仅依靠文字设定人物。添加定妆照有助于多段保持同一形象。</p>}
             <div className="dh-line dh-actions">
                 {many && (
                     <>

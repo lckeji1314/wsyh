@@ -42,6 +42,7 @@ function storyboard(plan: RemakePlan, edition: RemakeEdition, evidence?: RemakeM
         提示词: plan.prompt,
         原片时长: media && timestamp(media.durationMs),
         音轨: media && (media.hasAudio ? "含音轨" : "无音轨"),
+        关键帧说明: media && "关键帧时刻对应后台提取结果。实际提交的素材以每镜模型输入为准，未记录时不推断。",
         静音区间: media?.silences?.map((part) => interval(part.startMs, part.endMs)).join("、"),
     });
     // 新增镜头无原片区间。缺少目标时长时，不推算其后镜头的起止时间。
@@ -65,6 +66,7 @@ function storyboard(plan: RemakePlan, edition: RemakeEdition, evidence?: RemakeM
         position = timed && position != null ? position + duration : undefined;
         const prompts = fields({ 提示词: shot.prompt, 首帧提示词: shot.firstPrompt, 尾帧提示词: shot.lastPrompt });
         const details = fields({
+            模型输入: adapted ? undefined : shot.analysisEvidence,
             [adapted ? "参考描述" : "素材观察"]: shot.facts,
             主体: shot.subject,
             场景: shot.scene,

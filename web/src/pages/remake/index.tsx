@@ -1,15 +1,25 @@
 import { App, Alert, Button, Dropdown, Input, Popconfirm, Spin } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, BookmarkPlus, Check, ChevronDown, Clock3, FileText, Film, History, ImageIcon, LayoutGrid, PanelsTopLeft, Pencil, Plus, Save, ScanLine, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookmarkPlus, Check, ChevronDown, Clock3, FileText, Film, History, ImageIcon, LayoutGrid, PanelsTopLeft, Pencil, Plus, Save, Trash2 } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { WorkspacePage } from "@/components/layout/workspace-page";
+import { useTranslation } from "react-i18next";
+import { CollectionGrid, PageHeader, WorkspacePage } from "@/components/layout/workspace-page";
+import { CollectionToolbar } from "@/components/layout/collection-toolbar";
+import { WorkspaceLoadingState } from "@/components/layout/workspace-state";
+import { ListSearchInput } from "@/components/ui/base/list-search-input";
+import { EmptyState } from "@/components/ui/product/empty-state";
+import { StatusBadge } from "@/components/ui/base/badges";
+import { AssetLibraryCard, AssetLibraryCardMedia } from "@/components/assets/asset-library-card";
+import { CachedResourceImage } from "@/components/cached-resource-image";
+import { formatAbsoluteDateTime, formatRelativeTime } from "@/lib/relative-time";
 import { useCreativeRecord } from "@/hooks/use-creative-record";
-import { assertCurrentUserSession, captureUserSession, getActiveUserScope } from "@/lib/user-scope";
+import { assertCurrentUserSession, captureUserSession, getActiveUserScope, subscribeUserSessionInvalidation } from "@/lib/user-scope";
 import type { RemakeDraft, RemakeSource } from "@/lib/remake/types";
 import type { ProductBatch, ProductionData } from "@/lib/remake/production";
 import { deleteCreativeRecord, listCreativeRecords, saveCreativeRecord, type CreativeRecord } from "@/services/api/creative-library";
-import { resourceFileUrl } from "@/services/api/resources";
+import { resourceStorageKey } from "@/services/api/resources";
+import type { LinkSession, LinkResult } from "../workbench/media-parse-page";
 import { AnalysisPanel, sourceLabel } from "./analysis-panel";
 import "./remake.css";
 
@@ -74,52 +84,75 @@ function Records({ scope, onOpen, onDeleted }: { scope: string; onOpen: (r: Reco
             setRemoving("");
         }
     }
-    const rows = query.data?.filter((row) => row.name.toLowerCase().includes(filter.trim().toLowerCase())) ?? [];
+    const term = filter.trim().toLowerCase();
+    const rows = query.data?.filter((row) => row.name.toLowerCase().includes(term)) ?? [];
     return (
-        <section className="rm-panel rm-history">
-            <div className="rm-heading">
-                <h2>分析与生成记录</h2>
-                <Input allowClear placeholder="搜索记录名称" aria-label="搜索记录" value={filter} onChange={(e) => setFilter(e.target.value)} />
-            </div>
+        <section className="rm-history" aria-label="创作记录">
+            <CollectionToolbar label="浏览创作记录" trailing={query.data?.length ? <span className="app-page-header-meta">{rows.length} 条</span> : undefined}>
+                <ListSearchInput placeholder="搜索记录名称" aria-label="搜索记录" value={filter} onValueChange={setFilter} />
+            </CollectionToolbar>
             {query.isPending ? (
-                <Spin />
+                <WorkspaceLoadingState label="正在加载创作记录" variant="assets" rows={5} />
             ) : query.isError ? (
                 <Alert type="error" title="记录加载失败" action={<Button onClick={() => void query.refetch()}>重试</Button>} />
             ) : !rows.length ? (
-                <div className="rm-quiet">{filter ? "没有匹配的记录" : "完成第一次分析后，可在这里继续编辑或查看生成进度。"}</div>
+                <EmptyState icon={History} title={term ? "没有匹配的记录" : "暂无创作记录"} className="rm-history-empty" />
             ) : (
-                rows.map((row) => {
-                    const valid = validRecord(row);
-                    const draft = valid ? row.data.draft : undefined;
-                    const production = row.data?.type === "production";
-                    const unfinished = waitingForResult(row);
-                    const thumb = draft?.source.kind === "image" ? draft.source.resourceId : draft?.original.shots[0]?.middleResourceId;
-                    const Icon = draft?.source.kind === "video" ? Film : draft?.source.kind === "image" ? ImageIcon : FileText;
-                    return (
-                        <article key={row.id}>
-                            <button type="button" disabled={!valid || !!removing} onClick={() => onOpen(row)}>
-                                <span className="rm-thumb">{thumb ? <img src={resourceFileUrl(thumb)} loading="lazy" alt="" /> : <Icon size={18} />}</span>
-                                <span>
-                                    <strong>{row.name}</strong>
-                                    <small>
-                                        {draft ? sourceLabel[draft.source.kind] + (production ? " · 生成记录" : " · 分析方案") : "记录格式不完整"}
-                                        {unfinished && (production ? " · 待同步" : " · 分析中")} · {new Date(row.updatedAt).toLocaleString()}
-                                    </small>
-                                </span>
-                                <ArrowRight size={16} />
-                            </button>
-                            <Popconfirm title="删除这条记录？" description="删除后不能恢复，已提交的生成任务不会停止。" okText="删除" cancelText="保留" onConfirm={() => remove(row)}>
-                                <Button type="text" aria-label={"删除" + row.name} loading={removing === row.id} disabled={!!removing || unfinished} title={unfinished ? "请先核对已提交任务" : "删除记录"} icon={<Trash2 size={16} />} />
-                            </Popconfirm>
-                        </article>
-                    );
-                })
+                <CollectionGrid>
+                    {rows.map((row) => {
+                        const draft = validRecord(row) ? row.data.draft : undefined;
+                        const data = row.data;
+                        const production = data?.type === "production";
+                        const kind = production ? draft?.plan.kind : draft?.source.kind;
+                        const pending = waitingForResult(row);
+                        const outputs = production && Array.isArray(data.rows) ? data.rows : [];
+                        const failed = outputs.some((v) => v?.state === "failed");
+                        const complete = outputs.length > 0 && outputs.every((v) => v?.state === "done");
+                        const status = !draft ? "记录异常" : pending ? (production ? "待同步" : "分析中") : failed ? "有失败项" : complete ? "已生成" : production ? "生成记录" : "分析方案";
+                        const Icon = kind === "video" ? Film : kind === "image" ? ImageIcon : FileText;
+                        const first = draft?.original.shots[0];
+                        const image = outputs.find((v) => v?.state === "done" && v.job?.kind === "image" && v.resourceId)?.resourceId;
+                        const thumb = image || (draft?.source.kind === "image" ? draft.source.resourceId : first?.middleResourceId || first?.firstResourceId);
+                        const excerpt = kind === "text" ? outputs.find((v) => v?.state === "done" && v.job?.kind === "text" && v.text)?.text || draft?.source.text || draft?.plan.prompt : undefined;
+                        const placeholder = (
+                            <span className="rm-record-placeholder">
+                                <Icon size={24} aria-hidden />
+                                {typeof excerpt === "string" && excerpt && <span>{excerpt.slice(0, 180)}</span>}
+                            </span>
+                        );
+                        return (
+                            <AssetLibraryCard className="rm-record" key={row.id}>
+                                <AssetLibraryCardMedia className="rm-record-preview">
+                                    {thumb ? <CachedResourceImage storageKey={resourceStorageKey(thumb)} variant="thumbnail" alt="" loading="lazy" fallback={placeholder} loadingFallback={placeholder} /> : placeholder}
+                                </AssetLibraryCardMedia>
+                                <div className="rm-record-body">
+                                    <div className="rm-record-heading">
+                                        <button className="rm-record-open" type="button" title={row.name} disabled={!draft || !!removing} onClick={() => onOpen(row)}>
+                                            {row.name}
+                                        </button>
+                                        <Popconfirm title="删除这条记录？" description="删除后不能恢复，已提交的生成任务不会停止。" okText="删除" cancelText="保留" onConfirm={() => remove(row)}>
+                                            <Button type="text" size="small" aria-label={"删除" + row.name} title={pending ? "请先核对已提交任务" : "删除记录"} disabled={!!removing || pending} loading={removing === row.id} icon={<Trash2 size={15} />} />
+                                        </Popconfirm>
+                                    </div>
+                                    <div className="rm-record-meta">
+                                        {kind && <span>{sourceLabel[kind]}</span>}
+                                        <StatusBadge size="sm" tone={!draft ? "error" : pending ? "loading" : failed ? "warning" : complete ? "success" : "neutral"} label={status} />
+                                        <time dateTime={row.updatedAt} title={formatAbsoluteDateTime(row.updatedAt)}>
+                                            {formatRelativeTime(row.updatedAt)}
+                                        </time>
+                                    </div>
+                                </div>
+                            </AssetLibraryCard>
+                        );
+                    })}
+                </CollectionGrid>
             )}
         </section>
     );
 }
 
-function Studio({ scope }: { scope: string }) {
+function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: string }) {
+    const { t } = useTranslation();
     const { message, modal } = App.useApp();
     const navigate = useNavigate();
     const client = useQueryClient();
@@ -326,34 +359,31 @@ function Studio({ scope }: { scope: string }) {
     }
 
     return (
-        <WorkspacePage fluid className="rm-workspace">
+        <WorkspacePage className="studio-collection-page rm-workspace">
             <div className="rm-studio" ref={host}>
-                <header className="rm-top">
-                    <div className="rm-title">
-                        <span>
-                            <ScanLine size={22} />
-                        </span>
-                        <h1>智能复刻</h1>
-                    </div>
-                    <nav aria-label="复刻工具">
-                        {(tab === "templates" || tab === "records") && (
-                            <Button type="text" disabled={disabled} icon={<ArrowLeft size={16} />} onClick={() => setTab(home)}>
-                                回到创作
+                <PageHeader
+                    title={t("nav.sidebar.remake")}
+                    actions={
+                        <nav className="collection-header-actions rm-tools" aria-label="复刻工具">
+                            {(tab === "templates" || tab === "records") && (
+                                <Button type="text" disabled={disabled} icon={<ArrowLeft size={16} />} onClick={() => setTab(home)}>
+                                    回到创作
+                                </Button>
+                            )}
+                            <Button disabled={disabled} aria-pressed={tab === "templates"} icon={<LayoutGrid size={16} />} onClick={() => templates(false)}>
+                                模板库
                             </Button>
-                        )}
-                        <Button type="text" disabled={disabled} aria-pressed={tab === "templates"} icon={<LayoutGrid size={16} />} onClick={() => templates(false)}>
-                            模板库
-                        </Button>
-                        <Button type="text" disabled={disabled} aria-pressed={tab === "records"} icon={<History size={16} />} onClick={() => setTab("records")}>
-                            创作记录
-                        </Button>
-                        {draft && (
-                            <Button disabled={disabled} onClick={reset} icon={<Plus size={16} />}>
-                                新建复刻
+                            <Button disabled={disabled} aria-pressed={tab === "records"} icon={<History size={16} />} onClick={() => setTab("records")}>
+                                创作记录
                             </Button>
-                        )}
-                    </nav>
-                </header>
+                            {draft && (
+                                <Button disabled={disabled} onClick={reset} icon={linkResult ? <ArrowLeft size={16} /> : <Plus size={16} />}>
+                                    {linkResult ? "返回解析结果" : "新建复刻"}
+                                </Button>
+                            )}
+                        </nav>
+                    }
+                />
                 {tab !== "templates" && tab !== "records" && (
                     <ol className="rm-steps" aria-label="创作进度">
                         {["参考分析", "查看与改编", "生成同款"].map((item, index) => (
@@ -374,7 +404,7 @@ function Studio({ scope }: { scope: string }) {
                     {requested && <Spin />}
                     {!draft && !requested && (
                         <div hidden={tab !== "analyze"}>
-                            <AnalysisPanel active={tab === "analyze"} initial={source} onLock={setLocked} onResult={fromAnalysis} />
+                            <AnalysisPanel linkResult={linkResult} onLinkResult={onLinkResult} active={tab === "analyze"} initial={source} onLock={setLocked} onResult={fromAnalysis} />
                         </div>
                     )}
                     {tab === "templates" && <TemplateLibrary draft={draft} startSaving={savingTemplate} initial={savingTemplate ? undefined : initial} onUse={(next) => replaceCurrent(() => open(next))} onBatch={batch} />}
@@ -519,5 +549,13 @@ function Studio({ scope }: { scope: string }) {
 export default function RemakePage() {
     const scope = getActiveUserScope();
     const location = useLocation();
-    return <Studio key={scope + ":" + location.key} scope={scope} />;
+    const [result, setResult] = useState<LinkResult>();
+    useEffect(() => {
+        const unsubscribe = subscribeUserSessionInvalidation(() => setResult(undefined));
+        return () => {
+            unsubscribe();
+        };
+    }, []);
+    const linkResult = result?.userID === scope ? result : undefined;
+    return <Studio key={scope + ":" + location.key} scope={scope} linkResult={linkResult} onLinkResult={setResult} />;
 }

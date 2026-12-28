@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Clapperboard, Copy, FolderOpen, Plus, Sparkles, 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { DigitalHumanPicker } from "@/components/digital-human/picker";
+import { VideoSeriesEntry } from "@/components/video-series";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { createClientUUID } from "@/lib/client-id";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
@@ -15,7 +16,8 @@ import { parseBackendGenerationResult, prepareBackendGenerationTask } from "@/se
 import { quoteModel } from "@/services/api/logical-models";
 import { ApiError } from "@/services/api/request";
 import { playbackVariantUrl, resourceStorageKey } from "@/services/api/resources";
-import { createGenerationTask, isGenerationTaskTerminalError, subscribeGenerationTasks, waitForGenerationTask } from "@/services/api/task-center";
+import { createGenerationTask, isGenerationTaskTerminalError, queryGenerationTask, subscribeGenerationTasks, waitForGenerationTask } from "@/services/api/task-center";
+import type { VideoSeriesSeed } from "@/services/api/video-series";
 import { useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { isActiveWorkbenchTask, workbenchTaskOutputs, workbenchTaskStateLabel, type ProductShotRequest, type ProductShotSubmit } from "../workbench/workbench-batches";
@@ -56,6 +58,7 @@ type ScriptProps = {
     onRemakeApplied?: () => void;
     onSoundtrack?: (source: SoundtrackInput) => void;
     shotSubmitRef?: RefObject<ProductShotSubmit | null>;
+    seriesSeedRef?: RefObject<((shots: ProductShotRequest[]) => VideoSeriesSeed) | null>;
     onUseShot: (shot: ProductShotRequest) => void;
 };
 
@@ -267,7 +270,25 @@ function ScriptSyncStatus({ scope, projectId, script, active, onSynced }: { scop
     return <span role="status">{status === "incomplete" ? "填写画面或口播后自动同步" : status === "saved" ? "分镜已同步" : "分镜待同步"}</span>;
 }
 
-function ScriptEditor({ scope, projectId, draft, onProductChange, productDisabled, plan, planningModel, sources: library, active, collapsed, focusShot, onUseShot, remake, onRemakeApplied, onSoundtrack, shotSubmitRef }: ScriptProps & { scope: string }) {
+function ScriptEditor({
+    scope,
+    projectId,
+    draft,
+    onProductChange,
+    productDisabled,
+    plan,
+    planningModel,
+    sources: library,
+    active,
+    collapsed,
+    focusShot,
+    onUseShot,
+    remake,
+    onRemakeApplied,
+    onSoundtrack,
+    shotSubmitRef,
+    seriesSeedRef,
+}: ScriptProps & { scope: string }) {
     const config = useEffectiveConfig();
     const maxImages = planningModel ? modelCapabilityConfigFor(config, planningModel).text?.references.maxImages || 0 : 0;
     const visionCount = Math.min(4, maxImages, library.length);
@@ -464,7 +485,7 @@ function ScriptEditor({ scope, projectId, draft, onProductChange, productDisable
                 prompt: scriptPrompt(draft, plan, settings, library, visionCount),
                 config: { ...config, model: planningModel, taskWorkflowProvider: "model" },
                 referenceImages: library.slice(0, visionCount).map(({ resourceId, label }) => ({ id: resourceId, name: label, type: "image/*", dataUrl: "", storageKey: resourceStorageKey(resourceId) })),
-                metadata: { source: "ecommerce-agent", ecommerceProjectId: projectId, stage: "video-script" },
+                metadata: { source: "ecommerce-agent", ecommerceProjectId: projectId, stage: "video-script", ecommerceSkillMode: "auto" },
             });
             assertCurrentUserSession(identity);
             if (!available()) return;
@@ -552,6 +573,55 @@ function ScriptEditor({ scope, projectId, draft, onProductChange, productDisable
             });
         });
     }, [active, ready, follow, projectId, previewTask]);
+
+    const seriesDisabled = !active || !editing || frameBusy || productDisabled || !voiceSelection || !projectId;
+    const seriesWorking = script.shots.some((item) => item.versions?.some(isActiveWorkbenchTask));
+    // 长视频按整稿重新报价。续拍只取当前可回看的成功版本，原首帧不能和接续尾帧同时指定。
+    const buildSeries = async (base?: ShotVersion): Promise<VideoSeriesSeed> => {
+        const { features } = useUserStore.getState();
+        if (seriesDisabled || !available() || lock.current || !features.ecommerceEnabled || !features.ecommerceVideoEnabled) throw new Error("请返回可用的商品分镜后再试");
+        if (!seriesSeedRef?.current) throw new Error("视频工作台尚未就绪，请稍后重试");
+        const items = base ? [shot] : script.shots;
+        const requests = items.map((item): ProductShotRequest => {
+            const ordinal = script.shots.indexOf(item) + 1;
+            const start = base ? { ...item, resourceId: undefined, frameName: undefined } : item;
+            const problem = !item.description.trim() || !item.goal.trim() ? "请补充营销目的和画面" : start.resourceId && !shotFrame(start, library) ? "请重新选择首帧或改用纯文字" : shotClaimIssue(start, draft, plan);
+            if (problem) throw new Error(`镜头 ${ordinal} · ${problem}`);
+            if (item.versions?.some(isActiveWorkbenchTask)) throw new Error(`镜头 ${ordinal} 正在生成，请等任务完成后再试`);
+            if (!Number.isSafeInteger(item.seconds) || item.seconds < 1 || item.seconds > 60) throw new Error(`请将镜头 ${ordinal} 的时长调整为 1 到 60 秒`);
+            const dubbed = independentVoice(item);
+            return {
+                shotId: item.id,
+                ordinal,
+                prompt: shotPrompt(start, draft, plan, script.platform, dubbed),
+                seconds: item.seconds,
+                resourceId: start.resourceId,
+                ratio: base?.ratio || script.remake?.source.ratio,
+                independentVoice: dubbed,
+            };
+        });
+        const seed = seriesSeedRef.current(requests);
+        if (seed.source !== "ecommerce" || seed.projectId !== projectId) throw new Error("当前商品已切换，请重新打开分镜");
+        if (!base) {
+            // 先读原始画面说明，避免平台、商品和视觉要求遮住开头的换场指令。
+            return { ...seed, blocks: seed.blocks.map((block, i) => (/^(?:换场|转场|切至|切到|硬切|新场景|场景切换)/.test(items[i].description.trim()) ? { ...block, cut: true } : block)) };
+        }
+        if (!base.resourceId || base.taskId !== completed?.taskId) throw new Error("请选择已保存的成功视频版本");
+        const session = captureUserSession();
+        const task = await queryGenerationTask(base.taskId, { signal: session.signal });
+        assertCurrentUserSession(session);
+        if (!available() || task.id !== base.taskId || task.projectId !== projectId || (task.clientContext?.shotId && task.clientContext.shotId !== shot.id) || workbenchTaskOutputs(task, "video")[0]?.resourceId !== base.resourceId)
+            throw new Error("无法核对当前镜头的视频来源，请重新选择版本");
+        const style = plan?.visualStrategy || draft.stylePrompt || draft.style;
+        const appearance = [draft.colors, draft.materials, draft.packaging].filter(Boolean).join("，");
+        return {
+            ...seed,
+            baseResourceId: base.resourceId,
+            title: `镜头 ${index + 1} · V${versions.indexOf(base) + 1} 续拍`,
+            prefix: [seed.prefix, appearance && `商品外观：${appearance}`, style && `视觉风格：${style}`].filter(Boolean).join("\n"),
+            blocks: [{ text: "", generateAudio: seed.blocks[0]?.generateAudio }],
+        };
+    };
 
     const submitShots = async (items: ScriptShot[]) => {
         if (!active || !available() || frameBusy || !voiceSelection || lock.current || !items.length) return;
@@ -666,12 +736,19 @@ function ScriptEditor({ scope, projectId, draft, onProductChange, productDisable
                 <div className="ecs-video-heading ecs-video-title">
                     <h2>{editing ? `分镜脚本 · ${script.shots.length} 镜` : "商品预览"}</h2>
                     <p>{editing ? `总时长 ${total} 秒 · 目标 ${script.duration} 秒` : [draft.productName, labelOf(languages, draft.language), draft.region].filter(Boolean).join(" · ")}</p>
+                    {editing && active && seriesSeedRef && <VideoSeriesEntry source="ecommerce" projectId={projectId} label="生成长视频" compact disabled={seriesDisabled || seriesWorking} buildSeed={() => buildSeries()} />}
                     {editing && onSoundtrack && (
                         <Button size="small" icon={<Clapperboard />} disabled={frameBusy || !voiceSelection} onClick={openSoundtrack}>
                             合成完整视频
                         </Button>
                     )}
                 </div>
+                {editing && active && seriesSeedRef && (script.shots.some(independentVoice) || selectedVideos.some(Boolean)) && (
+                    <p className="ecs-video-warning">
+                        {selectedVideos.some(Boolean) && "长视频会按全稿重新生成。复用已有镜头请选择「合成完整视频」。"}
+                        {script.shots.some(independentVoice) && "已采用的独立配音不会随长视频自动合入，请另行混音。"}
+                    </p>
+                )}
                 {editing && showMissing && !!missing.length && (
                     <p role="alert" className="ecs-video-warning">
                         镜头 {missing.join("、")} 还没有可用的视频，请先生成或选择成功版本。
@@ -710,12 +787,24 @@ function ScriptEditor({ scope, projectId, draft, onProductChange, productDisable
                                     <p>
                                         生成规格 · {version.seconds} 秒{version.ratio && ` · ${version.ratio}`}
                                     </p>
+                                    {completed?.resourceId && seriesSeedRef && (
+                                        <VideoSeriesEntry
+                                            key={completed.taskId}
+                                            source="ecommerce"
+                                            projectId={projectId}
+                                            compact
+                                            label="继续生成"
+                                            disabled={seriesDisabled || working || !!claimIssue || !shot.description.trim() || !shot.goal.trim()}
+                                            buildSeed={() => buildSeries(completed)}
+                                        />
+                                    )}
                                     {videoUrl && (
                                         <Button size="small" disabled={busy || version.taskId === shot.adoptedTaskId} onClick={() => patchShot({ adoptedTaskId: version.taskId })}>
                                             {version.taskId === shot.adoptedTaskId ? "已采用" : "采用此版本"}
                                         </Button>
                                     )}
                                 </div>
+                                {completed?.resourceId && seriesSeedRef && <p>继续生成从所选版本的末帧接拍，原首帧不参与。</p>}
                                 {version.status === "succeeded" && !videoUrl && <p>视频已完成，请到作品中查看。</p>}
                             </div>
                         )}

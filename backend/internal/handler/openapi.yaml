@@ -40,6 +40,8 @@ tags:
   - name: skills
     description: 有效登录用户可浏览、读取可见技能并加入自己的技能库使用；上传创建、编辑、GitHub安装或同步、删除及平台管理仅限管理员，旧技能所有者身份不授予管理权限。
   - name: workbench
+  - name: video-series
+    description: 电商和数字人的长视频计划、报价与分段制作
   - name: creative
     description: 个人空间的复刻、数字人和后台视频分析
   - name: dramas
@@ -1762,6 +1764,24 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /ecommerce/skills/prompt:
+    post:
+      summary: 读取已加入的个人技能文本
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [skillIds]
+              properties:
+                skillIds: { type: array, items: { type: string }, maxItems: 8, uniqueItems: true }
+      responses:
+        "200":
+          description: data.prompt 为文本，data.provenance 记录所用版本和文件，data.warnings 为可选提示
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /admin/ecommerce/skills/install:
     post:
       tags: [admin]
@@ -2943,6 +2963,119 @@ paths:
         "200": { description: 标准信封 data 为完整工具 }
         "400": { description: 参数无效或预览资源不符合要求 }
         "401": { description: 未登录 }
+  /skills/context:
+    post:
+      tags: [skills]
+      summary: 读取所选技能及同包资料和已授权依赖
+      description: 只读，不发起模型或脚本调用。请求体上限 256 KiB。请按文件记录核对实际读取的版本与内容，并检查 warnings。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SkillContextRequest" }
+      responses:
+        "200":
+          description: 技能包、实际选取的文本及读取提示
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/SkillContextResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /skill-chains:
+    post:
+      tags: [skills]
+      summary: 创建有序的多技能文本任务
+      description: 请求体上限 1 MiB。同一账号使用相同 clientKey 和计划可恢复同一条记录。此操作只保存计划，不生成或扣费。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SkillChainRequest" }
+      responses:
+        "200":
+          description: 创作记录及已有的分步报价与回执
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/SkillChainDetail" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /skill-chains/{id}/prepare:
+    post:
+      tags: [skills]
+      summary: 为指定步骤准备报价
+      description: 请求体上限 16 KiB。须先认领创作记录。前一步成功后才可准备下一步，报价需用创作记录接口单独确认和执行。
+      parameters:
+        - { name: id, in: path, required: true, description: 技能链的创作记录 ID, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SkillChainPrepareRequest" }
+      responses:
+        "200":
+          description: 本步骤报价及提交状态，准备报价不会执行任务
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/SkillChainSubmission" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /skills/scripts/run:
+    post:
+      tags: [skills]
+      summary: 显式请求执行已审核的技能脚本
+      description: 默认关闭。只允许当前账号已加入且仍启用的指定版本，由独立执行器按版本、路径和摘要再次核验。禁止直接提交脚本正文、命令或执行环境。请求体上限 160 KiB。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SkillScriptRequest" }
+      responses:
+        "200":
+          description: 脚本返回的 JSON 对象
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/SkillScriptResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        "504": { $ref: "#/components/responses/Error" }
   /skills/added:
     get:
       tags: [skills]
@@ -8163,6 +8296,88 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+  /video-series:
+    get:
+      tags: [video-series]
+      summary: 列出本人在指定来源下的长视频批次
+      parameters:
+        - { name: source, in: query, required: true, schema: { $ref: "#/components/schemas/VideoSeriesSource" } }
+        - { name: projectId, in: query, description: 电商须传本人项目 ID，数字人省略, schema: { type: string } }
+        - { name: page, in: query, description: 每页最多 20 个批次, schema: { type: integer, minimum: 1, default: 1 } }
+      responses:
+        "200":
+          description: 当前账号和来源下的批次及各段进度，按最近更新时间倒序。当前页无记录时返回空数组。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/VideoSeriesView" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  "/video-series/{id}":
+    get:
+      tags: [video-series]
+      summary: 按批次 ID 读取本人的长视频记录
+      description: 使用批次 ID 直接查询最新版本和进度，无需提供页码、来源或项目。
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { $ref: "#/components/responses/VideoSeries" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /video-series/quote:
+    post:
+      tags: [video-series]
+      summary: 提交长视频计划并获取分段报价
+      description: 请求体最多 2 MiB。报价有效期 30 分钟，调用 start 确认后才开始生成。后台定期清理过期且未确认的初始报价及素材引用。已有提交记录的批次保留。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VideoSeriesPlan" }
+      responses:
+        "200": { $ref: "#/components/responses/VideoSeries" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  "/video-series/{id}/{action}":
+    post:
+      tags: [video-series]
+      summary: 按当前批次版本确认制作、暂停或重新报价
+      description: 请求体最多 4 KiB。start 确认有效报价，pause 暂停后续提交，requote 核对已提交任务、保留已完成片段并计算剩余报价。重算尚未启动的首份报价会换发批次 ID，已有任务的批次保留原 ID。重新报价后须再次确认。
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: 本人的批次 ID }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [start, pause, requote] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: { type: integer, format: int64, minimum: 1, description: 最近读取或操作返回的批次版本 }
+      responses:
+        "200": { $ref: "#/components/responses/VideoSeries" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /creative-library:
     get:
       tags: [creative]
@@ -8636,6 +8851,238 @@ components:
       bearerFormat: opaque
       description: wsyh_setup_短期安装票据，仅用于/mcp-install/redeem，不可直接调用MCP工具。
   schemas:
+    SkillContextRequest:
+      type: object
+      additionalProperties: false
+      required: [profile, roots]
+      properties:
+        profile: { type: string, enum: [creation, canvas, director, shortDrama] }
+        prompt: { type: string, description: 本次任务的选材提示，最多 128 KiB }
+        roots:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            type: object
+            additionalProperties: false
+            required: [skillId]
+            properties:
+              skillId: { type: string, minLength: 1 }
+              versionId: { type: string, description: 选填，指定时核对当前版本 }
+              path: { type: string, default: SKILL.md, description: 包内入口文件 }
+    SkillContextResult:
+      type: object
+      required: [entries, warnings]
+      properties:
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              skillId: { type: string }
+              name: { type: string }
+              versionId: { type: string }
+              version: { type: string }
+              files:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    path: { type: string }
+                    content: { type: string }
+                    sha256: { type: string, description: 原文件的摘要 }
+                    truncated: { type: boolean, description: 是否只选取了文件的部分内容 }
+        warnings: { type: array, items: { type: string } }
+    SkillChainRequest:
+      type: object
+      additionalProperties: false
+      required: [clientKey, prompt, steps]
+      properties:
+        clientKey: { type: string, minLength: 1, maxLength: 100, description: 本次计划的稳定标识，最多 100 字节 }
+        canvasId: { type: string, maxLength: 80 }
+        prompt: { type: string, minLength: 1, maxLength: 12000 }
+        steps:
+          type: array
+          minItems: 2
+          maxItems: 6
+          items: { $ref: "#/components/schemas/SkillChainStep" }
+    SkillChainStep:
+      type: object
+      additionalProperties: false
+      required: [skillId, versionId, model]
+      description: 指定技能版本和系统文本模型，渠道与逻辑模型仅选其一。
+      oneOf:
+        - required: [channelId]
+          properties:
+            channelId: { type: string, minLength: 1 }
+            logicalModelId: { type: string, maxLength: 0 }
+        - required: [logicalModelId]
+          properties:
+            channelId: { type: string, maxLength: 0 }
+            logicalModelId: { type: string, minLength: 1 }
+      properties:
+        skillId: { type: string, minLength: 1, maxLength: 120 }
+        versionId: { type: string, minLength: 1, maxLength: 120 }
+        path: { type: string, default: SKILL.md, maxLength: 512, description: 包内相对路径，最多 512 字节 }
+        model: { type: string, minLength: 1, maxLength: 120, description: 系统文本模型标识，最多 120 字节 }
+        channelId: { type: string, maxLength: 80 }
+        logicalModelId: { type: string, maxLength: 80 }
+        instruction: { type: string, maxLength: 2000 }
+    SkillChainPrepareRequest:
+      type: object
+      additionalProperties: false
+      required: [owner, executionEpoch, step]
+      properties:
+        owner: { type: string, minLength: 1, description: 当前执行租约的持有者 }
+        executionEpoch: { type: integer, format: int64, description: 当前执行租约的轮次 }
+        step: { type: integer, minimum: 1, maximum: 6, description: 从 1 起算的步骤序号 }
+        retryOf: { type: string, maxLength: 36, description: 显式重试时填写上次失败或取消的提交 ID }
+    SkillChainDetail:
+      type: object
+      required: [run, submissions]
+      properties:
+        run:
+          type: object
+          properties:
+            id: { type: string }
+            status: { type: string }
+            revision: { type: integer, format: int64 }
+            executionEpoch: { type: integer, format: int64 }
+            state: { type: object, additionalProperties: true }
+        submissions: { type: array, items: { $ref: "#/components/schemas/SkillChainSubmission" } }
+    SkillChainSubmission:
+      type: object
+      properties:
+        id: { type: string }
+        runId: { type: string }
+        itemKey: { type: string }
+        requestHash: { type: string }
+        approvedAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time }
+        taskId: { type: string }
+        quote:
+          type: object
+          properties:
+            model: { type: string }
+            billingMode: { type: string }
+            quantity: { type: integer, format: int64 }
+            amountMicrocredits: { type: integer, format: int64 }
+            estimated: { type: boolean }
+            expiresAt: { type: string, format: date-time }
+            quoteHash: { type: string }
+            options: { type: object, additionalProperties: true }
+    SkillScriptRequest:
+      type: object
+      additionalProperties: false
+      required: [skillId, versionId, path, sha256, input]
+      properties:
+        skillId: { type: string, minLength: 1 }
+        versionId: { type: string, minLength: 1 }
+        path: { type: string, description: 当前版本 scripts/ 下的 .py 文件，不含 scripts/tests/ }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        input: { type: object, additionalProperties: true, description: 脚本输入，仅限 128 KiB 内的 JSON 对象 }
+    SkillScriptResult:
+      type: object
+      required: [output]
+      properties:
+        output: { type: object, additionalProperties: true, description: 执行结果，最多 1 MiB }
+    VideoSeriesSource:
+      type: string
+      enum: [ecommerce, digital-human]
+    VideoSeriesReference:
+      type: object
+      additionalProperties: false
+      required: [resourceId, kind]
+      properties:
+        resourceId: { type: string, minLength: 1, maxLength: 36, description: 本人已就绪的资源 ID，同段不可重复 }
+        kind: { type: string, enum: [image, video, audio] }
+        role:
+          type: string
+          enum: ["", reference, reference_image, reference_video, reference_audio, first_frame, last_frame]
+          description: 默认作为普通参考。类型专用角色需与 kind 一致，首尾帧仅支持图片。
+    VideoSeriesPerformance:
+      type: object
+      additionalProperties: false
+      required: [format, prompt]
+      description: 仅用于数字人续拍的角色和表演设定，不携带上一段台词和配音。
+      properties:
+        format: { type: string, enum: [act, silent, speak, drive] }
+        prompt: { type: string, minLength: 1, maxLength: 32000 }
+    VideoSeriesPart:
+      type: object
+      additionalProperties: false
+      required: [prompt, seconds, useMs, link]
+      properties:
+        prompt: { type: string, minLength: 1, maxLength: 32000 }
+        seconds: { type: integer, minimum: 1, maximum: 120, description: 当前模型支持的生成时长档位，单位为秒 }
+        useMs: { type: integer, format: int64, minimum: 1000, maximum: 120000, description: 本段剪辑保留的毫秒数，上限为本段 seconds × 1000 }
+        generateAudio: { type: boolean, description: 本段的原声生成选项，省略时沿用计划设置 }
+        link: { type: boolean, description: 本段是否衔接上一段或续拍原片的尾帧 }
+        autoLinkPrompt: { type: boolean, description: 仅在数字人智能衔接时标记未手改的后续片段，降级时允许移除自动衔接句 }
+        references: { type: array, items: { $ref: "#/components/schemas/VideoSeriesReference" } }
+    VideoSeriesPlan:
+      type: object
+      additionalProperties: false
+      required: [source, title, mode, model, ratio, totalSeconds, merge, parts]
+      description: 选择一个系统模型，channelId 与 logicalModelId 必须恰有一个非空。各段 useMs 之和必须等于 totalSeconds × 1000。原片实际时长加新增取用时长最多 120 秒。各段 seconds 之和也不得超过 120 秒，关闭合并仍适用。
+      oneOf:
+        - required: [channelId]
+          properties:
+            channelId: { type: string, minLength: 1 }
+            logicalModelId: { type: string, maxLength: 0 }
+        - required: [logicalModelId]
+          properties:
+            channelId: { type: string, maxLength: 0 }
+            logicalModelId: { type: string, minLength: 1 }
+      properties:
+        source: { $ref: "#/components/schemas/VideoSeriesSource" }
+        projectId: { type: string, description: 电商须传本人项目 ID，数字人省略 }
+        title: { type: string, minLength: 1, maxLength: 120 }
+        mode: { type: string, enum: [smart, continuous, independent], description: 逐段选择衔接、可衔接处全部衔接、各段独立 }
+        model: { type: string, minLength: 1 }
+        channelId: { type: string }
+        logicalModelId: { type: string }
+        ratio: { type: string, minLength: 1, description: 视频画幅 }
+        resolution: { type: string }
+        generateAudio: { type: boolean }
+        personaId: { type: string, description: 本人选用的数字人档案 ID，与 personaVersion 一起提供 }
+        personaVersion: { type: integer, format: int64, minimum: 1, description: 本次创作使用的数字人档案版本 }
+        performance: { $ref: "#/components/schemas/VideoSeriesPerformance" }
+        totalSeconds: { type: integer, minimum: 1, maximum: 120, description: 本次新增取用时长，单位为整秒，续拍时从 120 秒中扣除原片实际时长后向下取整 }
+        baseResourceId: { type: string, description: 续拍原片资源 ID }
+        merge: { type: boolean, description: 自动合成时先保留完整原片，再依次拼接各段的保留部分 }
+        parts: { type: array, minItems: 1, maxItems: 60, items: { $ref: "#/components/schemas/VideoSeriesPart" } }
+    VideoSeriesPartState:
+      type: object
+      required: [status, amountMicrocredits]
+      properties:
+        status: { type: string, enum: [waiting, running, failed, done] }
+        amountMicrocredits: { type: integer, format: int64, minimum: 0, description: 本段报价，1000000 微积分等于 1 积分 }
+        taskId: { type: string }
+        resourceId: { type: string, description: 本段生成的视频资源 ID }
+        tailResourceId: { type: string, description: 从前段或续拍原片提取、用于本段开场的尾帧资源 ID }
+        modelBinding: { type: string, readOnly: true }
+    VideoSeriesState:
+      type: object
+      required: [parts, stage, amountMicrocredits]
+      properties:
+        parts: { type: array, items: { $ref: "#/components/schemas/VideoSeriesPartState" }, description: 与计划片段一一对应 }
+        outputResourceId: { type: string, description: 合成成片的资源 ID }
+        mergeTaskId: { type: string }
+        durationLimitMs: { type: integer, format: int64, readOnly: true, description: 本批确认制作时的成片时长上限，单位为毫秒 }
+        stage: { type: string, description: 当前处理阶段 }
+        error: { type: string }
+        amountMicrocredits: { type: integer, format: int64, minimum: 0, description: 本次报价总额，重新报价仅计算剩余片段 }
+    VideoSeriesView:
+      type: object
+      required: [id, version, status, plan, state, updatedAt]
+      properties:
+        id: { type: string }
+        version: { type: integer, format: int64, minimum: 1 }
+        status: { type: string, enum: [quoted, running, paused, failed, done] }
+        plan: { $ref: "#/components/schemas/VideoSeriesPlan" }
+        state: { $ref: "#/components/schemas/VideoSeriesState" }
+        updatedAt: { type: string, format: date-time }
     CreativeKind:
       type: string
       enum: [persona, performance, template, remake]
@@ -11197,6 +11644,16 @@ components:
               - type: object
                 properties:
                   data: { $ref: '#/components/schemas/MCPWork' }
+    VideoSeries:
+      description: 批次及其当前版本、制作计划、报价和分段进度。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Envelope"
+              - type: object
+                properties:
+                  data: { $ref: "#/components/schemas/VideoSeriesView" }
     CreativeRecords:
       description: 当前账号的记录数组。类型列表按更新时间倒序，历史版本按版本号倒序。
       content:

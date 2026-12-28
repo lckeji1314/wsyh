@@ -14,6 +14,8 @@ FRAME_SIZE = PIXELS * 3
 MAX_SHOTS = 240
 MAX_FRAMES = 72000
 MAX_DURATION_MS = 600000
+MIN_CUT_MS = 65
+SAMPLE_MS = 5000
 
 
 def read_times():
@@ -66,6 +68,25 @@ def measure(count):
     return scores, levels
 
 
+def distinct_colour_insert(before, first, last, after):
+    # A short, steady insert can cut back to the same subject. Opposite
+    # changes in two colour channels distinguish it from an exposure pulse.
+    if difference(first, last) >= 0.085:
+        return False
+
+    def channels(frame):
+        return [sum(frame[c::3]) / PIXELS for c in range(3)]
+
+    rgb = channels(first)
+    if max(rgb) - min(rgb) <= 50:  # Keep rejecting black, white and grey flashes.
+        return False
+    for neighbour in (before, after):
+        delta = [a - b for a, b in zip(rgb, channels(neighbour))]
+        if min(delta) >= -50 or max(delta) <= 50:
+            return False
+    return True
+
+
 def cuts(times):
     scores, levels = measure(len(times))
     candidates = []
@@ -100,12 +121,16 @@ def cuts(times):
                     returns = difference(frame_at(i-1), frame_at(j)) < 0.085
                     spike = (levels[i] > max(levels[i-1], levels[j]) + 50
                              or levels[i] < min(levels[i-1], levels[j]) - 50)
-                    if returns or spike:
+                    insert = (times[j] - times[i] >= MIN_CUT_MS
+                              and times[j-1] > times[i]
+                              and distinct_colour_insert(frame_at(i-1), frame_at(i),
+                                                         frame_at(j-1), frame_at(j)))
+                    if (returns or spike) and not insert:
                         flashes.update(range(i, j))
                         if returns:
                             skip.add(j)
                         continue
-            if kept and times[i] - times[kept[-1]] < 65:
+            if kept and times[i] - times[kept[-1]] < MIN_CUT_MS:
                 if scores[i] > scores[kept[-1]]:
                     kept[-1] = i
                 continue
@@ -139,10 +164,27 @@ def plan(duration):
         # Additional observations do not split a continuous take into fake cuts.
         middle = nearest((times[left] + end) / 2)
         indices = [valid[0], middle, valid[-1]]
-        for t in range(times[left] + 5000, end - 1500, 5000):
+        for t in range(times[left] + SAMPLE_MS, end - 1500, SAMPLE_MS):
             index = nearest(t)
             if abs(t - times[middle]) > 1000 and index not in indices:
                 indices.append(index)
+
+        # A grid point near the middle frame may have been skipped, leaving
+        # a gap longer than one sampling interval. Reuse only spare slots and
+        # ignore one frame of timestamp rounding. Do not move the three anchors.
+        spare = (end - times[left] - 1) // SAMPLE_MS - (len(indices) - 3)
+        if spare > 0:
+            anchors = sorted(set(indices))
+            cadence = (times[right-1] - times[left]) / max(1, right-left-1)
+            gaps = [(times[b]-times[a], a, b) for a, b in zip(anchors, anchors[1:])]
+            for gap, a, b in sorted(gaps, reverse=True):
+                if gap <= SAMPLE_MS + cadence or spare == 0:
+                    break
+                index = nearest((times[a] + times[b]) / 2)
+                if min(times[index]-times[a], times[b]-times[index]) > 1000:
+                    indices.append(index)
+                    spare -= 1
+            indices[3:] = sorted(indices[3:])
         shots.append({"startMs": start, "endMs": end, "frames": [[i, times[i]] for i in indices]})
     fps = len(times) * 1000 / (duration - times[0])
     return {"durationMs": duration, "fps": round(fps, 3), "shots": shots}

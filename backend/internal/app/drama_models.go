@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -15,6 +17,7 @@ import (
 	"yingce/backend/internal/production"
 	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/skills"
 )
 
 var dramaCapabilities = []string{"text", "image", "video"}
@@ -1290,42 +1293,67 @@ func dramaWritingGuides(skillID, path, step string, profile *dramaVideoProfile) 
 	return guides, true
 }
 
-func (s *Service) dramaWritingSkillForStep(userID string, ref *DramaSkillRef, step, label string, profile *dramaVideoProfile) (*production.WritingSkill, error) {
+func (s *Service) dramaWritingSkillForStep(userID string, ref *DramaSkillRef, step, label string, profile *dramaVideoProfile) (*dramaWritingSkill, error) {
 	if ref == nil || strings.TrimSpace(ref.SkillID) == "" {
 		return nil, nil
 	}
-	reader, err := s.skillDomain().OpenWritingSkill(userID, ref.SkillID, "")
-	if err != nil {
-		return nil, dramaWritingSkillError(err, ref, label)
-	}
-	path := firstNonEmpty(ref.Path, "SKILL.md")
-	result := &production.WritingSkill{Name: firstNonEmpty(ref.SkillName, ref.SkillID), Path: path, VersionID: reader.VersionID}
-	guides, curated := dramaWritingGuides(ref.SkillID, path, step, profile)
-	queue := append([]string{path}, guides...)
-	available := make(map[string]bool, len(reader.Paths))
-	for _, name := range reader.Paths {
-		available[name] = true
-	}
-	seen := make(map[string]bool)
-	var content strings.Builder
-	for len(queue) != 0 {
-		filePath := queue[0]
-		queue = queue[1:]
-		if seen[filePath] {
-			continue
-		}
-		seen[filePath] = true
-		text, err := reader.ReadText(filePath)
+	id, path := strings.TrimSpace(ref.SkillID), firstNonEmpty(ref.Path, "SKILL.md")
+	domain := s.skillDomain()
+	guides, curated := dramaWritingGuides(id, path, step, profile)
+	var entries []skills.SkillContextEntry
+	var warnings []string
+	if curated {
+		// 精选手册只沿用已配置的工序和型号路由，不展开其它章节。
+		reader, err := domain.OpenWritingSkill(userID, id, "")
 		if err != nil {
 			return nil, dramaWritingSkillError(err, ref, label)
 		}
-		if len(result.Files) != 0 {
-			fmt.Fprintf(&content, "\n\n【同包方法文件 %s】\n", filePath)
+		entry := skills.SkillContextEntry{SkillID: id, VersionID: reader.VersionID}
+		seen := make(map[string]bool)
+		for _, name := range append([]string{path}, guides...) {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			text, err := reader.ReadText(name)
+			if err != nil {
+				return nil, dramaWritingSkillError(err, ref, label)
+			}
+			entry.Files = append(entry.Files, skills.SkillContextFile{Path: name, Content: text, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(text)))})
 		}
-		content.WriteString(text)
-		result.Files = append(result.Files, production.WritingSkillFile{Path: filePath, Content: text})
-		if !curated {
-			queue = append(queue, skillTextReferences(filePath, text, available, ".mdx", ".csv")...)
+		entries = []skills.SkillContextEntry{entry}
+	} else {
+		resolved, err := domain.ResolveSkillContext(context.Background(), userID, skills.SkillContextRequest{
+			Profile: "drama", Prompt: label, Roots: []skills.SkillContextRef{{SkillID: id, Path: path}},
+		})
+		if err != nil {
+			return nil, dramaWritingSkillError(err, ref, label)
+		}
+		entries, warnings = resolved.Entries, resolved.Warnings
+	}
+	if len(entries) == 0 || entries[0].SkillID != id || len(entries[0].Files) == 0 || entries[0].Files[0].Path != path {
+		return nil, BadAuthRequest(label + "技能入口文件不可用，请重新选择技能")
+	}
+	result := &dramaWritingSkill{
+		WritingSkill: production.WritingSkill{Name: firstNonEmpty(ref.SkillName, id), Path: path, VersionID: entries[0].VersionID},
+		warnings:     warnings,
+	}
+	var content strings.Builder
+	for _, entry := range entries {
+		for _, file := range entry.Files {
+			if file.Truncated {
+				return nil, BadAuthRequest(label + "技能文件未完整读取，请指定更具体的子文件")
+			}
+			source := dramaSkillSource{SkillID: entry.SkillID, VersionID: entry.VersionID, Path: file.Path, SHA256: file.SHA256}
+			key := source.key(id)
+			if entry.SkillID != id {
+				fmt.Fprintf(&content, "\n\n【依赖技能文件 %s】\n", key)
+			} else if len(result.Files) != 0 {
+				fmt.Fprintf(&content, "\n\n【同包方法文件 %s】\n", file.Path)
+			}
+			content.WriteString(file.Content)
+			result.Files = append(result.Files, production.WritingSkillFile{Path: key, Content: file.Content})
+			result.sources = append(result.sources, source)
 		}
 	}
 	result.Content = content.String()

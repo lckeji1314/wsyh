@@ -5,6 +5,7 @@ import { modelSelectionLabel, useEffectiveConfig } from "@/stores/use-config-sto
 import { resourceStorageKey } from "@/services/api/resources";
 import { downloadBrowserMedia } from "@/services/browser-download";
 import { Finish } from "./finish";
+import { ContinueVideo } from "./continue-video";
 import { Preview } from "./media";
 import { formats, medium, models, type Production, type PerformanceData, type Segment } from "./production";
 
@@ -144,6 +145,7 @@ export function Results({
                                         {s.state === "failed" ? "单独重试" : "试做本段"}
                                     </Button>
                                 ) : null}
+                                {s.state === "done" && kind === "video" && s.resourceId && <ContinueVideo key={s.resourceId} data={data} source={s.resourceId} disabled={locked} />}
                                 {s.state === "done" && (
                                     <Button disabled={locked} size="small" onClick={() => retryAsNew(i, s)}>
                                         重做本段
@@ -169,7 +171,7 @@ export function Results({
                     )}
                 </article>
             ))}
-            {allDone && kind === "video" && <Finish record={record} />}
+            {allDone && kind === "video" && <Finish record={record} disabled={locked} />}
         </div>
     );
 }

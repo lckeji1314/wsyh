@@ -11,6 +11,8 @@ export type RemakeShot = {
     title: string;
     prompt: string;
     facts?: string;
+    /** 仅记录本批实际附件范围与可用音轨，独立于后台抽出的全部关键帧。 */
+    analysisEvidence?: string;
     uncertainty?: string;
     motion?: string;
     action?: string;

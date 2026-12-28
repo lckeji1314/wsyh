@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"mime/multipart"
+	"time"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/skills"
@@ -15,6 +16,11 @@ const SkillPackageEditMaxBytes = skills.SkillPackageEditMaxBytes
 var ErrNotBuiltinSkill = skills.ErrNotBuiltinSkill
 
 type (
+	SkillContextRequest                   = skills.SkillContextRequest
+	SkillContextResult                    = skills.SkillContextResult
+	SkillContextEntry                     = skills.SkillContextEntry
+	SkillContextRef                       = skills.SkillContextRef
+	SkillContextFile                      = skills.SkillContextFile
 	SkillShowcaseMedia                    = skills.SkillShowcaseMedia
 	SkillEffectiveUser                    = skills.SkillEffectiveUser
 	SkillItem                             = skills.SkillItem
@@ -64,6 +70,42 @@ func (s *Service) InstallSkillRecommendations(userID, industryID string, req Ski
 // SetSkillAgentMode 设置已安装技能是否允许 Agent 自动发现（auto / manual）。
 func (s *Service) SetSkillAgentMode(userID, id, mode string) (*SkillItem, error) {
 	return s.skillDomain().SetSkillAgentMode(userID, id, mode)
+}
+
+// The HTTP request must never select an internal full-text or chain profile.
+func (s *Service) ResolveSkillContext(ctx context.Context, userID string, req SkillContextRequest) (*SkillContextResult, error) {
+	switch req.Profile {
+	case "creation", "canvas", "shortDrama", "director":
+	default:
+		return nil, BadAuthRequest("请选择有效的技能读取场景")
+	}
+	return s.readSelectedSkills(ctx, userID, req)
+}
+
+func (s *Service) readSelectedSkills(ctx context.Context, userID string, req SkillContextRequest) (*SkillContextResult, error) {
+	if err := s.RequireSkillAccess(userID); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	if s.coordinator != nil {
+		allowed, err := s.coordinator.Allow(ctx, "skill-read:user:"+userID, 120, time.Minute)
+		if err != nil {
+			return nil, NewAppError(503, "暂时无法准备技能资料")
+		}
+		if !allowed {
+			return nil, NewAppError(429, "读取技能过于频繁，请稍后重试")
+		}
+		release, ok, err := s.coordinator.Acquire(ctx, "skill-read:global", 16, 15*time.Second)
+		if err != nil {
+			return nil, NewAppError(503, "暂时无法准备技能资料")
+		}
+		if !ok {
+			return nil, NewAppError(429, "技能读取繁忙，请稍后重试")
+		}
+		defer release()
+	}
+	return s.skillDomain().ResolveSkillContext(ctx, userID, req)
 }
 
 func (s *Service) skillDomain() *skills.Service {

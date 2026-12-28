@@ -6,14 +6,17 @@
     font-size: var(--fs-body);
     container: dh-studio / inline-size;
 }
+:root[data-skin="classic"] .dh-page {
+    background: transparent;
+}
 .dh-scroll {
     height: 100%;
     overflow-y: auto;
 }
 .dh-studio {
-    max-width: 1312px;
+    width: min(var(--product-content-max), calc(100% - 2 * var(--space-8)));
     margin-inline: auto;
-    padding: var(--space-6) clamp(var(--space-4), 3vw, var(--space-10)) var(--space-16);
+    padding-block: var(--space-6) var(--space-16);
 }
 .dh-header,
 .dh-line,
@@ -43,14 +46,13 @@
 }
 .dh-grid {
     display: grid;
-    gap: var(--space-6);
+    gap: var(--space-4);
     align-items: start;
-    grid-template-columns: minmax(306px, 0.76fr) minmax(0, 1.6fr);
+    grid-template-columns: clamp(306px, 31%, 420px) minmax(0, 1fr);
 }
 .dh-panel,
 .dh-stack,
-.dh-shot,
-.dh-field {
+.dh-shot {
     min-width: 0;
     display: flex;
     flex-direction: column;
@@ -67,7 +69,6 @@
 .dh-main {
     position: sticky;
     top: var(--space-4);
-    padding: var(--space-6);
 }
 .dh-main:has(.dh-results) {
     position: static;
@@ -80,8 +81,7 @@
     min-width: 0;
 }
 .dh-stack > .ant-select,
-.dh-panel > .ant-select,
-.dh-field > .ant-select {
+.dh-panel > .ant-select {
     width: 100%;
 }
 .dh-panel .ant-collapse-ghost > .ant-collapse-item {
@@ -96,8 +96,7 @@
     font-weight: 500;
 }
 .dh-stack p,
-.dh-subtle,
-.dh-field > span {
+.dh-subtle {
     margin: 0;
     line-height: 1.6;
     font-size: var(--fs-caption);
@@ -217,17 +216,83 @@
 .dh-composer .ant-input {
     line-height: 1.7;
 }
-.dh-specs {
+.dh-setting-label {
+    color: var(--text-primary);
+    font-size: var(--fs-ui);
+    font-weight: 500;
+}
+.dh-toolbar {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
-    gap: var(--space-3);
+    gap: var(--space-2) var(--space-3);
+    min-width: 0;
 }
-.dh-field {
-    flex: 1 1 100px;
-    gap: var(--space-1);
+.dh-toolbar > :has(> .creation-model-picker) {
+    min-width: 0;
+    max-width: min(100%, 220px);
 }
-.dh-model {
-    flex: 2 1 185px;
+.dh-toolbar :is(.creation-model-picker.canvas-composer-model-picker, .creation-chat-control) {
+    width: auto;
+    max-width: 100%;
+    min-width: 0;
+    height: var(--button-height);
+    gap: var(--button-gap);
+    padding-inline: var(--button-padding-x-sm);
+    border: none;
+    border-radius: var(--button-radius);
+    color: var(--user-ink) !important;
+    box-shadow: none;
+    font-size: var(--button-font-size);
+    font-weight: 400;
+}
+/* 全局模型触发器在 utilities 层声明了重要背景。仅在数字人工具栏覆盖，保留键盘焦点描边。 */
+@layer components {
+    .dh-toolbar .creation-model-picker.canvas-composer-model-picker {
+        background: transparent !important;
+    }
+    .dh-toolbar .creation-model-picker.canvas-composer-model-picker:enabled:hover {
+        background: var(--button-tonal-hover-bg) !important;
+    }
+}
+.dh-toolbar .creation-chat-control {
+    background: transparent !important;
+}
+.dh-toolbar .creation-chat-control:is(:hover:not(:disabled), [aria-expanded="true"]) {
+    background: var(--button-tonal-hover-bg) !important;
+}
+.dh-continue {
+    flex-basis: 100%;
+    min-width: 0;
+    font-size: var(--fs-ui);
+}
+.dh-continue > details {
+    flex: 1 1 160px;
+    min-width: 0;
+}
+.dh-continue > details > summary {
+    cursor: pointer;
+}
+.dh-continue > details > .dh-stack {
+    margin-top: var(--space-2);
+}
+.dh-toolbar .canvas-model-picker-trigger-icon {
+    width: var(--button-icon-size);
+    height: var(--button-icon-size);
+}
+.dh-toolbar .dh-keep-defaults {
+    margin-inline-start: auto;
+    color: var(--text-secondary);
+    font-size: var(--button-font-size);
+}
+.dh-parameter-popover :is(.creation-parameter-menu, .creation-duration-menu) {
+    max-width: calc(100vw - 2 * var(--space-4));
+    max-height: 65dvh;
+    overflow-y: auto;
+}
+.dh-parameter-popover .creation-choice-grid.is-ratio button {
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 .dh-summary {
     background: var(--card-surface);
@@ -307,15 +372,21 @@
 .dh-log p {
     margin-top: var(--space-1);
 }
-@container dh-studio (max-width:890px) {
+/* 外边距与工作区共用视口断点，栏数按侧栏收起或展开后的可用宽度决定。 */
+@media (max-width: 900px) {
     .dh-studio {
-        max-width: 720px;
-        padding-inline: var(--space-4);
+        width: calc(100% - 2 * var(--space-4));
+    }
+}
+@media (max-width: 620px) {
+    .dh-studio {
+        width: calc(100% - 2 * var(--space-3));
         padding-block-start: var(--space-4);
     }
+}
+@container dh-studio (max-width:890px) {
     .dh-grid {
         grid-template-columns: minmax(0, 1fr);
-        gap: var(--space-4);
     }
     .dh-panel {
         padding: var(--space-4);
@@ -327,6 +398,15 @@
         grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
     }
 }
+@container dh-studio (max-width:620px) {
+    .dh-toolbar {
+        gap: var(--space-1);
+    }
+    .dh-toolbar > :has(> .creation-model-picker) {
+        flex-basis: 100%;
+        max-width: 100%;
+    }
+}
 @container dh-studio (max-width:520px) {
     .dh-modes {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -334,9 +414,6 @@
     .dh-modes button {
         padding: var(--space-2) var(--space-1);
         gap: var(--space-1);
-    }
-    .dh-model {
-        flex-basis: 100%;
     }
     .dh-line > .dh-grow {
         flex-basis: 140px;

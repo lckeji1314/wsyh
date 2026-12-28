@@ -1,0 +1,222 @@
+.vsd-shell {
+    display: flex;
+    flex-direction: column;
+    max-height: min(52rem, calc(100dvh - 44px));
+    min-width: 0;
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+
+.vsd-shell :is(h2, h3, p) {
+    margin: 0;
+}
+
+.vsd-shell h2 {
+    margin-right: auto;
+    font-size: var(--fs-heading);
+    line-height: var(--lh-heading);
+    font-weight: 600;
+}
+
+.vsd-shell h3,
+.vsd-shell strong {
+    font-weight: 600;
+    font-size: var(--fs-body);
+}
+
+.vsd-shell p,
+.vsd-shell small,
+.vsd-summary span {
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+
+.vsd-header,
+.vsd-footer,
+.vsd-summary,
+.vsd-tools,
+.vsd-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.vsd-header,
+.vsd-footer {
+    flex-shrink: 0;
+    padding: var(--space-3) var(--space-5);
+}
+
+.vsd-header {
+    border-bottom: 1px solid var(--user-border);
+}
+
+.vsd-footer {
+    border-top: 1px solid var(--user-border);
+    justify-content: flex-end;
+}
+
+.vsd-footer > :is(strong, p) {
+    margin-right: auto;
+}
+
+.vsd-body {
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-5);
+}
+
+.vsd-summary,
+.vsd-row {
+    justify-content: space-between;
+}
+
+.vsd-summary {
+    margin-bottom: var(--space-4);
+}
+
+.vsd-grid,
+.vsd-list,
+.vsd-stack,
+.vsd-output,
+.vsd-panel,
+.vsd-clip,
+.vsd-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    align-content: start;
+    gap: var(--space-2);
+}
+
+.vsd-grid {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+    gap: var(--space-5);
+}
+
+.vsd-stack {
+    gap: var(--space-4);
+}
+
+.vsd-panel {
+    padding-left: var(--space-5);
+    border-left: 1px solid var(--user-border);
+}
+
+.vsd-clip,
+.vsd-output {
+    border-radius: var(--r-lg);
+    padding: var(--space-3);
+    background: var(--user-surface-muted);
+}
+
+.vsd-shell summary {
+    color: var(--user-ink);
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.vsd-copy {
+    white-space: pre-wrap;
+    max-height: 14em;
+    overflow: auto;
+}
+
+.vsd-shell details[open] summary {
+    margin-bottom: var(--space-2);
+}
+
+.vsd-shell video {
+    width: 100%;
+    height: clamp(9rem, 27dvh, 18rem);
+    object-fit: contain;
+    background: var(--user-surface-muted);
+    border-radius: var(--r-md);
+}
+
+.vsd-error {
+    color: var(--destructive);
+    max-height: 6rem;
+    overflow: auto;
+    padding: var(--space-2) var(--space-5);
+}
+
+.vsd-body > [role="alert"] {
+    margin-bottom: var(--space-3);
+}
+
+.vsd-shell p[role="alert"] {
+    color: var(--destructive);
+}
+
+.vsd-empty {
+    min-height: 9rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-5);
+    color: var(--user-ink-muted);
+    text-align: center;
+}
+
+.vsd-record {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-lg);
+    cursor: pointer;
+    text-align: left;
+}
+
+.vsd-record:hover {
+    background: var(--user-surface-hover);
+}
+
+.vsd-record span:first-child {
+    display: grid;
+    gap: var(--space-1);
+}
+
+.vsd-record:focus-visible,
+.vsd-shell summary:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 1px;
+}
+
+@media (max-width: 760px) {
+    .vsd-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .vsd-panel {
+        border-left: 0;
+        border-top: 1px solid var(--user-border);
+        padding: var(--space-3) 0 0;
+    }
+    .vsd-header,
+    .vsd-body,
+    .vsd-footer,
+    .vsd-error {
+        padding: var(--space-3);
+    }
+    .vsd-shell {
+        max-height: calc(100dvh - 32px);
+    }
+    .vsd-header {
+        gap: var(--space-1);
+    }
+    .vsd-footer > :is(strong, p) {
+        flex-basis: 100%;
+    }
+    .vsd-record {
+        gap: var(--space-1);
+    }
+}

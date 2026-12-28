@@ -26,6 +26,7 @@ func newProjectSettingsTestService(t *testing.T) (*Service, *gorm.DB) {
 		&model.CreationRun{}, &model.CreationSubmission{},
 		&model.CreationConversationResource{},
 		&model.CreativeRecord{}, &model.CreativeRevision{}, &model.CreativeResource{}, &model.RemakeMediaJob{},
+		&model.VideoSeries{}, &model.VideoSeriesResource{},
 		&model.CloudAgentResourceLease{}, &model.Tool{}, &model.WorkbenchTool{},
 		&model.Announcement{}, &model.AnnouncementImageDraft{},
 		&model.DramaProduction{}, &model.DramaCast{}, &model.DramaEpisode{}, &model.DramaSegment{}, &model.DramaTake{},

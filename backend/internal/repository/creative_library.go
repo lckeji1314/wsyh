@@ -147,6 +147,12 @@ func (r *Repository) creativeResourceReferences(userID string, ids []string) ([]
 		}
 	}
 
+	series, err := r.videoSeriesResourceReferences(userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	refs = append(refs, series...)
+
 	// 只保护有效拆镜作业仍在读取的原片。完成后的关键帧和音轨清单是可重建缓存。
 	var jobs []model.RemakeMediaJob
 	if err := r.db.Select("id", "stage", "resource_id").

@@ -39,7 +39,7 @@ description: 信封、错误码与 OpenAPI
 
 默认每次解析成功收取 0.1 通用积分。每次主动解析使用新标识，重试同一请求沿用原标识。价格变化时返回 409，核对价格后再提交。失败或仅返回试听音频时退回预留积分。关闭全局积分、关闭按次计费或设为零价时免费。
 
-用户在 `/toolbox/media-parse` 预览和保存来源媒体，浏览器直接访问来源地址，不写入资产库。返回有效媒体直链后结算，下载状态不参与计费。直链可能过期或受来源限制。图集打包要求允许跨域读取，原图合计上限 64 MiB，无法打包时可逐项保存。
+`/toolbox/media-parse` 和 `/remake` 共用「解析与复刻」工作台。解析只返回结果，预览和下载由浏览器直接访问来源地址。用户点击「用于复刻」或「存入素材库」后才通过 `/resources/import` 导入所选媒体，后者另行写入个人素材库。导入受上传配额和文件大小限制。返回有效媒体直链后结算，下载、导入状态不影响解析计费。直链可能过期或受来源限制。图集打包要求允许跨域读取，原图合计上限 64 MiB，无法打包时可逐项保存。
 
 ## 画布双模式迁移
 
@@ -672,6 +672,8 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 以下接口使用个人登录会话。前端通过 `creative-library.ts` 和 `remake-media.ts` 调用，不带团队工作区前缀。保存档案、读取模板和后台抽帧均不创建模型任务。需要模型分析或生成时，调用方另行报价并在用户确认后通过任务接口提交。
 
+网页和 MCP 准备数字人及独立复刻新任务时使用内置规则。已提交的任务保留当时的提示词。
+
 ### 个人档案、模板和创作记录
 
 `kind` 决定正文用途和历史保留方式。数字人档案 `persona`、复刻模板 `template` 保留历次版本。数字人作品 `performance` 和复刻记录 `remake` 只保存最新状态，可用来记录本次采用的人物设定、镜头及任务进度。
@@ -688,7 +690,9 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 名称去除首尾空白后限 1 至 120 个字符。保存请求体上限为 2 MiB 加 4 KiB，其中 `data` 必须为非空 JSON 对象，最多 2 MiB，嵌套深度最多 40 层。服务端按当前账号校验 `resourceId`、以 `ResourceId` 或 `ResourceIds` 结尾的字段及 `storageKey` 等素材引用，只接受已就绪的资源。禁止存入密钥、渠道凭证、内嵌媒体和临时签名链接。
 
-数字人档案（`kind=persona`）直接用 `data` 保存人物设定。数字人作品（`kind=performance`）须在 `data.person` 保存本次使用的设定。复刻记录（`kind=remake`）可省略 `data.draft.persona`。若提供该人物设定，服务端按与档案、作品相同的规则校验，校验失败返回 400。
+数字人档案（`kind=persona`）直接用 `data` 保存人物设定。数字人作品（`kind=performance`）须在 `data.person` 保存本次使用的设定。从台词视频转为配音的作品可附 `data.videoSetup`，记录本次视频的 `model`、`ratio`、`resolution`、`direction` 和 `useMotion`。该快照不保存本次音频参考授权，带入视频时仍需确认。复刻记录（`kind=remake`）可省略 `data.draft.persona`。若提供该人物设定，服务端按与档案、作品相同的规则校验，校验失败返回 400。
+
+网页与 MCP 新生成的复刻分析记录可在原稿每镜的 `analysisEvidence` 中保存实际送入分析模型的素材说明，如帧的时间、批次或音频可用情况。该字段可省略。后台保存的关键帧可能多于模型本次收到的帧。
 
 - `source` 取 `original` 或 `authorized`。`outfits` 必须是数组。尚未添加造型时传 `[]`，每个已有造型都要提供非空的 `imageResourceId`。
 - 若指定主形象，人物设定上的 `imageResourceId` 必须与某个 `outfits[].imageResourceId` 一致。
@@ -710,6 +714,47 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 - `shots` 按原片顺序排列，`index` 从 1 开始。`startMs`、`endMs` 使用原片毫秒时间轴。`first`、`middle`、`last` 和长镜头可选的 `samples` 数组元素均为 `{resourceId,timeMs}`。定位时用帧的实际显示时间 `timeMs`，这样能保留变帧率及音画起点偏移。
 - `hasAudio` 表示原片是否有音轨。有音轨时以 −38 dB 为阈值检测持续至少 400 毫秒的静音区间，`silences` 中每项包含 `startMs` 和 `endMs`。请求导出时按原片时间轴补齐首尾空白，保存 16 kHz 单声道 PCM WAV 并返回 `audioResourceId`。无音轨时 `hasAudio=false`、`silences=[]`，省略 `audioResourceId`。
+
+## 电商与数字人长视频
+
+长视频在个人空间按批次制作。批次中每段独立提交生成任务并计费。前端通过 `services/api/video-series.ts` 调用，先展示分段报价和合计金额，用户确认后再启动制作。
+
+| 请求 | 用途 |
+| --- | --- |
+| `GET /api/video-series?source=ecommerce&projectId=项目ID` | 读取本人该电商项目的批次，按最近更新时间倒序返回。 |
+| `GET /api/video-series?source=digital-human` | 读取本人的数字人批次，省略 `projectId`。 |
+| `GET /api/video-series/:id` | 按批次 ID 读取本人的完整记录及最新版本，无需先翻页定位。 |
+| `POST /api/video-series/quote` | 提交完整 `VideoSeriesPlan`，创建待确认批次并返回报价。请求体最多 2 MiB。 |
+| `POST /api/video-series/:id/start` | 确认当前报价并开始制作。 |
+| `POST /api/video-series/:id/pause` | 暂停提交后续片段。已提交任务仍按原任务状态结算。 |
+| `POST /api/video-series/:id/requote` | 保留已完成片段，仅为待生成部分重新报价。核对后需再次确认。 |
+
+两种列表查询都接受可选的正整数 `page`，默认 1，每页最多 20 个批次。查询较早的数字人批次可用 `GET /api/video-series?source=digital-human&page=2`。当前页无记录时返回空数组。已知批次 ID 时可直接查详情，不受列表页码影响。
+
+`start`、`pause` 和 `requote` 的请求体只传批次的最新版本号，例如 `{ "version": 1 }`。版本号从 1 开始，请求体上限为 4 KiB。写请求拒绝未知字段和多余 JSON。版本或状态冲突返回 409，先按 ID 读取最新进度，核对报价后再继续。
+
+报价有效期为 30 分钟。过期后不能直接启动。后台定期清理过期且未确认的初始报价，并释放该批次对素材的引用，保留素材文件。已提交过片段的批次继续保留。若记录仍在，可用 `requote` 重新核价。未提交过的初始报价重算后会换发批次 ID，旧报价失效。已有任务的批次沿用原 ID。若已清理，按 ID 查询返回 404，需重新提交计划。
+
+### 制作计划和时长
+
+`source`、`projectId` 与列表查询一致。计划包含 `title`、`mode`、`model`、`ratio`、`totalSeconds`、`merge` 和有序的 `parts`。名称非空且最多 120 个字符。`channelId` 和 `logicalModelId` 必须恰有一个非空，可按所选模型附带 `resolution`、`generateAudio`。使用已保存的数字人档案时传入 `personaId` 和所用版本 `personaVersion`。续拍时用 `baseResourceId` 指定原片。
+
+- 数字人可选传 `performance`，其中 `format` 为 `act`、`silent`、`speak` 或 `drive`，`prompt` 是非空的续拍设定，最多 32,000 个字符。该设定仅在后续创作时使用，不包含上一段台词和配音。记录续拍不会复用动作视频或旧音轨，原音频参考模式在没有新音轨时按自由表演处理。旧记录未保存这份设定时沿用已有信息。
+- 带有 `performance` 的智能衔接计划可在首段以后的联动片段设置 `autoLinkPrompt=true`，表示该段提示词未经手动调整。首次核价改为独立起镜时，仅删除唯一、完整匹配的自动衔接句。编辑过的片段应省略该标记。
+
+- 每段提供非空的 `prompt`（最多 32,000 个字符）和衔接标志 `link`。分段 `generateAudio` 优先于计划设置，省略时沿用计划设置。
+- `mode=smart` 可逐段选择是否衔接，`continuous` 要求可衔接处全部衔接，`independent` 要求各段独立。启用衔接时使用上一段保留部分的尾帧。首段只有在提供续拍原片时才能衔接。智能模式首次核价时，如果渠道协议无法接入上一段的开场图，可将后续片段调整为独立起镜。确认前应核对报价返回的 `plan.parts`。
+- `references` 中每项参考提供 `resourceId`、`kind`（`image`、`video`、`audio`）和可选的 `role`。同段内资源 ID 不可重复。默认角色为 `reference`，也可使用与类型一致的 `reference_image`、`reference_video` 或 `reference_audio`。
+- 只有图片能指定为 `first_frame` 或 `last_frame`，每段各至多一张。启用衔接后，上一段尾帧占用本段首帧位置。指定尾帧时必须有首帧或启用衔接。若所选模型只能把上一段尾帧作为普通参考图，衔接时不能再指定结束帧。
+- 每批 1 至 60 段。`totalSeconds` 为本次新增取用时长，取 1 至 120 的整数，单位为秒。每段 `seconds` 须符合模型时长档位，所有片段的 `seconds` 合计最多 120 秒。`useMs` 表示剪辑保留的毫秒数，最少 1000，最多 `seconds × 1000`。各段保留时长之和须等于 `totalSeconds × 1000`。模型报价按实际提交的档位计算。
+- 续拍时服务端实测原片时长，原片加新增取用时长最多 120 秒。剩余时长按整秒向下取整，原片 90 秒时最多追加 30 秒，90.001 秒时最多追加 29 秒。关闭自动合并仍须满足成片及生成两项限制。报价、重新核价和确认制作均重新校验。确认后的 `state.durationLimitMs` 供合成时复查，升级前已经运行的批次保持原计划。
+- `merge=true` 时，后台保留完整续拍原片，再按计划顺序拼接各段开头的 `useMs` 部分。若实际片长较短，以实测时长为限。例如给 30 秒原片续拍 14 秒，模型每段生成 8 秒，两段可分别保留 8000 和 6000 毫秒，合成目标为 44 秒。
+
+### 批次进度和恢复
+
+列表返回 `VideoSeriesView[]`，详情、报价与控制操作返回单个 `VideoSeriesView`，包含 `id`、`version`、`status`、`plan`、`state` 和 `updatedAt`。批次状态为 `quoted`、`running`、`paused`、`failed` 或 `done`。`state.stage` 和 `state.error` 提供当前阶段及错误提示。
+
+`state.parts` 按顺序对应 `plan.parts`，分段状态为 `waiting`、`running`、`failed` 或 `done`。可按 `taskId` 跟踪任务，用 `resourceId` 和 `tailResourceId` 读取视频及尾帧。`state.amountMicrocredits` 为本次报价合计，分段的同名字段为单段报价，1,000,000 微积分等于 1 积分。每段入队前再次核对渠道和授权。重新报价前先核对已提交任务。若片段仍在生成、结果等待恢复保存或退款尚未确认，须先处理已有任务。提取尾帧或合成失败时只重试对应处理步骤，复用已经生成的视频。自动合成的任务和成片编号分别见 `state.mergeTaskId` 和 `state.outputResourceId`。
 
 ## 电商连续创作与逐屏差异
 
@@ -973,7 +1018,7 @@ handle 放错端点、格式错误或行 ID 不存在时，工具错误回执提
 - 未超额时，当前一个主动上传（普通上传、URL 导入或分片）可以完成一次越线；恰好填满不算越线。该次提交完成后账号进入超额，后续新增上传在预留阶段返回 `storage_capacity_exceeded`，重试/续传同一幂等文件直接重放已有资源、不重新占用资格。
 - 生成输出文件不属于主动上传：媒体生成任务在计费、入队和上游调用前按严格容量拒绝；生成结果落库时再次按严格容量检查。文本等不产出文件的任务不受文件容量影响。
 - 宽限期内：新的上传、生成资源落库和媒体生成任务准入返回 `storage_capacity_exceeded`，其它写入照常。
-- 宽限期结束：`/api` 下的非 GET 请求先经过只读守卫，返回 HTTP 403、`code=40302`、`reason=storage_read_only`。放行的请求：所有 `GET`/`HEAD`/`OPTIONS`/`DELETE`；路径前缀 `/auth/`、`/payments/`、`/wallet/`、`/admin/`、`/settings/`、`/diagnostics/`、`/model-catalog/`；以及 `POST /assets/batch-delete`、`/assets/batch`、`/resources/access`、`/announcements/read`、`/models/available`、`/models/:id/quote`、`/ai/models`、`/runninghub/*-info`、`/canvas-projects/:id/edit-lease`、`/feedbacks`、`/feedbacks/attachments`、`/tasks/:id/{cancel,query-provider,recover-media,text-deltas,text-replay-complete}`、`/agent/runs/:id/cancel`、`/dramas/:id/pause`、`/creation-runs/:id/{release,heartbeat}`。新增的写接口默认受只读约束，确需放行时在 `backend/internal/handler/storage_guard.go` 登记。
+- 宽限期结束：`/api` 下的非 GET 请求先经过只读守卫，返回 HTTP 403、`code=40302`、`reason=storage_read_only`。放行的请求：所有 `GET`/`HEAD`/`OPTIONS`/`DELETE`；路径前缀 `/auth/`、`/payments/`、`/wallet/`、`/admin/`、`/settings/`、`/diagnostics/`、`/model-catalog/`；以及 `POST /assets/batch-delete`、`/assets/batch`、`/resources/access`、`/announcements/read`、`/models/available`、`/skills/context`、`/models/:id/quote`、`/ai/models`、`/runninghub/*-info`、`/canvas-projects/:id/edit-lease`、`/feedbacks`、`/feedbacks/attachments`、`/tasks/:id/{cancel,query-provider,recover-media,text-deltas,text-replay-complete}`、`/agent/runs/:id/cancel`、`/dramas/:id/pause`、`/creation-runs/:id/{release,heartbeat}`。新增的写接口默认受只读约束，确需放行时在 `backend/internal/handler/storage_guard.go` 登记。
 
 扩容相关接口：
 
@@ -1725,13 +1770,52 @@ Agent 已不再注入、召回或写入下列经验条目，记忆设置页只�
 
 使用接口继续校验技能启用状态、私有可见性和个人关系归属。旧技能的普通用户作者可以读取和使用其仍有效的技能，但作者身份不授予管理权限。服务端从数据库重新核对账号状态，管理操作额外核对当前角色，不能用客户端角色、旧会话缓存或伪造的 actor 提权。后台 GitHub 自动同步仍只处理有效管理员拥有的技能来源。
 
-`GET /api/agent/skills/usage` 读取当前用户自己的统计，`POST /api/ecommerce/skills/prompt` 只使用当前用户已安装且启用的技能。普通用户的 Agent 能力返回 `skills=true`，支持自动发现、固定和点名技能，以及市场检索与推荐；技能读取仍受本轮范围、安装关系、可见性与版本校验约束。降为普通用户不影响合法技能使用和含技能历史的会话续聊，后续管理请求仍被拒绝。
+`GET /api/agent/skills/usage` 读取当前用户自己的统计，`POST /api/ecommerce/skills/prompt` 保留对个人已加入技能的只读兼容。普通用户的 Agent 能力返回 `skills=true`，支持自动发现、固定和点名技能，以及市场检索与推荐；技能读取仍受本轮范围、安装关系、可见性与版本校验约束。降为普通用户不影响合法技能使用和含技能历史的会话续聊，后续管理请求仍被拒绝。
+
+### 读取技能上下文
+
+`POST /api/skills/context` 只读取本次写作需要的材料，存储超额只读时也可使用。普通多选将多份材料交给同一次生成。上传、选择技能或读取文件均不会执行包内脚本，也不会创建顺序任务。
+
+- 请求体最多 256 KiB。`profile` 必填，取值为 `creation`、`canvas`、`shortDrama` 或 `director`。`prompt` 为可选的任务描述，用于判断相关性，最多 128 KiB。`roots` 传 1–8 个入口，每项包含 `skillId`，可用 `versionId` 校验当前版本，`path` 默认为 `SKILL.md`。公共读取接口允许 Markdown、TXT、CSV、JSON、YAML 和 TOML 等文本，不读取 `scripts/`、`assets/` 及二进制文件。
+- 同包可用 Markdown 相对链接或反引号内的文件路径递归引用文本。跨包用 `[[skill:技能ID]]` 或 `[[skill:技能ID#相对路径]]`。系统仅自动读取当前用户已加入或自建、已启用且允许自动使用的依赖。设为 `manual` 的技能需由用户在 `roots` 中单独指定。
+- 一次解析最多涉及 12 个包、64 个文本文件、8 MiB 正文，包内递归最多 8 层，跨包最多 3 层。返回的正文合计最多 32,000 个字符，优先保留入口和必读内容，超出时按相关性节选。
+- 返回 `entries` 和 `warnings`。每个包给出 `skillId`、`name`、`versionId`、`version` 和 `files`。文件包含 `path`、`content`、`sha256` 和 `truncated`，摘要对应完整文件，`truncated=true` 表示正文为节选。入口不可用或指定版本失效时拒绝请求。循环、缺失或跳过的引用可从 `warnings` 核对，最多返回 32 条不同的提示。
+- 统一读取器每个后端进程最多同时处理 8 次读取，最多 16 次等待，等待上限 1.5 秒。启用协调器时，公共读取、电商和接力准备共用每用户每分钟 120 次、全局 16 个并发名额的限制。超限后请等待再试，不要并发重发。
+
+短剧制作台按工序选择写作方法，保留精选手册和超长内容选章。
 
 ### 电商创作技能
 
 - 管理员可通过 `POST /api/admin/ecommerce/skills/install` 上传 Markdown 或 ZIP 文件（表单字段 `file`），也可通过 `POST /api/admin/ecommerce/skills/install/github` 提交 GitHub 地址 `url` 和技能子目录 `subdir`。单个 Markdown 最多 8 MiB。ZIP 文件和解压总量各限 1 GiB。每项技能从 `SKILL.md` 开始解析，含入口在内最多 64 份文本，合计不超过 8 MiB。
 - `POST /api/ecommerce/skills/prompt` 接收 `skillIds`，最多读取 8 项当前用户已加入且启用的个人技能，返回 `prompt`。读取时核对归属和版本，入口与引用文本受 8 MiB 和 64 份文件的资源保护。
 - 商品图策划自动匹配已启用的电商技能，根据实际模型的剩余上下文和提示词字符额度读取方法。超出可用容量时在本地选读相关章节，任务的 `metadata.ecommerceSkillWarnings` 记录选读提示。必要内容仍放不下时，在创建任务及扣费前返回错误。选读不另建模型任务。
+
+图片策划和视频脚本自动匹配已启用的电商技能。新任务忽略旧项目和旧客户端保存的手选记录，不会从个人技能库自动查找方法。图片策划按模型剩余容量选读长手册，任务的 `metadata.ecommerceSkillWarnings` 记录选读提示。视频脚本使用适用的分镜与拍摄短提示。
+
+原 `POST /api/ecommerce/skills/prompt` 保留个人技能的只读能力，仅接受 `skillIds`。不支持电商托管 ID、`kind` 和 `purpose`，不会给电商项目绑定技能或发起生成。
+
+### 按顺序使用多个技能
+
+仅当调用方显式创建顺序任务时，各步才独立生成。每步使用系统文本模型，先报价，经用户确认后单独执行。前一步的文本结果作为下一步素材，不授予审批、扣费或脚本执行权限。
+
+1. `POST /api/skill-chains` 提交 `clientKey`、`prompt`、有序的 `steps` 和可选的 `canvasId`。请求体最多 1 MiB，`clientKey` 为 1–100 字节，`prompt` 为 1–12,000 个字符，`canvasId` 最多 80 字节。每条计划包含 2–6 步。每步的 `skillId`、`versionId` 和 `model` 必填，各最多 120 字节，`channelId` 和 `logicalModelId` 须选一项，最多 80 字节。`path` 为包内相对路径，最多 512 字节，默认 `SKILL.md`。可附最多 2,000 个字符的 `instruction`。响应包含 `run` 和 `submissions`，计划固定在 `run.state` 中。同一账号重发相同计划应复用 `clientKey`，同键改动计划时返回 409。
+2. 用 `run.id` 调用 `POST /api/creation-runs/:id/claim`，传入本次执行者标识 `owner` 和当前代次 `expectedEpoch`。后续写入均携带该 `owner` 和认领后返回的 `executionEpoch`，用 `POST /api/creation-runs/:id/heartbeat` 在 45 秒租约到期前续租。
+3. `POST /api/skill-chains/:id/prepare` 传入上述租约字段和从 1 开始的 `step`，请求体最多 16 KiB。服务端按固定计划准备本步请求并返回提交项及 `quote`。后续步骤须等同一计划的上一步成功且有可用文本，不能自行传入替代结果或跳步。上一步结果 JSON 最多 1 MiB，只传递非空的 `text` 字段，最多 32,000 个字符。
+4. 用户确认报价后，调用 `POST /api/creation-runs/:id/submissions/approve`，在 `submissionIds` 数组中仅传本步提交项 ID。再调用 `POST /api/creation-runs/:id/execute`，传 `submissionId` 获取任务。报价有效期 5 分钟。过期或价格变化时，通过 `POST /api/creation-runs/:id/submissions/refresh` 提交原 `submissionId`，新报价须重新确认。
+5. 通过 `GET /api/creation-runs/:id` 读取当前执行状态、提交项与 `taskId`。响应丢失时先核对已有回执。已失败或取消的任务完成费用处理后，可对同一步再次调用 `prepare`，用 `retryOf` 指定上次提交项 ID，每步含首次最多尝试 3 次。每次重试均需重新确认费用。
+
+`PATCH /api/creation-runs/:id` 同时携带租约字段、当前 `revision` 和目标 `status`。如传 `state` 则须与已有计划一致。`status` 可设为 `paused`、`running`、`cancelled` 或 `completed`。暂停或取消不会自动撤销已提交的生成任务。最后一步的已审批任务成功后才能标记 `completed`，完成或取消后不能重新打开。用 `POST /api/creation-runs/:id/release` 释放租约。
+
+准备时先为本步要求、用户任务和上一步结果预留篇幅，再分配技能材料预算。最终内容还要符合实际文本模型的提示词和上下文限制，超限时不截断用户原文、不提交生成。
+
+### 单独执行已审核的技能脚本
+
+`POST /api/skills/scripts/run` 默认关闭。后端开启 `CANVAS_SKILL_PYTHON_ENABLED=true` 后，Linux 独立执行器还须在 `/etc/yingce/skill-sandbox.json` 的离线审核清单中核对技能、版本、路径和文件摘要，并通过 rootless Docker 和 gVisor 隔离检查。技能加入、上传或管理权限均不能代替这项审核。修改脚本或更新版本后需重新审核。
+
+- 只接受 `skillId`、`versionId`、`path`、`sha256`、`input`，请求体最多 160 KiB。脚本须来自当前账号已加入且启用的技能当前版本。`path` 为 `scripts/` 下的相对路径，最多 512 字节，排除 `scripts/tests/`。仅运行不超过 128 KiB 的 UTF-8 单文件 `.py`。摘要为 64 位小写十六进制值。
+- `input` 和返回的 `output` 均为 JSON 对象，分别最多 128 KiB、1 MiB，嵌套最多 24 层，不接受重复键。不得传入源码、命令行参数、执行环境、文件路径、内嵌媒体、凭据或临时链接。
+- 每个用户最多同时运行 1 项、每分钟 6 次，服务全局最多同时运行 2 项、每分钟 30 次。超限直接拒绝。单次请求期限 15 秒，隔离环境禁止联网和挂载业务目录，每项最多使用 0.5 核 CPU、256 MiB 内存、64 个进程和 64 MiB 临时空间。
+- 未启用、隔离执行器或限额服务不可用时返回 503，不回退到业务进程执行。参数或文件不符合要求返回 400，未经审核返回 403，版本或摘要不匹配返回 409，请求过于频繁或并发已满返回 429，运行失败或输出无效返回 502，超过请求期限返回 504。
 
 ## 技能推荐与 Agent 使用方式
 

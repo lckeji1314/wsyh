@@ -34,6 +34,7 @@ var storageReadOnlyExemptRoutes = map[string]struct{}{
 	"/resources/access":                    {},
 	"/announcements/read":                  {},
 	"/models/available":                    {},
+	"/skills/context":                      {},
 	"/models/:id/quote":                    {},
 	"/ai/models":                           {},
 	"/runninghub/workflow-info":            {},

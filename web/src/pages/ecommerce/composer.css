@@ -30,13 +30,16 @@
 .ecs-shell > [hidden] {
     display: none;
 }
+:root[data-skin="classic"] .ecs-shell {
+    --ecs-header-bg: transparent;
+}
 .ecs-shell > .ecs-creation-method {
     display: flex;
     justify-content: center;
     flex: none;
     padding-inline: var(--ecs-gutter);
     border-bottom: var(--ecs-divider);
-    background: var(--user-surface);
+    background: var(--ecs-header-bg, var(--user-surface));
 }
 .ecs-shell .ecs-creation-method > .app-segmented.is-sm {
     display: flex;
@@ -201,7 +204,7 @@
     min-height: 52px;
     padding-inline: var(--ecs-gutter);
     border-bottom: var(--ecs-divider);
-    background: var(--user-surface);
+    background: var(--ecs-header-bg, var(--user-surface));
     flex: none;
 }
 .ecs-kind-switch {
@@ -297,7 +300,7 @@
     min-height: 52px;
     flex: none;
     border-bottom: var(--ecs-divider);
-    background: var(--user-surface);
+    background: var(--ecs-header-bg, var(--user-surface));
 }
 .ecs-product-bar-main {
     display: flex;

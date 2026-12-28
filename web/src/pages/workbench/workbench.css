@@ -1000,6 +1000,18 @@
     gap: var(--space-2);
     min-width: 0;
 }
+.wb-field-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+.wb-series-history {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding-block-end: var(--space-3);
+}
 .wb-choice-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));

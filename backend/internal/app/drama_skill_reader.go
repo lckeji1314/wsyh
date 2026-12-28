@@ -9,6 +9,11 @@ import (
 	"yingce/backend/internal/production"
 )
 
+// 技能正文含有工具标记示例时保留其文字含义，避免在执行前被当成用户选择的站内工具。
+func dramaSkillReferenceText(text string) string {
+	return strings.ReplaceAll(production.WritingSkillReferenceText(text), "@[tool:", "&#64;[tool:")
+}
+
 type dramaSkillReader struct {
 	sections         []dramaSkillSectionRef
 	catalog          strings.Builder
@@ -126,8 +131,9 @@ func (reader *dramaSkillReader) indexPages(path, heading, body string, offset, f
 				pos.Column++
 			}
 		}
-		wrapped := production.WritingSkillReferenceText(page.marker(page.Last) + text + "\n\n")
+		wrapped := dramaSkillReferenceText(page.marker(page.Last) + text + "\n\n")
 		row := fmt.Sprintf("%d | %s %s-%s | %d tokens | %s\n", len(reader.sections)+1, path, page.First, page.Last, cloudAgentEstimatedTokens([]byte(wrapped)), label)
+		row = strings.ReplaceAll(row, "@[tool:", "&#64;[tool:")
 		units := reader.catalogUnits
 		for _, letter := range row {
 			units += dramaSkillRuneTokenQuarters(letter)

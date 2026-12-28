@@ -1,6 +1,6 @@
 import { Button } from "antd";
 import { ChevronLeft, ChevronRight, Clapperboard, Copy, Download, ImageOff, ImagePlus, Layers, Music2, SquarePen, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { RelativeTime } from "@/components/ui/product/relative-time";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
@@ -36,6 +36,7 @@ export function WorkbenchViewer({
     onMakeVideo,
     onRemake,
     onSoundtrack,
+    continuation,
     onReuse,
     onCopyPrompt,
 }: {
@@ -51,6 +52,7 @@ export function WorkbenchViewer({
     onMakeVideo?: (output: WorkbenchOutput) => void;
     onRemake?: (output: WorkbenchOutput) => void;
     onSoundtrack?: (output: WorkbenchOutput) => void;
+    continuation?: ReactNode;
     onReuse: (task: GenerationTask) => void;
     onCopyPrompt: (prompt: string) => void;
 }) {
@@ -70,12 +72,13 @@ export function WorkbenchViewer({
         if (!open) return;
         const onKeyDown = (event: KeyboardEvent) => {
             if (isEditableTarget(event.target) || outputs.length < 2) return;
+            if (continuation && event.target instanceof Element && !event.target.closest(".wb-viewer")) return;
             if (event.key === "ArrowLeft") onNavigate(outputs[(index - 1 + outputs.length) % outputs.length]);
             if (event.key === "ArrowRight") onNavigate(outputs[(index + 1) % outputs.length]);
         };
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [index, onNavigate, open, outputs]);
+    }, [continuation, index, onNavigate, open, outputs]);
 
     const billing = detail?.billing || task?.billing;
     const elapsed = task ? elapsedLabel(detail || task) : "";
@@ -211,6 +214,7 @@ export function WorkbenchViewer({
                                 下载{output.kind === "video" ? "视频" : "原图"}
                             </Button>
                             <div className="wb-viewer-secondary">
+                                {continuation}
                                 {onUseAsReference && output.kind === "image" && output.resourceId ? (
                                     <Button icon={<ImagePlus />} onClick={() => onUseAsReference(output)}>
                                         用作参考图
