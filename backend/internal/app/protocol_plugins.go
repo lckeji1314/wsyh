@@ -2,6 +2,7 @@ package app
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -84,19 +86,24 @@ type pluginRuntime struct {
 	plugins         map[string]pluginRecord
 	registry        *protocol.Registry
 	paymentRegistry *payment.Registry
+	// 刷新注册表之前已分发的支付请求可能尚未完成，进程内加载过的目录均保留。
+	loadedPayments           map[string]bool
+	builtinPayments          map[string]string
+	cacheMaintenanceDisabled bool
 }
 
 type pluginRegistryRecord struct {
-	ID            string                  `json:"id"`
-	Raw           json.RawMessage         `json:"manifest"`
-	Source        string                  `json:"source"`
-	FileName      string                  `json:"fileName,omitempty"`
-	PackagePath   string                  `json:"packagePath,omitempty"`
-	PackageSHA256 string                  `json:"packageSha256,omitempty"`
-	InstalledAt   time.Time               `json:"installedAt"`
-	UpdatedAt     time.Time               `json:"updatedAt"`
-	History       []requestPackageVersion `json:"requestReleases,omitempty"`
-	Withdrawn     bool                    `json:"withdrawn,omitempty"`
+	ID                    string                  `json:"id"`
+	Raw                   json.RawMessage         `json:"manifest"`
+	Source                string                  `json:"source"`
+	FileName              string                  `json:"fileName,omitempty"`
+	PackagePath           string                  `json:"packagePath,omitempty"`
+	PackageSHA256         string                  `json:"packageSha256,omitempty"`
+	InstalledAt           time.Time               `json:"installedAt"`
+	UpdatedAt             time.Time               `json:"updatedAt"`
+	History               []requestPackageVersion `json:"requestReleases,omitempty"`
+	Withdrawn             bool                    `json:"withdrawn,omitempty"`
+	PreviousPaymentSHA256 string                  `json:"previousPaymentSha256,omitempty"`
 }
 
 type requestPackageVersion struct {
@@ -154,6 +161,9 @@ func newPluginRuntime(dataDir string) (*pluginRuntime, error) {
 		return nil, fmt.Errorf("create plugin package directory: %w", err)
 	}
 	center := &pluginRuntime{registryPath: filepath.Join(dataDir, "plugin_registry.json"), packageDir: packageDir, plugins: make(map[string]pluginRecord)}
+	// 初始化期间避让其他实例的清理。卷不支持文件锁时仅关闭回收，仍可正常使用插件。
+	release := center.guardPaymentCacheStartup()
+	defer release()
 	if err := center.bootstrapBuiltInPlugins(); err != nil {
 		return nil, err
 	}
@@ -181,6 +191,7 @@ func (c *pluginRuntime) bootstrapBuiltInPlugins() error {
 		return fmt.Errorf("读取官方插件目录失败：%w", err)
 	}
 	builtInIDs := make(map[string]struct{}, len(entries)+2)
+	c.builtinPayments = make(map[string]string)
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".yingce-plugin") {
 			continue
@@ -216,6 +227,12 @@ func (c *pluginRuntime) bootstrapBuiltInPlugins() error {
 			return fmt.Errorf("编码官方插件 %q：%w", id, err)
 		}
 		hash := official.hash
+		if isPaymentPluginManifest(manifest) {
+			c.builtinPayments[id] = hash
+			if record.PackageSHA256 != hash && paymentCacheDigest(record.PackageSHA256) {
+				record.PreviousPaymentSHA256 = record.PackageSHA256
+			}
+		}
 		record.History, err = retainRequestPackage(record, manifest, hash)
 		if err != nil {
 			return err
@@ -592,6 +609,10 @@ func (c *pluginRuntime) reload() error {
 			plugins[id] = record
 			continue
 		}
+		if c.loadedPayments == nil {
+			c.loadedPayments = make(map[string]bool)
+		}
+		c.loadedPayments[packageSHA256] = true
 		for _, contribution := range manifest.Contributes.PaymentProviders {
 			provider, providerErr := payment.NewRPCProvider(payment.DescriptorFromManifest(manifest, contribution), runtimeDir, manifest.Runtime.BackendEntry)
 			if providerErr != nil {
@@ -735,6 +756,9 @@ func materializePaymentBackend(packageDir, hash string, pkg protocol.PluginPacka
 	}
 	defer os.RemoveAll(temporaryRoot)
 
+	// 只在本次解包、当前平台的可执行入口间复用。候选至多六个，直接比较已解压的字节。
+	candidates := protocol.PaymentRPCBackendCandidates(backendEntry, runtime.GOOS, runtime.GOARCH)
+	var written []string
 	for name, content := range pkg.Files {
 		// content 为 nil 表示该条目按需未解压（见 ParsePluginPackageFiles），不能写成空文件。
 		if content == nil || !strings.HasPrefix(name, "backend/") || strings.HasSuffix(name, "/") {
@@ -744,7 +768,17 @@ func materializePaymentBackend(packageDir, hash string, pkg protocol.PluginPacka
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(target, content, 0o700); err != nil {
+		var identicalPath string
+		if slices.Contains(candidates, name) {
+			for _, previous := range written {
+				if bytes.Equal(content, pkg.Files[previous]) {
+					identicalPath = filepath.Join(temporaryRoot, filepath.FromSlash(previous))
+					break
+				}
+			}
+			written = append(written, name)
+		}
+		if err := writePaymentRuntimeFile(target, content, identicalPath); err != nil {
 			return "", fmt.Errorf("写入支付插件运行文件失败：%w", err)
 		}
 	}
@@ -765,6 +799,19 @@ func materializePaymentBackend(packageDir, hash string, pkg protocol.PluginPacka
 		}
 	}
 	return root, nil
+}
+
+func writePaymentRuntimeFile(target string, content []byte, identicalPath string) error {
+	if identicalPath != "" && os.Link(identicalPath, target) == nil {
+		return nil
+	}
+	// 不支持硬链接时独立写入。排他创建防止路径冲突时截断已被其他入口复用的文件。
+	file, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o700)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(content)
+	return errors.Join(err, file.Close())
 }
 
 func paymentRuntimeReady(root, digest, backendEntry string) bool {
@@ -932,6 +979,12 @@ func (c *pluginRuntime) installLocked(data []byte, fileName string, checks ...fu
 				}
 			}
 		}
+		if isPaymentPluginManifest(manifest) {
+			newRecord.PreviousPaymentSHA256 = old.PreviousPaymentSHA256
+			if old.PackageSHA256 != hash && paymentCacheDigest(old.PackageSHA256) {
+				newRecord.PreviousPaymentSHA256 = old.PackageSHA256
+			}
+		}
 		newRecord.History, err = retainRequestPackage(old, manifest, hash)
 		if err != nil {
 			return pluginInstallResult{}, err
@@ -954,7 +1007,8 @@ func (c *pluginRuntime) installLocked(data []byte, fileName string, checks ...fu
 		_ = c.reload()
 		return pluginInstallResult{}, err
 	}
-	if len(newRecord.History) == 0 && exists && existing.PackagePath != "" && existing.PackagePath != filepath.Base(packagePath) {
+	// 支付插件的上一版原包也是回滚和重建运行目录的依据。
+	if !isPaymentPluginManifest(manifest) && len(newRecord.History) == 0 && exists && existing.PackagePath != "" && existing.PackagePath != filepath.Base(packagePath) {
 		_ = os.Remove(filepath.Join(c.packageDir, filepath.Base(existing.PackagePath)))
 	}
 	for _, item := range c.list() {
@@ -1125,6 +1179,8 @@ func (c *pluginRuntime) writeRegistry(records []pluginRegistryRecord) error {
 	if err != nil {
 		return err
 	}
+	// 先取消新引用的观察期。即使本次发布失败，也只会延后清理。
+	c.resetPaymentCacheObservations(records)
 	return writePluginFile(c.registryPath, data)
 }
 

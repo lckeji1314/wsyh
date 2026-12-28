@@ -3,11 +3,15 @@ package app
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
+	"yingce/backend/internal/hostupdate"
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 )
 
@@ -195,6 +199,70 @@ func TestPaymentRuntimeFromPackageExtractsOnlyHostArtifacts(t *testing.T) {
 	}
 }
 
+func TestPaymentRuntimeLinksOnlyIdenticalHostExecutables(t *testing.T) {
+	tag := runtime.GOOS + "-" + runtime.GOARCH
+	onHost, nested := "backend/provider-"+tag, "backend/"+tag+"/provider"
+	if runtime.GOOS == "windows" {
+		onHost += ".exe"
+		nested += ".exe"
+	}
+	files := map[string][]byte{
+		"backend/provider": []byte("provider-A"),
+		onHost:             []byte("provider-A"),
+		nested:             []byte("provider-B"),
+		"backend/config":   []byte("provider-A"),
+	}
+	data := paymentRuntimePackageFiles(t, files)
+	dir := t.TempDir()
+	root, err := materializePaymentBackendFromPackage(dir, pluginHash(data), "backend/provider", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats := make(map[string]os.FileInfo)
+	for name, want := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		actual, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(actual, want) {
+			t.Fatalf("%s = %q, want %q, err=%v", name, actual, want, err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+			t.Fatalf("%s mode = %o", name, info.Mode().Perm())
+		}
+		stats[name] = info
+	}
+	main := stats["backend/provider"]
+	if os.SameFile(main, stats[nested]) || os.SameFile(main, stats["backend/config"]) {
+		t.Fatal("distinct provider or non-executable data shared the main file")
+	}
+	if !os.SameFile(main, stats[onHost]) {
+		if err := os.Link(filepath.Join(root, "backend", "provider"), filepath.Join(dir, "probe")); err != nil {
+			t.Skipf("filesystem does not support hard links: %v", err)
+		}
+		t.Fatal("identical host and main providers should share one file")
+	}
+}
+
+func TestPaymentRuntimeLinkFailureFallsBackWithoutOverwriting(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "provider")
+	// 源文件缺失可稳定触发链接失败，无须依赖特定文件系统。
+	missing := filepath.Join(dir, "missing")
+	if err := writePaymentRuntimeFile(target, []byte("original"), missing); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePaymentRuntimeFile(target, []byte("other"), missing); err == nil {
+		t.Fatal("path collision overwrote an existing file")
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != "original" {
+		t.Fatalf("fallback content = %q, err=%v", got, err)
+	}
+}
+
 func paymentRuntimePackage(t *testing.T, provider []byte) []byte {
 	t.Helper()
 	return paymentRuntimePackageFiles(t, map[string][]byte{"backend/provider": provider})
@@ -232,5 +300,258 @@ func assertPaymentRuntimeProvider(t *testing.T, runtimeDir string, expected []by
 	}
 	if !bytes.Equal(actual, expected) {
 		t.Fatalf("runtime provider = %q, want %q", actual, expected)
+	}
+}
+
+// 模拟重复启动时保留原包和线上注册表，仅清理非活动、可重建的支付运行副本。
+func newPaymentCacheSweep(t *testing.T) (*Service, string, string, string) {
+	t.Helper()
+	s, _ := newPaymentLifecycleService(t, model.PaymentOrderCredited)
+	dir := t.TempDir()
+	pkg := filepath.Join(dir, "plugin-packages")
+	old, oldDir := verifiedPaymentCacheFixture(t, pkg, []byte("prior-payment"))
+	live, _ := verifiedPaymentCacheFixture(t, pkg, []byte("current-payment"))
+	source := t.TempDir()
+	t.Setenv("CANVAS_OFFICIAL_PLUGIN_DIR", source)
+	for _, hash := range []string{old, live} {
+		b, err := os.ReadFile(filepath.Join(pkg, hash+".yingce-plugin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(source, "payment.yingce-plugin"), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		s.pluginRuntime, err = newPluginRuntime(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.sweepPaymentCache(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	return s, pkg, oldDir, live
+}
+
+func TestPaymentCacheGraceAndReferenceProtection(t *testing.T) {
+	s, pkg, rollback, live := newPaymentCacheSweep(t)
+	c := s.pluginRuntime
+	stale, unused := verifiedPaymentCacheFixture(t, pkg, []byte("no-active-reference"))
+	running, runningDir := verifiedPaymentCacheFixture(t, pkg, []byte("started-on-this-process"))
+	historical, historyDir := verifiedPaymentCacheFixture(t, pkg, []byte("historical-binding"))
+	c.loadedPayments[running] = true
+	records, err := c.readRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range records {
+		if records[i].PackageSHA256 == live {
+			if records[i].PreviousPaymentSHA256 != filepath.Base(rollback) {
+				t.Fatal("preceding package not pinned for rollback")
+			}
+			records[i].History = []requestPackageVersion{{Version: "0.9.0", SHA256: historical}}
+		}
+	}
+	if err := c.writeRegistry(records); err != nil {
+		t.Fatal(err)
+	}
+	// 即使是很久前留下的目录，也不能把 mtime 当作失去引用的起始时间。
+	now := time.Now().UTC()
+	ancient := now.Add(-365 * 24 * time.Hour)
+	for _, dir := range []string{rollback, unused, runningDir, historyDir, filepath.Join(pkg, "runtime", live)} {
+		if err := os.Chtimes(dir, ancient, ancient); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(when time.Time) {
+		t.Helper()
+		if err := s.sweepPaymentCache(t.Context(), when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(now)
+	run(now.Add(paymentCacheGrace - time.Second))
+	if _, err := os.Stat(unused); err != nil {
+		t.Fatal("premature cleanup", err)
+	}
+	run(now.Add(paymentCacheGrace))
+	if _, err := os.Stat(unused); !os.IsNotExist(err) {
+		t.Fatalf("unused cache still exists: %v", err)
+	}
+	run(now.Add(365 * 24 * time.Hour))
+	for _, dir := range []string{rollback, runningDir, historyDir, filepath.Join(pkg, "runtime", live)} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("removed protected runtime %s", dir)
+		}
+	}
+	for _, digest := range []string{stale, live, historical, running, filepath.Base(rollback)} {
+		if _, err := os.Stat(filepath.Join(pkg, digest+".yingce-plugin")); err != nil {
+			t.Error("archive was changed", err)
+		}
+	}
+}
+
+func TestPaymentCacheSkipsActiveOrdersAndRechecksRegistry(t *testing.T) {
+	s, pkg, _, _ := newPaymentCacheSweep(t)
+	c := s.pluginRuntime
+	hash, dir := verifiedPaymentCacheFixture(t, pkg, []byte("order"))
+	now := time.Now().UTC()
+	run := func(day int) {
+		t.Helper()
+		if err := s.sweepPaymentCache(t.Context(), now.AddDate(0, 0, day)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(0)
+	record, err := c.readRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record = append(record, pluginRegistryRecord{ID: "withdrawn-protocol", PackagePath: hash + ".yingce-plugin", PackageSHA256: hash, Withdrawn: true})
+	if err := c.writeRegistry(record); err != nil {
+		t.Fatal(err)
+	}
+	// 两次扫描之间短暂恢复引用并再次下架，不能沿用第一次的观察日期。
+	state, err := readCacheObservations(filepath.Join(pkg, paymentCacheStateFile))
+	if err != nil || !state.Since[hash].IsZero() {
+		t.Fatal("reference did not clear pending observation", err)
+	}
+	if err := c.writeRegistry(record[:len(record)-1]); err != nil {
+		t.Fatal(err)
+	}
+	run(8)
+	run(14)
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatal("reappearing reference did not reset grace period")
+	}
+
+	db, err := s.repo.BackupSQLDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE payment_orders SET status=?,plugin_id=?,plugin_version=? WHERE id=?", model.PaymentOrderPending, "test-payment-runtime", "", "active-order"); err != nil {
+		t.Fatal(err)
+	}
+	run(15)
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatal("unversioned active order lost its provider")
+	}
+	if _, err := db.Exec("UPDATE payment_orders SET status=? WHERE id=?", model.PaymentOrderCredited, "active-order"); err != nil {
+		t.Fatal(err)
+	}
+	run(16)
+	run(23)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("cleanable after order settlement and grace period", err)
+	}
+}
+
+type cacheMaintenanceStatus struct {
+	UpdateManager
+	state hostupdate.Status
+}
+
+func (m cacheMaintenanceStatus) Status(context.Context) (hostupdate.Status, error) {
+	return m.state, nil
+}
+
+func TestPaymentCacheCleanupSkipsMaintenanceAndSharing(t *testing.T) {
+	s, pkg, _, _ := newPaymentCacheSweep(t)
+	c := s.pluginRuntime
+	hash, dir := verifiedPaymentCacheFixture(t, pkg, []byte("skip-candidate"))
+	now := time.Now().UTC()
+	if err := os.Chtimes(dir, now.Add(-3*paymentCacheGrace), now.Add(-3*paymentCacheGrace)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.sweepPaymentCache(t.Context(), now.Add(-2*paymentCacheGrace)); err != nil {
+		t.Fatal(err)
+	}
+	user, peer := c.paymentCacheUseLock(), c.paymentCacheUseLock()
+	if err := user.RLock(); err != nil {
+		t.Fatal(err)
+	}
+	defer user.Close()
+	if err := peer.RLock(); err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	try := func() {
+		t.Helper()
+		if err := s.tryPaymentCacheCleanup(t.Context(), user); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatal("removed while in use", err)
+		}
+	}
+	try()
+	if err := peer.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	c.mutationMu.Lock()
+	try()
+	c.mutationMu.Unlock()
+	for _, phase := range []hostupdate.Phase{hostupdate.PhaseBackingUp, hostupdate.PhaseVerifying, hostupdate.PhaseRollingBack, hostupdate.PhaseManualIntervention} {
+		s.updateManager = cacheMaintenanceStatus{state: hostupdate.Status{Connected: true, Operation: hostupdate.Operation{Phase: phase}}}
+		try()
+	}
+	s.updateManager = nil
+	if err := s.tryPaymentCacheCleanup(t.Context(), user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("expected cleanup after maintenance")
+	}
+	if _, err := os.Stat(filepath.Join(pkg, hash+".yingce-plugin")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPaymentCacheKeepsRareModelAndAllOriginalPackages(t *testing.T) {
+	s, pkg, _, _ := newPaymentCacheSweep(t)
+	c := s.pluginRuntime
+	data := testPluginPackage(t, []byte(`{"apiVersion":"yingce.plugin/v1","id":"rare-model-plugin","version":"1.0.0","name":"Rare model","author":"Test","documentation":"# Rare Model","contributes":{"providers":[{"id":"rare-model-plugin","label":"Rare","capabilities":["video"],"scopes":["canvas"],"create":{"method":"POST","path":"/tasks","fields":{"prompt":"request.prompt"}},"response":{"statusPaths":["status"]}}]}}`))
+	if _, err := c.install(data, "rare.yingce-plugin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.setEnabled("rare-model-plugin", false); err != nil {
+		t.Fatal(err)
+	}
+	digest := pluginHash(data)
+	archive := filepath.Join(pkg, digest+".yingce-plugin")
+	ancient := time.Now().UTC().Add(-365 * 24 * time.Hour)
+	if err := os.Chtimes(archive, ancient, ancient); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.sweepPaymentCache(t.Context(), time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.sweepPaymentCache(t.Context(), time.Now().UTC().Add(365*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	contents, err := os.ReadFile(archive)
+	if err != nil || !bytes.Equal(contents, data) {
+		t.Fatal("unused disabled model archive changed", err)
+	}
+	if _, err := c.setEnabled("rare-model-plugin", true); err != nil {
+		t.Fatal(err)
+	}
+	if !c.registrySnapshot().IsCapability("rare-model-plugin", protocol.CapabilityVideo) {
+		t.Fatal("model unavailable after reactivation")
+	}
+}
+
+func TestPaymentCachePreservesPreviousPackageOnReplacement(t *testing.T) {
+	s, pkg, _, live := newPaymentCacheSweep(t)
+	c := s.pluginRuntime
+	data := paymentRuntimePackage(t, []byte("replacement-provider"))
+	if _, err := c.install(data, "replacement.yingce-plugin"); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(pkg, live+".yingce-plugin")); err != nil || pluginHash(b) != live {
+		t.Fatal("upload discarded the rollback archive", err)
+	}
+	keep, err := c.protectedPaymentCaches()
+	if err != nil || !keep[live] || !keep[pluginHash(data)] {
+		t.Fatalf("current and previous packages not protected: %v", err)
 	}
 }

@@ -18,6 +18,7 @@ import (
 )
 
 func (s *Service) startPaymentWorker(ctx context.Context) {
+	s.startPaymentCacheCleanup()
 	s.runWorkerLoop(func(ctx context.Context) {
 		s.drainPaymentNotifications()
 		notificationTicker := time.NewTicker(15 * time.Second)

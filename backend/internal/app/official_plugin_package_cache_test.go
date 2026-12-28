@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -180,8 +181,16 @@ func TestOfficialPluginPackageCacheCopiesAndVerifiesWhenLinkUnavailable(t *testi
 		t.Fatalf("streamed package differs from inspected source: %v", err)
 	}
 	copied, err := os.Stat(target)
-	if err != nil || os.SameFile(pkg.source, copied) || copied.Mode().Perm() != 0o600 {
-		t.Fatalf("copy did not publish an independent private file: %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := os.FileMode(0o600)
+	if runtime.GOOS == "windows" {
+		// Windows 的 FileMode 只反映只读位。对照同样由 0600 创建的源文件。
+		want = pkg.source.Mode().Perm()
+	}
+	if !copied.Mode().IsRegular() || os.SameFile(pkg.source, copied) || copied.Mode().Perm() != want {
+		t.Fatalf("expected independent cache file with mode %o, got %o, same file=%t", want, copied.Mode().Perm(), os.SameFile(pkg.source, copied))
 	}
 }
 

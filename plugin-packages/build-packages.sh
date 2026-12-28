@@ -15,6 +15,28 @@ package_plugin() {
   rm -f "$temporary_file"
   (
     cd "$package_dir"
+    case " $payment_plugins " in
+      *" $package_id "*)
+        # zip -X 仍记录时间和 Unix 权限。只规范临时副本，不改源码和校验用的产物。
+        stage=$(mktemp -d)
+        trap 'rm -rf "$stage"' EXIT
+        mkdir "$stage/$package_id"
+        for entry in manifest.json README.md docs assets web backend LICENSE; do
+          if [ -e "$entry" ]; then cp -R "$entry" "$stage/$package_id/"; fi
+        done
+        if [ "$payments_only" = true ]; then
+          cp "$root_dir/embed-documentation.mjs" "$root_dir/package-directories.mjs" "$stage/"
+          node "$stage/embed-documentation.mjs" "$package_id"
+        fi
+        cd "$stage/$package_id"
+        export TZ=UTC
+        find . -type f -exec chmod 0644 {} + -exec touch -t 200001010000 {} +
+        chmod 0755 backend/provider
+        for target in $payment_targets; do
+          chmod 0755 "backend/$(payment_artifact_name "${target%/*}" "${target#*/}")"
+        done
+        ;;
+    esac
     if [ "$package_id" = kling-v4-official ] || [ "$package_id" = manchuang-seedance ] || [ "$package_id" = naonao ] || [ "$package_id" = video-order-v1 ]; then
       stage=$(mktemp -d)
       trap 'rm -rf "$stage"' EXIT
@@ -46,9 +68,7 @@ if [ "$#" -ne 0 ]; then
   exit 2
 fi
 
-if [ "$payments_only" = true ]; then
-  node "$root_dir/embed-documentation.mjs" $payment_plugins
-else
+if [ "$payments_only" = false ]; then
   node "$root_dir/embed-documentation.mjs"
 fi
 
@@ -122,7 +142,7 @@ build_payment_provider() {
     CGO_ENABLED="$payment_cgo" \
       GOOS="$goos" \
       GOARCH="$goarch" \
-      go build -trimpath -ldflags='-s -w' -o "$temporary_file" "$command_path"
+      go build -trimpath -buildvcs=false -ldflags='-s -w' -o "$temporary_file" "$command_path"
   )
   mv "$temporary_file" "$output_file"
   chmod 0755 "$output_file"
