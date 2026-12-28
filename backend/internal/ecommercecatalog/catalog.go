@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -16,17 +17,31 @@ import (
 //go:embed data/*
 var files embed.FS
 
+// An attribute describes a field to verify. Extended fields can share the
+// Shopify ID of their base attribute but have category-specific labels.
+type Attribute struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	NameEn string `json:"nameEn"`
+}
+
 type Node struct {
-	ID          string `json:"id"`
-	ParentID    string `json:"parentId"`
-	RootID      string `json:"rootId"`
-	Name        string `json:"name"`
-	NameEn      string `json:"nameEn"`
-	Path        string `json:"path"`
-	PathEn      string `json:"pathEn"`
-	Depth       int    `json:"depth"`
-	Children    int    `json:"children"`
-	Descendants int    `json:"descendants"`
+	ID          string      `json:"id"`
+	ParentID    string      `json:"parentId"`
+	RootID      string      `json:"rootId"`
+	Name        string      `json:"name"`
+	NameEn      string      `json:"nameEn"`
+	Path        string      `json:"path"`
+	PathEn      string      `json:"pathEn"`
+	Depth       int         `json:"depth"`
+	Children    int         `json:"children"`
+	Descendants int         `json:"descendants"`
+	Attributes  []Attribute `json:"attributes,omitempty"`
+}
+
+func (n Node) clone() Node {
+	n.Attributes = slices.Clone(n.Attributes)
+	return n
 }
 
 type Source struct {
@@ -41,6 +56,7 @@ type Source struct {
 }
 
 type Match struct {
+	localName        string
 	Node             Node     `json:"node"`
 	Confidence       string   `json:"confidence"`
 	MethodAncestorID string   `json:"methodAncestorId"`
@@ -82,16 +98,34 @@ func load() {
 		if err != nil {
 			panic(err)
 		}
-		var rows [][4]string
-		if err = json.Unmarshal(data, &rows); err != nil {
+		// References index bilingual labels, not Shopify IDs. An ID alone
+		// would collapse distinct fields, including fields in the same node.
+		var catalog struct {
+			Attributes []Attribute `json:"attributes"`
+			Categories []struct {
+				Node
+				Refs []int `json:"refs"`
+			} `json:"categories"`
+		}
+		if err = json.Unmarshal(data, &catalog); err != nil {
 			panic(err)
 		}
-		byID = map[string]int{}
+		if len(catalog.Categories) != source.Nodes {
+			panic("taxonomy node count mismatch")
+		}
+		byID = make(map[string]int, source.Nodes)
 		byTerm = map[string][]string{}
 		byPath = map[string]string{}
-		for _, row := range rows {
-			byID[row[0]] = len(nodes)
-			nodes = append(nodes, Node{ID: row[0], ParentID: row[1], Name: row[2], NameEn: row[3]})
+		nodes = make([]Node, source.Nodes)
+		for i, row := range catalog.Categories {
+			byID[row.ID] = i
+			nodes[i] = row.Node
+			if len(row.Refs) > 0 {
+				nodes[i].Attributes = make([]Attribute, len(row.Refs))
+				for j, ref := range row.Refs {
+					nodes[i].Attributes[j] = catalog.Attributes[ref]
+				}
+			}
 		}
 		var complete func(int)
 		complete = func(i int) {
@@ -144,6 +178,7 @@ func load() {
 				nodes[byID[id]].Descendants++
 			}
 		}
+		loadLocalTerms()
 		for _, p := range RootPlaybooks {
 			if _, ok := aliases[p.Group]; !ok {
 				aliases[p.Group] = p.ID
@@ -160,13 +195,20 @@ func LicenseText() string {
 	}
 	return string(raw)
 }
-func All() []Node { load(); return append([]Node(nil), nodes...) }
+func All() []Node {
+	load()
+	all := make([]Node, len(nodes))
+	for i, node := range nodes {
+		all[i] = node.clone()
+	}
+	return all
+}
 func LevelTwo() []Node {
 	load()
 	var result []Node
 	for _, node := range nodes {
 		if node.Depth == 2 {
-			result = append(result, node)
+			result = append(result, node.clone())
 		}
 	}
 	return result
@@ -177,7 +219,7 @@ func Lookup(id string) (Node, bool) {
 	if !ok {
 		return Node{}, false
 	}
-	return nodes[i], true
+	return nodes[i].clone(), true
 }
 func Lineage(id string) []Node {
 	load()
@@ -236,20 +278,24 @@ var aliases = map[string]string{
 }
 
 func Resolve(text string) Match {
+	return resolveInCategory(text, "")
+}
+
+func resolveInCategory(text, scope string) Match {
 	load()
 	text = normalize(text)
-	if n, ok := Lookup(strings.TrimPrefix(text, "gid://shopify/taxonomycategory/")); ok {
+	if n, ok := Lookup(strings.TrimPrefix(text, "gid://shopify/taxonomycategory/")); ok && withinCategory(n.ID, scope) {
 		m := Method(n)
 		m.Confidence = "explicit_id"
 		return m
 	}
-	if id, ok := byPath[text]; ok {
+	if id, ok := byPath[text]; ok && withinCategory(id, scope) {
 		n, _ := Lookup(id)
 		m := Method(n)
 		m.Confidence = "exact_path"
 		return m
 	}
-	if id, ok := aliases[text]; ok {
+	if id, ok := aliases[text]; ok && withinCategory(id, scope) {
 		n, _ := Lookup(id)
 		m := Method(n)
 		m.Confidence = "alias"
@@ -272,12 +318,22 @@ func Resolve(text string) Match {
 	}
 	bestID := "na"
 	bestScore := 0
+	var longest string
 	for term := range terms {
+		// Permit a complete product noun after a modifier (e.g. 不锈钢保温杯).
+		// A mention inside an accessory name must not classify the accessory
+		// as the product it fits.
+		if len(term) > len(longest) && (term == text || (strings.HasSuffix(text, term) && len([]rune(term)) >= 3)) && len(localTerms[term]) > 0 {
+			longest = term
+		}
 		ids := byTerm[term]
 		if id, ok := aliases[term]; ok {
 			ids = append(append([]string(nil), ids...), id)
 		}
 		for _, id := range ids {
+			if !withinCategory(id, scope) {
+				continue
+			}
 			score := len([]rune(term)) * 20
 			if term == text {
 				score += 1000
@@ -312,6 +368,15 @@ func Resolve(text string) Match {
 			}
 		}
 	}
+	// If the longest name is ambiguous, do not rescore a shorter historical
+	// suffix: a cargo tricycle must not fall back to a child's toy.
+	if local, ok := localCandidate(longest, scope); ok && (longest == text || len([]rune(longest))*20 > bestScore) {
+		node, _ := Lookup(local.category)
+		m := Method(node)
+		m.localName = local.label
+		m.Confidence = "local_term"
+		return m
+	}
 	n, _ := Lookup(bestID)
 	m := Method(n)
 	m.Confidence = "name_match"
@@ -322,11 +387,21 @@ func Resolve(text string) Match {
 }
 
 func ResolveProduct(category, name string) Match {
-	a, b := Resolve(category), Resolve(name)
+	a := Resolve(category)
 	if a.Node.ID == "na" {
+		return Resolve(name)
+	}
+	if a.localName != "" {
+		return a
+	}
+	b := resolveInCategory(name, a.Node.ID)
+	if b.Node.ID == a.Node.ID && b.localName != "" {
 		return b
 	}
-	if b.Node.ID != "na" && b.Node.Depth > a.Node.Depth && (a.Node.RootID == b.Node.RootID || a.Node.Depth == 1) {
+	if a.Confidence == "explicit_id" || (a.Confidence == "exact_path" && a.Node.Depth > 1) {
+		return a
+	}
+	if b.Node.ID != "na" && b.Node.Depth > a.Node.Depth {
 		return b
 	}
 	return a
@@ -335,21 +410,33 @@ func ResolveProduct(category, name string) Match {
 func Browse(parent, query string, page, limit int) ([]Match, int) {
 	load()
 	query = normalize(query)
-	parentNode, hasParent := Lookup(parent)
+	ranks := localSearchRanks(query)
 	var result []Match
 	for _, n := range nodes {
-		if query == "" && n.ParentID != parent {
-			continue
+		if query == "" {
+			if n.ParentID != parent {
+				continue
+			}
+		} else {
+			if parent != "" && (parent == n.ID || !withinCategory(n.ID, parent)) {
+				continue
+			}
+			switch {
+			case n.ID == query || normalize(n.Name) == query || normalize(n.NameEn) == query || byPath[query] == n.ID:
+				ranks[n.ID] = 4
+			case strings.Contains(normalize(n.Path+" "+n.PathEn), query):
+				ranks[n.ID] = max(ranks[n.ID], 2)
+			}
+			if ranks[n.ID] == 0 {
+				continue
+			}
 		}
-		if query != "" && (!strings.Contains(normalize(n.Path+" "+n.PathEn), query) && n.ID != query) {
-			continue
-		}
-		if query != "" && parent != "" && (!hasParent || !strings.HasPrefix(n.PathEn, parentNode.PathEn+" > ")) {
-			continue
-		}
-		result = append(result, Method(n))
+		result = append(result, Match{Node: n})
 	}
 	sort.SliceStable(result, func(i, j int) bool {
+		if a, b := ranks[result[i].Node.ID], ranks[result[j].Node.ID]; a != b {
+			return a > b
+		}
 		if result[i].Node.Depth != result[j].Node.Depth {
 			return result[i].Node.Depth < result[j].Node.Depth
 		}
@@ -376,14 +463,17 @@ func Browse(parent, query string, page, limit int) ([]Match, int) {
 	if end > total {
 		end = total
 	}
+	for i := start; i < end; i++ {
+		result[i] = Method(result[i].Node.clone())
+	}
 	return result[start:end], total
 }
 
 func RoutingContext(m Match) string {
-	return "【行业/品类/子品类路由】分类路径：" + m.Node.Path + "；英文：" + m.Node.PathEn + "；分类ID：" + m.Node.ID + "；匹配方式：" + m.Confidence + "；最近方法祖先：" + m.MethodAncestorID + "。分类是创作路由，不证明本商品规格。\n"
+	return "【行业/品类/子品类路由】分类路径：" + m.Node.Path + "；英文：" + m.Node.PathEn + "；分类ID：" + m.Node.ID + "；匹配方式：" + m.Confidence + "；最近方法祖先：" + m.MethodAncestorID + "。分类是创作路由，不证明本商品规格。\n" + m.LocalHint()
 }
 
 func Context(m Match) string {
 	p := m.Playbook
-	return RoutingContext(m) + "具体对象：" + m.Node.Name + "；场景候选：" + p.Scene + "；需要观察：" + p.Focus + "；字体：" + p.Typography + "；信息结构：" + p.Layout + "；叙事候选：" + p.Story + "。只展示与当前子品类和商品证据相符的动作、部件与场景；不得从父类方法推断本商品功能。\n"
+	return RoutingContext(m) + "具体对象：" + m.Subject() + "；场景候选：" + p.Scene + "；需要观察：" + p.Focus + "；字体：" + p.Typography + "；信息结构：" + p.Layout + "；叙事候选：" + p.Story + "。只展示与当前子品类和商品证据相符的动作、部件与场景；不得从父类方法推断本商品功能。\n"
 }

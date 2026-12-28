@@ -112,6 +112,8 @@ func loadManagedCatalog() []ManagedSkill {
 }
 
 type ManagedInput struct {
+	// Defer rendering selected methods until the caller knows the model budget.
+	RenderInstructions                                        func(string) string `json:"-"`
 	Category, Text, ImageType, Platform, ReferenceMode, Style string
 	RootID                                                    string
 	ReferenceRoles                                            []string
@@ -242,7 +244,11 @@ func SelectCatalog(input ManagedInput, enabled map[string]bool, catalog []Manage
 		}
 		groups[c.skill.Group]++
 		result = append(result, ManagedInvocation{c.skill.ID, c.skill.Name, c.skill.Version, c.skill.ContentHash, c.skill.SourceURL, c.reason, c.skill.ImageRule})
-		blocks = append(blocks, fmt.Sprintf("【Skill %s｜%s｜%s】匹配依据：%s\n%s", c.skill.ID, c.skill.Name, c.skill.Version, c.reason, c.skill.Instructions))
+		body := c.skill.Instructions
+		if input.RenderInstructions != nil {
+			body = input.RenderInstructions(body)
+		}
+		blocks = append(blocks, fmt.Sprintf("【Skill %s｜%s｜%s】匹配依据：%s\n%s", c.skill.ID, c.skill.Name, c.skill.Version, c.reason, body))
 		if len(result) == 8 {
 			break
 		}

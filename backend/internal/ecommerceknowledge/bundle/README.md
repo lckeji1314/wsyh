@@ -1,6 +1,8 @@
 # 电商知识离线数据包
 
-`knowledge.json.gz` 包含 23 个知识源与 14740 条知识：14739 条已审核通过、1 条已拒绝。KB01 为 11 条，KB02–KB10 各 10 条；其余为固定版本的商品分类及社区知识。完整分来源数量、仓库、commit、许可及 SHA-256 见 `manifest.json`。
+`knowledge.json.gz` 包含 22 个知识源与 134 条知识，其中 133 条已审核通过，1 条已拒绝。KB01 为 11 条，KB02–KB10 各 10 条，另有 33 条社区知识。完整分来源数量、仓库、commit、许可及 SHA-256 见 `manifest.json`。
+
+Shopify 商品分类由 `internal/ecommercecatalog` 中的中英文字典统一提供，随服务启动写入 KB18。离线知识包和第三方固定来源同步都不再导入单独的英文分类副本。
 
 数据与 Go 程序一起嵌入，首次启动在单个数据库事务中初始化，不要求连接 GitHub。版本安装记录写入 `system_settings.ecommerce_knowledge_bundle_receipt`，后续启动直接跳过。新版本只合并缺失的源与条目，不覆盖已有内容、审核状态或来源启停设置；任一步失败会回滚数据与安装记录。
 
@@ -20,4 +22,4 @@
 go run ./cmd/ecommerce-knowledge -bootstrap-bundled -admin <已有管理员ID>
 ```
 
-`-bootstrap-builtin` 用于按代码版本升级 KB01–KB10，`-sync` 用于管理员主动同步固定的第三方源。所有维护写操作都要求已有管理员。来源更新与人工审核不通过后台自动重新启用或批准。
+`-bootstrap-builtin` 用于升级内置知识和行业分类字典，`-sync` 用于管理员主动同步固定的第三方源。所有维护写操作都要求已有管理员。来源更新与人工审核不通过后台自动重新启用或批准。

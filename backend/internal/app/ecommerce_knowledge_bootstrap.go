@@ -53,7 +53,55 @@ func ecommerceBuiltinSourceID(domain string) string {
 	return ecommerceBuiltinKnowledgePrefix + strings.TrimPrefix(strings.ToLower(domain), "kb")
 }
 
-// ecommerceBuiltinKnowledgeEntries returns normalized KB01-KB10 entries.
+// 这些条目是对公开资料的中文策划摘要。分域管理，逐条保留原始文档、
+// 版本或章节及适用范围，供管理员核查与停用。
+type ecommerceGuideSource struct {
+	key, name, url, platform string
+}
+
+type ecommerceGuideRule struct {
+	source                         ecommerceGuideSource
+	slug, section, title, guidance string
+	imageTypes, tags               []string
+}
+
+var (
+	gs1ProductGuide     = ecommerceGuideSource{key: "gs1", name: "GS1 Product Image Standard 5.1", url: "https://ref.gs1.org/standards/product-image-specification/5.1.0/"}
+	gs1MobileGuide      = ecommerceGuideSource{key: "mrhi", name: "GS1 Mobile Ready Hero Images Guideline 2.2", url: "https://ref.gs1.org/guidelines/mrhi/2.2.0/"}
+	googleImageGuide    = ecommerceGuideSource{key: "google", name: "Google Merchant Center 图片链接", url: "https://support.google.com/merchants/answer/6324350?hl=zh-Hans", platform: "google-merchant"}
+	googleGalleryGuide  = ecommerceGuideSource{key: "google", name: "Google Merchant Center 有关图片的最佳实践", url: "https://support.google.com/merchants/answer/18353357?hl=zh-Hans", platform: "google-merchant"}
+	douyinListingGuide  = ecommerceGuideSource{key: "douyin", name: "抖音电商商品信息发布规范", url: "https://school.jinritemai.com/doudian/web/articlev0/101800", platform: "douyin"}
+	douyinPortraitGuide = ecommerceGuideSource{key: "douyin", name: "抖音电商 3:4 主图及素材图创建说明", url: "https://school.jinritemai.com/doudian/web/article/aHKu33ExA3nV", platform: "douyin"}
+	douyinApparelGuide  = ecommerceGuideSource{key: "douyin", name: "抖音电商服装鞋包行业管理规范", url: "https://school.jinritemai.com/doudian/web/articlev0/105091", platform: "douyin"}
+)
+
+func ecommerceGuideEntries(domain, kind string, rules []ecommerceGuideRule) []model.EcommerceKnowledgeEntry {
+	entries := make([]model.EcommerceKnowledgeEntry, 0, len(rules))
+	for _, rule := range rules {
+		platforms := []string{}
+		if rule.source.platform != "" {
+			platforms = append(platforms, rule.source.platform)
+		}
+		entries = append(entries, model.EcommerceKnowledgeEntry{
+			ID:              strings.ToLower(domain) + "-guide-" + rule.source.key + "-" + rule.slug,
+			SourceID:        ecommerceBuiltinSourceID(domain),
+			KnowledgeDomain: domain,
+			KnowledgeType:   kind,
+			Title:           rule.title,
+			ContentJSON:     mustJSON(map[string]string{"domain": domain, "guidance": rule.guidance, "reference": rule.source.name, "section": rule.section}),
+			Category:        "general",
+			TagsJSON:        mustJSON(rule.tags),
+			PlatformsJSON:   mustJSON(platforms),
+			ImageTypesJSON:  mustJSON(rule.imageTypes),
+			SourceURL:       rule.source.url,
+			Version:         strings.ToLower(domain) + "-v2-20261228",
+			License:         "影策原创摘要，原文权利归原发布方",
+		})
+	}
+	return entries
+}
+
+// ecommerceBuiltinKnowledgeEntries returns normalized built-in entries.
 // Timestamps are left zero; the bootstrap assigns them at write time.
 func ecommerceBuiltinKnowledgeEntries() []model.EcommerceKnowledgeEntry {
 	groups := [][]model.EcommerceKnowledgeEntry{

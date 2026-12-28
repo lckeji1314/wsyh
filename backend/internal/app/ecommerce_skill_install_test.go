@@ -3,6 +3,7 @@ package app
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/ecommerceskills"
 	"yingce/backend/internal/model"
 )
 
@@ -175,6 +177,19 @@ func TestEcommerceInstalledSkillPermissionsRoutingRenameAndSwitch(t *testing.T) 
 	}
 }
 
+func TestEcommerceSkillLargeMarkdownIsStoredInFull(t *testing.T) {
+	svc := &Service{dataDir: t.TempDir()}
+	text := "---\nname: 商品摄影\ndescription: 长手册\n---\n" + strings.Repeat("商品色彩与光线\n", 4000) + "末尾核对"
+	item, err := svc.installEcommerceReader(strings.NewReader(text), "photo.md", "")
+	if err != nil || item.Instructions != text || item.Name != "商品摄影" {
+		t.Fatalf("large Markdown: got %d of %d bytes, name %q, error %v", len(item.Instructions), len(text), item.Name, err)
+	}
+	oversized := io.LimitReader(ecommerceZeroReader{}, ecommerceskills.MaxPlanningTextBytes+1)
+	if _, err := svc.installEcommerceReader(oversized, "huge.md", ""); err == nil {
+		t.Fatal("oversized Markdown accepted")
+	}
+}
+
 func TestEcommerceSkillArchiveReferencesAndPathLimits(t *testing.T) {
 	makeZip := func(entries map[string]string) string {
 		t.Helper()
@@ -200,14 +215,31 @@ func TestEcommerceSkillArchiveReferencesAndPathLimits(t *testing.T) {
 	if err != nil || !strings.Contains(string(body), "引用摄影规则") {
 		t.Fatal(string(body), err)
 	}
-	for _, entries := range []map[string]string{
+	// Follow more than twelve files, including a long inline reference and a
+	// cycle back to the entry point. Each source must appear exactly once.
+	files := map[string]string{"SKILL.md": strings.Repeat("图", 12000) + " `chapter.md`\n[一](section-1.txt)", "chapter.md": strings.Repeat("文", 15000) + "正文结尾\n[一](section-1.txt)"}
+	for i := 1; i <= ecommerceskills.MaxPlanningTextFiles-2; i++ {
+		files[fmt.Sprintf("section-%d.txt", i)] = fmt.Sprintf("[下一章](section-%d.txt)", i+1)
+	}
+	last := fmt.Sprintf("section-%d.txt", ecommerceskills.MaxPlanningTextFiles-2)
+	files[last] = "手册末章\n[入口](SKILL.md)"
+	data, manifest, err := readEcommerceSkillPackage(makeZip(files), "")
+	if err != nil || manifest != files["SKILL.md"] || bytes.Count(data, []byte("文件 ")) != ecommerceskills.MaxPlanningTextFiles || !bytes.Contains(data, []byte("正文结尾")) || !bytes.Contains(data, []byte("手册末章")) {
+		t.Fatalf("incomplete referenced text: %d bytes, %v", len(data), err)
+	}
+	files[last] += "\n[额外](extra.txt)"
+	files["extra.txt"] = "额外章节"
+	for index, entries := range []map[string]string{
+		files,
 		{"SKILL.md": "safe", "../escape": "bad"},
 		{"SKILL.md": "[missing](missing.md)"},
 		{"one/SKILL.md": "one", "two/SKILL.md": "two"},
-		{"SKILL.md": strings.Repeat("a", 32001)},
+		{"SKILL.md": strings.Repeat("a", ecommerceskills.MaxPlanningTextBytes+1)},
+		{"SKILL.md": "`large.txt`", "large.txt": strings.Repeat("a", ecommerceskills.MaxPlanningTextBytes)},
+		{"SKILL.md": "[资料](bad.txt)", "bad.txt": "\xff"},
 	} {
 		if _, _, err := readEcommerceSkillPackage(makeZip(entries), ""); err == nil {
-			t.Fatal("invalid package accepted", entries)
+			t.Fatalf("invalid package accepted (case %d)", index)
 		}
 	}
 	if EcommerceSkillMaxBytes <= 500<<20 {

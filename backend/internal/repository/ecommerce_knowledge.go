@@ -26,6 +26,69 @@ func (r *Repository) InsertEcommerceKnowledgeEntries(entries []model.EcommerceKn
 	return result.RowsAffected, result.Error
 }
 
+// Update only release-owned fields. Do not overwrite source status when an
+// administrator disables the dictionary concurrently with a release upgrade.
+func (r *Repository) UpsertEcommerceTaxonomySource(source *model.EcommerceKnowledgeSource) error {
+	return r.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"url", "repository", "commit", "license", "license_text", "version", "last_synced_at"}),
+	}).Create(source).Error
+}
+
+func (r *Repository) EcommerceTaxonomyIDs(source string) ([]string, error) {
+	var ids []string
+	err := r.db.Model(&model.EcommerceKnowledgeEntry{}).Where("source_id = ?", source).Pluck("id", &ids).Error
+	return ids, err
+}
+
+// Lock each page until the taxonomy transaction finishes. The caller verifies
+// provenance and content before replacing or retiring any row in this page.
+func (r *Repository) EcommerceKnowledgeBatchForUpdate(ids []string) ([]model.EcommerceKnowledgeEntry, error) {
+	var rows []model.EcommerceKnowledgeEntry
+	err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", ids).Order("id ASC").Find(&rows).Error
+	return rows, err
+}
+
+func (r *Repository) ReplaceLockedEcommerceTaxonomy(rows []model.EcommerceKnowledgeEntry) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	// Only update the columns owned by the dictionary. Keep the original
+	// creation time, review decision, and any expiry set by the administrator.
+	result := r.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"title", "content_json", "dedup_hash", "source_url", "source_commit", "version", "license", "verified_at", "updated_at"}),
+	}).CreateInBatches(rows, 100)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != int64(len(rows)) {
+		return errors.New("分类更新记录数不一致")
+	}
+	return nil
+}
+
+func (r *Repository) DeleteLockedEcommerceKnowledge(source string, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	// Select by the locked primary keys. Equality on the low-selectivity secondary
+	// indexes makes SQLite scan the entire source once per batch.
+	result := r.db.Where("id IN ? AND COALESCE(source_id, '') = ? AND COALESCE(review_status,'') = ? AND valid_until IS NULL", ids, source, "approved").Delete(&model.EcommerceKnowledgeEntry{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != int64(len(ids)) {
+		return errors.New("清理分类时检测到审核状态变化")
+	}
+	return nil
+}
+
+func (r *Repository) RetireEmptyEcommerceSource(id, commit string) error {
+	return r.db.Where("id = ? AND \"commit\" = ? AND status = ? AND NOT EXISTS (SELECT 1 FROM ecommerce_knowledge_entries WHERE source_id = ?)", id, commit, "ready", id).
+		Delete(&model.EcommerceKnowledgeSource{}).Error
+}
+
 func (r *Repository) EcommerceKnowledgeEntryExists(hash string) (bool, error) {
 	var count int64
 	err := r.db.Model(&model.EcommerceKnowledgeEntry{}).Where("dedup_hash = ?", hash).Count(&count).Error
@@ -188,7 +251,8 @@ func (r *Repository) EcommerceKnowledgeDomainCoverage() (map[string]int64, error
 func (r *Repository) EcommerceKnowledgeEntryPage(keyword, status string, page, limit int) ([]model.EcommerceKnowledgeEntry, int64, error) {
 	query := r.db.Model(&model.EcommerceKnowledgeEntry{})
 	if keyword != "" {
-		query = query.Where("LOWER(title) LIKE ?", "%"+strings.ToLower(keyword)+"%")
+		pattern := "%" + strings.ToLower(keyword) + "%"
+		query = query.Where("(LOWER(title) LIKE ? OR (knowledge_domain = ? AND LOWER(content_json) LIKE ?))", pattern, "KB18", pattern)
 	}
 	if status != "" {
 		query = query.Where("review_status = ?", status)

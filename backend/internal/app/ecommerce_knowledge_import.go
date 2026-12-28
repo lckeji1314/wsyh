@@ -1,9 +1,6 @@
 package app
 
 import (
-	"bufio"
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -30,8 +27,8 @@ type commerceDocumentSpec struct {
 	Path, KnowledgeType, Category, Platforms string
 }
 
+// Shopify 分类由 KB18 中英文字典统一维护，固定来源同步只导入创作资料。
 var commerceSourceSpecs = []commerceSourceSpec{
-	{"shopify-taxonomy", "Shopify Product Taxonomy", "Shopify/product-taxonomy", "2e9aa2e9b882383952c63d212add13eb80f46cf9", "MIT", []commerceDocumentSpec{{"categories.en.txt.gz", "product_knowledge", "taxonomy", "shopify"}}},
 	{"kangise", "ecommerce-ai-skills", "kangise/ecommerce-ai-skills", "b1a727c3b2c2d27f2793e0d0fcd655ea446ba635", "CC0-1.0", []commerceDocumentSpec{{"dist/knowledge/index.json", "knowledge_index", "general", ""}}},
 	{"nexscope", "eCommerce-Skills", "nexscope-ai/eCommerce-Skills", "ee0fb29433d02ccc22e3e6cea9ab4586d49fd42e", "MIT", []commerceDocumentSpec{
 		{"shopify-product-photography-guide/SKILL.md", "photography", "general", "shopify"},
@@ -92,7 +89,7 @@ func commerceSourceImportVersion(spec commerceSourceSpec) string {
 	reviewed := make(map[string]commerceReviewedExcerpt)
 	// Preserve the version already deployed for the original sources. Earlier
 	// releases hashed the entire five-entry review map for every source.
-	legacy := spec.ID == "shopify-taxonomy" || spec.ID == "kangise" || spec.ID == "nexscope" || spec.ID == "dlazy" || spec.ID == "buluslan-image2-ecommerce" || spec.ID == "motiful-product-shots" || spec.ID == "xianyu-image-skills"
+	legacy := spec.ID == "kangise" || spec.ID == "nexscope" || spec.ID == "dlazy" || spec.ID == "buluslan-image2-ecommerce" || spec.ID == "motiful-product-shots" || spec.ID == "xianyu-image-skills"
 	for path, excerpt := range commerceReviewedExcerpts {
 		original := strings.HasPrefix(path, "buluslan-image2-ecommerce/") || strings.HasPrefix(path, "motiful-product-shots/") || strings.HasPrefix(path, "xianyu-image-skills/")
 		if strings.HasPrefix(path, spec.ID+"/") || (legacy && original) {
@@ -325,24 +322,14 @@ func (s *Service) SyncEcommerceKnowledge(ctx context.Context, actor *model.User)
 		count, duplicateCount := 0, 0
 		failedCount := 0
 		for _, doc := range spec.Documents {
-			limit := int64(256 << 10)
-			var data []byte
-			var fetchErr error
-			if spec.ID == "shopify-taxonomy" {
-				limit = 1 << 20
-				data, fetchErr = commerceFetch(ctx, "https://github.com/Shopify/product-taxonomy/releases/download/v2026-08/categories.en.txt.gz", limit)
-			} else {
-				data, fetchErr = commerceFetchDocument(ctx, spec, doc.Path, limit)
-			}
+			data, fetchErr := commerceFetchDocument(ctx, spec, doc.Path, 256<<10)
 			if fetchErr != nil {
 				failed = append(failed, spec.Repository+"/"+doc.Path)
 				failedCount++
 				continue
 			}
 			var entries []model.EcommerceKnowledgeEntry
-			if spec.ID == "shopify-taxonomy" {
-				entries, fetchErr = commerceTaxonomyEntries(spec, data)
-			} else if doc.KnowledgeType == "knowledge_index" {
+			if doc.KnowledgeType == "knowledge_index" {
 				entries, fetchErr = commerceIndexEntries(spec, doc.Path, data)
 			} else {
 				title, body := commerceMarkdownGuidance(data)
@@ -360,28 +347,19 @@ func (s *Service) SyncEcommerceKnowledge(ctx context.Context, actor *model.User)
 				failedCount++
 				continue
 			}
-			if spec.ID == "shopify-taxonomy" {
-				inserted, err := s.repo.InsertEcommerceKnowledgeEntries(entries)
+			for i := range entries {
+				exists, err := s.repo.EcommerceKnowledgeEntryExists(entries[i].DedupHash)
 				if err != nil {
 					return nil, err
 				}
-				count += int(inserted)
-				duplicateCount += len(entries) - int(inserted)
-			} else {
-				for i := range entries {
-					exists, err := s.repo.EcommerceKnowledgeEntryExists(entries[i].DedupHash)
-					if err != nil {
-						return nil, err
-					}
-					if exists {
-						duplicateCount++
-						continue
-					}
-					if err := s.repo.UpsertEcommerceKnowledgeEntry(&entries[i]); err != nil {
-						return nil, err
-					}
-					count++
+				if exists {
+					duplicateCount++
+					continue
 				}
+				if err := s.repo.UpsertEcommerceKnowledgeEntry(&entries[i]); err != nil {
+					return nil, err
+				}
+				count++
 			}
 		}
 		now := time.Now().UTC()
@@ -399,55 +377,4 @@ func (s *Service) SyncEcommerceKnowledge(ctx context.Context, actor *model.User)
 		duplicates += duplicateCount
 	}
 	return map[string]any{"imported": imported, "duplicates": duplicates, "failed": failed}, nil
-}
-
-func commerceTaxonomyGroup(path string) string {
-	root := strings.Split(path, " > ")[0]
-	switch root {
-	case "Electronics":
-		return "tech"
-	case "Health & Beauty":
-		return "beauty"
-	case "Baby & Toddler":
-		return "maternal"
-	case "Apparel & Accessories":
-		return "apparel"
-	case "Furniture", "Home & Garden":
-		return "home"
-	case "Food, Beverages & Tobacco":
-		return "food"
-	default:
-		return "taxonomy"
-	}
-}
-
-func commerceTaxonomyEntries(source commerceSourceSpec, data []byte) ([]model.EcommerceKnowledgeEntry, error) {
-	reader, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	scanner := bufio.NewScanner(io.LimitReader(reader, 8<<20))
-	scanner.Buffer(make([]byte, 4096), 256<<10)
-	entries := make([]model.EcommerceKnowledgeEntry, 0, 15000)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		parts := strings.SplitN(line, ": ", 2)
-		if len(parts) != 2 || !strings.HasPrefix(parts[0], "gid://shopify/TaxonomyCategory/") {
-			continue
-		}
-		path := strings.TrimSpace(parts[1])
-		entry := commerceEntry(source, "categories.en.txt.gz", path, "product_knowledge", commerceTaxonomyGroup(path), "", "Shopify 官方商品分类路径："+path+"。该分类仅用于商品归类，不证明具体商品的功能、材质或规格，也不是 Shopify 或其他平台的图片规则。")
-		entry.SourceURL = "https://github.com/Shopify/product-taxonomy/releases/tag/v2026-08"
-		entry.Version = "v2026-08"
-		entry.TrustLevel = "official_taxonomy"
-		entry.ReviewStatus = "approved"
-		now := time.Now().UTC()
-		entry.VerifiedAt = &now
-		entries = append(entries, entry)
-	}
-	return entries, scanner.Err()
 }

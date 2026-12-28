@@ -1244,7 +1244,17 @@ Schema 32 为 `channel_models` 新增 `tags`（TEXT、NOT NULL、默认 `'[]'`�
 
 电商 Agent 的迁移 79 新增八张电商项目、知识与 Agent 执行表及知识域索引，详见 [电商 Agent 与知识库](./ecommerce-agent)。上游既有迁移编号与校验值保持不变。
 
-知识数据另由随二进制嵌入的离线包初始化：23 个知识源、14740 条知识。`system_settings` 中的 `ecommerce_knowledge_bundle_receipt` 记录已安装数据包摘要，与来源和条目在同一事务中提交。再次启动不重复导入，已有内容、审核和停用状态优先保留；不新增表或修改迁移 79 的身份。
+电商知识分步初始化，不新增表或修改迁移 79。离线包包含 22 个知识源和 134 条基础知识，其中 133 条已通过、1 条已拒绝。`system_settings.ecommerce_knowledge_bundle_receipt` 记录已安装数据包摘要，与来源和条目在同一事务中提交。随后服务更新内置知识和行业分类。
+
+行业字典按 [Shopify 2026-08](https://github.com/Shopify/product-taxonomy/releases/tag/v2026-08) 的分类 ID 更新。KB18 共 14,606 个节点，中英文路径与品类属性保存在 `ecommerce_knowledge_entries.content_json`。属性名仅供核对商品资料。KB19 对应 218 个二级品类。分类同步记录保存在 `system_settings.ecommerce_industry_taxonomy_receipt`。
+
+从完整的 2026-10 字典升级时，清理范围限于能核实来源和内容的内置记录。
+
+- 移除撤回版独有的 49,686 个 KB18 分类，更新保留分类的名称、路径和版本。
+- 移除两条失效的 KB19 记录 `kb19-industry-gc-1`、`kb19-industry-gc-2`。
+- 由双语字典统一提供英文检索，清理 `src-shopify-taxonomy` 下重复的 14,606 条英文路径。离线包和固定来源同步均不再导入这份副本。
+
+升级保留人工修改、审核决定和知识源停用设置。受保护记录会影响实际清理数量。历史项目和已提交任务的快照保持原样。
 
 迁移 46 新增 skill_curation_settings、skill_curation_categories、skill_curation_assignments；默认关闭，不导入技能内容。表结构与事务规则见 [平台技能策展](./skill-curation)。
 

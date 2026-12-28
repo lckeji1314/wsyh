@@ -57,15 +57,15 @@ func TestBundledEcommerceKnowledgeInitializesAndPreservesAdministratorEdits(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.SourcesInserted != 23 || report.EntriesInserted != 14740 || report.AlreadyInstalled {
+	if report.SourcesInserted != 22 || report.EntriesInserted != 134 || report.AlreadyInstalled {
 		t.Fatalf("incomplete first install: %+v", report)
 	}
 	stats, err := svc.EcommerceKnowledgeStats()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats["entryCount"] != int64(14740) || stats["approvedCount"] != int64(14739) || stats["rejectedCount"] != int64(1) || stats["sourceCount"] != 23 {
-		t.Fatalf("screenshot knowledge is missing: %+v", stats)
+	if stats["entryCount"] != int64(134) || stats["approvedCount"] != int64(133) || stats["rejectedCount"] != int64(1) || stats["sourceCount"] != 22 {
+		t.Fatalf("unexpected offline knowledge counts: %+v", stats)
 	}
 	domains := stats["domainCoverage"].(map[string]int64)
 	for domain, count := range domains {

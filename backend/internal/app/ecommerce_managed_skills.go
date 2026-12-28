@@ -117,7 +117,11 @@ func (s *Service) SetEcommerceManagedSkillEnabled(actor *model.User, id string, 
 	})
 }
 
-func (s *Service) ecommerceManagedSkillBlock(draft EcommerceDraft, strategy map[string]any) (string, []ecommerceskills.ManagedInvocation, error) {
+func (s *Service) ecommerceManagedSkillBlock(draft EcommerceDraft, strategy map[string]any, pending ...*ecommerceSkillPlan) (string, []ecommerceskills.ManagedInvocation, error) {
+	var plan *ecommerceSkillPlan
+	if len(pending) > 0 {
+		plan = pending[0]
+	}
 	policy, err := s.ecommerceManagedSkillPolicy()
 	if err != nil {
 		return "", nil, err
@@ -154,7 +158,7 @@ func (s *Service) ecommerceManagedSkillBlock(draft EcommerceDraft, strategy map[
 	for _, item := range available {
 		catalog = append(catalog, item.ManagedSkill)
 	}
-	calls, block := ecommerceskills.SelectCatalog(ecommerceskills.ManagedInput{RootID: match.Node.RootID, Category: ecommerceProductCategory(query), Text: text, ImageType: draft.ImageType, Platform: draft.Platform, ReferenceMode: draft.ReferenceMode, ReferenceRoles: roles, Style: style, PeopleAllowed: ecommercePeopleAllowed(draft), NoText: noText, HasSpecs: strings.TrimSpace(draft.Specifications+draft.Dimensions) != ""}, policy, catalog)
+	calls, block := ecommerceskills.SelectCatalog(ecommerceskills.ManagedInput{RenderInstructions: plan.add, RootID: match.Node.RootID, Category: ecommerceProductCategory(query), Text: text, ImageType: draft.ImageType, Platform: draft.Platform, ReferenceMode: draft.ReferenceMode, ReferenceRoles: roles, Style: style, PeopleAllowed: ecommercePeopleAllowed(draft), NoText: noText, HasSpecs: strings.TrimSpace(draft.Specifications+draft.Dimensions) != ""}, policy, catalog)
 	context := ecommercecatalog.Context(match)
 	if enabled, ok := policy["ecom-industry-"+match.Node.RootID]; ok && !enabled {
 		context = ecommercecatalog.RoutingContext(match)

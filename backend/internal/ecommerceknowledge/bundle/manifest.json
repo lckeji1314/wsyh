@@ -1,10 +1,10 @@
 {
   "formatVersion": 1,
-  "sha256": "ccceb5729d37eb6230b85d682066b784943c9d14442ef9792f6dab4272ce07e6",
-  "sourceCount": 23,
-  "entryCount": 14740,
+  "sha256": "25d1fc31410ef7b5866d11a1c02c2701d2365c4c635c2df10a8b5c0c6a52084d",
+  "sourceCount": 22,
+  "entryCount": 134,
   "reviewCounts": {
-    "approved": 14739,
+    "approved": 133,
     "rejected": 1
   },
   "domainCounts": {
@@ -179,14 +179,6 @@
       "commit": "8f04138777c1b6996e709993362a7b0a12888ecf",
       "license": "MIT",
       "entries": 1
-    },
-    {
-      "id": "src-shopify-taxonomy",
-      "name": "Shopify Product Taxonomy",
-      "repository": "Shopify/product-taxonomy",
-      "commit": "2e9aa2e9b882383952c63d212add13eb80f46cf9",
-      "license": "MIT",
-      "entries": 14606
     },
     {
       "id": "src-visual-copywriting",

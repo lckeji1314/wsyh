@@ -40,6 +40,9 @@ type EcommerceCreativeDirectionsRequest struct {
 	// server only (never decoded or signed): a two-image set split into 主图
 	// and 副图 reads the main-image knowledge (ecommerceKnowledgeContentType).
 	Distribution string `json:"-"`
+	// Only supplied by a validated workbench draft, never by the public request.
+	guideGroups              []EcommerceProductionGroup
+	guideRatio, guidePurpose string
 }
 
 // ecommerceKnowledgeContentType is the content type whose knowledge applies:
@@ -623,7 +626,7 @@ var ecommerceCategoryTitleLabels = map[string][]string{
 }
 
 var ecommercePlatformTitleAliases = [][]string{
-	{"taobao", "tmall", "淘宝", "天猫"}, {"jd", "京东"}, {"douyin", "tiktok", "抖音"}, {"amazon"}, {"shopify"},
+	{"taobao", "tmall", "淘宝", "天猫"}, {"jd", "京东"}, {"douyin", "抖音"}, {"tiktok", "tiktok-shop"}, {"amazon"}, {"shopify"},
 	{"xiaohongshu", "小红书"}, {"pinduoduo", "拼多多"}, {"etsy"},
 }
 

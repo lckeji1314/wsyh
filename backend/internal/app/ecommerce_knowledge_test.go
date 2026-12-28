@@ -276,6 +276,14 @@ func TestEcommerceKnowledgeSearchFindsRelevantTaxonomyBeyondFirstPage(t *testing
 	}
 }
 
+func TestEcommerceKnowledgeSyncExcludesStandaloneTaxonomy(t *testing.T) {
+	for _, spec := range commerceSourceSpecs {
+		if spec.ID == "shopify-taxonomy" || spec.Repository == "Shopify/product-taxonomy" {
+			t.Fatal("source sync must not recreate the English-only copy of the KB18 catalog")
+		}
+	}
+}
+
 func TestEcommerceKnowledgeLiveSync(t *testing.T) {
 	if os.Getenv("RUN_ECOMMERCE_KNOWLEDGE_SYNC") != "1" {
 		t.Skip("explicit live read-only source sync")
@@ -294,8 +302,14 @@ func TestEcommerceKnowledgeLiveSync(t *testing.T) {
 	if len(result["failed"].([]string)) != 0 || stats["sourceCount"].(int) != len(commerceSourceSpecs) {
 		t.Fatalf("source import incomplete: result=%v sources=%v", result, stats["sourceCount"])
 	}
-	if stats["approvedCount"].(int64) < 1000 {
-		t.Fatalf("unexpectedly small source import: %v", stats)
+	for _, spec := range commerceSourceSpecs {
+		count, err := svc.repo.EcommerceKnowledgeSourceEntryCount("src-"+spec.ID, spec.Commit)
+		if err != nil || count < int64(len(spec.Documents)) {
+			t.Fatalf("incomplete import for %s: rows=%d documents=%d err=%v", spec.ID, count, len(spec.Documents), err)
+		}
+	}
+	if stats["approvedCount"].(int64) < int64(len(commerceReviewedExcerpts)) {
+		t.Fatalf("too few approved creative entries: %v", stats["approvedCount"])
 	}
 	second, err := svc.SyncEcommerceKnowledge(context.Background(), actor)
 	if err != nil {

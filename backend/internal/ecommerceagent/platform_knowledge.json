@@ -1,5 +1,5 @@
 {
-  "version": "commerce-platform-20261102-v1",
+  "version": "commerce-platform-20261228-v1",
   "boundary": "以下为规则资料与生成约束，不是平台审核结果。未核实的条目仅为保守设计策略。发布前须核对站点、类目、图片文件、商品资质和知识产权。",
   "commonRules": [
     "商品身份、颜色、比例、数量、材质外观与包装须忠于参考实物，不隐藏缺陷或添加非随附配件。",
@@ -83,13 +83,21 @@
     {
       "id": "douyin",
       "label": "抖音电商",
-      "style": "商品演示与内容封面分开，真实上手、短句聚焦",
-      "risk": "商品主图和直播封面分别核对规则",
-      "scope": "站点、类目及销售模式待核实",
-      "reviewStatus": "pending",
-      "checkedAt": "",
-      "sources": [],
-      "officialRules": [],
+      "style": "首图看清商品全貌，辅图展示不同角度和细节，详情页说明规格与用法",
+      "risk": "商品主图不套用直播封面大字。要求实拍的图片须由商家提供原片，不能用生成图冒充。",
+      "scope": "抖音电商商品信息发布规范第 3.4 节、服装鞋包主图和 3:4 素材指引。按具体类目与上传位置复核。",
+      "reviewStatus": "partial",
+      "checkedAt": "2026-12-28",
+      "sources": [
+        "https://school.jinritemai.com/doudian/web/articlev0/101800",
+        "https://school.jinritemai.com/doudian/web/articlev0/105091",
+        "https://school.jinritemai.com/doudian/web/article/aHKu33ExA3nV"
+      ],
+      "officialRules": [
+        "按通用要求，商品首图展示实物的完整正面，主图除品牌标识外不叠字或水印。其余图片补充不同角度和局部细节，避免重复。",
+        "商品件数、颜色和规格须与所售款式及文字说明一致，不展示无关物品。服饰鞋靴须清晰展示尺码表。",
+        "服装鞋包主图至少 600×600 像素，建议用方图。选用 3:4 主图或导购图时，按对应入口要求检查文字、水印、拼接与拉伸变形。"
+      ],
       "mainNoText": false,
       "allListingNoText": false,
       "whiteMain": false,

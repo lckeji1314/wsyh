@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/model"
@@ -852,5 +853,116 @@ func TestEcommerceDetailDirectionsPromptStaysShortAndPlatformRouted(t *testing.T
 				t.Fatalf("%s directions prompt lacks the platform route %s", platform, route)
 			}
 		}
+	}
+}
+
+func TestEcommerceSkillModelBudgetPreservesOrderAndRelevantText(t *testing.T) {
+	long := "# 商品策划\n" + strings.Repeat("普通说明文字。", 6000) + "\n## 咖啡冲煮\n保留手冲壶的壶嘴位置。\n## 其他\n" + strings.Repeat("其他商品。", 3500)
+	short := "第二份原文，不要增添配件。"
+	for _, tc := range []struct {
+		name string
+		room ecommerceSkillRoom
+		full bool
+	}{
+		{"whole", ecommerceSkillRoom{tokens: 128000, chars: 100000}, true},
+		{"character", ecommerceSkillRoom{tokens: 128000, chars: 850}, false},
+		{"token", ecommerceSkillRoom{tokens: 1100, chars: 100000}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := ecommerceSkillPlan{query: "咖啡冲煮"}
+			template := "用户已确认商品\n" + plan.add(long) + "\n" + plan.add(short) + "\n必须保留的输出合同"
+			got, err := plan.render(template, tc.room)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.excerpted == tc.full || utf8.RuneCountInString(got) > tc.room.chars || cloudAgentEstimatedTokens([]byte(got)) > tc.room.tokens || !utf8.ValidString(got) {
+				t.Fatal("invalid allocation", len(got))
+			}
+			if !strings.HasPrefix(got, "用户已确认商品\n") || !strings.Contains(got, "保留手冲壶的壶嘴位置") || !strings.HasSuffix(got, short+"\n必须保留的输出合同") {
+				t.Fatal("lost task, relevant section or a selected skill")
+			}
+			if tc.full && !strings.Contains(got, long) {
+				t.Fatal("shortened a fitting document")
+			}
+		})
+	}
+	exact := ecommerceSkillPlan{}
+	if result, err := exact.render("x"+exact.add(strings.Repeat("a", 3999)), ecommerceSkillRoom{tokens: 1000, chars: 4000}); err != nil || len(result) != 4000 || exact.excerpted {
+		t.Fatal("rounded exact fit", len(result), err)
+	}
+	nested := ecommerceSkillPlan{query: "咖啡"}
+	if result, err := nested.render(nested.add("# 咖啡\n## 其他\n"+strings.Repeat("正文。", 1000)), ecommerceSkillRoom{tokens: 2000, chars: 850}); err != nil || !strings.Contains(result, "正文") {
+		t.Fatal("heading-only match", err)
+	}
+	plan := ecommerceSkillPlan{}
+	if _, err := plan.render("商品资料"+plan.add(long), ecommerceSkillRoom{tokens: 12, chars: 12}); err == nil {
+		t.Fatal("expected insufficient room")
+	}
+	if _, err := plan.render("missing server slot", ecommerceSkillRoom{tokens: 8000, chars: 8000}); err == nil {
+		t.Fatal("missing slot ignored")
+	}
+	room := ecommerceRoomForModel(&TextCapabilityConfig{ContextWindowTokens: 16000, MaxOutputTokens: 2048})
+	room.reserveContext("系统约束", 1, 1)
+	if room.tokens >= 16000-2048-4096-1024-4096 {
+		t.Fatal("missing output, system or reference reserve")
+	}
+	draft := EcommerceDraft{Count: 9, ImageType: "detail"}
+	previous := room
+	if err := room.reserveBatches(canvasGenerationInput{Mode: "text", Metadata: map[string]any{"source": "ecommerce-agent", "stage": "planning", "ecommerceAgentAdapter": "workbench-v1", "ecommerceDraft": draft}}); err != nil || room.tokens >= previous.tokens || room.chars >= previous.chars {
+		t.Fatal("batch reserve", room, err)
+	}
+}
+
+func TestEcommerceSkillLongMethodsAtAdmission(t *testing.T) {
+	t.Setenv("AI_MODE", "disabled")
+	svc, db, _, _ := ecommerceCreationTestService(t)
+	admin := &model.User{ID: "user", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	skillAdministratorFixture(t, db, "user")
+	if err := svc.repo.SaveSystemSetting(&model.SystemSetting{Key: ecommerceAgentSettingKey, ValueJSON: `{"channelModelId":"cm","channelId":"channel","modelKey":"text-test"}`}); err != nil {
+		t.Fatal(err)
+	}
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"手冲咖啡摄影", "咖啡细节文案"} {
+		body := "---\nname: " + name + "\n---\n# 主方法\n" + strings.Repeat("通用商品说明。", 4800) + "\n## 咖啡手冲\n" + name + "保留原始标记。\n" + strings.Repeat("杯身。", 6000)
+		if err := svc.InstallEcommerceSkillUpload(admin, ecommerceTestUpload(t, name+".md", body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := svc.ecommerceInstalledSkills()
+	if err != nil || len(list) != 2 {
+		t.Fatal(err)
+	}
+	draft := EcommerceDraft{ProductName: "手冲咖啡", Category: "咖啡", Platform: "taobao", ImageType: "detail", Count: 1, Instruction: "咖啡手冲"}
+	if err := db.Model(project).Update("draft_json", mustJSON(draft)).Error; err != nil {
+		t.Fatal(err)
+	}
+	req := creationTextRequest()
+	req.Input["metadata"] = map[string]any{"source": "ecommerce-agent", "stage": "planning", "ecommerceProjectId": project.ID}
+	task, err := svc.CreateTask("user", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := svc.repo.TaskForUser("user", task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in canvasGenerationInput
+	if err := json.Unmarshal([]byte(stored.InputJSON), &in); err != nil {
+		t.Fatal(err)
+	}
+	if in.Prompt != task.Prompt || stored.Prompt != task.Prompt || strings.Contains(stored.InputJSON, "[[ecommerce-skill-") || utf8.RuneCountInString(task.Prompt) > 32000 || !strings.Contains(task.InputJSON, ecommerceSkillExcerptWarning) {
+		t.Fatal("inconsistent prompt", utf8.RuneCountInString(task.Prompt))
+	}
+	for _, item := range list {
+		if !strings.Contains(task.Prompt, item.Name+"保留原始标记。") {
+			t.Fatal("lost method", item.Name)
+		}
+	}
+	var orders int64
+	if err := db.Model(&model.BillingOrder{}).Where("task_id = ?", task.ID).Count(&orders).Error; err != nil || orders != 1 {
+		t.Fatal("unexpected orders", orders, err)
 	}
 }

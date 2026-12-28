@@ -44,6 +44,7 @@ func TestPlatformAssetRulesAndSheinAliases(t *testing.T) {
 		{"shein", "main", "", true}, {"shein", "secondary", "", false},
 		{"ebay", "secondary", "", true}, {"tiktok", "detail", "", true},
 		{"tiktok", "social", "", false}, {"tiktok", "single", "Banner", false},
+		{"douyin", "detail", "", false}, {"douyin", "social", "", false},
 		{"amazon", "secondary", "", false}, {"etsy", "main", "", false},
 	} {
 		if got := PlatformNoText(tc.platform, tc.kind, tc.purpose); got != tc.want {
@@ -57,6 +58,13 @@ func TestPlatformAssetRulesAndSheinAliases(t *testing.T) {
 	}
 	if !strings.Contains(PlatformKnowledgePrompt("etsy", "", "main", ""), "未经编辑") {
 		t.Fatal("lost Etsy real photo rule")
+	}
+	douyin := PlatformKnowledgePrompt("douyin", "中国", "main", "")
+	if !strings.Contains(douyin, "完整正面") || !strings.Contains(douyin, "school.jinritemai.com/doudian/web/articlev0/101800") {
+		t.Fatal("missing Douyin main image guidance or source")
+	}
+	if strings.Contains(PlatformKnowledgePrompt("tiktok", "US", "main", ""), "school.jinritemai.com") {
+		t.Fatal("Douyin guidance leaked into TikTok Shop")
 	}
 }
 

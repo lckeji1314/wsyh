@@ -76,5 +76,35 @@ func kb04LayoutCompositionKnowledge() []model.EcommerceKnowledgeEntry {
 			License:         "MeiYeAI KB04 Original",
 		})
 	}
-	return entries
+	guides := ecommerceGuideEntries("KB04", "layout_pattern", []ecommerceGuideRule{
+		{
+			source: gs1MobileGuide, slug: "identity", section: "§2.1、3.1、4.1",
+			title:      "GS1 移动端复购商品的四项识别",
+			guidance:   "给手机端复购商品选主图时，让买家能凭包装辨认品牌、商品种类、具体款式或口味、净含量。优先调整取景和光线，让这四处真实信息清晰。包装上的文字不清时核对原图，不补写推测的规格。",
+			imageTypes: []string{"main", "white", "sku", "single", "set", "package"},
+			tags:       []string{"快消", "复购", "包装", "商品主图", "移动端", "净含量", "饮料", "洗护", "食品"},
+		},
+		{
+			source: gs1MobileGuide, slug: "variants", section: "§3.1、4.2、4.9",
+			title:      "GS1 多件装与相似包装的差异",
+			guidance:   "同系列日用品在相同视角下展示，保留每款包装的识别色、容量与款式差异。多件装分别核对单件容量、件数与售卖单位。缩略图里若两款难分，调整构图露出原有区别，避免用促销贴盖住口味或数量。",
+			imageTypes: []string{"sku", "main", "single", "set", "package", "secondary"},
+			tags:       []string{"多件装", "组合装", "口味", "规格", "同系列", "多色", "变体", "净含量", "件数"},
+		},
+		{
+			source: googleGalleryGuide, slug: "gallery", section: "构建完整的图片组合",
+			title:      "Google Merchant 多图组合的分工",
+			guidance:   "把最容易认出商品的角度留给首图。套图至少安排一个简洁浅底视角，再用其他图片补充使用尺度、纹理和实际随附件。Google 建议提供至少五张附加图，本轮张数不足时按买家最需要确认的内容取舍，不自动增加张数。",
+			imageTypes: []string{"set", "secondary", "detail"},
+			tags:       []string{"套图", "图组", "上架", "附加图", "组合", "主副图", "gallery"},
+		},
+		{
+			source: douyinPortraitGuide, slug: "portrait-layout", section: "§3.1、4",
+			title:      "抖音电商 3:4 竖图构图与方图适配",
+			guidance:   "为抖音商城 3:4 商品图预留完整的上下边缘，优先选简洁实景、全貌商品或允许出镜的真人实拍。另存 1:1 版本时重新取景，检查商品轮廓与标识是否被截断。避免拼接、拉伸、加字或水印。",
+			imageTypes: []string{"main", "secondary", "set", "single", "sku"},
+			tags:       []string{"3:4", "竖图", "长图", "方图", "导购图", "裁切"},
+		},
+	})
+	return append(entries, guides...)
 }

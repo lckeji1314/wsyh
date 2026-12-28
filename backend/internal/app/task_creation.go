@@ -119,7 +119,8 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if err != nil {
 		return nil, err
 	}
-	prompt, err = s.prepareEcommerceWorkbenchTask(userID, normalizedInput, prompt)
+	var commerceSkills ecommerceSkillPlan
+	prompt, err = s.prepareEcommerceWorkbenchTask(userID, normalizedInput, prompt, &commerceSkills)
 	if err != nil {
 		return nil, err
 	}
@@ -181,6 +182,15 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		}
 	}
 
+	// Resolve the actual channel before fitting skill text. Only the final
+	// prompt enters the order, persisted input and worker.
+	if len(commerceSkills.bodies) > 0 {
+		prompt, err = s.fitEcommerceTaskSkills(userID, &commerceSkills, prompt, normalizedInput, routed)
+		if err != nil {
+			return nil, err
+		}
+		normalizedInput["prompt"] = prompt
+	}
 	if strings.HasPrefix(taskType, "video_") && !hasExecutableProviderVideoConfig(normalizedInput) {
 		if mode, _ := normalizedInput["mode"].(string); mode != "video" {
 			return nil, errors.New("视频任务必须使用 video 模式")

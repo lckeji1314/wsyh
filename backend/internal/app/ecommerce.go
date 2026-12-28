@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/ecommerceagent"
+	"yingce/backend/internal/ecommerceskills"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -260,8 +261,8 @@ func (s *Service) EcommerceSkillPrompt(userID string, ids []string) (string, err
 			return "", creationConflict("技能在读取时已更新，请重新策划")
 		}
 		total += len(body)
-		if total > 32000 {
-			return "", BadAuthRequest("所选技能正文超过策划上下文上限，请减少选择")
+		if total > ecommerceskills.MaxPlanningTextBytes {
+			return "", BadAuthRequest("所选技能及引用文本合计超过 8 MiB，请减少选择")
 		}
 		parts = append(parts, fmt.Sprintf("技能 %q（版本 %s）：\n%s", skill.SkillName, skill.VersionID, body))
 	}

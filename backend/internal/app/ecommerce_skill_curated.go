@@ -150,7 +150,7 @@ func (batch ecommerceSourceBatch) refresh(ctx context.Context, seed ecommerceski
 	if licenseErr != nil {
 		return licenseErr
 	}
-	manifest, err := ecommerceSourceFile(ctx, batch.client, api+"/contents/"+seed.SourcePath+"?ref="+head.commit, "application/vnd.github.raw+json", 32000)
+	manifest, err := ecommerceSourceFile(ctx, batch.client, api+"/contents/"+seed.SourcePath+"?ref="+head.commit, "application/vnd.github.raw+json", ecommerceskills.MaxPlanningTextBytes)
 	if err != nil {
 		return err
 	}

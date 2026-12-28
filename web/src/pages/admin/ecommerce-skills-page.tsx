@@ -57,7 +57,11 @@ export default function EcommerceSkillsPage() {
             return;
         }
         if (file && file.size > 1024 ** 3) {
-            setInstallError("文件太大，电商 Skills 最大支持 1GB，请缩小后重试。");
+            setInstallError("技能包不能超过 1 GiB，请缩小后重试。");
+            return;
+        }
+        if (file && !/\.zip$/i.test(file.name) && file.size > 8 * 1024 ** 2) {
+            setInstallError("Markdown 正文不能超过 8 MiB。请将素材附件与正文分开，打包成 ZIP 后上传。");
             return;
         }
         setInstalling(true);
@@ -238,8 +242,8 @@ export default function EcommerceSkillsPage() {
                     <Alert
                         type="info"
                         showIcon
-                        title="支持超过 500MB 的技能包，最大 1GB"
-                        description="安装后默认启用并显示发光标识。ZIP 可含素材附件，SKILL.md 与引用的策划文本合计不超过 32KB。本地文件需重新上传更新。后台安装的技能对本站电商 Agent 生效。"
+                        title="支持 Markdown 和 ZIP，技能包最大 1 GiB"
+                        description="SKILL.md 与引用的策划文本合计最多 64 个文件、8 MiB。素材附件可放入 ZIP。安装后默认对本站电商 Agent 启用。策划时优先读取全文，超出模型可用容量时选读相关章节。本地文件需重新上传更新。"
                     />
                     {installError ? <Alert type="error" showIcon title={installError} /> : null}
                     <Upload

@@ -1,4 +1,5 @@
 import { createClientUUID } from "@/lib/client-id";
+import { useCommerceSkillReadingNotice } from "./skill-selection";
 import { App, Button, Input } from "antd";
 import { AlertCircle, PackageOpen, PanelRightClose, PanelRightOpen, PencilLine, ChevronDown, Clapperboard, LayoutTemplate, Image as ImageIcon, LoaderCircle, Minus, Plus, RotateCcw, Save, Sparkles } from "lucide-react";
 import { CachedResourceImage } from "@/components/cached-resource-image";
@@ -291,6 +292,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const mounted = useRef(false);
     const hydrated = useRef(false);
     const [restoring, setRestoring] = useState(true);
+    useCommerceSkillReadingNotice(session, ecommerceEnabled && !restoring);
     const [cacheError, setCacheError] = useState("");
     const isCurrent = (owner: EcommerceSession) => mounted.current && sessionRef.current === owner && getActiveUserScope() === scope;
     const activateSession = (owner: EcommerceSession) => {

@@ -40,6 +40,9 @@ func TestEcommerceCuratedSyncLoadsRemoteMethodAndRetainsLastVerifiedRevision(t *
 	}
 	manifest := read("packages/" + targetID + "/SKILL.md")
 	manifest = bytes.Replace(manifest, []byte("一个镜头只讲一件事。"), []byte("每一静帧附上可见证据。"), 1)
+	// The full upstream document can be larger than 32 KB. Only reviewed
+	// sections are selected; the reference material still belongs in the snapshot.
+	manifest = append(manifest, []byte("\n## 附录\n"+strings.Repeat("完整参考资料", 3000))...)
 	license := read("licenses/dlazy-ai--ecommerce-skills.txt")
 	commit := strings.Repeat("a", 40)
 	requests := 0

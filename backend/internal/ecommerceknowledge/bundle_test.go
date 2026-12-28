@@ -11,14 +11,17 @@ func TestBundledKnowledgeMatchesManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Sources) != 23 || len(snapshot.Entries) != 14740 {
+	if len(snapshot.Sources) != 22 || len(snapshot.Entries) != 134 {
 		t.Fatalf("incomplete knowledge snapshot: %d sources, %d entries", len(snapshot.Sources), len(snapshot.Entries))
 	}
 	manifest, err := ReadManifest()
-	if err != nil || manifest.ReviewCounts["approved"] != 14739 || manifest.ReviewCounts["rejected"] != 1 {
+	if err != nil || manifest.ReviewCounts["approved"] != 133 || manifest.ReviewCounts["rejected"] != 1 {
 		t.Fatalf("review decisions lost: %+v, %v", manifest.ReviewCounts, err)
 	}
 	for _, source := range snapshot.Sources {
+		if source.ID == "src-shopify-taxonomy" || source.Repository == "Shopify/product-taxonomy" {
+			t.Fatal("the offline bundle duplicates the bilingual KB18 catalog")
+		}
 		if source.Repository != "" && (source.LicenseText == "" || len(source.Commit) != 40) {
 			t.Fatalf("missing pinned attribution: %s", source.ID)
 		}

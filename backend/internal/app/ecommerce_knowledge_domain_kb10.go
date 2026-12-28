@@ -76,5 +76,49 @@ func kb10QualityControlKnowledge() []model.EcommerceKnowledgeEntry {
 			License:         "MeiYeAI KB10 Original",
 		})
 	}
-	return entries
+	guides := ecommerceGuideEntries("KB10", "quality_rule", []ecommerceGuideRule{
+		{
+			source: gs1MobileGuide, slug: "clarity", section: "§4.4、4.7、4.9",
+			title:      "GS1 小屏包装辨识复核",
+			guidance:   "把快消商品图缩到手机列表中的实际显示大小，暂时隐藏外部标题，检查能否看清品牌、品名、变体与含量。若辨别困难，先减少背景干扰，调整商品大小或反光位置，再看平台角标是否遮挡关键信息。检查要基于实际成片。",
+			imageTypes: []string{"main", "single", "set", "sku", "package", "white"},
+			tags:       []string{"移动端", "小屏", "缩略图", "列表", "包装", "快消", "复购"},
+		},
+		{
+			source: gs1ProductGuide, slug: "rotation-check", section: "§4.3.4–4.3.7",
+			title:      "GS1 环拍序列的顺序与闭合检查",
+			guidance:   "按 GS1 单轴旋转序列交付时，每圈需核对 24 至 360 帧，按旋转位置排序并查看首尾衔接。逐帧检查俯角、中心点和轮廓是否跳动，剔除重复帧后复核缺口。普通静态套图和三视图无需按此帧数制作。",
+			imageTypes: []string{"set", "three-view", "secondary"},
+			tags:       []string{"360", "环拍", "序列", "旋转", "转台"},
+		},
+		{
+			source: googleImageGuide, slug: "provenance", section: "AI 图片元数据",
+			title:      "Google Merchant 生成图片的来源元数据",
+			guidance:   "向 Google Merchant 提交生成式 AI 图片时，文件须带有能表明生成来源的元数据。按实际生成或合成方式核查 IPTC DigitalSourceType 等标记，另存、压缩或转码后检查是否保留。画面水印和提示词都不能替代文件元数据，不得声称已自动写入。",
+			imageTypes: []string{"main", "white", "single", "set", "sku", "secondary", "detail", "scene", "material", "package", "size", "three-view"},
+			tags:       []string{"ai", "元数据", "生成式", "合成", "iptc", "digitalsourcetype", "导出"},
+		},
+		{
+			source: googleImageGuide, slug: "file", section: "格式 · 大小与图片要求",
+			title:      "Google Merchant 商品图的文件与分辨率",
+			guidance:   "检查最终输出文件的格式与扩展名是否匹配，文件不超过 16 MB，总像素不超过 6400 万。Google 公告自 2027 年 1 月 31 日起最低为 500×500 像素，建议准备 1500×1500 或更高分辨率的清晰图片。按实际文件核验，不用模型参数代替。",
+			imageTypes: []string{"main", "white", "single", "set", "sku", "secondary", "detail", "scene", "package"},
+			tags:       []string{"像素", "分辨率", "格式", "文件大小", "压缩", "尺寸", "导出"},
+		},
+		{
+			source: douyinApparelGuide, slug: "apparel-evidence", section: "§6.2.1、6.2.3",
+			title:      "抖音服饰材质与功能文案核对",
+			guidance:   "服饰详情中将面料外观与成分声明分开核对。特写可展示织纹和走线，成分名称与比例以本款标签及资料为准。若宣传抗菌功能，核对抗菌等级、菌种和对应检测报告。证据不足就保留可见细节，不添加功效、检测章或报告示意。",
+			imageTypes: []string{"detail", "set", "material", "feature", "selling"},
+			tags:       []string{"服装", "服饰", "面料", "材质", "成分", "织纹", "羊毛", "抗菌"},
+		},
+		{
+			source: douyinListingGuide, slug: "quantity", section: "§3.4.3",
+			title:      "抖音电商销售单位和主图数量核对",
+			guidance:   "逐款对照销售单位、主图和规格描述。单件商品避免用重复摆放暗示多件发货，组合装则逐项核对件数、颜色及规格。移除无关物品，赠品和选购配件不得混成标配。",
+			imageTypes: []string{"main", "white", "single", "sku", "set", "package"},
+			tags:       []string{"sku", "规格", "件数", "数量", "颜色", "组合装", "套装", "赠品"},
+		},
+	})
+	return append(entries, guides...)
 }

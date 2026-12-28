@@ -1727,6 +1727,12 @@ Agent 已不再注入、召回或写入下列经验条目，记忆设置页只�
 
 `GET /api/agent/skills/usage` 读取当前用户自己的统计，`POST /api/ecommerce/skills/prompt` 只使用当前用户已安装且启用的技能。普通用户的 Agent 能力返回 `skills=true`，支持自动发现、固定和点名技能，以及市场检索与推荐；技能读取仍受本轮范围、安装关系、可见性与版本校验约束。降为普通用户不影响合法技能使用和含技能历史的会话续聊，后续管理请求仍被拒绝。
 
+### 电商创作技能
+
+- 管理员可通过 `POST /api/admin/ecommerce/skills/install` 上传 Markdown 或 ZIP 文件（表单字段 `file`），也可通过 `POST /api/admin/ecommerce/skills/install/github` 提交 GitHub 地址 `url` 和技能子目录 `subdir`。单个 Markdown 最多 8 MiB。ZIP 文件和解压总量各限 1 GiB。每项技能从 `SKILL.md` 开始解析，含入口在内最多 64 份文本，合计不超过 8 MiB。
+- `POST /api/ecommerce/skills/prompt` 接收 `skillIds`，最多读取 8 项当前用户已加入且启用的个人技能，返回 `prompt`。读取时核对归属和版本，入口与引用文本受 8 MiB 和 64 份文件的资源保护。
+- 商品图策划自动匹配已启用的电商技能，根据实际模型的剩余上下文和提示词字符额度读取方法。超出可用容量时在本地选读相关章节，任务的 `metadata.ecommerceSkillWarnings` 记录选读提示。必要内容仍放不下时，在创建任务及扣费前返回错误。选读不另建模型任务。
+
 ## 技能推荐与 Agent 使用方式
 
 | 路径 | 请求与结果 |

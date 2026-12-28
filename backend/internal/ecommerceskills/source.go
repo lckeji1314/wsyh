@@ -8,6 +8,12 @@ import (
 	"unicode/utf8"
 )
 
+// Installation resource limits for planning text, independent of model context.
+const (
+	MaxPlanningTextBytes = 8 << 20
+	MaxPlanningTextFiles = 64
+)
+
 func methodDigest(content []byte) string {
 	// Windows 检出可能把嵌入文件写成 CRLF；哈希以 LF 为准，归一化后再摘要。
 	normalized := []byte(strings.ReplaceAll(string(content), "\r\n", "\n"))
@@ -20,7 +26,7 @@ func (skill ManagedSkill) AcceptsLicense(content []byte) bool {
 }
 
 func (skill ManagedSkill) WithSource(content []byte, commit string) (ManagedSkill, error) {
-	if len(commit) != 40 || len(content) > 32000 || !utf8.Valid(content) {
+	if len(commit) != 40 || len(content) > MaxPlanningTextBytes || !utf8.Valid(content) {
 		return skill, fmt.Errorf("%s 的来源版本或 Markdown 正文无效", skill.ID)
 	}
 	if _, err := hex.DecodeString(commit); err != nil {

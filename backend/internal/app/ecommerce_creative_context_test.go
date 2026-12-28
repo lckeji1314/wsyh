@@ -118,3 +118,93 @@ func TestEcommerceCreativeAdmissionPreservesOwnershipChargesAndSelectedStyle(t *
 		t.Fatalf("expected one shared order, got %d", after)
 	}
 }
+
+func TestEcommerceGuideRetrievalAndLegacyPlanning(t *testing.T) {
+	t.Setenv("AI_MODE", "disabled")
+	svc, db, _, _ := ecommerceCreationTestService(t)
+	if _, err := svc.EnsureBuiltinEcommerceKnowledge(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.EnsureIndustryTaxonomyKnowledge(); err != nil {
+		t.Fatal(err)
+	}
+	check := func(draft EcommerceDraft, want []string, avoid ...string) {
+		t.Helper()
+		prompt, _, err := svc.ecommerceCreativeContext(ecommerceDraftKnowledgeRequest(draft))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, term := range want {
+			if !strings.Contains(prompt, term) {
+				t.Errorf("%s / %s missing %s", draft.ProductName, draft.Platform, term)
+			}
+		}
+		for _, term := range avoid {
+			if strings.Contains(prompt, term) {
+				t.Errorf("%s / %s unexpectedly received %s", draft.ProductName, draft.Platform, term)
+			}
+		}
+	}
+	draft := EcommerceDraft{ProductName: "蓝牙耳机", Category: "耳机", ImageType: "set", Count: 3, Platform: "taobao", Instruction: "转台环拍 360°"}
+	check(draft, []string{"降噪技术", "待核对", "kb06-guide-gs1-rotation", "kb10-guide-gs1-rotation-check", "kb08-taobao-tmall-rules"}, "-guide-google-", "-guide-douyin-", "-guide-mrhi-")
+	draft.Instruction = "包装和随附配件清单"
+	check(draft, []string{"kb06-guide-gs1-contents"}, "gs1-rotation")
+	draft.Instruction = "Google Merchant 附加图与生活场景，核对 IPTC 元数据"
+	check(draft, []string{"kb10-guide-google-provenance", "kb04-guide-google-gallery", "kb06-guide-google-lifestyle"}, "kb08-taobao-tmall-rules", "-guide-douyin-")
+	draft = EcommerceDraft{ProductName: "连衣裙", Category: "服饰", ImageType: "main", Count: 1, Platform: "douyin", Ratio: "3:4"}
+	check(draft, []string{"kb04-guide-douyin-portrait-layout"}, "kb08-douyin-tiktok-visual", "-guide-google-")
+	draft.Ratio = "1:1"
+	check(draft, []string{"kb08-guide-douyin-apparel-main"}, "douyin-portrait")
+	draft.Platform = "tiktok"
+	check(draft, []string{"kb08-douyin-tiktok-visual"}, "-guide-douyin-")
+	draft = EcommerceDraft{ProductName: "咖啡", Category: "食品", Platform: "tmall", ImageType: "main", Count: 1, Instruction: "快消复购包装在小屏上展示"}
+	check(draft, []string{"kb04-guide-mrhi-identity", "kb10-guide-mrhi-clarity"}, "-guide-google-", "-guide-douyin-")
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(project).Update("draft_json", mustJSON(draft)).Error; err != nil {
+		t.Fatal(err)
+	}
+	plan := func() string {
+		t.Helper()
+		input := map[string]any{"mode": "text", "metadata": map[string]any{"stage": "planning", "source": "ecommerce-agent", "ecommerceProjectId": project.ID}}
+		prompt, err := svc.prepareEcommerceWorkbenchTask("user", input, "按商品资料策划")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prompt
+	}
+	if prompt := plan(); !strings.Contains(prompt, "kb04-guide-mrhi-identity") || !strings.Contains(prompt, "industry-taxonomy-fb-1-3") {
+		t.Fatal("legacy planning did not use reviewed rules and category")
+	}
+	local := EcommerceDraft{ProductName: "入耳式耳机清洁笔", Category: "数码", Platform: "tmall", ImageType: "main", Count: 1}
+	check(local, []string{"具体对象：入耳式耳机清洁笔", "industry-taxonomy-el-2-1-2-6"}, "industry-taxonomy-el-2-1-2-6-3", "具体对象：耳机清洁套装")
+	if err := db.Model(project).Update("draft_json", mustJSON(local)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if prompt := plan(); !strings.Contains(prompt, "本地细分词「入耳式耳机清洁笔」") || !strings.Contains(prompt, "industry-taxonomy-el-2-1-2-6") || strings.Contains(prompt, "industry-taxonomy-el-2-1-2-6-3") {
+		t.Fatal("legacy planning lost the product name or used the historical ID")
+	}
+	if err := svc.repo.ReviewEcommerceKnowledgeEntry("industry-taxonomy-el-2-1-2-6", "rejected"); err != nil {
+		t.Fatal(err)
+	}
+	if prompt := plan(); strings.Contains(prompt, "本地细分词「入耳式耳机清洁笔」") || strings.Contains(prompt, "industry-taxonomy-el-2-1-2-6") {
+		t.Fatal("reviewed-out category returned via local term")
+	}
+	if err := db.Model(project).Update("draft_json", mustJSON(draft)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.repo.ReviewEcommerceKnowledgeEntry("kb04-guide-mrhi-identity", "rejected"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.repo.SetEcommerceKnowledgeSourceStatus("meiye-kb10", "disabled"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.repo.SetEcommerceKnowledgeSourceStatus(industryTaxonomySourceID, "disabled"); err != nil {
+		t.Fatal(err)
+	}
+	if prompt := plan(); strings.Contains(prompt, "kb04-guide-mrhi-identity") || strings.Contains(prompt, "kb10-guide-mrhi-clarity") || strings.Contains(prompt, "industry-taxonomy-fb-1-3") {
+		t.Fatal("legacy planning reused disabled or rejected knowledge")
+	}
+}

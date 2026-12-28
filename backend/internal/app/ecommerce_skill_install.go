@@ -147,7 +147,8 @@ func (s *Service) commitEcommerceInstallation(item ecommerceInstalledSkill) erro
 	return s.saveEcommerceInstalledSkill(item)
 }
 
-// The archive stays on disk. Only bounded planning text enters memory and prompts.
+// Attachments stay on disk. Read only the entry point and reachable text,
+// independently of how much a particular model can use at planning time.
 func readEcommerceSkillPackage(filename, subdir string) ([]byte, string, error) {
 	reader, err := zip.OpenReader(filename)
 	if err != nil {
@@ -198,18 +199,14 @@ func readEcommerceSkillPackage(filename, subdir string) ([]byte, string, error) 
 		if ext != ".md" && ext != ".txt" && ext != ".markdown" {
 			continue
 		}
-		if entry.UncompressedSize64 > 32000 {
-			if rel == "SKILL.md" {
-				return nil, "", BadAuthRequest("SKILL.md 正文超过 32KB，请精简策划方法")
-			}
-			continue
-		}
+		// Keep large files in the index so an inline reference cannot silently
+		// disappear. Check their actual size only when the file is requested.
 		texts[rel] = entry
 	}
 	queue := []string{"SKILL.md"}
-	visited := map[string]bool{}
+	scheduled := map[string]bool{"SKILL.md": true}
 	blocks := []string{}
-	size := 0
+	remaining := ecommerceskills.MaxPlanningTextBytes
 	files := map[string]bool{}
 	manifest := ""
 	for name := range texts {
@@ -218,36 +215,44 @@ func readEcommerceSkillPackage(filename, subdir string) ([]byte, string, error) 
 	for len(queue) > 0 {
 		name := queue[0]
 		queue = queue[1:]
-		if visited[name] {
-			continue
-		}
-		visited[name] = true
 		entry, ok := texts[name]
 		if !ok {
-			return nil, "", BadAuthRequest("技能引用缺失、非文本或超过 32KB：" + name)
+			return nil, "", BadAuthRequest("技能引用缺失或不是文本：" + name)
+		}
+		if entry.UncompressedSize64 > uint64(remaining) {
+			return nil, "", BadAuthRequest("技能及引用正文合计不能超过 8 MiB")
 		}
 		f, err := entry.Open()
 		if err != nil {
 			return nil, "", err
 		}
-		b, err := io.ReadAll(io.LimitReader(f, 32001))
+		b, err := io.ReadAll(io.LimitReader(f, int64(remaining)+1))
 		f.Close()
 		if err != nil {
 			return nil, "", err
 		}
-		if !utf8.Valid(b) || len(b) > 32000 {
-			return nil, "", BadAuthRequest("技能文本过大或不是 UTF-8：" + name)
+		if len(b) > remaining {
+			return nil, "", BadAuthRequest("技能及引用正文合计不能超过 8 MiB")
 		}
+		if !utf8.Valid(b) {
+			return nil, "", BadAuthRequest("技能文本不是 UTF-8：" + name)
+		}
+		remaining -= len(b)
 		body := string(b)
 		if name == "SKILL.md" {
 			manifest = body
 		}
-		size += len(body)
-		if size > 32000 || len(visited) > 12 {
-			return nil, "", BadAuthRequest("技能及引用正文超过 32KB 或 12 个文本文件")
-		}
 		blocks = append(blocks, "文件 "+name+"：\n"+body)
-		queue = append(queue, skillTextReferences(name, body, files)...)
+		for _, ref := range skillTextReferences(name, body, files) {
+			if scheduled[ref] {
+				continue
+			}
+			if len(scheduled) >= ecommerceskills.MaxPlanningTextFiles {
+				return nil, "", BadAuthRequest("含 SKILL.md 在内最多读取 64 个文本文件")
+			}
+			scheduled[ref] = true
+			queue = append(queue, ref)
+		}
 	}
 	return []byte(strings.Join(blocks, "\n\n")), manifest, nil
 }
@@ -265,7 +270,12 @@ func (s *Service) installEcommerceReader(reader io.Reader, filename, subdir stri
 	temp := f.Name()
 	defer os.Remove(temp)
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(reader, EcommerceSkillMaxBytes+1))
+	isZip := strings.EqualFold(filepath.Ext(filename), ".zip")
+	limit := EcommerceSkillMaxBytes
+	if !isZip {
+		limit = ecommerceskills.MaxPlanningTextBytes
+	}
+	n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(reader, limit+1))
 	closeErr := f.Close()
 	if err != nil {
 		return item, err
@@ -278,11 +288,11 @@ func (s *Service) installEcommerceReader(reader io.Reader, filename, subdir stri
 	}
 	var body []byte
 	var manifest string
-	if strings.EqualFold(filepath.Ext(filename), ".zip") {
+	if isZip {
 		body, manifest, err = readEcommerceSkillPackage(temp, subdir)
 	} else {
-		if n > 32000 {
-			return item, BadAuthRequest("Markdown 正文不能超过 32KB，大型附件请使用 ZIP")
+		if n > limit {
+			return item, BadAuthRequest("Markdown 正文不能超过 8 MiB，大型附件请使用 ZIP")
 		}
 		body, err = os.ReadFile(temp)
 		manifest = string(body)
@@ -296,7 +306,7 @@ func (s *Service) installEcommerceReader(reader io.Reader, filename, subdir stri
 	name := strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
 	description := "用户安装的电商策划方法"
 	// Accept the common scalar frontmatter without treating it as executable config.
-	for _, line := range strings.Split(manifest, "\n") {
+	for line := range strings.Lines(manifest) {
 		if strings.HasPrefix(line, "name:") {
 			name = strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "name:")), "\"'")
 		}

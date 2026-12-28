@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"strings"
+
+	"yingce/backend/internal/ecommerceskills"
 )
 
 // Read only packaged text references. Skills provide creative methods, never executable tools.
@@ -37,17 +39,17 @@ func (s *Service) ecommerceSkillContext(userID, id string, entry *SkillPackageFi
 			return "", BadAuthRequest("Skill 引用必须为文本：" + name)
 		}
 		body := strings.TrimSpace(file.Content)
-		total += len(body)
-		if total > 32000 {
-			return "", BadAuthRequest("Skill 及引用正文超过策划上下文上限，请精简技能包")
+		total += len(file.Content)
+		if total > ecommerceskills.MaxPlanningTextBytes {
+			return "", BadAuthRequest("技能及引用正文合计不能超过 8 MiB")
 		}
 		parts = append(parts, fmt.Sprintf("文件 %s：\n%s", name, body))
 		for _, ref := range skillTextReferences(name, body, files) {
 			if seen[ref] {
 				continue
 			}
-			if len(seen) >= 12 {
-				return "", BadAuthRequest("Skill 引用超过 12 个文本文件，请精简策划方法")
+			if len(seen) >= ecommerceskills.MaxPlanningTextFiles {
+				return "", BadAuthRequest("含 SKILL.md 在内最多读取 64 个文本文件")
 			}
 			seen[ref] = true
 			queue = append(queue, ref)

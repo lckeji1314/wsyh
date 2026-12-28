@@ -85,6 +85,21 @@ func TestEcommerceUploadedSkillReadsReferencedMethods(t *testing.T) {
 	}
 }
 
+func TestEcommercePersonalSkillReadsFullTextBeforeModelBudget(t *testing.T) {
+	svc, db, _, _ := ecommerceCreationTestService(t)
+	skillAdministratorFixture(t, db, "user")
+	body := "# 商品策划\n\n" + strings.Repeat("规格仅以卖家资料为准。\n", 3000) + "最后一节：检查套装数量。"
+	header := multipartFileHeader(t, "commerce.md", "text/markdown", []byte(body))
+	skill, err := svc.InstallSkillUpload("user", "markdown", header, SkillInstallRequest{Name: "商品策划", Description: "检查商品资料", Tag: "ecommerce", IsPrivate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt, err := svc.EcommerceSkillPrompt("user", []string{skill.SkillID})
+	if err != nil || !strings.Contains(prompt, body) {
+		t.Fatalf("incomplete ecommerce skill: %d bytes, %v", len(prompt), err)
+	}
+}
+
 func TestEcommerceSkillReferencesStayInPackage(t *testing.T) {
 	got := skillTextReferences("refs/copy.md", "[escape](../../secret.md) [external](https://example.com/a.md) [absolute](/tmp/a.md) [local](../tone.md#voice) `script.py` `detail.txt` 输出 `analysis.md`", map[string]bool{"refs/detail.txt": true})
 	if strings.Join(got, ",") != "tone.md,refs/detail.txt" {

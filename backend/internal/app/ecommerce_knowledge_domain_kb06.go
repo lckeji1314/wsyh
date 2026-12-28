@@ -76,5 +76,56 @@ func kb06ProductPhotographyKnowledge() []model.EcommerceKnowledgeEntry {
 			License:         "MeiYeAI KB06 Original",
 		})
 	}
-	return entries
+	guides := ecommerceGuideEntries("KB06", "photography", []ecommerceGuideRule{
+		{
+			source: gs1ProductGuide, slug: "orientation", section: "§1.4.1",
+			title:      "GS1 正面基准和多角度组图",
+			guidance:   "先用实拍或商家标明的正面建立方向基准。把左右、背面和顶面都相对这个正面标清，保持包装开口、接口和印字方向一致。没有背部参考时改拍有证据的侧前方或局部，不靠镜像补出另一侧。",
+			imageTypes: []string{"main", "white", "single", "set", "sku", "secondary", "three-view", "package"},
+			tags:       []string{"正面", "三视图", "多角度", "套图", "白底图", "背面", "侧面", "方向"},
+		},
+		{
+			source: gs1ProductGuide, slug: "texture", section: "§5.2",
+			title:      "GS1 内容物与质地近照",
+			guidance:   "为需要看清内容物的商品安排独立近景。面霜可取真实膏体的起伏，口红可取实物表面与边缘。用柔和侧光呈现质地，保留真实色号。只有密封外包装时，改拍包装细节，不臆造内容物的颜色、稠度或使用效果。",
+			imageTypes: []string{"single", "set", "detail", "material", "feature", "secondary"},
+			tags:       []string{"质地", "纹理", "膏体", "内容物", "面霜", "口红", "美妆", "特写"},
+		},
+		{
+			source: gs1ProductGuide, slug: "technical", section: "§5.3",
+			title:      "GS1 功能局部和结构细节",
+			guidance:   "选买家需要辨认的一个部位，例如卡扣、接口或走线。用整机画面交代位置，再用局部特写解释形状和操作关系。剖面和分层示意只能采用本款已核实的结构资料，外观照片无法证明内部结构。",
+			imageTypes: []string{"single", "detail", "set", "feature", "selling", "secondary", "material"},
+			tags:       []string{"细节", "接口", "结构", "放大", "卡扣", "走线", "剖面", "分层"},
+		},
+		{
+			source: gs1ProductGuide, slug: "contents", section: "§5.4",
+			title:      "GS1 包装清单与随附件陈列",
+			guidance:   "先把当前规格的装箱清单和参考照片逐项对应。以主件为中心，按用途摆放每件随附物，重复件留出可数清的间隔。陈列图只放买家会收到的内容，排除选购配件、布景道具和其他版本的赠品。",
+			imageTypes: []string{"single", "set", "secondary", "detail", "package", "sku"},
+			tags:       []string{"包装", "配件", "装箱", "随附", "开箱", "清单", "套装", "组合装"},
+		},
+		{
+			source: gs1ProductGuide, slug: "rotation", section: "§4.3、4.3.5",
+			title:      "GS1 单轴 360° 旋转序列",
+			guidance:   "策划 360° 商品环拍时固定转轴、相机俯角、构图和光线。从正面开始，按俯视顺时针方向等角度转动商品，逐帧记录位置。多排视角分别规划。只有少数参考角度时只展示可确认的视图，不能声称已有连续旋转素材。",
+			imageTypes: []string{"set", "three-view", "detail", "secondary"},
+			tags:       []string{"360", "环拍", "转台", "旋转", "全景", "序列"},
+		},
+		{
+			source: gs1ProductGuide, slug: "scale", section: "§5.8",
+			title:      "GS1 实际尺寸与比例参照",
+			guidance:   "在允许使用参照物的附图或详情图中，将实物和尺寸明确的日常物件放在相近的景深位置，避免近大远小误导判断。比例须有实测值或同框照片支持。只有包装尺寸时不据此绘制商品本体尺寸，参照物也不能暗示随附。",
+			imageTypes: []string{"single", "set", "size", "secondary", "detail", "feature", "scene"},
+			tags:       []string{"尺寸", "比例", "大小", "参照", "尺度", "长宽高", "实测"},
+		},
+		{
+			source: googleGalleryGuide, slug: "lifestyle", section: "Feed 属性 · 生活风格摄影",
+			title:      "Google Merchant 生活风格图片",
+			guidance:   "给 lifestyle_image_link 规划一幅商品实际使用的画面，例如家具在房间内的空间关系，或获准展示的服饰穿搭。以本款商品为视觉中心，保留用途、尺寸和颜色的真实线索。场景道具退居次要位置，避免被误认作随附商品。",
+			imageTypes: []string{"scene", "single", "set", "detail", "secondary"},
+			tags:       []string{"生活场景", "生活方式", "场景", "使用", "穿搭", "实景", "lifestyle"},
+		},
+	})
+	return append(entries, guides...)
 }

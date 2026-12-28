@@ -37,9 +37,9 @@ func ProductDesignFor(category string) ProductDesignProfile {
 			}
 		}
 		if profile.Key != "" {
-			profile.Subject = match.Node.Name
+			profile.Subject = match.Subject()
 			profile.Category = match.Group
-			profile.Scene = match.Playbook.Scene + "；围绕当前子品类「" + match.Node.Name + "」选用真实环境"
+			profile.Scene = match.Playbook.Scene + "；围绕当前子品类「" + match.Subject() + "」选用真实环境"
 			profile.Details = match.Playbook.Focus
 			profile.Story = match.Playbook.Story
 			return profile
