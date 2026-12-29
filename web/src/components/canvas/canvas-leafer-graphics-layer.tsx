@@ -18,6 +18,8 @@ import type { CanvasDisplayConnection, CanvasNodeData, ConnectionHandle, Positio
 
 // 两侧预绘的像素也计入纹理预算，合成平移时连线可以从视口外连续进入。
 const RASTER_MARGIN = 192;
+const CONNECTION_OPACITY = 0.8;
+const DRAG_CONNECTION_OPACITY = 0.22;
 type NodeBounds = { left: number; top: number; width: number; height: number; count: number } | null;
 
 type CanvasLeaferGraphicsLayerProps = {
@@ -50,7 +52,7 @@ type UnderlayScene = LeaferScene & {
     connectionIdsByNodeId: Map<string, Set<string>>;
     dragPreview: CanvasNodeDragPreview | null;
     dragPreviewConnectionIds: Set<string>;
-    /** 拖拽灰罩是否已生效（节点真移动后），切换时需全量同步连线透明度。 */
+    /** 只有真实位移才淡化连线，复制轮廓和轻触不改变透明度。 */
     dragDimActive: boolean;
 };
 
@@ -277,7 +279,7 @@ const AGENT_CONNECTION_FADE_MS = 360;
 
 /** Agent 刚建的连线在两端节点入场后淡入；之后的路径同步会照常写回常规透明度。 */
 function fadeInAgentConnection(path: Path, delay: number) {
-    const target = typeof path.opacity === "number" ? path.opacity : 0.8;
+    const target = typeof path.opacity === "number" ? path.opacity : CONNECTION_OPACITY;
     path.opacity = 0;
     const start = performance.now() + delay;
     const step = (time: number) => {
@@ -313,7 +315,7 @@ function rebuildConnections(scene: UnderlayScene, props: CanvasLeaferGraphicsLay
         entry.connection = connection;
         entry.from = from;
         entry.to = to;
-        if (entry.signature !== signature || scene.dragPreview) {
+        if (entry.signature !== signature || scene.dragPreviewConnectionIds.has(connection.id)) {
             syncConnectionPath(entry, props, scene.dragPreview, previewIds);
             entry.signature = signature;
         }
@@ -366,8 +368,7 @@ function syncConnectionPath(entry: ConnectionSceneEntry, props: CanvasLeaferGrap
         strokeWidth: CANVAS_CONNECTION_STROKE_WIDTH,
         strokeScaleFixed: true,
         strokeCap: "round",
-        // 拖拽灰罩：拖节点期间所有连线都变淡，包括与被拖节点相连的。
-        opacity: preview?.moved ? 0.22 : 0.8,
+        opacity: CONNECTION_OPACITY,
         hittable: false,
     });
 }
@@ -392,7 +393,8 @@ function applyConnectionDragPreview(scene: UnderlayScene, props: CanvasLeaferGra
     const dragDimActive = Boolean(preview?.moved);
     if (dragDimActive !== scene.dragDimActive) {
         scene.dragDimActive = dragDimActive;
-        for (const connectionId of scene.connectionEntries.keys()) affectedConnectionIds.add(connectionId);
+        // dim 逐笔应用透明度，保留交叉处的叠色，不为变暗重算整组曲线。
+        scene.connections.dim = dragDimActive ? DRAG_CONNECTION_OPACITY / CONNECTION_OPACITY : false;
     }
     const nextIds = collectPreviewConnectionIds(scene, preview);
     nextIds.forEach((connectionId) => affectedConnectionIds.add(connectionId));

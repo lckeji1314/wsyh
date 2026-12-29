@@ -170,8 +170,12 @@ export function useCanvasRenderModel({
         return index;
     }, [layoutNodes]);
     const renderedNodeIdsRef = useRef<Set<string>>(new Set());
-    // 单选保留正在编辑的节点。多选完整保存在选区中，屏外成员继续按视口裁剪。
-    const forcedRenderNodeIds = useMemo(() => (selectedNodeIds.size === 1 ? selectedNodeIds : new Set<string>()), [selectedNodeIds]);
+    // 屏内节点本就同步挂载。只为屏外单选保留额外名额，避免点选或框选时
+    // 重新生成整个可见列表及其引用映射。编辑态的清晰度仍由选区单独决定。
+    const activeNodeId = selectedNodeIds.size === 1 ? [...selectedNodeIds][0] : null;
+    const toolbarCandidate = activeNodeId ? nodeById.get(activeNodeId) || null : null;
+    const offscreenSelection = toolbarCandidate && !intersectsCanvasBounds(canvasNodeBounds(toolbarCandidate), renderBounds.view) ? toolbarCandidate.id : null;
+    const forcedRenderNodeIds = useMemo(() => new Set<string>(offscreenSelection ? [offscreenSelection] : []), [offscreenSelection]);
     const candidateNodes = useMemo(() => {
         const frames: CanvasNodeData[] = [];
         const regular: CanvasNodeData[] = [];
@@ -230,8 +234,6 @@ export function useCanvasRenderModel({
         return semanticNodesRef.current;
     }, [nodes]);
 
-    const activeNodeId = selectedNodeIds.size === 1 ? [...selectedNodeIds][0] : null;
-    const toolbarCandidate = activeNodeId ? nodeById.get(activeNodeId) || null : null;
     const toolbarNode = isFrameNode(toolbarCandidate) ? null : toolbarCandidate;
     const infoNode = infoNodeId ? nodeById.get(infoNodeId) || null : null;
     const cropNode = cropNodeId ? nodeById.get(cropNodeId) || null : null;
@@ -292,12 +294,14 @@ export function useCanvasRenderModel({
                 if (display) candidateById.set(connectionId, display);
             });
         });
+        // 实时位移由图形层处理，手势起止的零偏移沿用原节点引用。
+        const offset = dragPreview && (dragPreview.x || dragPreview.y) ? dragPreview : null;
         return [...candidateById.values()].flatMap(({ connection, fromId, toId }) => {
             const sourceFrom = nodeById.get(fromId);
             const sourceTo = nodeById.get(toId);
             if (!sourceFrom || !sourceTo) return [];
-            const from = dragPreview?.nodeIds.has(fromId) ? { ...sourceFrom, position: { x: sourceFrom.position.x + dragPreview.x, y: sourceFrom.position.y + dragPreview.y } } : sourceFrom;
-            const to = dragPreview?.nodeIds.has(toId) ? { ...sourceTo, position: { x: sourceTo.position.x + dragPreview.x, y: sourceTo.position.y + dragPreview.y } } : sourceTo;
+            const from = offset?.nodeIds.has(fromId) ? { ...sourceFrom, position: { x: sourceFrom.position.x + offset.x, y: sourceFrom.position.y + offset.y } } : sourceFrom;
+            const to = offset?.nodeIds.has(toId) ? { ...sourceTo, position: { x: sourceTo.position.x + offset.x, y: sourceTo.position.y + offset.y } } : sourceTo;
             const connectionLeft = Math.min(from.position.x, to.position.x);
             const connectionTop = Math.min(from.position.y, to.position.y);
             const connectionRight = Math.max(from.position.x + from.width, to.position.x + to.width);

@@ -500,9 +500,7 @@ export function useCanvasSelectionController(options: UseCanvasSelectionControll
                 session.host.setAttribute("data-canvas-dim-dragging", "true");
                 session.host.setAttribute("data-canvas-dim-drag-moved", "true");
             }
-            const preview = { x: 0, y: 0, nodeIds: geometry.draggedRenderNodeIdSet };
-            setDragPreview(preview);
-            applyCanvasNodeDragPreview(session.host, preview, selectionBoundsElementRef.current);
+            setDragPreview({ x: 0, y: 0, nodeIds: geometry.draggedRenderNodeIdSet });
             return true;
         },
         [cancelSelectionBox],
@@ -512,10 +510,13 @@ export function useCanvasSelectionController(options: UseCanvasSelectionControll
         (event: PointerEvent | MouseEvent) => {
             const session = sessionRef.current;
             if (!session || !ownsPointer(session, event) || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return;
+            const startingDrag = session.kind === "node" && !session.geometry;
             if (session.kind === "node") session.gridSuspended = event.altKey && !session.copying;
             if (!advance(session, { x: event.clientX, y: event.clientY })) return;
+            // 越过阈值时直接画第一笔真实位移，后续移动仍按帧合并。
+            if (startingDrag) paint(session);
             startEdgePan();
-            if (session.frame !== null) return;
+            if (startingDrag || session.frame !== null) return;
             session.frame = requestAnimationFrame(() => {
                 session.frame = null;
                 if (sessionRef.current === session) paint(session);

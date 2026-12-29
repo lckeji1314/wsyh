@@ -26,7 +26,7 @@ import { CANVAS_BATCH_PREVIEW_LIMIT, type CanvasNodeRenderLOD } from "@/lib/canv
 import type { CanvasSpatialBounds } from "@/lib/canvas/canvas-spatial-index";
 import { useCanvasProgressiveNodeMount } from "./use-canvas-progressive-node-mount";
 import { CanvasOverviewHit, CanvasOverviewLayer, useCanvasOverview } from "./canvas-overview-layer";
-import { CanvasNodeType, type CanvasDisplayConnection, type CanvasFolderStyle, type CanvasFolderTheme, type CanvasNodeData, type Position, type SelectionBox } from "@/types/canvas";
+import { CanvasNodeType, type CanvasDisplayConnection, type CanvasFolderStyle, type CanvasFolderTheme, type CanvasNodeData, type Position, type SelectionBox, type ViewportTransform } from "@/types/canvas";
 
 type DragPreview = { x: number; y: number; nodeIds: Set<string> } | null;
 type NodeBounds = { left: number; top: number; width: number; height: number; count: number } | null;
@@ -50,6 +50,7 @@ type CanvasProjectWorldLayersProps = {
     /** 视口内与缓冲区候选节点；屏外部分由本层分帧挂载。 */
     candidateNodes: CanvasNodeData[];
     gestureNodes: CanvasNodeData[];
+    zoomOutViewport?: ViewportTransform;
     immediateRenderNodeIds: Set<string>;
     renderViewBounds: CanvasSpatialBounds;
     nodeRenderLODById: Map<string, CanvasNodeRenderLOD>;
@@ -163,11 +164,14 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
     }, [activeMediaNodeId, props.nodeById]);
     const mountedNodes = useCanvasProgressiveNodeMount(props.candidateNodes, props.immediateRenderNodeIds, props.renderViewBounds, props.containerRef);
     const gestureIds = useMemo(() => new Set(props.gestureNodes.map((node) => node.id)), [props.gestureNodes]);
-    const visibleNodes = useMemo(() => {
-        if (!props.gestureNodes.length) return mountedNodes;
+    const { visibleNodes, incomingIds } = useMemo(() => {
+        if (!props.gestureNodes.length) return { visibleNodes: mountedNodes, incomingIds: undefined };
         const mountedIds = new Set(mountedNodes.map((node) => node.id));
-        return [...mountedNodes, ...props.gestureNodes.filter((node) => !mountedIds.has(node.id))];
-    }, [mountedNodes, props.gestureNodes]);
+        const incoming = props.gestureNodes.filter((node) => !mountedIds.has(node.id));
+        // 手势查询也会返回已有的屏外占位节点，只将真正新增的节点交给位图。
+        const incomingIds = props.zoomOutViewport && incoming.length ? new Set(incoming.map((node) => node.id)) : undefined;
+        return { visibleNodes: [...mountedNodes, ...incoming], incomingIds };
+    }, [mountedNodes, props.gestureNodes, props.zoomOutViewport]);
     useLayoutEffect(() => {
         refreshCanvasNodeDragPreview(props.containerRef.current);
     }, [props.containerRef, visibleNodes]);
@@ -181,7 +185,7 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
         ],
         [props.nodeStackOrder, visibleNodes],
     );
-    const { eligible, disable } = useCanvasOverview(orderedVisibleNodes, props.nodeById.size, viewportScale);
+    const { eligible, disable } = useCanvasOverview(orderedVisibleNodes, props.nodeById.size, viewportScale, incomingIds);
     const [editingId, setEditingId] = useState<string | null>(null);
     const onInlineEditingChange = useCallback((id: string, editing: boolean) => {
         setEditingId((current) => (editing ? id : current === id ? null : current));
@@ -277,7 +281,15 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
                 ref={registerCanvasScreenControl}
                 className="absolute overflow-visible"
                 viewBox={`${props.connectionLayerBounds.left} ${props.connectionLayerBounds.top} ${props.connectionLayerBounds.width} ${props.connectionLayerBounds.height}`}
-                style={{ left: props.connectionLayerBounds.left, top: props.connectionLayerBounds.top, width: props.connectionLayerBounds.width, height: props.connectionLayerBounds.height, pointerEvents: "none", zIndex: 0 }}
+                style={{
+                    left: props.connectionLayerBounds.left,
+                    top: props.connectionLayerBounds.top,
+                    width: props.connectionLayerBounds.width,
+                    height: props.connectionLayerBounds.height,
+                    pointerEvents: "none",
+                    zIndex: 0,
+                    visibility: props.isNodeDragging ? "hidden" : undefined,
+                }}
             >
                 {!props.referencePickStates &&
                     props.displayConnections.map(({ connection, from, to }) => (
@@ -293,8 +305,8 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
                             active={props.selectedConnectionId === connection.id || props.selectedConnectionIds?.has(connection.id) || props.relatedConnectionIds.has(connection.id)}
                             selected={props.selectedConnectionId === connection.id || props.selectedConnectionIds?.has(connection.id)}
                             visualMode="hover-only"
-                            // 拖动预览由 Leafer 图形层逐帧同步；隐藏这层静态 SVG 描边，避免两套位置叠出残影。
-                            hideVisual={props.isNodeDragging}
+                            // 静态高亮在 SVG 父层统一隐藏，只有可点击的剪刀需要单独卸载。
+                            hideVisual={props.isNodeDragging && (props.selectedConnectionId === connection.id || !!props.selectedConnectionIds?.has(connection.id))}
                             onSelect={props.onConnectionSelect}
                             onDelete={props.onConnectionDelete}
                             onContextMenu={props.onConnectionContextMenu}
@@ -303,7 +315,7 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
             </svg>
 
             <CanvasImageDistanceContext.Provider value={imageDistance}>
-                {overview && <CanvasOverviewLayer nodes={overview.nodes} containerRef={props.containerRef} scale={viewportScale} view={props.renderViewBounds} fallback={disable} />}
+                {overview && <CanvasOverviewLayer nodes={overview.nodes} containerRef={props.containerRef} scale={viewportScale} view={props.renderViewBounds} initialViewport={props.zoomOutViewport} fallback={disable} />}
                 {orderedVisibleNodes.map((node) =>
                     isFrameNode(node) ? (
                         <CanvasFrameNode

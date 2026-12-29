@@ -541,7 +541,7 @@ export function ImageContent({
     const { url, loading, failed: accessFailed, originalWidth, originalHeight, actualVariant } = useNodeResourceUrl(node, nearViewport, resourceVariant);
     const importedFromLibTV = node.metadata?.importSource?.provider === "libtv";
     const { updateMediaNode } = useCanvasNodeActions();
-    const measuredSizeRef = useRef<{ width: number; height: number } | null>(null);
+    const source = node.metadata?.storageKey || node.metadata?.content;
 
     /**
      * 图片解码后只补记原图真实尺寸，不重算节点显示大小：
@@ -557,10 +557,11 @@ export function ImageContent({
             naturalHeight = element.naturalHeight;
         }
         if (!(naturalWidth > 0 && naturalHeight > 0)) return;
-        if (measuredSizeRef.current?.width === naturalWidth && measuredSizeRef.current.height === naturalHeight) return;
-        measuredSizeRef.current = { width: naturalWidth, height: naturalHeight };
+        if (node.width > 0 && node.height > 0 && node.metadata?.naturalWidth === naturalWidth && node.metadata?.naturalHeight === naturalHeight) return;
         updateMediaNode?.(node.id, (current) => {
             const metadata = current.metadata;
+            // 合批等待期间可能替换了素材，旧图的测量结果不能覆盖新图。
+            if (current.type !== node.type || (metadata?.storageKey || metadata?.content) !== source) return current;
             const needsMetadata = metadata?.naturalWidth !== naturalWidth || metadata?.naturalHeight !== naturalHeight;
             const needsFallbackSize = !(current.width > 0 && current.height > 0);
             if (!needsMetadata && !needsFallbackSize) return current;

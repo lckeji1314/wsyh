@@ -13,7 +13,7 @@ const EMPTY = new Set<string>();
 const MIN_PROJECT_SIZE = 100;
 
 /** 仅把无重叠、无特殊状态的远景图文放到共享位图。复杂卡片与它相交时整对留在原绘制顺序内。 */
-export function useCanvasOverview(nodes: CanvasNodeData[], count: number, scale: number) {
+export function useCanvasOverview(nodes: CanvasNodeData[], count: number, scale: number, incomingIds?: ReadonlySet<string>) {
     // 一张失效的缩略图只让该节点回退。只有画布上下文不可用时才回退整个图层。
     const [failed, setFailed] = useState<Set<string> | null>(EMPTY);
     const disable = useCallback((id?: string) => {
@@ -32,11 +32,14 @@ export function useCanvasOverview(nodes: CanvasNodeData[], count: number, scale:
         previous.current = active;
     }, [active]);
     const eligible = useMemo(() => {
-        if (!active || !failed) return EMPTY;
+        // 刚进入视野的图文无需先挂载编辑卡片。临时预览不改变总览进出阈值，
+        // 重叠判断仍覆盖全部可见节点，保证与已挂载卡片的堆叠顺序。
+        if (!failed || count < MIN_PROJECT_SIZE || (!active && !incomingIds)) return EMPTY;
         const regular = nodes.filter((node) => !isFrameNode(node));
         const index = buildCanvasSpatialIndex(regular.map((node) => ({ id: node.id, bounds: canvasNodeBounds(node), value: node.id })));
         const ids = new Set<string>();
         for (const node of regular) {
+            if (!active && !incomingIds?.has(node.id)) continue;
             const meta = node.metadata;
             if (node.type !== CanvasNodeType.Text && node.type !== CanvasNodeType.Image) continue;
             if (
@@ -58,7 +61,7 @@ export function useCanvasOverview(nodes: CanvasNodeData[], count: number, scale:
             ids.add(node.id);
         }
         return ids;
-    }, [active, failed, nodes]);
+    }, [active, count, failed, incomingIds, nodes]);
     return { eligible, disable };
 }
 
@@ -91,7 +94,21 @@ const OverviewImage = memo(function OverviewImage({ node, publish, fallback }: {
     return null;
 });
 
-export function CanvasOverviewLayer({ nodes, containerRef, scale, view, fallback }: { nodes: CanvasNodeData[]; containerRef: RefObject<HTMLDivElement | null>; scale: number; view: CanvasSpatialBounds; fallback: (id?: string) => void }) {
+export function CanvasOverviewLayer({
+    nodes,
+    containerRef,
+    scale,
+    view,
+    initialViewport,
+    fallback,
+}: {
+    nodes: CanvasNodeData[];
+    containerRef: RefObject<HTMLDivElement | null>;
+    scale: number;
+    view: CanvasSpatialBounds;
+    initialViewport?: ViewportTransform;
+    fallback: (id?: string) => void;
+}) {
     const theme = canvasThemes[useActiveTheme()];
     const ref = useRef<HTMLCanvasElement>(null);
     const preview = useRef<ViewportTransform | null>(null);
@@ -121,7 +138,7 @@ export function CanvasOverviewLayer({ nodes, containerRef, scale, view, fallback
         const pixelHeight = Math.ceil(h * dpr);
         if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
         if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-        const live = container.dataset.canvasViewportInteracting === "true" ? preview.current : null;
+        const live = container.dataset.canvasViewportInteracting === "true" ? (preview.current ?? initialViewport) : null;
         let zoom = live?.k ?? scale;
         let left = live ? (-live.x - padding) / zoom : view.left - padding / zoom;
         let top = live ? (-live.y - padding) / zoom : view.top - padding / zoom;
@@ -186,7 +203,7 @@ export function CanvasOverviewLayer({ nodes, containerRef, scale, view, fallback
             if (frame) cancelAnimationFrame(frame);
             requestDraw.current = null;
         };
-    }, [containerRef, fallback, nodes, scale, theme, view]);
+    }, [containerRef, fallback, initialViewport, nodes, scale, theme, view]);
     return (
         <>
             <canvas aria-hidden data-canvas-overview ref={ref} className="pointer-events-none absolute z-[var(--z-node)]" />

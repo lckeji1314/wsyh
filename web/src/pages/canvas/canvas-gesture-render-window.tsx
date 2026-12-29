@@ -35,12 +35,13 @@ export function CanvasGestureRenderWindow({
     connections: CanvasDisplayConnection[];
     filterConnections: (entries: CanvasDisplayConnection[]) => CanvasDisplayConnection[];
     selectableConnectionsRef?: RefObject<CanvasConnection[]>;
-    children: (nodes: CanvasNodeData[], connections: CanvasDisplayConnection[]) => ReactNode;
+    children: (nodes: CanvasNodeData[], connections: CanvasDisplayConnection[], zoomOutViewport?: ViewportTransform) => ReactNode;
 }) {
-    const [snapshot, setSnapshot] = useState<{ query: Query; viewport: ViewportTransform; preview: Preview } | null>(null);
+    const [snapshot, setSnapshot] = useState<{ query: Query; viewport: ViewportTransform; preview: Preview; zoomOutViewport?: ViewportTransform } | null>(null);
     const latest = useRef<ViewportTransform | null>(null);
     const drag = useRef<CanvasNodeDragPreview | null>(null);
-    const preview = snapshot?.query === query && snapshot.viewport === viewport ? snapshot.preview : EMPTY;
+    const current = snapshot?.query === query && snapshot.viewport === viewport ? snapshot : null;
+    const preview = current?.preview ?? EMPTY;
     useLayoutEffect(() => {
         const container = containerRef.current;
         if (!container) return;
@@ -77,7 +78,8 @@ export function CanvasGestureRenderWindow({
             )
                 return;
             previous = result;
-            setSnapshot({ query, viewport, preview: result });
+            // 只在扩窗时把同一帧的镜头交给新增预览，避免按旧倍率绘制首帧。
+            setSnapshot({ query, viewport, preview: result, zoomOutViewport: !movement && next.k < viewport.k ? next : undefined });
         };
         const stopPreview = subscribeCanvasGraphicsViewportPreview(container, (next) => {
             // 拖动到边缘时视口也会平移，此时没有单独的平移手势。
@@ -109,5 +111,5 @@ export function CanvasGestureRenderWindow({
         // 框选只命中已绘制的连线，包括边缘平移补入的部分，排除隐藏连线和滚出批量表的单元格。
         if (selectableConnectionsRef) selectableConnectionsRef.current = visibleConnections.map(({ connection }) => connection);
     }, [selectableConnectionsRef, visibleConnections]);
-    return children(preview.nodes, visibleConnections);
+    return children(preview.nodes, visibleConnections, current?.zoomOutViewport);
 }

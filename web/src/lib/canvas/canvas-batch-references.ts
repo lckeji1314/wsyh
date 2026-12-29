@@ -96,11 +96,13 @@ export function syncBatchColumnReferences(nodes: CanvasNodeData[], connections: 
 
 /** Keep offscreen cell bindings in data, but do not draw their overlapping clipped tails. */
 export function filterBatchCellConnections<T extends { connection: CanvasConnection; to: CanvasNodeData }>(entries: T[], scrolls: Record<string, BatchScroll>, selectedId: string | null) {
-    return entries.filter((entry) => {
+    const visible = entries.filter((entry) => {
         if (entry.connection.id === selectedId || !parseBatchCellHandle(entry.connection.toHandleId)) return true;
         const anchor = batchCellAnchor(entry.to, entry.connection.toHandleId, scrolls[entry.to.id]);
         return Boolean(anchor && !anchor.clipped);
     });
+    // 普通画布悬停和选中时没有裁剪变化，保留引用让图形层复用连线索引。
+    return visible.length === entries.length ? entries : visible;
 }
 
 /** Row references are the source of truth. Preserve existing edge IDs when the binding is unchanged. */

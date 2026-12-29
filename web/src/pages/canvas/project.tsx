@@ -1880,31 +1880,60 @@ function CanvasViewportPage() {
     const duplicateNodeFromContent = useCallback((node: CanvasNodeData) => duplicateNode(node.id), [duplicateNode]);
     const deleteNodeFromContent = useCallback((node: CanvasNodeData) => deleteNodes(new Set([node.id])), [deleteNodes]);
     const updateNodeFromContent = useCallback((nodeId: string, update: (node: CanvasNodeData) => CanvasNodeData) => {
-        setNodesState((current) => {
-            const next = updateCanvasNode(current, nodeId, update);
-            nodesRef.current = next;
-            return next;
-        });
+        // 与媒体合批共用同步基线，避免尚未渲染的节点编辑被下一批测量覆盖。
+        const current = nodesRef.current;
+        const next = updateCanvasNode(current, nodeId, update);
+        if (next === current) return;
+        nodesRef.current = next;
+        setNodesState(next);
     }, []);
     const getNodeFromContent = useCallback((nodeId: string) => nodesRef.current.find((node) => node.id === nodeId), []);
     const pendingMediaUpdatesRef = useRef(new Map<string, (node: CanvasNodeData) => CanvasNodeData>());
     const mediaUpdateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const updateMediaNodeFromContent = useCallback((nodeId: string, update: (node: CanvasNodeData) => CanvasNodeData) => {
-        const previous = pendingMediaUpdatesRef.current.get(nodeId);
-        pendingMediaUpdatesRef.current.set(nodeId, previous ? (node) => update(previous(node)) : update);
-        if (mediaUpdateTimerRef.current) return;
-        mediaUpdateTimerRef.current = setTimeout(() => {
-            const updates = pendingMediaUpdatesRef.current;
-            pendingMediaUpdatesRef.current = new Map();
+    useEffect(
+        () => () => {
+            if (mediaUpdateTimerRef.current) clearTimeout(mediaUpdateTimerRef.current);
             mediaUpdateTimerRef.current = null;
-            if (!updates.size) return;
-            setNodesState((current) => {
+            pendingMediaUpdatesRef.current.clear();
+        },
+        [canvasStorageScope, projectId],
+    );
+    const updateMediaNodeFromContent = useCallback(
+        (nodeId: string, update: (node: CanvasNodeData) => CanvasNodeData) => {
+            if (getActiveUserScope() !== canvasStorageScope) return;
+            const previous = pendingMediaUpdatesRef.current.get(nodeId);
+            pendingMediaUpdatesRef.current.set(nodeId, previous ? (node) => update(previous(node)) : update);
+            if (mediaUpdateTimerRef.current) return;
+            mediaUpdateTimerRef.current = setTimeout(() => {
+                const updates = pendingMediaUpdatesRef.current;
+                pendingMediaUpdatesRef.current = new Map();
+                mediaUpdateTimerRef.current = null;
+                if (!updates.size || getActiveUserScope() !== canvasStorageScope) return;
+                const current = nodesRef.current;
                 const next = updateCanvasNodes(current, updates);
+                if (next === current) return;
+                // 原图尺寸是同一素材的固有属性。仅校正同源快照，不能把当前的位置、
+                // 提示词或其他编辑带回历史。节点外框实际变化时仍走正常撤销。
+                next.forEach((node, index) => {
+                    const before = current[index];
+                    if (before === node || node.type !== CanvasNodeType.Image || before.width !== node.width || before.height !== node.height) return;
+                    const { naturalWidth, naturalHeight, storageKey, content } = node.metadata ?? {};
+                    const source = storageKey || content;
+                    if (!source || !naturalWidth || !naturalHeight || (before.metadata?.naturalWidth === naturalWidth && before.metadata?.naturalHeight === naturalHeight)) return;
+                    reconcileNodeHistory(node.id, (snapshot) => {
+                        if (snapshot === before) return node;
+                        const meta = snapshot.metadata;
+                        if (snapshot.type !== node.type || (meta?.storageKey || meta?.content) !== source) return snapshot;
+                        if (meta?.naturalWidth === naturalWidth && meta.naturalHeight === naturalHeight) return snapshot;
+                        return { ...snapshot, metadata: { ...meta, naturalWidth, naturalHeight } };
+                    });
+                });
                 nodesRef.current = next;
-                return next;
-            });
-        }, 120);
-    }, []);
+                setNodesState(next);
+            }, 120);
+        },
+        [canvasStorageScope, reconcileNodeHistory],
+    );
     const updateNodeMetadataFromContent = useCallback(
         (nodeId: string, patch: CanvasNodeMetadata) => {
             updateNodeFromContent(nodeId, (node) => ({ ...node, metadata: { ...node.metadata, ...patch } }));
@@ -3479,7 +3508,7 @@ function CanvasViewportPage() {
                                         filterConnections={filterSceneConnections}
                                         selectableConnectionsRef={selectableConnectionsRef}
                                     >
-                                        {(gestureNodes, visibleDisplayConnections) => (
+                                        {(gestureNodes, visibleDisplayConnections, zoomOutViewport) => (
                                             <CanvasViewport
                                                 interactive={canvasView === "canvas"}
                                                 zoomProfile={interaction.zoomProfile}
@@ -3538,6 +3567,7 @@ function CanvasViewportPage() {
                                                             nodeById={nodeById}
                                                             candidateNodes={candidateNodes}
                                                             gestureNodes={gestureNodes}
+                                                            zoomOutViewport={zoomOutViewport}
                                                             immediateRenderNodeIds={immediateRenderNodeIds}
                                                             renderViewBounds={renderViewBounds}
                                                             nodeRenderLODById={nodeRenderLODById}
