@@ -13,7 +13,6 @@
     --inspiration-cover-badge-bg: color-mix(in srgb, var(--color-neutral-950) 70%, transparent);
     --inspiration-cover-badge-border: color-mix(in srgb, var(--color-neutral-0) 16%, transparent);
     --inspiration-action-surface: color-mix(in srgb, var(--color-neutral-950) 50%, transparent);
-    --inspiration-action-surface-hover: color-mix(in srgb, var(--color-neutral-950) 72%, transparent);
 }
 .dark .inspiration-hall {
     --inspiration-label-color: var(--color-neutral-0);
@@ -1393,74 +1392,6 @@
         opacity: 1;
     }
 }
-.inspiration-card--sponsor .inspiration-card-cover {
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.12),
-        inset 0 0 0 1px color-mix(in srgb, var(--user-border-strong) 80%, transparent);
-}
-.inspiration-sponsor-link {
-    text-decoration: none;
-}
-.inspiration-sponsor-link:focus-visible {
-    outline: var(--stroke-2) solid var(--control-focus-ring);
-    outline-offset: var(--space-1);
-}
-.inspiration-card-sponsor-badge {
-    border-color: rgb(253 224 71 / 0.34);
-    background: rgb(24 18 8 / 0.78);
-    color: #fef3c7;
-}
-.inspiration-card-sponsor-ext {
-    position: absolute;
-    right: var(--space-2);
-    bottom: var(--space-2);
-    display: grid;
-    width: 28px;
-    height: 28px;
-    place-items: center;
-    border: 1px solid var(--inspiration-cover-badge-border);
-    border-radius: var(--r-full);
-    background: var(--inspiration-cover-badge-bg);
-    color: var(--color-neutral-0);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    transition:
-        transform var(--user-motion),
-        background-color var(--user-motion);
-}
-.inspiration-card--sponsor:hover .inspiration-card-sponsor-ext {
-    background: var(--inspiration-action-surface-hover);
-    transform: translateY(-1px);
-}
-.inspiration-card-sponsor-desc {
-    display: -webkit-box;
-    overflow: hidden;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-    line-height: 1.45;
-    overflow-wrap: anywhere;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 1;
-}
-.inspiration-card-sponsor-name {
-    overflow: hidden;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-    line-height: 1.4;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.inspiration-card-sponsor-tag {
-    flex: 0 0 auto;
-    padding: 1px 6px;
-    border: 1px solid var(--user-border);
-    border-radius: var(--r-full);
-    background: var(--user-surface-muted);
-    color: var(--user-ink-soft);
-    font-size: 11px;
-    line-height: 1.4;
-    white-space: nowrap;
-}
 .inspiration-pagination {
     display: flex;
     flex-wrap: wrap;
@@ -1524,7 +1455,6 @@
     cursor: not-allowed;
 }
 @media (prefers-reduced-motion: reduce) {
-    .inspiration-card-sponsor-ext,
     .inspiration-pagination-sizes button,
     .inspiration-feed-tab,
     .inspiration-hall-media-switch button,

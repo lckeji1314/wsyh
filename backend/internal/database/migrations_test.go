@@ -241,7 +241,7 @@ func TestInspirationPlaybackMigrationPreservesExistingSnapshot(t *testing.T) {
 	}
 }
 
-func TestRetireInspirationSourcesPreservesPreviewSponsorsAndMigrationHistory(t *testing.T) {
+func TestRetireInspirationSourcesAndSponsorsPreservesPreviewAndMigrationHistory(t *testing.T) {
 	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -254,11 +254,21 @@ func TestRetireInspirationSourcesPreservesPreviewSponsorsAndMigrationHistory(t *
 	if err := MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	// Recreate the applied V143-V145 boundary without changing their ledger rows.
+	retiredTables := []string{"inspiration_sponsors", "inspiration_sponsor_dailies", "inspiration_sponsor_receipts"}
+	for _, table := range retiredTables {
+		if db.Migrator().HasTable(table) {
+			t.Fatalf("new installation created retired table %s", table)
+		}
+	}
+	// Simulate an existing database with V144 recorded, before the two cleanup steps.
+	legacy := customSchemaMigration{Version: 144, Name: "inspiration_sponsors", Checksum: "sha256:inspiration-sponsors-v144", AppliedAt: time.Now().UTC().Truncate(time.Second)}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := db.AutoMigrate(&userInspirationV143{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Where("version = ?", 146).Delete(&customSchemaMigration{}).Error; err != nil {
+	if err := db.Where("version IN ?", []int64{146, 160}).Delete(&customSchemaMigration{}).Error; err != nil {
 		t.Fatal(err)
 	}
 	snapshot := `{"nodes":[{"type":"image","metadata":{"content":"https://example.com/image.png"}}]}`
@@ -266,13 +276,17 @@ func TestRetireInspirationSourcesPreservesPreviewSponsorsAndMigrationHistory(t *
 	if err := db.Create(&row).Error; err != nil {
 		t.Fatal(err)
 	}
-	sponsor := model.InspirationSponsor{ID: "retained-sponsor", Title: "Sponsor", SponsorName: "Partner", InspirationID: row.ID, StartsAt: time.Now().Add(-time.Hour), EndsAt: time.Now().Add(time.Hour), Revision: 2}
-	if err := db.Create(&sponsor).Error; err != nil {
-		t.Fatal(err)
-	}
-	stat := model.InspirationSponsorDaily{SponsorID: sponsor.ID, Day: "2026-12-11", Impressions: 6, Clicks: 2}
-	if err := db.Create(&stat).Error; err != nil {
-		t.Fatal(err)
+	for _, statement := range []string{
+		"CREATE TABLE inspiration_sponsors (id TEXT PRIMARY KEY, inspiration_id TEXT)",
+		"CREATE TABLE inspiration_sponsor_dailies (sponsor_id TEXT, day TEXT, PRIMARY KEY (sponsor_id, day))",
+		"CREATE TABLE inspiration_sponsor_receipts (id TEXT PRIMARY KEY)",
+		"INSERT INTO inspiration_sponsors VALUES ('old', 'retained')",
+		"INSERT INTO inspiration_sponsor_dailies VALUES ('old', '2026-12-11')",
+		"INSERT INTO inspiration_sponsor_receipts VALUES ('old')",
+	} {
+		if err := db.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	for range 2 {
 		if err := MigrateSchema(db); err != nil {
@@ -302,22 +316,14 @@ func TestRetireInspirationSourcesPreservesPreviewSponsorsAndMigrationHistory(t *
 	if db.Migrator().HasIndex(&userInspirationV143{}, "idx_user_inspirations_source_inspiration_id") {
 		t.Fatal("retired source index remains")
 	}
-	var savedStat model.InspirationSponsorDaily
-	if err := db.First(&savedStat, "sponsor_id = ? AND day = ?", stat.SponsorID, stat.Day).Error; err != nil || savedStat.Impressions != 6 || savedStat.Clicks != 2 {
-		t.Fatalf("sponsor statistics changed: %v", err)
+	for _, table := range retiredTables {
+		if db.Migrator().HasTable(table) {
+			t.Fatalf("retired table remains: %s", table)
+		}
 	}
-	for _, version := range []int64{143, 144} {
-		var ledger customSchemaMigration
-		if err := db.First(&ledger, "version = ?", version).Error; err != nil {
-			t.Fatal(err)
-		}
-		for _, item := range customSchemaMigrations {
-			if item.version == version {
-				if err := validateMigrationRecord(schemaMigration(ledger), item); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
+	var ledger customSchemaMigration
+	if err := db.First(&ledger, "version = ?", legacy.Version).Error; err != nil || ledger.Name != legacy.Name || ledger.Checksum != legacy.Checksum || !ledger.AppliedAt.Equal(legacy.AppliedAt) {
+		t.Fatalf("published migration changed: %+v, %v", ledger, err)
 	}
 }
 

@@ -75,9 +75,6 @@ var customSchemaMigrations = []migration{
 		return tx.AutoMigrate(&model.EmailBatch{}, &model.EmailBatchRecipient{})
 	}},
 	{version: 143, name: "inspiration_playback_sources", checksum: "sha256:inspiration-playback-sources-v143", apply: migrateInspirationPlayback},
-	{version: 144, name: "inspiration_sponsors", checksum: "sha256:inspiration-sponsors-v144", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.InspirationSponsor{}, &model.InspirationSponsorDaily{}, &model.InspirationSponsorReceipt{})
-	}},
 	{version: 145, name: "mcp_server_access_and_operations", checksum: "sha256:mcp-server-access-and-operations-v145", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.MCPAccessToken{}, &model.MCPOperation{})
 	}},
@@ -148,6 +145,14 @@ var customSchemaMigrations = []migration{
 	}},
 	{version: 159, name: "video_series", checksum: "sha256:video-series-v159", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.VideoSeries{}, &model.VideoSeriesResource{})
+	}},
+	{version: 160, name: "retire_inspiration_sponsors", checksum: "sha256:retire-inspiration-sponsors-v160", apply: func(tx *gorm.DB) error {
+		for _, table := range []string{"inspiration_sponsor_receipts", "inspiration_sponsor_dailies", "inspiration_sponsors"} {
+			if err := tx.Exec("DROP TABLE IF EXISTS " + table).Error; err != nil {
+				return fmt.Errorf("清理灵感赞助表 %s：%w", table, err)
+			}
+		}
+		return nil
 	}},
 }
 
@@ -485,6 +490,7 @@ var retiredCustomSchemaMigrations = []migration{
 	{version: 125, name: "creation_templates", checksum: "sha256:creation-templates-v125"},
 	{version: 126, name: "creation_template_review", checksum: "sha256:creation-template-review-v126"},
 	{version: 127, name: "creation_template_description", checksum: "sha256:creation-template-description-v127"},
+	{version: 144, name: "inspiration_sponsors", checksum: "sha256:inspiration-sponsors-v144"},
 }
 
 // Historical schemas keep released migrations executable after the runtime feature is removed.
@@ -764,8 +770,6 @@ func validateMixedMigrationStructure(tx *gorm.DB, name string) error {
 				return fmt.Errorf("灵感退场字段尚未清理：%s", column)
 			}
 		}
-	case "inspiration_sponsors":
-		tables = []any{&model.InspirationSponsor{}, &model.InspirationSponsorDaily{}, &model.InspirationSponsorReceipt{}}
 	case "user_inspirations":
 		tables = []any{&model.UserInspiration{}}
 		columns = []columnCheck{{&model.UserInspiration{}, []string{"owner_id", "client_id"}, false}}

@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { Alert, App, Button } from "antd";
 import { Award, ChevronLeft, ChevronRight, Clock, Flame, Heart, Play, Plus, Sparkles, Workflow } from "lucide-react";
 import { ListSearchInput } from "@/components/ui/base/list-search-input";
@@ -11,7 +10,6 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useAuthEntry } from "@/hooks/use-auth-entry";
 import { createClientUUID } from "@/lib/client-id";
 import { catalogIdOf, type CreationInspiration } from "@/lib/inspirations/catalog";
-import { getInspirationSponsors, type InspirationSponsorCard as InspirationSponsorCardData } from "@/services/api/inspiration-sponsors";
 import type { InspirationQuery, UserInspirationInput } from "@/services/api/inspirations";
 import { ApiError } from "@/services/api/request";
 import { useInspirationStore } from "@/stores/use-inspiration-store";
@@ -19,7 +17,6 @@ import { useUserStore, type LocalUser } from "@/stores/use-user-store";
 import { lazyModal } from "@/components/ui/lazy-surface";
 import { InspirationCover, isInspirationVideoWork, resolveInspirationAuthorName } from "./inspiration-cover";
 import type { InspirationCategoryChoice } from "./inspiration-editor-modal";
-import { InspirationSponsorCard } from "./inspiration-sponsor-card";
 import { useUserInspirations } from "./use-user-inspirations";
 import { useInspirationActions } from "./use-inspiration-actions";
 import "./inspirations.css";
@@ -28,18 +25,6 @@ const InspirationDetailModal = lazyModal(async () => (await import("./inspiratio
 const InspirationEditorModal = lazyModal(async () => (await import("./inspiration-editor-modal")).InspirationEditorModal);
 
 const PAGE_SIZE_OPTIONS = [24, 48, 72] as const;
-
-type InspirationGallerySlot = { kind: "inspiration"; item: CreationInspiration } | { kind: "sponsor"; card: InspirationSponsorCardData };
-
-function interleaveSponsorCards(items: CreationInspiration[], sponsors: InspirationSponsorCardData[]): InspirationGallerySlot[] {
-    const slots: InspirationGallerySlot[] = items.map((item) => ({ kind: "inspiration", item }));
-    if (!items.length || !sponsors.length) return slots;
-    for (const card of sponsors) {
-        const targetIndex = Math.min(Math.max(0, card.position - 1), slots.length);
-        slots.splice(targetIndex, 0, { kind: "sponsor", card });
-    }
-    return slots;
-}
 
 type InspirationFeedTab = "recommended" | "featured" | "latest" | "favorites";
 type InspirationMediaFilter = "all" | "video" | "image" | "canvas";
@@ -105,12 +90,6 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
         [page, pageSize, serverCategory, serverQueryText, mediaFilter, feedTab, favoriteFilterIds],
     );
     const remote = useUserInspirations(userId, shouldLoad, remoteParams);
-    const sponsorsQuery = useQuery({
-        queryKey: ["inspiration-sponsors", userId ?? "guest"],
-        queryFn: ({ signal }) => getInspirationSponsors(signal).then((result) => result.entries),
-        enabled: shouldLoad,
-        staleTime: 60_000,
-    });
 
     const [detail, setDetail] = useState<CreationInspiration | null>(null);
     const [detailLoading, setDetailLoading] = useState(false);
@@ -189,12 +168,6 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
         if (category === "all" || knownCategories.some((item) => item.value === category)) return knownCategories;
         return [{ value: category, label: category }, ...knownCategories];
     }, [category, knownCategories]);
-    const activeSponsors = useMemo(() => {
-        if (page !== 1 || feedTab === "favorites" || mediaFilter !== "all" || category !== "all" || Boolean(serverQueryText)) return [];
-        return sponsorsQuery.data ?? [];
-    }, [category, feedTab, mediaFilter, page, serverQueryText, sponsorsQuery.data]);
-
-    const galleryItems = useMemo(() => interleaveSponsorCards(entries, activeSponsors), [activeSponsors, entries]);
     const hasMore = Boolean(remote.pagination?.hasMore);
 
     const handlePageChange = (next: number, size: number) => {
@@ -381,14 +354,10 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
                             </div>
                         ))}
                     </div>
-                ) : galleryItems.length ? (
+                ) : entries.length ? (
                     <>
                         <div className="inspiration-gallery">
-                            {galleryItems.map((slot) => {
-                                if (slot.kind === "sponsor") {
-                                    return <InspirationSponsorCard key={`sponsor-${slot.card.id}-${slot.card.revision}`} card={slot.card} />;
-                                }
-                                const item = slot.item;
+                            {entries.map((item) => {
                                 const id = catalogIdOf(item);
                                 const owned = Boolean(item.ownerId && item.ownerId === userId);
                                 return <InspirationCard key={id} item={item} category={categoryLabel(item)} authorName={resolveInspirationAuthorName(item)} owned={owned} currentUser={owned ? currentUser : null} onOpen={() => void handleOpen(item)} />;

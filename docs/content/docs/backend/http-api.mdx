@@ -68,9 +68,9 @@ description: 信封、错误码与 OpenAPI
 
 所有云存储上传均登记存储位置。旧资源没有绑定时，仅在资源的供应商、Endpoint、Bucket 与平台配置完全一致，且当前用户的个人存储历史不匹配时，补齐平台归属后继续导出；明确个人配置版本、失效绑定或归属不明仍拒绝站内共享。补齐使用物理文件条件更新，不覆盖并发迁移或已有绑定。
 
-## 灵感分页与赞助
+## 灵感分页
 
-前端调用面为 `services/api/inspirations.ts` 和 `inspiration-sponsors.ts`。原有登录、图片／视频／画布投稿、审核与画布复制合同保持不变。
+前端通过 `services/api/inspirations.ts` 读取作品列表与详情，提交图片、视频或画布作品，并处理审核和画布复制。
 
 ### 分页与按需读取
 
@@ -81,17 +81,6 @@ description: 信封、错误码与 OpenAPI
 `listUserInspirations` 返回分页对象；`useUserInspirations` 可接收查询参数并保留 `pagination` 元数据。前端按 page/pageSize/q/category 请求并使用 hasMore 翻页，不把首批 entries 当作全部数据，也不循环预取所有页。当前不增加可复用／欣赏参考分类、外部平台播放器、来源关联或新的登录方式。
 
 既有推荐／最新／精选／收藏标签通过 `feed=recommended|latest|featured|favorites` 在服务端分页前排序筛选；`media=all|image|video|canvas` 同样在分页前筛选。收藏仍保存在本机账号隔离数据中，通过只读 `POST /inspirations/query` 提交相同分页字段与 `favoriteIds`（最多5000项、body最多400KiB），按收藏顺序分页，服务端再次校验作品可见性，不创建服务器收藏记录。普通读取继续使用GET。
-
-### 灵感赞助
-
-`GET /inspiration-sponsors` 返回 `{entries}`，最多3条，按 position、id 排序；position 是插入普通灵感列表的位置建议，前端不把它计入灵感分页。公开卡片仅含 id/title/description/sponsorName/coverUrl/targetUrl/position/revision/label。label 固定为“赞助”。关闭、删除、投放期外或关联灵感未审核时不展示。
-
-管理员通过 `GET/POST /admin/inspiration-sponsors` 分页读取／创建，`PUT /admin/inspiration-sponsors/:id` 更新，`DELETE .../:id?revision=N` 删除。更新提交完整配置和当前 revision，冲突409；单次投放最多366天。关联灵感时目标必须为该详情页，不能绕过审核。删除是下线标记，保留统计。
-
-`POST /inspiration-sponsors/:id/events` 提交 `{revision,type:impression|click}`，返回 `{accepted:boolean}`。先获取公开列表建立匿名HttpOnly访客Cookie；来源须通过本站CORS/Origin校验。按北京时间自然日＋卡片＋事件＋匿名访客去重，客户端只上报事件，不提交计数。曝光需前端达到可见条件再发，不在每次渲染时发送。
-
-`GET /admin/inspiration-sponsors/:id/stats?from=YYYY-MM-DD&to=YYYY-MM-DD` 返回 `{days:[{sponsorId,day,impressions,clicks}],timezone:"Asia/Shanghai"}`，最多366天；无事件日期不返回行。统计是匿名去重的运营参考，不是实际人数、成交、收入或计费凭据。删除Cookie可改变匿名身份，首版不承诺反作弊结算。
-
 
 ## 3D 模型任务
 

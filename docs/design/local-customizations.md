@@ -95,7 +95,7 @@
 | 自建灵感轻量预览 | 用户投稿列表只返回预览与筛选信息，含作者昵称和头像地址；点击后立即展示媒体及作者并异步读取不重复展示字段的制作详情，修订变化或下架时关闭过期详情，编辑保留资源标识；用户投稿搜索按名称和分类；后台列表显式读取审核摘要字段，不加载完整画布、提示词和参考素材，空引用返回数组 | `backend/internal/handler/user_inspiration.go`、`web/src/services/api/inspirations.ts`、`web/src/pages/inspirations/` |
 | 服务端自建灵感与审核 | 作者由后端登录身份写入，响应附真实昵称/头像；新建和编辑均待审，公众只读通过版本，作者可读本人待审/拒绝，管理员独立审核作品、素材与画布；编辑、审核按修订号校验；默认普通资源与灵感媒体上传上限放宽至 ≤ 200 MB（分片与直传均含边界）。编辑弹窗采用 `AppModal flush` 产品外壳与「图片作品 / 视频短片 / 画布模板」三向模式卡，分类字段使用高对比度输入配已有分类快捷胶囊点选，媒体采用 16:9 预览上传舱（图片仅作品、视频配双栏成片与截帧封面）；画布模板除冻结清洗快照及资源白名单外，支持可选指定视频/图片展示成片与封面（支持从视频成片截帧），未指定时服务端自动从画布快照提取首个图片封面与视频/图片节点成片并返回 `workKind`，不自动公开实时分享；预览和复制绑定同一修订，复制媒体进入使用者自己的存储。旧自建迁待审、旧文本可读但编辑须转换，旧关联画布由管理员显式准备快照；托管作品/封面/参考与快照资源均受引用保护，外部链接仍可能站外变更 | `backend/internal/inspirations/user_entries.go`、`backend/internal/app/user_inspiration_bridge.go`、`user_inspiration_review.go`、`upload_quota.go`、`backend/internal/platform/runtime_policy.go`、`backend/internal/handler/user_inspiration.go`、`backend/internal/canvas/canvas_share.go`、`backend/internal/repository/user_inspiration.go`、`resource_reference.go`、`backend/internal/model/models_inspiration.go`、`backend/internal/database/migration_custom.go`、`web/src/services/api/inspirations.ts`、`web/src/pages/inspirations/`、`web/src/pages/admin/inspirations/`、`web/src/pages/canvas/shared.tsx` |
 | 分享直达与画布投稿 | 分享只复制纯网址 `/inspirations/:id`，独立入口复用原作品详情、不挂载创作台或自动公告，旧查询链接直接跳转；单条预览复用既有详情可见性。画布分享中的发现上架入口替换为「上架灵感」，复用既有编辑器、当前画布预选和审核保存流程 | `web/src/router.tsx`、`web/src/pages/inspirations/shared.tsx`、`use-inspiration-actions.ts`、`inspiration-editor-modal.tsx`、`web/src/components/canvas/canvas-share-modal.tsx`、`web/src/pages/canvas/project.tsx`、`backend/internal/handler/user_inspiration.go` |
-| 灵感分页与赞助后端 | 仅保留服务器分页、轻量摘要、按需详情与画布，以及少量赞助投放、匿名日去重统计；保持原有登录、用户自建内容和图片／视频／画布模式。143历史迁移保留身份，146清理取消的来源字段；144赞助及145 MCP数据保留。列表分页与赞助管理页面已接入 | `backend/internal/app/user_inspiration_bridge.go`、`backend/internal/repository/user_inspiration.go`、`backend/internal/assets/inspiration_preview.go`、`backend/internal/app/inspiration_sponsors.go`、`backend/internal/handler/inspiration_sponsors.go`、`backend/internal/database/migration_custom.go`、`web/src/services/api/inspirations.ts`、`inspiration-sponsors.ts` |
+| 灵感大厅与作品分页 | 列表仅展示用户作品。保留图片、视频和画布投稿、审核、服务端筛选与分页、轻量摘要、按需读取详情和画布。迁移 143 保留分页索引与预览，146 清理旧来源字段 | `web/src/pages/inspirations/index.tsx`、`web/src/services/api/inspirations.ts`、`backend/internal/app/user_inspiration_bridge.go`、`backend/internal/repository/user_inspiration.go`、`backend/internal/assets/inspiration_preview.go`、`backend/internal/database/migration_custom.go` |
 | 导入画布媒体分享 | 普通分享和灵感快照保留经校验的 LibTV 官方 HTTPS 媒体直链及首帧，原片与预览地址分开；只读画布复用现有播放器按点击激活。旧空灵感快照通过编辑保存与审核新修订恢复，读取时不改写已审核内容 | `backend/internal/canvas/canvas_share.go`、`backend/internal/app/user_inspiration_bridge.go`、`web/src/components/canvas/read-only-canvas-stage.tsx` |
 
 游客只读取已审核的用户自建灵感。首页灵感推荐、公开详情、预览、公开画布和作者头像在浏览器残留失效会话时按游客读取，不额外暴露本人待审和未通过作品。明确指定账号仍须通过账号归属校验。作者可在有效登录状态下读取本人的待审和未通过作品；写操作继续要求相应身份和归属，管理员只能批准实际检查的修订。用户填写的公开媒体地址属于自建作品，不等于系统抓取外部灵感目录。
@@ -155,6 +155,8 @@
 测试隔离、发布验证适配、Agent 工具描述压缩和 policy/compiler 版本、技能引用读取，以及 Agent scope/插话 `runId` 衔接属于维护差异。合并时核对调用链，不把整个模块永久锁定为不可更新。
 
 ## 已退场或已采用官方实现
+
+- 灵感大厅赞助卡片、投放管理和曝光／点击统计已移除。定制迁移 160 清理三张专用表，144 仅用于校验旧库账本。合并时保留作品分页与审核，不恢复赞助入口、接口或建表逻辑。
 
 - 独立 `/welcome` 公开欢迎页、专属素材、后台开放开关、`/public/welcome` 接口及站点地图登记退场；保留首页创作区、登录注册与非欢迎页媒体，不随官方同步恢复该独立入口。
 
@@ -1700,3 +1702,9 @@
 
 - `backend/internal/canvas/user_data_page.go` 从画布中选取最多四张可预览图片，识别站内资源、公开分享副本和受信导入地址。`web/src/components/canvas/canvas-project-card.tsx` 在原拼图格内按比例裁切图片。合并时保留无可用图片时原来的前四个媒体节点及展示逻辑。
 - 隔离环境中通过画布列表、资源、分享与导入专项测试和前端类型检查。用同款画布的节点数据验证组件输出三格拼图，七种无图场景的预览数据与修改前一致。未做浏览器实测。
+
+### 2026-12-29 移除灵感大厅赞助功能
+
+- 本条替代此前保留赞助投放、统计和跨库复制的约定。`web/src/pages/inspirations/index.tsx` 直接按作品列表渲染，`web/src/router.tsx` 和后台导航移除赞助页，`backend/internal/handler/api.go` 不再注册相关接口。后续同步保留普通作品、分页、筛选、收藏和审核。
+- `backend/internal/database/migration_custom.go` 将 144 转为历史校验项，160 删除投放、每日统计和去重记录三张表。新库不建表，`backend/cmd/migrate-sqlite-postgres/main.go` 不复制这些表。保留用户作品、素材和通用管理员审计。
+- 隔离副本通过 35 项前端专项测试、Lint 和生产构建，产物中未发现赞助路由、请求和样式。后端灵感业务、HTTP 接口、OpenAPI、SQLite 新库与旧库重复迁移、历史账本和跨库复制清单专项检查通过。未连接真实 PostgreSQL，未做浏览器实测。

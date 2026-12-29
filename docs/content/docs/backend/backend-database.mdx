@@ -150,16 +150,15 @@ description: 影策后端核心持久化表与状态边界
 
 媒体提交沿用任务与账务事务、报价有效期、依赖与解析规格摘要、参考资源租约。`tasks.generation_id` 指向 MCP 操作，`agent_run_id` 留空，不创建助手模型步骤或聊天。画布草稿使用 `mcpDraftOperationId` 标记归属，提交后绑定真实任务；后台按操作记录恢复结果回写和过期清理。生成成功但回写失败单独记录，不自动重新收费生成。
 
-## 灵感列表预览与赞助（定制迁移143、144、146）
+## 灵感列表预览与旧表清理（定制迁移 143、144、146、160）
 
 `user_inspirations` 保留不对外返回的 `preview_image/preview_video`，从已冻结画布及资源白名单生成；升级时按主键25条一批回填，之后随提交／准备快照更新，列表不解析完整画布。公开状态与作者分页索引保留。hasReferences/hasCanvas是摘要查询投影，不落独立列。
 
 143 曾在开发库执行，名称与校验值保留，仅以冻结迁移结构重放历史字段。146 删除已取消的 `playback_source/douyin_video_id/source_url/source_author/source_inspiration_id` 五列及来源索引；不删除用户账号、作品、快照、资源和迁移历史，不恢复抖音登录或播放器代码。空库顺序重放后同样由146清理。
 
-144 创建 `inspiration_sponsors`（投放内容、关联灵感、顺序、起止时间、启停、revision及软删除标记）、`inspiration_sponsor_dailies`（sponsor_id＋day复合主键，曝光／点击聚合）和 `inspiration_sponsor_receipts`（哈希幂等键＋expires_at）。北京时间自然日去重，收据不保存原始访客Cookie或IP，7天后按索引分批清理；每日统计保留。投放编辑／下线有管理员审计，统计写入与幂等收据同事务。146保留上述表、统计及其他有效数据。
+定制迁移 160 在同一事务中删除 `inspiration_sponsors`、`inspiration_sponsor_dailies` 和 `inspiration_sponsor_receipts`，永久清除投放配置、每日统计、去重记录及相关索引。用户作品、预览、素材和通用管理员审计记录保留。
 
-升级使用既有备份、`migrate-schema up` 和 `migrate-schema verify` 流程；本次代码撤回不直接执行运行中数据库迁移。
-
+旧库保留迁移 144 的名称和校验值。新库跳过 144，不创建这三张表，SQLite 迁往 PostgreSQL 时也不再复制它们。升级前请备份数据库，随后按现有流程执行 `migrate-schema up` 和 `migrate-schema verify`。
 
 ## 会员卡（扩展迁移 5）
 

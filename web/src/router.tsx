@@ -55,7 +55,6 @@ const DatabaseBackupSettingsPage = lazyAdminPage(() => import("@/pages/admin/set
 const ArkPrivateAssetsSettingsPage = lazyAdminPage(() => import("@/pages/admin/settings/ark-private-assets-settings-page"));
 const ResponseInterceptionSettingsPage = lazyAdminPage(() => import("@/pages/admin/settings/response-interception-settings-page"));
 const ThirdPartySettingsPage = lazyAdminPage(() => import("@/pages/admin/settings/libtv-settings-page"));
-const AdminInspirationSponsorsPage = lazyAdminPage(() => import("@/pages/admin/inspirations/sponsors-page"));
 const WorkbenchToolsPage = lazyAdminPage(() => import("@/pages/admin/workbench-tools/workbench-tools-page"));
 const AdminInspirationsPage = lazyAdminPage(() => import("@/pages/admin/inspirations/inspirations-page"));
 const PoseLibraryAdminPage = lazyAdminPage(() => import("@/pages/admin/pose-library/pose-library-page"));
@@ -124,7 +123,6 @@ registerAdminRoutePreloaders({
     "/admin/official-assets": AdminOfficialAssetsPage,
     "/admin/official-asset-recommendations": AdminOfficialAssetRecommendationsPage,
     "/admin/inspirations": AdminInspirationsPage,
-    "/admin/inspiration-sponsors": AdminInspirationSponsorsPage,
     "/admin/pose-library": PoseLibraryAdminPage,
     "/admin/announcements": AnnouncementsPage,
     "/admin/banner-announcements": BannerAnnouncementsPage,
@@ -400,7 +398,6 @@ const routes: RouteObject[] = [
                     { path: "mcp", element: <AdminMCPPage /> },
                     { path: "workbench-tools", element: <WorkbenchToolsPage /> },
                     { path: "inspirations", element: <AdminInspirationsPage /> },
-                    { path: "inspiration-sponsors", element: <AdminInspirationSponsorsPage /> },
                     { path: "pose-library", element: <PoseLibraryAdminPage /> },
                     { path: "skills", element: <AdminSkillsPage /> },
                     { path: "skills/:skillId/edit", element: <AdminSkillWorkbenchPage /> },

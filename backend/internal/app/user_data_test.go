@@ -21,9 +21,9 @@ import (
 	"yingce/backend/internal/storage"
 )
 
-func TestInspirationPaginationAndSponsorDelivery(t *testing.T) {
+func TestInspirationPagination(t *testing.T) {
 	db := newInspirationReferenceTestDB(t)
-	if err := db.AutoMigrate(&model.UserInspiration{}, &model.InspirationSponsor{}, &model.InspirationSponsorDaily{}, &model.InspirationSponsorReceipt{}); err != nil {
+	if err := db.AutoMigrate(&model.UserInspiration{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(&model.Resource{}); err != nil {
@@ -77,51 +77,6 @@ func TestInspirationPaginationAndSponsorDelivery(t *testing.T) {
 	filtered, err = svc.UserInspirations("", model.InspirationQuery{Page: 1, PageSize: 24, Feed: "favorites", FavoriteIDs: []string{hidden.ID, entry.ID}})
 	if err != nil || len(filtered) != 1 || filtered[0].ID != entry.ID {
 		t.Fatal("favorite filter bypassed visibility")
-	}
-	now := time.Now()
-	draft := InspirationSponsorInput{Title: "Partner", SponsorName: "Studio", CoverURL: "https://example.com/card.png", TargetURL: "https://example.com/offer", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour), Enabled: true}
-	if _, err := svc.SaveInspirationSponsor(nil, "", draft); err == nil {
-		t.Fatal("non-admin created sponsor")
-	}
-	sponsor, err := svc.SaveInspirationSponsor(admin, "", draft)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cards, err := svc.InspirationSponsors()
-	if err != nil || len(cards) != 1 || cards[0].Label != "赞助" {
-		t.Fatalf("delivery: %#v %v", cards, err)
-	}
-	visitor := strings.Repeat("a", 64)
-	for i := 0; i < 2; i++ {
-		accepted, err := svc.RecordInspirationSponsorEvent(sponsor.ID, 1, "impression", visitor)
-		if err != nil || accepted != (i == 0) {
-			t.Fatalf("dedupe %d: %v %v", i, accepted, err)
-		}
-	}
-	if accepted, err := svc.RecordInspirationSponsorEvent(sponsor.ID, 1, "click", visitor); err != nil || !accepted {
-		t.Fatal(err)
-	}
-	day := now.In(sponsorTimezone).Format("2006-01-02")
-	stats, err := svc.InspirationSponsorStats(admin, sponsor.ID, day, day)
-	if err != nil || len(stats) != 1 || stats[0].Impressions != 1 || stats[0].Clicks != 1 {
-		t.Fatalf("stats: %#v %v", stats, err)
-	}
-	draft.InspirationID = entry.ID
-	draft.TargetURL = "/inspirations/" + entry.ID
-	draft.Revision = sponsor.Revision
-	sponsor, err = svc.SaveInspirationSponsor(admin, sponsor.ID, draft)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(&model.UserInspiration{}).Where("id = ?", entry.ID).Update("status", model.InspirationPending).Error; err != nil {
-		t.Fatal(err)
-	}
-	cards, err = svc.InspirationSponsors()
-	if err != nil || len(cards) != 0 {
-		t.Fatal("sponsor bypassed review")
-	}
-	if _, err := svc.RecordInspirationSponsorEvent(sponsor.ID, sponsor.Revision, "click", visitor); err == nil {
-		t.Fatal("unpublished sponsor accepted event")
 	}
 }
 
