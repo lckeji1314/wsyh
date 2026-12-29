@@ -1510,7 +1510,7 @@ Agent 的 `generate_media`、`generate_media_batch` 和媒体审批设置使用�
 
 | 接口 | 行为 |
 | --- | --- |
-| `GET /canvas-projects?page=1&pageSize=3&sort=updated&excludePurpose=tutorial` | 分页返回 `{ projects, total, page, pageSize, hasMore }`。`excludePurpose` 仅支持 `tutorial`，在计数和分页前排除教程画布；普通画布保留。摘要含可选 `purpose`。不传 `page` 时返回未分页列表，分页筛选不生效。 |
+| `GET /canvas-projects?page=1&pageSize=3&sort=updated&excludePurpose=tutorial` | 分页返回 `{ projects, total, page, pageSize, hasMore }`。`excludePurpose` 仅支持 `tutorial`，在计数和分页前排除教程画布；普通画布保留。摘要含可选 `purpose`。`previewNodes` 最多返回四项，优先选择带有 `metadata.storageKey` 或受信 `metadata.previewContent` 的图片。没有可用图片时仍返回原顺序的前四个图片或视频节点。不传 `page` 时返回未分页列表，分页筛选不生效。 |
 | `GET /canvas-projects/:id` | 返回当前完整画布及权威 `revision`；响应包含基于数据库版本的弱 `ETag` 和 `Cache-Control: private, no-cache`。请求可用 `If-None-Match` 做条件读取，版本未变化时返回 `304`。 |
 | `PATCH /canvas-projects/:id/operations` | 接收 `{ mutationId, baseRevision?, operations[] }`，返回当前项目摘要和 `mutationId`。支持 `create_canvas`、`create_node`、`patch_node`、`remove_node`、`create_connection`、`update_connection`、`remove_connection`、`set_field`。 |
 | `DELETE /canvas-projects/:id` | 显式删除画布。删除后迟到的更新不会重新创建画布；只有新的 `create_canvas` 操作可以显式创建同 ID 画布。 |

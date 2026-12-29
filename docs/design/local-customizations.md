@@ -65,6 +65,7 @@
 | 顶栏积分来源 | 个人空间始终使用钱包的通用、图片和视频可用积分合计，不受团队功能开关影响；团队空间仅使用当前成员的团队额度。加载时显示未知状态，保留零值、负值及原有显示精度；空间划拨接口的通用积分含义保持 | `web/src/components/layout/workspace-top-bar.tsx`、`web/src/hooks/use-wallet-balance.ts` |
 | 画布列表 | 保留搜索、项目筛选、排序和重置，不显示单独的「创作历史」按钮和抽屉。保留全局创作历史与编辑器内的生成历史。 | `web/src/pages/canvas/index.tsx` |
 | 侧栏创作/画布历史 | 置顶、单击铅笔改名、导出、删除和状态挂载，移除侧栏历史搜索输入框，文本类记录使用 `Bot`（Agent）图标；保留游客/团队入口条件及紧凑列表，不恢复官方抽屉、日期分组、摘要和逐条时间标签 | `web/src/components/layout/workspace-sidebar-history.tsx`、`workspace-sidebar-history.css`、`workspace-sidebar-extension.tsx`、`web/src/hooks/use-creation-sidebar-history.ts`、`use-sidebar-canvas-actions.ts` |
+| 创作台最近画布封面 | 优先选取可预览的图片，包括导入图和同款图。单图按比例铺满，多图沿用原拼图。没有可用图片时保留原有节点、视频和空画布预览。 | `backend/internal/canvas/user_data_page.go`、`web/src/components/canvas/canvas-project-card.tsx` |
 | 历史同步展示 | 后台跨设备同步、账号隔离、冲突备份与串行持久化继续执行；创作页面不显示同步状态、查看历史副本及历史读取失败文案，读取不可用时保留重试；最近画布和技能读取错误同样只保留重试操作。上传与生成写操作仍反馈实际结果 | `web/src/services/creation-conversation-history.ts`、`creation-history-sync.ts`、`web/src/pages/create/` |
 | 账户和签到 | 头像菜单保留40px头像、14px/600昵称、邮箱及用户组徽章，“个人设置”（原“个人主页”）为轻文字按钮，悬停出现浅底并进入个人设置页；问题反馈复用原弹窗并在账户浮层外挂载。“团队创作”位于推广中心上方，按真实空间显示名称及完整可用余额，空间名可省略、余额可换行但不截断或降低精度，读取失败不显示为零，遵循团队与积分开关。存储改为无强描边的信息行，保留HardDrive线性图标、已用/总量、管理空间及加载/重试/容量状态，已用值突出、总额辅助，不恢复积分块或独立容量卡。操作与更新日志、深色模式统一36px行高/16px图标/12px间距/13px文字；触控主行44px，主题整行可切换。退出登录固定最后，未悬停默认即为错误红色（文字与图标同色），悬停与键盘焦点叠加柔红底色并保留loading。账户菜单支持键盘打开进入首个链接、Escape返回头像，日志门户的Escape由弹窗自身处理。侧栏独立容量块继续移除；签到保留“每日积分”文案，小额奖励最多六位小数 | `web/src/components/layout/workspace-account-card.tsx`、`workspace-account-card.css`、`workspace-account-menu.tsx`、`workspace-sidebar-checkin.tsx`、`web/src/lib/sidebar-checkin.ts`、`web/src/lib/workspace-routes.ts` |
 | 页内头像复用 | 自上传头像按当前账号与完整头像版本 URL 合并请求并共享一份已解码 Blob URL；顶栏、账户弹窗和设置页复用，不写入 localStorage 或 IndexedDB。退出、账号/头像版本/默认模式变化或会话失效时取消在途请求并回收旧对象 URL；第三方头像保留原图片展示方式 | `web/src/components/layout/user-avatar.tsx`、`web/src/services/user-avatar-cache.ts` |
@@ -1694,3 +1695,8 @@
 - 登录页与弹窗共用 `web/src/components/auth/auth-login-form.tsx` 和 `verification-fields.tsx`。新用户验证邮箱或手机号后，凭一次性注册凭据完成注册，双重验证只向另一项发码。邮箱找回密码的受理提示增加注册指引，未注册邮箱仍不发找回邮件。
 - 与官方同步时保留 `backend/internal/auth/verification.go`、`auth.go` 和 `backend/internal/repository/notifications.go` 中的注册策略复核与凭据消费。核验登录码后不提前创建新用户或登录会话，注册凭据不延长原有效期。已有账号沿用原有登录与两步验证，发码限额不变。
 - 隔离验证通过后端认证包、注册与登录相关的仓储和 HTTP 测试、分层检查，以及前端认证交互、六种语言文案和类型检查。邮件与短信使用模拟投递。
+
+### 2026-12-29 创作台画布封面取图
+
+- `backend/internal/canvas/user_data_page.go` 从画布中选取最多四张可预览图片，识别站内资源、公开分享副本和受信导入地址。`web/src/components/canvas/canvas-project-card.tsx` 在原拼图格内按比例裁切图片。合并时保留无可用图片时原来的前四个媒体节点及展示逻辑。
+- 隔离环境中通过画布列表、资源、分享与导入专项测试和前端类型检查。用同款画布的节点数据验证组件输出三格拼图，七种无图场景的预览数据与修改前一致。未做浏览器实测。

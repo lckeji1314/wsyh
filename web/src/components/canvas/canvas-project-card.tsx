@@ -170,11 +170,12 @@ export function CanvasProjectCard({ project, projectName, variant = "library", r
  * quiet：内容库卡片用的安静占位。空白画布与仅视频画布共用同一张浅渐变底 + 42px 图标 tile，
  * 不再输出「空白画布 / 等待第一幕」文案；其他调用方保持原有占位。
  */
-export function ProjectPreview({ project, preferLatestImage = false, quiet = false, mosaic = false }: { project: Pick<CanvasProject, "id" | "nodes">; preferLatestImage?: boolean; quiet?: boolean; mosaic?: boolean }) {
+export function ProjectPreview({ project, preferLatestImage = false, quiet = false, mosaic }: { project: Pick<CanvasProject, "id" | "nodes">; preferLatestImage?: boolean; quiet?: boolean; mosaic?: boolean }) {
     const syncProgress = useSyncProgressStore((state) => state.syncingProjects[project.id]);
     const isSyncing = Boolean(syncProgress && (syncProgress.phase === "uploading" || syncProgress.phase === "saving"));
     const media = projectPreviewMedia(project.nodes, preferLatestImage);
-    const mosaicItems = mosaic ? projectPreviewMediaList(project.nodes, 3, preferLatestImage) : [];
+    const showMosaic = mosaic ?? (preferLatestImage && media?.node.type === CanvasNodeType.Image);
+    const mosaicItems = showMosaic ? projectPreviewMediaList(project.nodes, 3, preferLatestImage) : [];
     const quietPlaceholder = (icon: ReactNode, kind: "empty" | "video") => (
         <div className="canvas-project-placeholder size-full" data-kind={kind}>
             <span className="canvas-project-placeholder-tile">{icon}</span>
@@ -311,7 +312,19 @@ export function projectPreviewMediaList(nodes: CanvasNodeData[], limit: number, 
 
 function ProjectPreviewTile({ media }: { media: ProjectPreviewMedia }) {
     if (media.node.type !== CanvasNodeType.Video) {
-        return <CachedResourceImage storageKey={media.storageKey} src={media.url} variant="thumbnail" alt="" loading="lazy" decoding="async" fallback={<MediaPlaceholder failed />} loadingFallback={<span className="canvas-project-mosaic-loading" />} />;
+        return (
+            <CachedResourceImage
+                storageKey={media.storageKey}
+                src={media.url}
+                variant="thumbnail"
+                alt=""
+                loading="lazy"
+                decoding="async"
+                className="block size-full object-cover"
+                fallback={<MediaPlaceholder failed />}
+                loadingFallback={<span className="canvas-project-mosaic-loading" />}
+            />
+        );
     }
     return <ProjectPreviewVideoFrame media={media} />;
 }
