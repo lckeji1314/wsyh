@@ -20,13 +20,27 @@ import (
 
 type VerificationRequest struct {
 	CaptchaProof
-	RemoteIP string `json:"-"`
-	Purpose  string `json:"purpose"`
-	Method   string `json:"method"`
-	Email    string `json:"email"`
-	Phone    string `json:"phone"`
-	Password string `json:"password"`
+	RemoteIP           string `json:"-"`
+	Purpose            string `json:"purpose"`
+	Method             string `json:"method"`
+	Email              string `json:"email"`
+	Phone              string `json:"phone"`
+	Password           string `json:"password"`
+	AutoRegister       bool   `json:"autoRegister"`
+	RegistrationTicket string `json:"registrationTicket"`
 }
+
+const verifiedRegistrationPurpose = "register_verified"
+
+// PendingRegistration 只证明用户已验证一项联系方式，不是登录会话。
+type PendingRegistration struct {
+	RegistrationTicket string `json:"registrationTicket"`
+	VerifiedMethod     string `json:"verifiedMethod"`
+	RemainingMethod    string `json:"remainingMethod,omitempty"`
+	Email              string `json:"email,omitempty"`
+	Phone              string `json:"phone,omitempty"`
+}
+
 type VerificationTicket struct {
 	Ticket     string `json:"ticket"`
 	ExpiresIn  int    `json:"expiresIn"`
@@ -90,6 +104,52 @@ func (s *Service) checkVerificationPolicy(p VerificationPolicy, purpose, method 
 	}
 	return nil
 }
+
+// 验证码登录转注册仍受原注册方式、邮箱域名和账号占用约束。首个管理员走原初始化流程。
+func (s *Service) checkLoginRegistration(p VerificationPolicy, method, email, phone string) error {
+	_, registration, err := s.readRegistrationSetting()
+	if err != nil {
+		return err
+	}
+	if !registration.Enabled || !p.allows("login", method) {
+		return kernel.Forbidden("当前未开放此方式注册")
+	}
+	if !p.SMSAndEmailRegistration && !p.allows("register", method) && !(method == "email" && !registration.verificationRequired()) {
+		return kernel.Forbidden("当前未开放此方式注册")
+	}
+	count, err := s.repo.UserCount()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return kernel.Forbidden("请先创建本地管理员账号")
+	}
+	if method == "sms" || p.SMSAndEmailRegistration {
+		available, err := s.smsAvailable("register")
+		if err != nil {
+			return err
+		}
+		if !available {
+			return kernel.Forbidden("短信注册暂不可用")
+		}
+	}
+	if method == "sms" && p.SMSAndEmailRegistration {
+		available, err := s.EmailEnabled()
+		if err != nil {
+			return err
+		}
+		if !available {
+			return kernel.Forbidden("邮箱注册暂不可用")
+		}
+	}
+	if email != "" {
+		if err := s.validateRegistrationEmailDomain(email); err != nil {
+			return err
+		}
+	}
+	return s.contactAvailable(email, phone, "")
+}
+
 func (s *Service) StartVerification(ctx context.Context, actor *model.User, req VerificationRequest) (*VerificationTicket, error) {
 	if req.Purpose == "login" || req.Purpose == "register" || req.Purpose == passwordResetPurpose {
 		if err := s.VerifyCaptcha(ctx, req.CaptchaProof, req.RemoteIP); err != nil {
@@ -100,7 +160,20 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkVerificationPolicy(p, req.Purpose, req.Method); err != nil {
+	registrationSessionID := ""
+	if req.RegistrationTicket != "" {
+		if req.Purpose != "register" || !p.SMSAndEmailRegistration {
+			return nil, invalidVerification()
+		}
+		verified, err := s.loadRegistrationTicket(p, req.RegistrationTicket)
+		if err != nil {
+			return nil, err
+		}
+		if req.Method != remainingRegistrationMethod(p, verified.Method) {
+			return nil, invalidVerification()
+		}
+		registrationSessionID = verified.ID
+	} else if err := s.checkVerificationPolicy(p, req.Purpose, req.Method); err != nil {
 		return nil, err
 	}
 	email, phone := "", ""
@@ -146,10 +219,10 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 		userID = actor.ID
 		credentialHash = repository.ProfileCredentialHash(actor.PasswordHash)
 	}
-	// Existing, active, verified contacts only. Responses do not disclose whether
-	// an account exists; unknown accounts receive an unusable, equally shaped ticket.
-	existingAccount := req.Purpose == "login" || req.Purpose == passwordResetPurpose
-	if existingAccount {
+	// 仅“确实不存在”可以转注册。已占用但停用、未验证的联系方式仍只返回不可用票据。
+	accountRequest := req.Purpose == "login" || req.Purpose == passwordResetPurpose
+	forRegistration := false
+	if accountRequest {
 		var user *model.User
 		if email != "" {
 			user, err = s.repo.UserByEmail(email)
@@ -159,14 +232,20 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
 		}
-		if err == nil && user.Status == model.UserStatusActive && ((email != "" && user.EmailVerifiedAt != nil) || (phone != "" && user.PhoneVerifiedAt != nil)) {
+		if errors.Is(err, gorm.ErrRecordNotFound) && req.Purpose == "login" && req.AutoRegister {
+			eligibilityErr := s.checkLoginRegistration(p, req.Method, email, phone)
+			var appErr *kernel.AppError
+			if eligibilityErr != nil && (!errors.As(eligibilityErr, &appErr) || (appErr.Status != 400 && appErr.Status != 403)) {
+				return nil, eligibilityErr
+			}
+			forRegistration = eligibilityErr == nil
+		} else if err == nil && user.Status == model.UserStatusActive && ((email != "" && user.EmailVerifiedAt != nil) || (phone != "" && user.PhoneVerifiedAt != nil)) {
 			if req.Purpose != passwordResetPurpose || user.PasswordHash != "" {
 				userID = user.ID
 				credentialHash = repository.ProfileCredentialHash(user.PasswordHash)
 			}
 		}
-	}
-	if !existingAccount {
+	} else {
 		if err := s.contactAvailable(email, phone, userID); err != nil {
 			return nil, err
 		}
@@ -177,6 +256,7 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 	}
 	now := time.Now()
 	v := &model.AuthVerification{ID: kernel.NewID(), TokenHash: HashToken(hex.EncodeToString(secret)), Purpose: req.Purpose, Method: req.Method, UserID: userID, CredentialHash: credentialHash, Email: email, Phone: phone, PolicyHash: p.hash(), CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}
+	v.SessionID = registrationSessionID
 	var emailCode, smsCode string
 	if email != "" {
 		emailCode, err = randomNumericCode(6)
@@ -209,9 +289,9 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 		return nil, err
 	}
 	ticket := &VerificationTicket{Ticket: v.ID + "." + hex.EncodeToString(secret), ExpiresIn: 600, RetryAfter: 60}
-	if existingAccount {
+	if accountRequest {
 		// 公开登录和找回密码始终返回相同的受理结果。只有投递成功的票据才可验证。
-		if userID != "" {
+		if userID != "" || forRegistration {
 			s.dispatchAccountVerificationAsync(ctx, v, emailCode, smsCode)
 		}
 		return ticket, nil
@@ -299,8 +379,8 @@ func (s *Service) contactAvailable(email, phone, ownID string) error {
 func invalidVerification() error {
 	return kernel.BadAuthRequest("验证码错误、已失效或验证次数已用尽，请重新获取")
 }
-func (s *Service) verifyTicket(purpose string, req VerificationConfirm) (*model.AuthVerification, error) {
-	id, secret, ok := strings.Cut(req.Ticket, ".")
+func (s *Service) loadVerificationTicket(purpose, ticket string) (*model.AuthVerification, error) {
+	id, secret, ok := strings.Cut(ticket, ".")
 	if !ok || len(secret) != 64 || len(id) > 36 {
 		return nil, invalidVerification()
 	}
@@ -312,6 +392,18 @@ func (s *Service) verifyTicket(purpose string, req VerificationConfirm) (*model.
 		return nil, err
 	}
 	if !hmac.Equal([]byte(v.TokenHash), []byte(HashToken(secret))) || v.Purpose != purpose {
+		return nil, invalidVerification()
+	}
+	return v, nil
+}
+
+func (s *Service) verifyTicket(purpose string, req VerificationConfirm) (*model.AuthVerification, error) {
+	v, err := s.loadVerificationTicket(purpose, req.Ticket)
+	if err != nil {
+		return nil, err
+	}
+	if v.SessionID != "" {
+		// 双验补发的验证码只能与原注册凭据一起使用。
 		return nil, invalidVerification()
 	}
 	p, err := s.verificationPolicy()
@@ -333,6 +425,10 @@ func (s *Service) verifyTicket(purpose string, req VerificationConfirm) (*model.
 	if p.hash() != v.PolicyHash {
 		return nil, kernel.BadAuthRequest("验证策略已更新，请重新获取验证码")
 	}
+	return s.verifyTicketCode(v, req)
+}
+
+func (s *Service) verifyTicketCode(v *model.AuthVerification, req VerificationConfirm) (*model.AuthVerification, error) {
 	if err := s.repo.AttemptAuthVerification(v.ID, time.Now()); err != nil {
 		if errors.Is(err, repository.ErrVerificationInvalid) {
 			return nil, invalidVerification()
@@ -359,6 +455,101 @@ func (s *Service) verifyTicket(purpose string, req VerificationConfirm) (*model.
 	}
 	return v, nil
 }
+
+func remainingRegistrationMethod(p VerificationPolicy, verified string) string {
+	if !p.SMSAndEmailRegistration {
+		return ""
+	}
+	if verified == "email" {
+		return "sms"
+	}
+	return "email"
+}
+
+// 首次核码后即消费登录票据。注册只接收新凭据，不要求再次提交原验证码，
+// 即使用户在第 5 次尝试时才输入正确，也可以继续完成注册。
+func (s *Service) beginVerifiedRegistration(v *model.AuthVerification) (*AuthSessionResult, error) {
+	p, err := s.verificationPolicy()
+	if err != nil {
+		return nil, err
+	}
+	if v.PolicyHash != p.hash() {
+		return nil, invalidVerification()
+	}
+	if err := s.checkLoginRegistration(p, v.Method, v.Email, v.Phone); err != nil {
+		return nil, err
+	}
+	secret := RandomToken()
+	proof := &model.AuthVerification{
+		ID: kernel.NewID(), TokenHash: HashToken(secret), Purpose: verifiedRegistrationPurpose,
+		Method: v.Method, Email: v.Email, Phone: v.Phone, PolicyHash: v.PolicyHash,
+		Ready: true, CreatedAt: time.Now(), ExpiresAt: v.ExpiresAt,
+	}
+	if err := s.repo.ExchangeLoginVerification(v.ID, proof); err != nil {
+		if errors.Is(err, repository.ErrVerificationInvalid) {
+			return nil, invalidVerification()
+		}
+		return nil, err
+	}
+	return &AuthSessionResult{Registration: &PendingRegistration{
+		RegistrationTicket: proof.ID + "." + secret, VerifiedMethod: proof.Method,
+		RemainingMethod: remainingRegistrationMethod(p, proof.Method), Email: proof.Email, Phone: proof.Phone,
+	}}, nil
+}
+
+func (s *Service) loadRegistrationTicket(p VerificationPolicy, ticket string) (*model.AuthVerification, error) {
+	proof, err := s.loadVerificationTicket(verifiedRegistrationPurpose, ticket)
+	if err != nil {
+		return nil, err
+	}
+	if !proof.Ready || proof.UsedAt != nil || !proof.ExpiresAt.After(time.Now()) || proof.PolicyHash != p.hash() {
+		return nil, invalidVerification()
+	}
+	if err := s.checkLoginRegistration(p, proof.Method, proof.Email, proof.Phone); err != nil {
+		return nil, err
+	}
+	return proof, nil
+}
+
+func (s *Service) registrationVerification(req RegisterRequest) (*model.AuthVerification, error) {
+	confirm := VerificationConfirm{Ticket: req.Ticket, EmailCode: req.EmailCode, SMSCode: req.SMSCode}
+	if req.RegistrationTicket == "" {
+		return s.verifyTicket("register", confirm)
+	}
+	p, err := s.verificationPolicy()
+	if err != nil {
+		return nil, err
+	}
+	proof, err := s.loadRegistrationTicket(p, req.RegistrationTicket)
+	if err != nil {
+		return nil, err
+	}
+	if !p.SMSAndEmailRegistration {
+		if req.Ticket != "" {
+			return nil, invalidVerification()
+		}
+		return proof, nil
+	}
+	supplement, err := s.loadVerificationTicket("register", req.Ticket)
+	if err != nil {
+		return nil, err
+	}
+	if supplement.SessionID != proof.ID || supplement.Method != remainingRegistrationMethod(p, proof.Method) || supplement.PolicyHash != proof.PolicyHash {
+		return nil, invalidVerification()
+	}
+	if _, err := s.verifyTicketCode(supplement, confirm); err != nil {
+		return nil, err
+	}
+	// 合并的联系方式只来自两张服务端票据，随后与注册表单逐项核对。
+	supplement.Method = "sms_email"
+	if proof.Method == "email" {
+		supplement.Email = proof.Email
+	} else {
+		supplement.Phone = proof.Phone
+	}
+	return supplement, nil
+}
+
 func (s *Service) LoginVerification(req VerificationConfirm) (result *AuthSessionResult, err error) {
 	event := NewLoginLog("verification", "login", req.LoginContext)
 	defer func() {
@@ -392,6 +583,9 @@ func (s *Service) LoginVerification(req VerificationConfirm) (result *AuthSessio
 	v, err := s.verifyTicket("login", req)
 	if err != nil {
 		return nil, err
+	}
+	if v.UserID == "" {
+		return s.beginVerifiedRegistration(v)
 	}
 	user, err := s.repo.CompleteAuthVerification(v, false)
 	if err != nil {

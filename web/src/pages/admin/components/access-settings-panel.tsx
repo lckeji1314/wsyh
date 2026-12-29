@@ -496,7 +496,7 @@ export default function AccessSettingsPanel() {
                                 <strong>邮箱验证码登录</strong>
                                 <AdminStatusBadge label="切换即保存" tone="info" />
                             </div>
-                            <p>启用后，登录页与登录弹窗显示邮箱验证码入口，仅已验证邮箱的已有账号可登录，不会自动注册。</p>
+                            <p>已有账号可用已验证的邮箱登录。允许邮箱注册时，新用户验证邮箱后可继续注册，无需重复获取邮箱验证码。</p>
                             <span>需先开启邮件服务；发送验证码和登录均沿用当前人机验证及发送频率限制。</span>
                         </div>
                         <Switch checked={verificationPolicy.emailLogin} loading={savingEmailLogin} disabled={loading || refreshing || savingAny} onChange={(value) => void changeEmailLogin(value)} aria-label="邮箱验证码登录，切换后立即生效" />

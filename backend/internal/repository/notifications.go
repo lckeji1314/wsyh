@@ -104,14 +104,33 @@ func consumeVerification(tx *gorm.DB, id string, now time.Time) error {
 	}
 	return nil
 }
-func (r *Repository) CreateUserWithVerification(user *model.User, id string) error {
-	return r.CreateUserWithVerificationWithRole(user, id, false)
+
+// ExchangeLoginVerification consumes the login code and issues one registration
+// credential in the same transaction. Never extend the original validity window.
+func (r *Repository) ExchangeLoginVerification(id string, pending *model.AuthVerification) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := consumeVerification(tx, id, time.Now()); err != nil {
+			return err
+		}
+		return tx.Create(pending).Error
+	})
 }
 
-func (r *Repository) CreateUserWithVerificationWithRole(user *model.User, id string, allowInitialAdmin bool) error {
+func (r *Repository) CreateUserWithVerification(user *model.User, id string) error {
+	return r.CreateUserWithVerificationWithRole(user, id, "", false)
+}
+
+func (r *Repository) CreateUserWithVerificationWithRole(user *model.User, id, registrationSessionID string, allowInitialAdmin bool) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		return createRegisteredUserTx(tx, user, allowInitialAdmin, func(tx *gorm.DB) error {
-			return consumeVerification(tx, id, time.Now())
+			now := time.Now()
+			// 双验补发的票据绑定首次验码生成的注册凭据，两者与建号一起提交。
+			if registrationSessionID != "" {
+				if err := consumeVerification(tx, registrationSessionID, now); err != nil {
+					return err
+				}
+			}
+			return consumeVerification(tx, id, now)
 		})
 	})
 }

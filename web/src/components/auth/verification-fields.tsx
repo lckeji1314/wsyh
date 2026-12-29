@@ -15,6 +15,8 @@ export function VerificationFields({
     onChange,
     disabled = false,
     password,
+    autoRegister = false,
+    registrationTicket,
     captcha,
 }: {
     purpose: VerificationPurpose;
@@ -23,6 +25,8 @@ export function VerificationFields({
     onChange: (value: VerificationDraft) => void;
     disabled?: boolean;
     password?: string;
+    autoRegister?: boolean;
+    registrationTicket?: string;
     captcha?: AuthCaptchaController;
 }) {
     const { message } = App.useApp();
@@ -33,7 +37,7 @@ export function VerificationFields({
     const [remaining, setRemaining] = useState(0);
     const inFlight = useRef(false);
     const mounted = useRef(false);
-    const targetKey = `${purpose}:${method}:${value.email}:${value.phone}`;
+    const targetKey = `${purpose}:${method}:${value.email}:${value.phone}:${autoRegister}:${registrationTicket ?? ""}`;
     const targetRef = useRef(targetKey);
     targetRef.current = targetKey;
     useEffect(() => {
@@ -64,13 +68,23 @@ export function VerificationFields({
                 // Only start the cooldown once a send is attempted, not when a challenge is cancelled.
                 setRemaining(60);
                 onChange({ ...value, ticket: "", emailCode: "", smsCode: "" });
-                return startVerification({ purpose, method, email: email ? value.email.trim() : undefined, phone: sms ? value.phone.trim() : undefined, password, ...proof });
+                return startVerification({
+                    purpose,
+                    method,
+                    ...(email ? { email: value.email.trim() } : {}),
+                    ...(sms ? { phone: value.phone.trim() } : {}),
+                    ...(purpose === "login" && autoRegister ? { autoRegister: true } : {}),
+                    ...(purpose === "register" && registrationTicket ? { registrationTicket } : {}),
+                    password,
+                    ...proof,
+                });
             };
             const result = captcha && purpose !== "bind" ? await captcha.run(request) : await request({});
             if (!mounted.current || targetRef.current !== targetKey) return;
             onChange({ ...value, email: email ? value.email.trim().toLowerCase() : "", phone: sms ? value.phone.trim() : "", emailCode: "", smsCode: "", ticket: result.ticket });
             setRemaining(result.retryAfter);
-            message.success(purpose === "login" || purpose === "password_reset" ? t("auth.verification.sentLogin") : t("auth.verification.sent"));
+            if (purpose === "login" && autoRegister) message.success(t("auth.verification.sentLoginOrRegister"));
+            else message.success(purpose === "login" || purpose === "password_reset" ? t("auth.verification.sentLogin") : t("auth.verification.sent"));
         } catch (error) {
             if (error instanceof CaptchaCancelledError || !mounted.current || targetRef.current !== targetKey) return;
             message.error(error instanceof Error ? error.message : t("auth.verification.sendFailed"));

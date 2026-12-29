@@ -149,6 +149,7 @@ export async function register(
         phone?: string;
         smsCode?: string;
         ticket?: string;
+        registrationTicket?: string;
         displayName?: string;
         password: string;
         acceptedTerms: boolean;

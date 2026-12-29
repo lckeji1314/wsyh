@@ -47,6 +47,7 @@ type RegisterRequest struct {
 	Phone              string          `json:"phone"`
 	SMSCode            string          `json:"smsCode"`
 	Ticket             string          `json:"ticket"`
+	RegistrationTicket string          `json:"registrationTicket"`
 	DisplayName        string          `json:"displayName"`
 	Password           string          `json:"password"`
 	AcceptedTerms      bool            `json:"acceptedTerms"`
@@ -88,12 +89,13 @@ type PublicAuthSettings struct {
 }
 
 type AuthSessionResult struct {
-	User          AuthUser `json:"user"`
-	Session       string   `json:"-"`
-	TOTP          string   `json:"totp,omitempty"`
-	Challenge     string   `json:"-"`
-	RecoveryCodes []string `json:"-"`
-	MaxAgeSecs    int      `json:"maxAgeSecs"`
+	Registration  *PendingRegistration `json:"registration,omitempty"`
+	User          AuthUser             `json:"user"`
+	Session       string               `json:"-"`
+	TOTP          string               `json:"totp,omitempty"`
+	Challenge     string               `json:"-"`
+	RecoveryCodes []string             `json:"-"`
+	MaxAgeSecs    int                  `json:"maxAgeSecs"`
 }
 
 type AuthUser struct {
@@ -297,6 +299,9 @@ func (s *Service) validateRegisterInput(req RegisterRequest) (username, email st
 }
 
 func (s *Service) resolveRegisterVerification(req RegisterRequest, email string, count int64) (*model.AuthVerification, *model.EmailVerificationCode, string, error) {
+	if req.RegistrationTicket != "" && (count == 0 || req.wechatRegistration != nil) {
+		return nil, nil, "", invalidVerification()
+	}
 	if count == 0 {
 		return nil, nil, "", nil
 	}
@@ -315,8 +320,8 @@ func (s *Service) resolveRegisterVerification(req RegisterRequest, email string,
 			return nil, nil, "", err
 		}
 	}
-	if req.Ticket != "" {
-		verification, err := s.verifyTicket("register", VerificationConfirm{Ticket: req.Ticket, EmailCode: req.EmailCode, SMSCode: req.SMSCode})
+	if req.Ticket != "" || req.RegistrationTicket != "" {
+		verification, err := s.registrationVerification(req)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -402,7 +407,7 @@ func persistRegisteredUser(repo *repository.Repository, user *model.User, verifi
 		if user.Phone != "" {
 			user.PhoneVerifiedAt = &now
 		}
-		if err := repo.CreateUserWithVerificationWithRole(user, verification.ID, allowInitialAdmin); err != nil {
+		if err := repo.CreateUserWithVerificationWithRole(user, verification.ID, verification.SessionID, allowInitialAdmin); err != nil {
 			if errors.Is(err, repository.ErrVerificationInvalid) {
 				return invalidVerification()
 			}

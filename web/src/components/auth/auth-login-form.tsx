@@ -9,7 +9,7 @@ import { REFERRAL_CODE_LENGTH, clearReferralCode, formatReferralCodeInput, isVal
 import { linuxDOLoginURL, login, oidcLoginURL, register, type AuthSettings } from "@/services/api/auth";
 import { ApiError } from "@/services/api/request";
 import { wechatLoginURL } from "@/services/api/wechat";
-import { emptyVerification, loginVerification, registrationVerificationRequired, verificationMethods, type VerificationMethod } from "@/services/api/verification";
+import { emptyVerification, loginVerification, registrationVerificationRequired, verificationMethods, verifiedRegistrationFields, type VerificationMethod, type VerifiedRegistration } from "@/services/api/verification";
 import { AuthAgreementDialog, AuthNotice, AuthTabs, LinuxDOIcon, authTabId, authTabPanelId, useAuthAgreement } from "./auth-form-parts";
 import { restoreLoginSession } from "./restore-login-session";
 
@@ -25,11 +25,11 @@ export type AuthFormProps = {
 };
 
 /** 服务端确认账号不存在后进入的补充注册步骤；accountKind 决定账号按用户名还是邮箱创建。 */
-type PendingRegistration = { accountKind: "username" | "email"; direct?: boolean };
+type PendingRegistration = { accountKind: "username" | "email"; direct?: boolean; verified?: VerifiedRegistration };
 
 /**
- * 登录注册一体表单：密码登录时账号不存在且允许注册，服务端返回 account_not_registered，
- * 表单原地补齐注册所需信息（确认密码、邮箱或验证码、服务协议）后创建账号并登录。
+ * 登录注册一体表单：密码登录发现新账号或验证码登录核实新联系方式后，
+ * 原地补齐注册信息。已核验的联系方式由服务端返回的注册凭证锁定。
  */
 export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next, onAuthenticated, onTOTP, onViewChange }: AuthFormProps & { settingsFailed: boolean; onReloadSettings: () => void }) {
     const { message } = App.useApp();
@@ -61,14 +61,22 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
     const methods: LoginMethod[] = ["password", ...(settings ? verificationMethods(settings, "login") : [])];
     const method = pending ? "password" : chosenMethod && methods.includes(chosenMethod) ? chosenMethod : methods[0];
     const canRegister = Boolean(settings && (settings.firstUser || settings.registrationEnabled));
-    const canRegisterBySMS = canRegister && !settings?.firstUser && (settings?.smsRegistration || settings?.smsAndEmailRegistration);
+    const publicRegistration = Boolean(settings?.registrationEnabled && !settings.firstUser);
+    const canRegisterBySMS = publicRegistration && Boolean(settings?.smsRegistration || settings?.smsAndEmailRegistration);
+    const canRegisterByEmail = publicRegistration && Boolean(settings?.emailRegistration || settings?.smsAndEmailRegistration || settings?.emailVerificationRequired === false);
+    const canRegisterByCode = (method === "sms" && canRegisterBySMS) || (method === "email" && canRegisterByEmail);
+    const activeLoginTicket = useRef("");
+    activeLoginTicket.current = canRegisterByCode ? verification.ticket : "";
     const showLinuxDO = Boolean(settings?.linuxdoEnabled && !settings.smsAndEmailRegistration && !pending);
     const showOIDC = Boolean(settings?.oidcEnabled && !pending);
     const showWechat = Boolean(settings?.wechatEnabled && !pending);
     const showAgreement = Boolean(settings);
-    const verificationRequired = Boolean(settings && (pending?.direct || registrationVerificationRequired(settings)));
-    const registerMethods = settings && verificationRequired ? verificationMethods(settings, "register") : [];
-    const registerMethod = chosenRegisterMethod && registerMethods.includes(chosenRegisterMethod) ? chosenRegisterMethod : registerMethods[0];
+    const verified = pending?.verified;
+    const enterUsername = Boolean(pending?.direct || verified?.verifiedMethod === "sms");
+    const accountLabel = verified ? t(verified.verifiedMethod === "sms" ? "auth.register.username" : "auth.verification.email") : t("auth.login.account");
+    const verificationRequired = verified ? Boolean(verified.remainingMethod) : Boolean(settings && (pending?.direct || registrationVerificationRequired(settings)));
+    const registerMethods = settings && verificationRequired && !verified ? verificationMethods(settings, "register") : [];
+    const registerMethod = verified?.remainingMethod ?? (chosenRegisterMethod && registerMethods.includes(chosenRegisterMethod) ? chosenRegisterMethod : registerMethods[0]);
     const verificationUnavailable = Boolean(pending && verificationRequired && !registerMethod);
     // 验证方式自带邮箱输入时不再重复显示；短信验证时邮箱作为可选或必填的附加信息。
     const showEmailField = Boolean(pending && pending.accountKind === "username" && registerMethod !== "email" && registerMethod !== "sms_email" && !settings?.firstUser);
@@ -106,17 +114,25 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
         onAuthenticated();
     };
 
-    const startRegistration = (accountKind: PendingRegistration["accountKind"]) => {
-        const account = username.trim();
-        setPending({ accountKind });
+    const startRegistration = (accountKind: PendingRegistration["accountKind"], verifiedContact?: VerifiedRegistration) => {
+        const emailToVerify = !verifiedContact && accountKind === "email" ? username.trim() : "";
+        if (verifiedContact) {
+            setUsername(verifiedContact.verifiedMethod === "email" ? verifiedContact.email : "");
+            setPassword("");
+        }
+        setPending({ accountKind, verified: verifiedContact });
         setConfirmPassword("");
-        setEmail(accountKind === "email" ? account : "");
+        setEmail(emailToVerify);
         setAgreementAccepted(false);
-        // 邮箱账号直接带入验证码表单，用户只需获取验证码。
-        setRegisterVerification({ ...emptyVerification, email: accountKind === "email" ? account : "" });
+        setRegisterVerification({ ...emptyVerification, email: emailToVerify });
     };
 
     const cancelRegistration = () => {
+        if (verified) {
+            setUsername("");
+            setPassword("");
+            setEmail("");
+        }
         setPending(null);
         setCreatedAccount(null);
         setConfirmPassword("");
@@ -134,10 +150,19 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
             const result = await captcha.run((proof) =>
                 method === "password" ? login({ username: username.trim(), password, acceptedTerms: agreementAccepted, autoRegister: canRegister, ...proof }) : loginVerification({ ...verification, acceptedTerms: agreementAccepted, ...proof }),
             );
+            if ("registration" in result) {
+                const nextRegistration = result.registration;
+                if (!canRegisterByCode || nextRegistration.verifiedMethod !== method || !nextRegistration.registrationTicket || !(nextRegistration.verifiedMethod === "email" ? nextRegistration.email : nextRegistration.phone)) {
+                    throw new Error(t("auth.login.failed"));
+                }
+                if (activeLoginTicket.current !== verification.ticket) return;
+                startRegistration(nextRegistration.verifiedMethod === "email" ? "email" : "username", nextRegistration);
+                return;
+            }
             if ("totp" in result) return onTOTP();
             await finish(t("auth.login.success"), result.user.id);
         } catch (error) {
-            if (error instanceof ApiError && error.reason === "account_not_registered") {
+            if (method === "password" && error instanceof ApiError && error.reason === "account_not_registered") {
                 // The login proof has been consumed; registration obtains its own proof.
                 startRegistration(error.details?.accountKind === "email" ? "email" : "username");
                 return;
@@ -156,7 +181,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
         const account = username.trim();
         const contactEmail = current.accountKind === "email" ? account : email.trim();
         if (emailRequired && !settings?.firstUser && !contactEmail && !registerVerification.email) throw new Error(t("auth.login.emailRequired"));
-        const contact = verificationRequired ? { ...registerVerification, email: registerVerification.email || contactEmail } : { email: contactEmail };
+        const contact = current.verified ? verifiedRegistrationFields(current.verified, registerVerification, contactEmail) : verificationRequired ? { ...registerVerification, email: registerVerification.email || contactEmail } : { email: contactEmail };
         let created: { userId: string; successText: string };
         try {
             const result = await captcha.run((proof) =>
@@ -170,6 +195,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                 }),
             );
             clearReferralCode();
+            if (current.verified) cancelRegistration();
             if (!settings?.firstUser) window.sessionStorage.setItem("yingce:model-setup-guide", "1");
             if ("totp" in result) return onTOTP();
             created = { userId: result.user?.id || "", successText: settings?.firstUser ? t("auth.register.adminCreated") : t("auth.register.success") };
@@ -242,7 +268,8 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
             {pending ? (
                 <AuthNotice icon={<Info className="size-3.5" />} tone="blue">
                     <span>
-                        {t(pending.direct ? "auth.register.smsTab" : "auth.login.newAccount")}{" "}
+                        {verified ? t("auth.login.verifiedContact", { contact: verified.verifiedMethod === "email" ? verified.email : verified.phone }) : t(pending.direct ? "auth.register.smsTab" : "auth.login.newAccount")}{" "}
+                        {verified?.remainingMethod ? t(verified.remainingMethod === "email" ? "auth.login.verifyEmail" : "auth.login.verifyPhone") : null}{" "}
                         <button type="button" className="auth-form-link is-strong" onClick={cancelRegistration} disabled={submitting}>
                             {t(pending.direct ? "auth.register.toLogin" : "auth.login.changeAccount")}
                         </button>
@@ -279,20 +306,20 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                 {method === "password" ? (
                     <>
                         <div className="auth-field">
-                            <label htmlFor={`${tabsId}-account`}>{t("auth.login.account")}</label>
+                            <label htmlFor={`${tabsId}-account`}>{accountLabel}</label>
                             <Input
                                 id={`${tabsId}-account`}
                                 size="large"
                                 prefix={<UserRound aria-hidden />}
                                 value={username}
                                 onChange={(event) => setUsername(event.target.value)}
-                                aria-label={t("auth.login.account")}
-                                placeholder={t(pending?.direct ? "auth.register.usernamePlaceholder" : "auth.login.accountPlaceholder")}
+                                aria-label={accountLabel}
+                                placeholder={t(enterUsername ? "auth.register.usernamePlaceholder" : "auth.login.accountPlaceholder")}
                                 autoComplete="username"
                                 required
-                                autoFocus={pending?.direct}
-                                // 进入补充注册后账号锁定，改账号需要点「修改账号」回到登录。
-                                readOnly={Boolean(pending && !pending.direct)}
+                                autoFocus={enterUsername}
+                                // 已验证手机号的新用户仍需填写用户名。邮箱账号与密码登录时输入的账号保持锁定。
+                                readOnly={Boolean(pending && !enterUsername)}
                             />
                         </div>
                         <div className="auth-field">
@@ -306,6 +333,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                                 aria-label={t("auth.login.passwordLabel")}
                                 placeholder={pending ? t("auth.register.passwordPlaceholder") : t("auth.login.passwordPlaceholder")}
                                 autoComplete={pending ? "new-password" : "current-password"}
+                                autoFocus={verified?.verifiedMethod === "email"}
                                 required
                             />
                             {!pending && (
@@ -328,7 +356,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                                         placeholder={t("auth.register.confirmPlaceholder")}
                                         autoComplete="new-password"
                                         required
-                                        autoFocus={!pending.direct}
+                                        autoFocus={!pending.direct && !verified}
                                     />
                                 </div>
                                 {showEmailField ? (
@@ -361,7 +389,18 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                                         }}
                                     />
                                 ) : null}
-                                {registerMethod ? <VerificationFields key={registerMethod} purpose="register" method={registerMethod} value={registerVerification} onChange={setRegisterVerification} disabled={submitting} captcha={captcha} /> : null}
+                                {registerMethod ? (
+                                    <VerificationFields
+                                        key={registerMethod}
+                                        purpose="register"
+                                        method={registerMethod}
+                                        registrationTicket={verified?.registrationTicket}
+                                        value={registerVerification}
+                                        onChange={setRegisterVerification}
+                                        disabled={submitting}
+                                        captcha={captcha}
+                                    />
+                                ) : null}
                                 <div className="flex flex-col gap-1">
                                     <Input
                                         size="large"
@@ -385,7 +424,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                         ) : null}
                     </>
                 ) : (
-                    <VerificationFields key={method} purpose="login" method={method} value={verification} onChange={setVerification} disabled={submitting} captcha={captcha} />
+                    <VerificationFields key={method} purpose="login" method={method} autoRegister={canRegisterByCode} value={verification} onChange={setVerification} disabled={submitting} captcha={captcha} />
                 )}
             </div>
             {captcha.widget}
@@ -400,11 +439,17 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                 </div>
             ) : null}
             <Button type="primary" htmlType="submit" size="large" block loading={submitting} disabled={registrationBlocked || retryCountdown > 0 || captcha.blocked || captcha.busy}>
-                {retryCountdown > 0 ? t("auth.register.retryIn", { seconds: retryCountdown }) : pending ? t("auth.login.createAndLogin") : canRegister && method === "password" ? t("auth.login.submitOrRegister") : t("auth.login.submit")}
+                {retryCountdown > 0
+                    ? t("auth.register.retryIn", { seconds: retryCountdown })
+                    : pending
+                      ? t("auth.login.createAndLogin")
+                      : (canRegister && method === "password") || canRegisterByCode
+                        ? t("auth.login.submitOrRegister")
+                        : t("auth.login.submit")}
             </Button>
             {!pending && (canRegister || method !== "password") ? (
                 <div className="auth-form-switch">
-                    {method === "password" ? t("auth.login.autoRegisterHint") : null}
+                    {method === "password" ? t("auth.login.autoRegisterHint") : canRegisterByCode ? t("auth.login.codeRegisterHint") : null}
                     {canRegisterBySMS && (
                         <button
                             type="button"

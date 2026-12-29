@@ -21,7 +21,7 @@ test("password recovery keeps the approved login placement and dedicated route",
     expect(routerSource).toContain('{ path: "/forgot-password"');
     expect(panelSource).toContain('t("auth.panel.recoveryTitle")');
     expect(recoverySource).toContain('t("auth.recovery.sent")');
-    expect(zhCatalog).toContain("如果该邮箱已绑定可找回的账号，验证码将发送到邮箱");
+    expect(zhCatalog).toContain("如果该邮箱已注册，验证码将发送至邮箱。尚未注册？请先注册。");
     expect(recoverySource).toContain('autoComplete="one-time-code"');
     expect(recoverySource).toContain('autoComplete="new-password"');
     expect(recoverySource).toContain('onViewChange("login")');

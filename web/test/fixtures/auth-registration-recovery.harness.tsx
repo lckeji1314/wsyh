@@ -679,7 +679,7 @@ test("极验登录转注册分别携带证明，创建后恢复会话不重新�
     expect(authenticated).toBe(1);
 });
 
-test("验证码登录的发码与提交各自验证，取消发码不会启动倒计时", async () => {
+test("关闭注册后已有账号仍可验证码登录，发码与提交各自验证，取消发码不会启动倒计时", async () => {
     const instances = installGeetest();
     const writes: Array<{ path: string; body: unknown }> = [];
     post.mockImplementation(async (path, body) => {
@@ -690,7 +690,7 @@ test("验证码登录的发码与提交各自验证，取消发码不会启动�
     });
     document.body.innerHTML = "<main></main>";
     root = createRoot(document.querySelector("main")!);
-    await act(async () => root!.render(<LoginSteps overrides={{ emailLogin: true, captcha: { provider: "geetest", captchaId: "captcha" } }} />));
+    await act(async () => root!.render(<LoginSteps overrides={{ registrationEnabled: false, emailLogin: true, emailRegistration: true, captcha: { provider: "geetest", captchaId: "captcha" } }} />));
     expect(loginTab("password").getAttribute("aria-selected")).toBe("true");
     await chooseLoginMethod("email");
     await input("邮箱", "login@example.com");
@@ -707,6 +707,7 @@ test("验证码登录的发码与提交各自验证，取消发码不会启动�
     await act(async () => send().click());
     await act(async () => codeChallenge.callbacks.success!());
     expect(writes.map((value) => value.path)).toEqual(["/auth/verification"]);
+    expect(writes[0].body).not.toHaveProperty("autoRegister");
     expect(notifications).toContainEqual({ kind: "success", message: i18n.t("auth.verification.sentLogin") });
     expect(agreementCheckbox().checked).toBe(false);
     await input("邮件验证码", "123456");
@@ -723,6 +724,83 @@ test("验证码登录的发码与提交各自验证，取消发码不会启动�
     expect(writes.map((value) => value.path)).toEqual(["/auth/verification", "/auth/verification/login"]);
     expect(writes[1].body).toMatchObject({ acceptedTerms: true, emailCode: "123456", ticket: "ticket" });
     expect(writes.every((value) => Boolean((value.body as { geetest?: unknown }).geetest))).toBe(true);
+    expect(authenticated).toBe(1);
+});
+
+async function beginCodeRegistration(method: "email" | "sms", dual: boolean) {
+    const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const registration = {
+        registrationTicket: "verified-contact",
+        verifiedMethod: method,
+        ...(method === "email" ? { email: "new@example.com" } : { phone: "+8613800138000" }),
+        ...(dual ? { remainingMethod: method === "email" ? "sms" : "email" } : {}),
+    };
+    post.mockImplementation(async (path, body) => {
+        const request = body as Record<string, unknown>;
+        writes.push({ path: String(path), body: request });
+        if (path === "/auth/verification") return { ticket: request.purpose === "login" ? "login-ticket" : "second-ticket", retryAfter: 60, expiresIn: 600 };
+        if (path === "/auth/verification/login") return { registration };
+        if (path === "/auth/register") return { user };
+        throw new Error(`Unexpected write: ${String(path)}`);
+    });
+    await showLogin({ emailEnabled: true, emailLogin: true, smsLogin: true, emailVerificationRequired: true, emailRegistration: !dual, smsAndEmailRegistration: dual });
+    await chooseLoginMethod(method);
+    if (method === "email") await input("邮箱", "New@example.com");
+    else await input("手机号", "13800138000");
+    await act(async () => buttonByText("获取验证码").click());
+    expect(notifications).toContainEqual({ kind: "success", message: i18n.t("auth.verification.sentLoginOrRegister") });
+    await input(method === "email" ? "邮件验证码" : "短信验证码", "123456");
+    await acceptAgreement();
+    await submit();
+    expect(writes).toMatchObject([
+        { path: "/auth/verification", body: { purpose: "login", method, autoRegister: true } },
+        { path: "/auth/verification/login", body: { ticket: "login-ticket", acceptedTerms: true, [method === "email" ? "emailCode" : "smsCode"]: "123456" } },
+    ]);
+    expect(sessions).toBe(0);
+    expect(authenticated).toBe(0);
+    expect(agreementCheckbox().checked).toBe(false);
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="密码"]')!.value).toBe("");
+    await input("密码", "new-test-password");
+    await input("确认密码", "new-test-password");
+    return writes;
+}
+
+test("邮箱验证码登录的新用户只需补齐注册信息并重新同意协议，无需再次发码", async () => {
+    const writes = await beginCodeRegistration("email", false);
+    const account = document.querySelector<HTMLInputElement>('input[aria-label="邮箱"]')!;
+    expect(account.readOnly).toBe(true);
+    expect(account.value).toBe("new@example.com");
+    expect(document.querySelector('input[autocomplete="one-time-code"]')).toBeNull();
+    await submit();
+    expect(writes).toHaveLength(2);
+    await acceptAgreement();
+    await submit();
+    expect(writes).toHaveLength(3);
+    expect(writes[2]).toMatchObject({ path: "/auth/register", body: { email: "new@example.com", username: "", registrationTicket: "verified-contact", password: "new-test-password", acceptedTerms: true } });
+    expect(writes[2].body.ticket).toBeFalsy();
+    expect(writes[2].body.emailCode).toBeFalsy();
+    expect(authenticated).toBe(1);
+});
+
+test("双验注册已通过手机登录验证，只向待验证邮箱发码并提交补验凭据", async () => {
+    const writes = await beginCodeRegistration("sms", true);
+    expect(document.querySelector('input[aria-label="短信验证码"]')).toBeNull();
+    await input("用户名", "phone-member");
+    await input("邮箱", "second@example.com");
+    await acceptAgreement();
+    await submit();
+    expect(writes).toHaveLength(2);
+    await act(async () => buttonByText("获取验证码").click());
+    expect(writes[2]).toMatchObject({ path: "/auth/verification", body: { purpose: "register", method: "email", email: "second@example.com", registrationTicket: "verified-contact" } });
+    expect(writes[2].body.phone).toBeFalsy();
+    await input("邮件验证码", "654321");
+    await submit();
+    expect(writes).toHaveLength(4);
+    expect(writes[3]).toMatchObject({
+        path: "/auth/register",
+        body: { username: "phone-member", phone: "+8613800138000", email: "second@example.com", registrationTicket: "verified-contact", ticket: "second-ticket", emailCode: "654321", acceptedTerms: true },
+    });
+    expect(writes[3].body.smsCode).toBeFalsy();
     expect(authenticated).toBe(1);
 });
 
@@ -747,6 +825,7 @@ test("找回密码发码由极验保护，取消不发邮件，通过后才进�
     await submit();
     await act(async () => next.callbacks.success!());
     expect(bodies).toMatchObject([{ email: "recover@example.com", geetest: { pass_token: "pass" } }]);
+    expect(notifications).toContainEqual({ kind: "success", message: "如果该邮箱已注册，验证码将发送至邮箱。尚未注册？请先注册。" });
     expect(document.querySelector('input[autocomplete="one-time-code"]')).not.toBeNull();
 });
 

@@ -7189,7 +7189,7 @@ paths:
       tags: [auth]
       security: []
       summary: 注册并按账号策略完成登录
-      description: 首次创建管理员与公开注册都使用此接口；acceptedTerms 必须为 true。启用人机验证时必须提供当前配置服务的有效证明。发送验证码已用过的证明不能再次用于注册。
+      description: 首次创建管理员与公开注册都使用此接口。用户须主动同意协议并提交 acceptedTerms=true。验证码登录转入注册时提交 registrationTicket 和已验证的原联系方式，无需重传登录验证码。双重验证还需提交另一项联系方式及其补验 ticket 和验证码。启用人机验证时须提供新的有效证明。
       requestBody:
         required: true
         content:
@@ -7204,6 +7204,7 @@ paths:
                 phone: { type: string }
                 smsCode: { type: string }
                 ticket: { type: string }
+                registrationTicket: { type: string, writeOnly: true, description: 验证码登录返回的一次性注册凭据 }
                 displayName: { type: string }
                 password: { type: string }
                 acceptedTerms: { type: boolean }
@@ -7288,7 +7289,7 @@ paths:
       tags: [auth]
       security: []
       summary: 请求登录、注册、手机号找回密码或绑定验证码
-      description: login、register、password_reset 在发码前按站点配置校验人机验证。password_reset 仅支持 sms，未知或不符合条件的手机号也返回同形票据。每次公开发码都需要新的验证证明。bind 需要登录身份与当前密码，不增加人机验证。
+      description: login、register、password_reset 每次公开发码都按站点配置校验新的人机验证证明。login 和仅支持 sms 的 password_reset 对不符合条件的联系方式也返回同形票据，但不投递。bind 需要登录身份与当前密码，不增加人机验证。
       requestBody:
         required: true
         content:
@@ -7301,6 +7302,8 @@ paths:
                   properties:
                     purpose: { type: string, enum: [login, register, bind, password_reset] }
                     method: { type: string, enum: [email, sms, sms_email] }
+                    autoRegister: { type: boolean, default: false, description: 用于 login。已有首位管理员且开放注册时，允许向符合注册策略的未注册邮箱或手机号发码 }
+                    registrationTicket: { type: string, writeOnly: true, description: 用于 register 补验。method 取登录核验返回的 remainingMethod，仅提供该项联系方式 }
                     email: { type: string }
                     phone: { type: string }
                     password: { type: string, writeOnly: true }
@@ -7314,8 +7317,8 @@ paths:
     post:
       tags: [auth]
       security: []
-      summary: 使用短信或邮箱验证码登录
-      description: "验证当前人机验证证明后，原子消费验证码票据并按账号策略完成登录；不得重用发送验证码时的证明。每次主动验证码登录同样必须提交 acceptedTerms: true。"
+      summary: 使用短信或邮箱验证码登录或继续注册
+      description: 每次提交须明确同意协议，并按站点配置提供新的人机验证证明。核验成功后消费登录票据。已有账号按原策略登录，符合注册条件的新用户获得一次性注册凭据，在提交注册前不创建账号或写入登录 Cookie。
       requestBody:
         required: true
         content:
@@ -7331,8 +7334,25 @@ paths:
                     smsCode: { type: string }
                     acceptedTerms: { type: boolean, description: 必须为 true；缺省、false、null 或非布尔类型均拒绝登录 }
       responses:
-        "200": { $ref: "#/components/responses/AuthLogin" }
+        "200":
+          description: 已有账号返回 user 或 totp，新用户返回 registration 以补齐注册信息。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Envelope" }
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        oneOf:
+                          - { $ref: "#/components/schemas/AuthLoginData" }
+                          - type: object
+                            required: [registration]
+                            properties:
+                              registration: { $ref: "#/components/schemas/PendingRegistration" }
         "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /auth/totp/challenge:
@@ -9845,6 +9865,27 @@ components:
         requireAdmin: { type: boolean, default: true, description: 管理员必须开启 }
         requireUser: { type: boolean, default: false, description: 普通用户必须开启 }
         allowUserDisable: { type: boolean, default: true, description: 允许普通用户自行关闭 }
+    AuthLoginData:
+      oneOf:
+        - type: object
+          required: [user]
+          properties:
+            user: { type: object }
+            next: { type: string }
+        - type: object
+          required: [totp]
+          properties:
+            totp: { type: string, enum: [setup, verify] }
+            next: { type: string }
+    PendingRegistration:
+      type: object
+      required: [registrationTicket, verifiedMethod]
+      properties:
+        registrationTicket: { type: string, description: 一次性注册凭据，绑定已验证的联系方式，与原登录验证码同时到期 }
+        verifiedMethod: { type: string, enum: [email, sms] }
+        remainingMethod: { type: string, enum: [email, sms], description: 仅双重验证时返回，指定还需验证的另一项 }
+        email: { type: string, format: email, description: 已验证的邮箱 }
+        phone: { type: string, description: 已验证的手机号 }
     AuthEmailCodeRequest:
       allOf:
         - { $ref: "#/components/schemas/CaptchaProof" }
@@ -11708,18 +11749,7 @@ components:
               - { $ref: "#/components/schemas/Envelope" }
               - type: object
                 properties:
-                  data:
-                    oneOf:
-                      - type: object
-                        required: [user]
-                        properties:
-                          user: { type: object }
-                          next: { type: string }
-                      - type: object
-                        required: [totp]
-                        properties:
-                          totp: { type: string, enum: [setup, verify] }
-                          next: { type: string }
+                  data: { $ref: "#/components/schemas/AuthLoginData" }
     TOTPPolicy:
       description: 全站两步验证策略
       content:

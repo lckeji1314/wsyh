@@ -58,6 +58,11 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
+		if result.Registration != nil {
+			// 仅完成联系方式验证，还没有登录会话或两步验证 Cookie。
+			ok(c, gin.H{"registration": result.Registration})
+			return
+		}
 		respondLogin(c, result, "")
 	})
 	r.POST("/auth/verification/bind", func(c *gin.Context) {
