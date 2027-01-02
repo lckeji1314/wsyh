@@ -377,6 +377,10 @@ func cloudAgentPrevisPathSource(scene map[string]any, ref string) (cloudAgentPre
 			if !ok {
 				return cloudAgentPrevisPathSpec{}, true, BadAuthRequest(fmt.Sprintf("《%s》没有路径动画，不能作为 pathId", truncateRunes(stringValue(item["name"]), 40)))
 			}
+			// Agent 只会烘焙折线和 Catmull-Rom。不能把贝塞尔路径悄悄降级后再交给演员。
+			if motionPath["bezierHandles"] != nil || motionPath["timeBezier"] != nil {
+				return cloudAgentPrevisPathSpec{}, true, BadAuthRequest("pathId 包含自定义贝塞尔曲线，请在世界引擎中转交路径，或明确传入新的 pathPoints")
+			}
 			spec := cloudAgentPrevisPathSpec{
 				Speed: stringValue(motionPath["speed"]), MetersPerSecond: numberValue(motionPath["metersPerSecond"], 0), Duration: numberValue(motionPath["duration"], 0),
 				StartDelay: numberValue(motionPath["startDelay"], 0), Easing: stringValue(motionPath["easing"]), Curve: boolValue(motionPath["curve"], false),
@@ -524,7 +528,7 @@ func cloudAgentPrevisSetMotionPath(scene map[string]any, item map[string]any, op
 		motionPath["holds"] = cloudAgentPrevisFloatList(spec.Holds)
 	}
 	item["motionPath"] = motionPath
-	// 与 UI 画走位一致：整条路径接管 transform 轨道，避免走完后跳回旧手工帧。
+	// Agent 的显式路径写入沿用旧合同，替换整条变换轨道。
 	item["keyframes"] = keyframes
 	plan, _ := cloudAgentPrevisPlanPath(spec, duration)
 	summary := fmt.Sprintf("《%s》沿 %d 个途经点的路径移动 %.1f–%.1fs，约 %.1f 米，%s", truncateRunes(stringValue(item["name"]), 40), len(points), plan.start, plan.end, plan.length, spec.Easing)
@@ -560,6 +564,21 @@ func cloudAgentPrevisValidateNumberList(value any, label string, length int, low
 		if err := cloudAgentPrevisFiniteInRange(numberValue(item, math.NaN()), label, low, high); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// 与前端 validPrevisTimeBezier 保持一致，时间和进度轴均须单调。
+func cloudAgentPrevisValidateTimeBezier(value any) error {
+	if value == nil {
+		return nil
+	}
+	if err := cloudAgentPrevisValidateNumberList(value, "timeBezier", 4, 0, 1); err != nil {
+		return err
+	}
+	points := value.([]any)
+	if numberValue(points[0], 0) > numberValue(points[2], 0) || numberValue(points[1], 0) > numberValue(points[3], 0) {
+		return BadAuthRequest("timeBezier 的时间与进度必须单调")
 	}
 	return nil
 }
@@ -603,6 +622,28 @@ func cloudAgentPrevisValidateMotionPath(motionPath map[string]any) error {
 	if value, ok := motionPath["curve"]; ok && value != nil {
 		if _, isBool := value.(bool); !isBool {
 			return BadAuthRequest("motionPath curve 必须是布尔值")
+		}
+	}
+	if err := cloudAgentPrevisValidateTimeBezier(motionPath["timeBezier"]); err != nil {
+		return err
+	}
+	if raw := motionPath["bezierHandles"]; raw != nil {
+		handles, ok := raw.([]any)
+		if !ok || len(handles) != len(points) {
+			return BadAuthRequest("motionPath bezierHandles 必须与路径点一一对应")
+		}
+		for _, handle := range handles {
+			h, ok := handle.(map[string]any)
+			if !ok {
+				return BadAuthRequest("路径控制柄无效")
+			}
+			for _, side := range []string{"in", "out"} {
+				if h[side] != nil {
+					if v, ok := cloudAgentPrevisNumberVec3(h[side]); !ok || cloudAgentPrevisValidateVec3(v, side) != nil {
+						return BadAuthRequest("路径控制柄 " + side + " 必须是有效三维向量")
+					}
+				}
+			}
 		}
 	}
 	if err := cloudAgentPrevisValidateNumberList(motionPath["speeds"], "motionPath speeds", len(points)-1, 0.1, 10); err != nil {

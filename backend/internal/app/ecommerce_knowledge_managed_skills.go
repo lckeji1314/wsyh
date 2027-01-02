@@ -44,51 +44,7 @@ func ecommerceKnowledgeSkillEnabled(entry model.EcommerceKnowledgeEntry, policy 
 	if entry.KnowledgeDomain == "KB19" && strings.HasPrefix(data.SkillID, "ecom-industry-") {
 		return data.SkillID == "ecom-industry-"+ecommercecatalog.ResolveProduct(req.Category, req.ProductName).Node.RootID
 	}
-	for _, skill := range ecommerceskills.ManagedCatalog() {
-		if skill.ID != data.SkillID {
-			continue
-		}
-		if len(skill.RootIDs) > 0 {
-			root := ecommercecatalog.ResolveProduct(req.Category, req.ProductName).Node.RootID
-			matched := false
-			for _, id := range skill.RootIDs {
-				matched = matched || id == root
-			}
-			if !matched {
-				return false
-			}
-		}
-		has := func(values []string, value string) bool {
-			for _, v := range values {
-				if v == value {
-					return true
-				}
-			}
-			return false
-		}
-		if len(skill.Types) > 0 && req.ImageType != "" && !has(skill.Types, req.ImageType) {
-			return false
-		}
-		if len(skill.Modes) > 0 && !has(skill.Modes, req.ReferenceMode) {
-			return false
-		}
-		if skill.NeedsText && (req.ImageType == "white" || req.ImageType == "three-view") {
-			return false
-		}
-		if skill.NeedsSpecs && strings.TrimSpace(req.Specifications) == "" {
-			return false
-		}
-		if skill.RequireTerms {
-			text := strings.ToLower(req.Category + " " + req.ProductName + " " + req.Description + " " + req.Instruction)
-			matched := false
-			for _, term := range skill.Terms {
-				matched = matched || strings.Contains(text, strings.ToLower(term))
-			}
-			if !matched {
-				return false
-			}
-		}
-		return true
-	}
+	// KB15–17 是受管技能的知识库副本。只在模型选中后通过技能目录加载，
+	// 避免普通知识检索在空选时仍将技能方法、图片约束或验收规则写入策划。
 	return false
 }

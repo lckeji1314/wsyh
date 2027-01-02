@@ -3,7 +3,6 @@ import { invalidateResourceAccessForSettings } from "@/services/api/resources";
 import type { CanvasDrawingEngineSetting } from "@/lib/canvas/canvas-drawing-engine";
 import type { FeatureAvailability } from "@/stores/use-user-store";
 import type { OSSConnectionTestInput, OSSConnectionTestResult, OSSProvider, S3Preset } from "@/lib/oss-settings";
-import type { AuthLoginMode } from "@/services/api/auth";
 
 export type AdminOSSSetting = {
     enabled: boolean;
@@ -87,8 +86,6 @@ export type RegistrationSetting = {
     enabled: boolean;
     agreementTitle?: string;
     agreementContent?: string;
-    /** 旧服务端未返回时按弹窗处理。 */
-    loginMode?: AuthLoginMode;
     /** 注册必须填写邮箱。 */
     emailRequired?: boolean;
     /** 注册必须先通过验证码；关闭后邮箱按未验证保存，用户可在账号设置中验证。 */
@@ -139,7 +136,7 @@ export function updateAdminFeatureAvailability(
         >
     >,
 ) {
-    return http.patch<{ features: FeatureAvailability }>("/admin/settings/features", features);
+    return http.patch<{ features: FeatureAvailability }>("/admin/settings/features", { ...features, skillScriptEnabled: false });
 }
 
 export function getAdminOSSSetting() {
@@ -184,7 +181,7 @@ export function getAdminRegistrationSetting() {
     return http.get<{ setting: RegistrationSetting }>("/admin/settings/registration");
 }
 
-export function updateAdminRegistrationSetting(input: { enabled: boolean; agreementTitle?: string; agreementContent?: string; loginMode?: AuthLoginMode; emailRequired?: boolean; emailVerificationRequired?: boolean } | boolean) {
+export function updateAdminRegistrationSetting(input: { enabled: boolean; agreementTitle?: string; agreementContent?: string; emailRequired?: boolean; emailVerificationRequired?: boolean } | boolean) {
     const payload = typeof input === "boolean" ? { enabled: input } : input;
     return http.patch<{ setting: RegistrationSetting }>("/admin/settings/registration", payload);
 }

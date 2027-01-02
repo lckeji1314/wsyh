@@ -72,7 +72,7 @@ function hasAudio(ctx: ToolContext) {
     return isAudio(ctx) && Boolean(ctx.nodeMetadata?.content || ctx.nodeMetadata?.storageKey);
 }
 function isCharacterReference(ctx: ToolContext) {
-    return isText(ctx) && ctx.nodeMetadata?.workflowKind === "character" && Boolean(ctx.nodeMetadata?.characterAssetId);
+    return isText(ctx) && ctx.nodeMetadata?.workflowKind === "character" && Boolean(ctx.nodeMetadata.characterAssetId || ctx.nodeMetadata.officialAssetId);
 }
 function isEditableText(ctx: ToolContext) {
     return isText(ctx) && !isCharacterReference(ctx);
@@ -248,26 +248,26 @@ export const nodeHoverToolbarTools: ToolDefinition[] = [
         id: "analyzeReference",
         toolbar: "node-hover",
         category: "node-state",
-        label: "带到智能复刻工作台分析",
+        label: "在画布内分析参考图片",
         displayLabel: "深度分析",
         icon: <ScanSearch className="size-3.5" />,
         defaultVisible: true,
         defaultOrder: 47,
-        nodeToolbar: { group: "process", order: 1, section: "智能复刻", description: "到工作台拆解参考素材、编辑提示词或保存模板" },
-        applicable: (ctx) => Boolean(ctx.handlers.onNodeAnalyzeReference) && (canRemakeCanvasVideo(ctx.node) || canRemakeCanvasImage(ctx.node)),
+        nodeToolbar: { group: "process", order: 1, section: "智能复刻", description: "查看分析费用，确认后拆解图片并选择采用方式" },
+        applicable: (ctx) => Boolean(ctx.handlers.onNodeAnalyzeReference) && canRemakeCanvasImage(ctx.node),
         run: (ctx) => ctx.handlers.onNodeAnalyzeReference?.(ctx.node!),
     },
     {
         id: "remakeVideo",
         toolbar: "node-hover",
         category: "node-state",
-        label: "用参考图片复刻原视频的动作与运镜",
+        label: "分析原片，确认采用后创建视频复刻草稿",
         displayLabel: "视频复刻",
         icon: <Clapperboard className="size-3.5" />,
         defaultVisible: true,
         defaultOrder: 43,
-        nodeToolbar: { group: "primary", order: 9, description: "连接原视频和参考图片，创建复刻草稿" },
-        applicable: (ctx) => !simpleMode(ctx) && Boolean(ctx.handlers.onNodeRemakeVideo) && canRemakeCanvasVideo(ctx.node),
+        nodeToolbar: { group: "primary", order: 9, description: "拆解原片并核对镜头、动作与运镜，采用后再建稿" },
+        applicable: (ctx) => (!simpleMode(ctx) || Boolean(ctx.handlers.onNodeAnalyzeReference)) && Boolean(ctx.handlers.onNodeRemakeVideo) && canRemakeCanvasVideo(ctx.node),
         run: (ctx) => ctx.handlers.onNodeRemakeVideo?.(ctx.node!),
     },
     {
@@ -321,7 +321,7 @@ export const nodeHoverToolbarTools: ToolDefinition[] = [
         defaultVisible: true,
         defaultOrder: 50,
         nodeToolbar: { group: "more", order: 40, section: "素材", description: "保存到我的素材库，供其他画布引用" },
-        applicable: (ctx) => hasImage(ctx) || hasVideo(ctx) || hasAudio(ctx) || hasModel(ctx) || isEditableText(ctx),
+        applicable: (ctx) => !(ctx.nodeMetadata?.officialAssetId && !ctx.nodeMetadata.assetId) && (hasImage(ctx) || hasVideo(ctx) || hasAudio(ctx) || hasModel(ctx) || isEditableText(ctx)),
         run: (ctx) => ctx.handlers.onNodeSaveAsset(ctx.node!),
     },
     {
@@ -375,6 +375,18 @@ export const nodeHoverToolbarTools: ToolDefinition[] = [
         nodeToolbar: { group: "primary", order: 40 },
         applicable: isEditableText,
         run: (ctx) => ctx.handlers.onNodeGenerateImage(ctx.node!),
+    },
+    {
+        id: "generateImageWithSource",
+        toolbar: "node-hover",
+        category: "node-state",
+        label: "带原图生图",
+        icon: <ImagePlus className="size-3.5" />,
+        defaultVisible: true,
+        defaultOrder: 91,
+        nodeToolbar: { group: "primary", order: 41, description: "连接原图和当前文本，创建图片草稿" },
+        applicable: (ctx) => isEditableText(ctx) && Boolean(ctx.nodeMetadata?.content?.trim() && ctx.handlers.onNodeGenerateImageWithSource),
+        run: (ctx) => ctx.handlers.onNodeGenerateImageWithSource?.(ctx.node!),
     },
     {
         id: "config",

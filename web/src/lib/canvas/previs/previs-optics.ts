@@ -3,9 +3,8 @@ import type { PrevisAspectRatio, PrevisCamera, PrevisShot } from "@/types/previs
 /**
  * 世界引擎镜头光学的唯一真源。
  *
- * 约定：传感器按 Super35 / 全画幅 36mm 宽度计算水平视角，three PerspectiveCamera 需要的是
- * 竖直 fov，因此按镜头画幅比例把水平视角换算成竖直视角。这样同一焦段在 9:16 竖屏与
- * 2.39:1 宽银幕下保持一致的「水平取景宽度」语义，和摄影师的焦段直觉一致。
+ * 旧场景采用固定水平门宽。物理传感器按镜头画幅在有效感光面上内接裁切。
+ * Three 的 PerspectiveCamera 需要的是裁切后的竖直视场角。
  */
 export const PREVIS_SENSOR_WIDTH_MM = 36;
 
@@ -40,16 +39,24 @@ export function previsAspectValue(value?: PrevisAspectRatio, viewportAspect?: nu
     return viewportAspect !== undefined && Number.isFinite(viewportAspect) && viewportAspect > 0 ? viewportAspect : PREVIS_AUTO_ASPECT_FALLBACK;
 }
 
+export function previsGateWidth(aspect: number, sensor?: PrevisCamera["sensor"]): number {
+    if (!sensor || ![sensor.width, sensor.height].every((mm) => Number.isFinite(mm) && mm >= 1 && mm <= 100)) return PREVIS_SENSOR_WIDTH_MM;
+    const byHeight = sensor.height * (Number.isFinite(aspect) && aspect > 0 ? aspect : PREVIS_AUTO_ASPECT_FALLBACK);
+    if (sensor.fit === "horizontal") return sensor.width;
+    if (sensor.fit === "vertical") return byHeight;
+    return Math.min(sensor.width, byHeight);
+}
+
 /** 水平视角（度）。 */
-export function previsHorizontalFov(focalLength: number): number {
+export function previsHorizontalFov(focalLength: number, gateWidth = PREVIS_SENSOR_WIDTH_MM): number {
     const focal = Number.isFinite(focalLength) ? Math.max(1, focalLength) : 35;
-    return (2 * Math.atan(PREVIS_SENSOR_WIDTH_MM / (2 * focal)) * 180) / Math.PI;
+    return (2 * Math.atan(gateWidth / (2 * focal)) * 180) / Math.PI;
 }
 
 /** 按画幅比例把焦段换算成 three 使用的竖直 fov（度）。 */
-export function previsVerticalFov(focalLength: number, aspect: number): number {
+export function previsVerticalFov(focalLength: number, aspect: number, sensor?: PrevisCamera["sensor"]): number {
     const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 9 / 16;
-    const halfHorizontal = (previsHorizontalFov(focalLength) * Math.PI) / 360;
+    const halfHorizontal = (previsHorizontalFov(focalLength, previsGateWidth(safeAspect, sensor)) * Math.PI) / 360;
     return (2 * Math.atan(Math.tan(halfHorizontal) / safeAspect) * 180) / Math.PI;
 }
 
@@ -57,17 +64,17 @@ export function previsVerticalFov(focalLength: number, aspect: number): number {
  * 景别取景距离：画面短边（横屏是高、竖屏是宽）恰好框住 extent 米时，机位到主体的距离。
  * 用于跟拍景别；同一景别换焦段或画幅仍框住同样的范围。下限 0.35 米，避免机位钻进人物。
  */
-export function previsFramingDistance(extent: number, focalLength: number, aspect: number): number {
-    const halfHorizontal = (previsHorizontalFov(focalLength) * Math.PI) / 360;
+export function previsFramingDistance(extent: number, focalLength: number, aspect: number, sensor?: PrevisCamera["sensor"]): number {
     const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9;
+    const halfHorizontal = (previsHorizontalFov(focalLength, previsGateWidth(safeAspect, sensor)) * Math.PI) / 360;
     const halfShort = safeAspect >= 1 ? Math.tan(halfHorizontal) / safeAspect : Math.tan(halfHorizontal);
     return Math.max(0.35, (Number.isFinite(extent) && extent > 0 ? extent : 1) / (2 * halfShort));
 }
 
 /** CAM 取景与离线渲染共用：镜头摄影机在给定镜头画幅下的竖直 fov。viewportAspect 只对自适应画幅生效。 */
-export function resolvePrevisShotFov(camera: Pick<PrevisCamera, "focalLength" | "fov">, shot?: Pick<PrevisShot, "aspectRatio"> | null, viewportAspect?: number): number {
+export function resolvePrevisShotFov(camera: Pick<PrevisCamera, "focalLength" | "fov" | "sensor">, shot?: Pick<PrevisShot, "aspectRatio"> | null, viewportAspect?: number): number {
     if (!Number.isFinite(camera.focalLength) || camera.focalLength <= 0) return camera.fov;
-    return previsVerticalFov(camera.focalLength, previsAspectValue(shot?.aspectRatio, viewportAspect));
+    return previsVerticalFov(camera.focalLength, previsAspectValue(shot?.aspectRatio, viewportAspect), camera.sensor);
 }
 
 /**

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
-import { AlertTriangle, ArrowDownToLine, ArrowUpToLine, BookOpen, BookOpenText, CheckCircle2, Clapperboard, MessageCircle, PanelRightClose, PanelRightOpen, Pencil, PenLine, Quote, ScanSearch, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowDownToLine, ArrowUpToLine, BookOpen, BookOpenText, CheckCircle2, ChevronDown, Clapperboard, MessageCircle, PanelRightClose, PanelRightOpen, Pencil, PenLine, Quote, ScanSearch, Trash2 } from "lucide-react";
 
 import { reviewScriptScene } from "@/lib/drama/scene-review";
 import { averageShotSeconds, normalizeStoryboard, PACING_LABEL, TRANSITION_LABEL } from "@/lib/drama/storyboard";
@@ -83,19 +83,34 @@ export function ScriptView({
     const { episode, shots, chapters } = detail;
     const format = sourceFormatOf(episode.sourceFormat);
     const [sourceOpen, setSourceOpen] = useState(true);
+    const [briefExpanded, setBriefExpanded] = useState(true);
+    const hasBriefContent = Boolean(episode.synopsis?.trim() || episode.hook?.trim() || episode.cliffhanger?.trim());
     const current = shots.find((shot) => shot.id === currentId);
     const scenes = useMemo(() => groupScenes(shots), [shots]);
 
     return (
         <div className={`drama-scriptv ${sourceOpen ? "" : "is-source-hidden"}`}>
             <div className="drama-scriptv-main thin-scrollbar">
-                <section className="drama-scriptv-brief">
+                <section className={`drama-scriptv-brief ${hasBriefContent && briefExpanded ? "" : "is-compact"}`}>
                     <div className="drama-scriptv-brief-head">
-                        <span className="drama-eyebrow">本集梗概</span>
+                        {hasBriefContent ? (
+                            <button type="button" className="drama-scriptv-brief-toggle" aria-expanded={briefExpanded} onClick={() => setBriefExpanded((open) => !open)}>
+                                <span className="drama-eyebrow">本集梗概</span>
+                                <ChevronDown className={`size-3.5 transition-transform ${briefExpanded ? "rotate-180" : ""}`} aria-hidden />
+                            </button>
+                        ) : null}
                         <span className="drama-scriptv-format" title={SOURCE_FORMAT_LABEL[format].detail}>
                             素材：{SOURCE_FORMAT_LABEL[format].title}
                         </span>
-                        <div className="ml-auto flex items-center gap-2">
+                        {(!hasBriefContent || !briefExpanded) && (
+                            <div className="drama-scriptv-rules is-inline">
+                                <b>{storyboardSummary(storyboard)}</b>
+                                <span>
+                                    · 实际 {shots.length} 镜 · {(shots.reduce((sum, shot) => sum + shot.durationMs, 0) / 1000).toFixed(0)} 秒
+                                </span>
+                            </div>
+                        )}
+                        <div className="ml-auto flex shrink-0 items-center gap-1.5">
                             {detail.scriptJob ? (
                                 <Button size="small" type="text" icon={<ScanSearch className="size-3.5" />} onClick={() => setProcessOpen(true)}>
                                     改编过程
@@ -116,24 +131,30 @@ export function ScriptView({
                             </Tooltip>
                         </div>
                     </div>
-                    <p className="drama-scriptv-synopsis">{episode.synopsis || "改编完成后显示本集梗概。"}</p>
-                    <div className="drama-scriptv-beats">
-                        <div>
-                            <span>开场钩子</span>
-                            <p>{episode.hook || "—"}</p>
-                        </div>
-                        <div>
-                            <span>结尾悬念</span>
-                            <p>{episode.cliffhanger || "—"}</p>
-                        </div>
-                    </div>
-                    <div className="drama-scriptv-rules">
-                        <span>分镜规则</span>
-                        <b>{storyboardSummary(storyboard)}</b>
-                        <span>
-                            · 实际 {shots.length} 镜 · {(shots.reduce((sum, shot) => sum + shot.durationMs, 0) / 1000).toFixed(0)} 秒
-                        </span>
-                    </div>
+                    {hasBriefContent && briefExpanded ? (
+                        <>
+                            {episode.synopsis ? <p className="drama-scriptv-synopsis">{episode.synopsis}</p> : null}
+                            {episode.hook || episode.cliffhanger ? (
+                                <div className="drama-scriptv-beats">
+                                    <div>
+                                        <span>开场钩子</span>
+                                        <p>{episode.hook || "—"}</p>
+                                    </div>
+                                    <div>
+                                        <span>结尾悬念</span>
+                                        <p>{episode.cliffhanger || "—"}</p>
+                                    </div>
+                                </div>
+                            ) : null}
+                            <div className="drama-scriptv-rules">
+                                <span>分镜规则</span>
+                                <b>{storyboardSummary(storyboard)}</b>
+                                <span>
+                                    · 实际 {shots.length} 镜 · {(shots.reduce((sum, shot) => sum + shot.durationMs, 0) / 1000).toFixed(0)} 秒
+                                </span>
+                            </div>
+                        </>
+                    ) : null}
                     {episode.warning && (
                         <aside className="drama-cfg-note" role="status">
                             <strong>分镜应用提示</strong>

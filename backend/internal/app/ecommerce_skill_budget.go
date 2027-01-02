@@ -9,18 +9,11 @@ import (
 	"yingce/backend/internal/skills"
 )
 
-const ecommerceSkillExcerptWarning = "本次策划已按模型可用容量选读相关章节"
-
-// A task carries the template only while choosing its model. Bodies are held
-// separately in process, never copied into client metadata or charged twice.
+// Markers exist only while assembling selected methods in the worker.
 type ecommerceSkillPlan struct {
 	marker, query string
 	bodies        []string
 	excerpted     bool
-}
-
-func ecommerceSkillQuery(d EcommerceDraft) string {
-	return strings.Join([]string{d.Instruction, d.ProductName, d.Category, d.Platform, d.ImageType, d.Claims, d.Materials, d.Description, d.Style, d.Specifications}, " ")
 }
 
 func (p *ecommerceSkillPlan) add(body string) string {
@@ -234,27 +227,19 @@ func (s *Service) ecommerceTaskSkillRoom(userID string, in canvasGenerationInput
 	return room, nil
 }
 
-func (s *Service) fitEcommerceTaskSkills(userID string, p *ecommerceSkillPlan, template string, input map[string]any, routed *RoutedModel) (string, error) {
+func (s *Service) setEcommerceSkillRoom(userID string, selection *ecommerceSkillSelection, input map[string]any, routed *RoutedModel) error {
 	raw, err := json.Marshal(input)
 	if err != nil {
-		return "", err
+		return err
 	}
 	var in canvasGenerationInput
-	if err = json.Unmarshal(raw, &in); err != nil {
-		return "", BadAuthRequest("电商策划任务输入格式无效")
+	if json.Unmarshal(raw, &in) != nil {
+		return BadAuthRequest("电商策划任务输入格式无效")
 	}
 	room, err := s.ecommerceTaskSkillRoom(userID, in, routed)
 	if err != nil {
-		return "", err
+		return err
 	}
-	result, err := p.render(template, room)
-	if err != nil {
-		return "", err
-	}
-	if p.excerpted {
-		metadata, _ := input["metadata"].(map[string]any)
-		warnings, _ := metadata["ecommerceSkillWarnings"].([]string)
-		metadata["ecommerceSkillWarnings"] = append(warnings, ecommerceSkillExcerptWarning)
-	}
-	return result, nil
+	selection.MaxTokens, selection.MaxChars = room.tokens, room.chars
+	return nil
 }

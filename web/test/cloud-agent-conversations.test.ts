@@ -1,10 +1,24 @@
 import { describe, expect, it } from "bun:test";
 
 import { buildCanvasAgentMentionReferences } from "@/lib/canvas/canvas-resource-references";
-import { cloudAgentConversationTitle } from "@/services/cloud-agent-conversations";
+import { cloudAgentBranchDraft, cloudAgentConversationTitle } from "@/services/cloud-agent-conversations";
+import type { AgentRun } from "@/services/api/agent";
 import { CanvasNodeType } from "@/types/canvas";
 
 describe("cloud Agent conversations", () => {
+    it("freezes only a completed source identity and the current page for a branch draft", () => {
+        const source = { runId: "first", revision: 5 };
+        const target = { canvasId: "", pageContext: { kind: "drama" as const, projectId: "drama", episodeId: "episode", shotId: "shot" } };
+        const origin: AgentRun = { id: "first", revision: 5, conversationId: "original", ...target, status: "completed", permissionMode: "auto", idempotencyKey: "never-inherit", spentCredits: 9, createdAt: "", updatedAt: "" };
+        expect(cloudAgentBranchDraft(source, origin, "original", target)).toEqual({ source, target });
+        expect(() => cloudAgentBranchDraft({ ...source, revision: 4 }, origin, "original", target)).toThrow();
+        expect(() => cloudAgentBranchDraft(source, origin, "other", target)).toThrow();
+        expect(() => cloudAgentBranchDraft(source, { ...origin, status: "running" }, "original", target)).toThrow();
+        expect(() => cloudAgentBranchDraft(source, { ...origin, cleanupPending: true }, "original", target)).toThrow();
+        expect(() => cloudAgentBranchDraft(source, origin, "original", { ...target, pageContext: { ...target.pageContext, shotId: "other" } })).toThrow();
+        expect(() => cloudAgentBranchDraft(source, origin, "original", { canvasId: "other" })).toThrow();
+    });
+
     it("exposes every canvas node through stable @ mention tokens", () => {
         const references = buildCanvasAgentMentionReferences([
             { id: "frame-1", type: CanvasNodeType.Frame, title: "第一幕", position: { x: 0, y: 0 }, width: 640, height: 360 },

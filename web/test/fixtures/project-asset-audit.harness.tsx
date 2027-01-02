@@ -93,6 +93,7 @@ function episodeDetail(number: number): DramaEpisodeDetail {
         imagePrompt: "",
         videoPrompt: "",
         sourceQuote: "",
+        updatedAt: "2026-11-26T08:54:00Z",
     };
     const references: DramaSegment["request"]["references"] =
         number === 1

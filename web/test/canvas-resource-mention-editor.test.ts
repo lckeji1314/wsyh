@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { catalog as create } from "../src/i18n/messages/areas/create";
 import { moduleGroupSource } from "./helpers/module-group-source";
 
 function source(path: string) {
@@ -53,7 +54,10 @@ describe("canvas resource mention editor", () => {
         expect(component).toContain('chip.classList.toggle("is-replace-target"');
         expect(component).toContain("onReferenceFilesDrop(reference, files)");
         expect(css).toContain(".canvas-resource-inline-mention.is-replace-target");
-        expect(css).toContain('content: "替换"');
+        expect(component).toContain('chip.dataset.replaceLabel = t("create.optimize.replace")');
+        expect(css).toMatch(/\.canvas-resource-inline-mention\.is-replace-target::after\s*\{[^}]*content:\s*attr\(data-replace-label\)/);
+        expect(create["zh-CN"].optimize.replace).toBe("替换");
+        expect(create["en-US"].optimize.replace).toBe("Replace");
     });
 
     test("resolves storage-backed previews and renders a visible loading spinner", () => {

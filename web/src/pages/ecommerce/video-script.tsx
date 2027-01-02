@@ -10,6 +10,7 @@ import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { systemModelQuoteRequest } from "@/lib/model-pricing";
 import { hasSkillLibraryAccess } from "@/lib/skill-access";
+import type { ThinkingRequest } from "@/lib/text-thinking";
 import { assertCurrentUserSession, captureUserSession, getActiveUserScope } from "@/lib/user-scope";
 import { getEcommerceMCPScript, syncEcommerceScript, type EcommerceDraft, type EcommerceMCPScript, type EcommerceMCPShot, type EcommercePlan } from "@/services/api/ecommerce";
 import { parseBackendGenerationResult, prepareBackendGenerationTask } from "@/services/api/generation-task";
@@ -26,30 +27,24 @@ import { labelOf, languages, platforms } from "./catalog";
 import { COMMERCE_IMAGE_ACCEPT, importCommerceImageTransfer, type CommerceImageTransfer } from "./image-transfer";
 import { ProductVideoVoice, type VoiceSelection } from "./video-voice";
 import type { SoundtrackInput } from "./video-soundtrack";
-import {
-    advertisingGoals,
-    readScriptShots,
-    scriptPrompt,
-    shotPrompt,
-    shotClaimIssue,
-    shotFrame,
-    shotTimeline,
-    voiceoverSeconds,
-    type VideoSource,
-    type ScriptShot,
-    type VideoScriptDraft,
-    type VideoScriptSettings,
-    type ShotVersion,
-} from "./video-script-plan";
+import { advertisingGoals, readScriptShots, scriptPrompt, shotPrompt, shotFrame, shotTimeline, voiceoverSeconds, type VideoSource, type ScriptShot, type VideoScriptDraft, type VideoScriptSettings, type ShotVersion } from "./video-script-plan";
+import { handoffShotIssue as shotClaimIssue } from "./handoff-identity";
 import "./video-script.css";
+
+type EditableVideoScript = VideoScriptDraft & {
+    reviewDraft?: { message: string; shots: ScriptShot[]; replacement?: Partial<VideoScriptSettings> };
+};
 
 type ScriptProps = {
     projectId: string;
+    projectRevision?: number;
+    activeRoundId?: string;
     draft: EcommerceDraft;
     onProductChange: (patch: Partial<EcommerceDraft>) => void;
     productDisabled: boolean;
     plan: EcommercePlan | null;
     planningModel: string;
+    thinkingLevel?: ThinkingRequest;
     sources: VideoSource[];
     active: boolean;
     collapsed: boolean;
@@ -63,6 +58,7 @@ type ScriptProps = {
 };
 
 const WorkbenchAssetPicker = lazy(() => import("../workbench/workbench-asset-picker").then((module) => ({ default: module.WorkbenchAssetPicker })));
+const ProductVideoPresenter = lazy(() => import("./video-presenter").then((module) => ({ default: module.ProductVideoPresenter })));
 const SaveCommerceTemplate = lazy(() => import("./template-bridge").then((module) => ({ default: module.SaveCommerceTemplate })));
 const durations = [10, 15, 20, 30, 45, 60].map((value) => ({ value, label: `${value} 秒` }));
 const errorText = (error: unknown) => (error instanceof Error ? error.message : "暂时无法读取广告脚本");
@@ -273,11 +269,14 @@ function ScriptSyncStatus({ scope, projectId, script, active, onSynced }: { scop
 function ScriptEditor({
     scope,
     projectId,
+    projectRevision,
+    activeRoundId,
     draft,
     onProductChange,
     productDisabled,
     plan,
     planningModel,
+    thinkingLevel,
     sources: library,
     active,
     collapsed,
@@ -290,13 +289,14 @@ function ScriptEditor({
     seriesSeedRef,
 }: ScriptProps & { scope: string }) {
     const config = useEffectiveConfig();
-    const maxImages = planningModel ? modelCapabilityConfigFor(config, planningModel).text?.references.maxImages || 0 : 0;
+    const textProfile = planningModel ? modelCapabilityConfigFor(config, planningModel).text : undefined;
+    const maxImages = textProfile?.references.maxImages || 0;
     const visionCount = Math.min(4, maxImages, library.length);
     const canBrief = Boolean(draft.productName.trim() || draft.description.trim() || draft.claims.trim() || plan?.confirmedFacts?.length || visionCount);
     const storage = useMemo(() => localForageStorageForScope(scope), [scope]);
     const cacheKey = "ecommerce-video-script:" + projectId;
     const canSync = useUserStore((state) => state.user?.id === scope && scriptSyncEnabled(state)) && !!projectId;
-    const [script, setScript] = useState<VideoScriptDraft>({ brief: "", duration: 15, shots: [] });
+    const [script, setScript] = useState<EditableVideoScript>({ brief: "", duration: 15, shots: [] });
     const rememberSync = useCallback((syncedAt: string) => {
         setScript((current) => (current.syncedAt === syncedAt ? current : { ...current, syncedAt }));
     }, []);
@@ -330,6 +330,7 @@ function ScriptEditor({
     const [retry, setRetry] = useState(0);
     const [starting, setStarting] = useState(false);
     const [reconnecting, setReconnecting] = useState(false);
+    const [received, setReceived] = useState(0);
     const lock = useRef(false);
     const owner = useRef(false);
     const busy = !ready || starting || !!script.pending || submittingShots;
@@ -354,7 +355,28 @@ function ScriptEditor({
             try {
                 const raw = await storage.getItem(cacheKey);
                 if (!raw || !live || !available()) return;
-                const saved = JSON.parse(raw) as VideoScriptDraft;
+                const saved = JSON.parse(raw) as EditableVideoScript;
+                if (
+                    saved.reviewDraft &&
+                    (typeof saved.reviewDraft.message !== "string" ||
+                        !Array.isArray(saved.reviewDraft.shots) ||
+                        !saved.reviewDraft.shots.length ||
+                        saved.reviewDraft.shots.length > 12 ||
+                        saved.reviewDraft.shots.some(
+                            (item) =>
+                                !item?.id ||
+                                typeof item.description !== "string" ||
+                                typeof item.camera !== "string" ||
+                                typeof item.goal !== "string" ||
+                                typeof item.voiceover !== "string" ||
+                                !Number.isInteger(item.seconds) ||
+                                item.seconds < 1 ||
+                                item.seconds > 60 ||
+                                item.versions ||
+                                item.adoptedTaskId,
+                        ))
+                )
+                    delete saved.reviewDraft;
                 if (
                     !Array.isArray(saved.shots) ||
                     !Number.isFinite(saved.duration) ||
@@ -439,23 +461,37 @@ function ScriptEditor({
 
     useEffect(() => {
         const pending = script.pending;
+        setReceived(0);
         if (!pending) return;
         const controller = new AbortController();
         const current = () => !controller.signal.aborted && available();
         const finish = (shots?: ScriptShot[]) => {
             if (shots) setReplacement(undefined);
             setScript((before) =>
-                before.pending !== pending ? before : { ...before, ...(shots && pending.replacement), ...(shots ? { remake: undefined } : {}), pending: undefined, shots: shots ?? before.shots, activeShotId: shots?.[0]?.id || before.activeShotId },
+                before.pending !== pending
+                    ? before
+                    : { ...before, ...(shots && pending.replacement), ...(shots ? { remake: undefined, reviewDraft: undefined } : {}), pending: undefined, shots: shots ?? before.shots, activeShotId: shots?.[0]?.id || before.activeShotId },
             );
         };
         // 网络断开只重新追踪同一任务，绝不重新发起计费请求。
-        void waitForGenerationTask(pending.taskId, { signal: controller.signal })
+        void waitForGenerationTask(pending.taskId, {
+            signal: controller.signal,
+            onTextDelta: (text) => {
+                if (current()) setReceived(text.length);
+            },
+        })
             .then((task) => {
                 if (!current()) return;
                 try {
                     const metadata = JSON.parse(task.inputJson || "{}").metadata;
                     if (task.id !== pending.taskId || task.projectId !== projectId || metadata?.ecommerceProjectId !== projectId || metadata.source !== "ecommerce-agent" || metadata.stage !== "video-script") throw new Error("脚本任务与当前商品不符");
-                    finish(readScriptShots(parseBackendGenerationResult(task).text || "", pending.sourceIds));
+                    const result = parseBackendGenerationResult(task);
+                    const shots = readScriptShots(result.text || "", pending.sourceIds);
+                    if (result.skillReview?.status === "needs_review") {
+                        const reviewDraft = { message: result.skillReview.message || "请核对本轮草稿。", shots, replacement: pending.replacement };
+                        setScript((before) => (before.pending === pending ? { ...before, pending: undefined, reviewDraft } : before));
+                        setReplacement(undefined);
+                    } else finish(shots);
                     setError("");
                 } catch (cause) {
                     finish();
@@ -484,6 +520,8 @@ function ScriptEditor({
                 mode: "text",
                 prompt: scriptPrompt(draft, plan, settings, library, visionCount),
                 config: { ...config, model: planningModel, taskWorkflowProvider: "model" },
+                thinkingLevel,
+                streamText: textProfile?.streaming !== false,
                 referenceImages: library.slice(0, visionCount).map(({ resourceId, label }) => ({ id: resourceId, name: label, type: "image/*", dataUrl: "", storageKey: resourceStorageKey(resourceId) })),
                 metadata: { source: "ecommerce-agent", ecommerceProjectId: projectId, stage: "video-script", ecommerceSkillMode: "auto" },
             });
@@ -536,7 +574,7 @@ function ScriptEditor({
         if (full && !aligned) warnings.push("镜头顺序或范围已变化，未带入旧旁白。需要旁白时请回到分镜重新配音。");
         else if (full && full.text !== spoken.map((item) => item.voiceover.trim()).join("\n")) warnings.push("口播已更改，当前仍使用之前采用的整篇旁白。");
         videoPlayer.current?.pause();
-        onSoundtrack({ clips, warnings, goal: script.goal || advertisingGoals[0], narration: full && aligned ? { name: "整篇旁白", storageKey: full.storageKey, durationMs: full.durationMs, shotIds: full.shotIds } : undefined });
+        onSoundtrack({ clips, warnings, script, goal: script.goal || advertisingGoals[0], narration: full && aligned ? { name: "整篇旁白", storageKey: full.storageKey, durationMs: full.durationMs, shotIds: full.shotIds } : undefined });
     };
     const unknown = editing && !!shot.resourceId && !source;
     const claimIssue = editing ? shotClaimIssue(shot, draft, plan) : "";
@@ -737,12 +775,51 @@ function ScriptEditor({
                     <h2>{editing ? `分镜脚本 · ${script.shots.length} 镜` : "商品预览"}</h2>
                     <p>{editing ? `总时长 ${total} 秒 · 目标 ${script.duration} 秒` : [draft.productName, labelOf(languages, draft.language), draft.region].filter(Boolean).join(" · ")}</p>
                     {editing && active && seriesSeedRef && <VideoSeriesEntry source="ecommerce" projectId={projectId} label="生成长视频" compact disabled={seriesDisabled || seriesWorking} buildSeed={() => buildSeries()} />}
+                    {editing && active && (
+                        <Suspense fallback={null}>
+                            <ProductVideoPresenter projectId={projectId} projectRevision={projectRevision} activeRoundId={activeRoundId} scope={scope} draft={draft} plan={plan} shots={script.shots} disabled={frameBusy || productDisabled} />
+                        </Suspense>
+                    )}
                     {editing && onSoundtrack && (
                         <Button size="small" icon={<Clapperboard />} disabled={frameBusy || !voiceSelection} onClick={openSoundtrack}>
                             合成完整视频
                         </Button>
                     )}
                 </div>
+                {script.reviewDraft && (
+                    <section aria-label="待复核的分镜草稿" className="ecs-notice">
+                        <p role="status">
+                            {script.reviewDraft.message} {script.shots.length ? "原分镜未替换。" : ""}
+                        </p>
+                        <details>
+                            <summary>查看草稿 · {script.reviewDraft.shots.length} 镜</summary>
+                            <ol>
+                                {script.reviewDraft.shots.map((item) => (
+                                    <li key={item.id}>
+                                        {item.seconds} 秒 · {item.description} {item.voiceover}
+                                    </li>
+                                ))}
+                            </ol>
+                        </details>
+                        <Button
+                            disabled={busy || frameBusy || seriesWorking}
+                            onClick={() => {
+                                if (!available()) return;
+                                setScript((before) => {
+                                    const review = before.reviewDraft;
+                                    if (!review || before.pending) return before;
+                                    return { ...before, ...review.replacement, shots: review.shots, activeShotId: review.shots[0]?.id, remake: undefined, reviewDraft: undefined };
+                                });
+                                setReplacement(undefined);
+                            }}
+                        >
+                            {script.shots.length ? "用此稿替换当前分镜" : "采用草稿并编辑"}
+                        </Button>
+                        <Button type="text" disabled={busy} onClick={() => setScript((before) => ({ ...before, reviewDraft: undefined }))}>
+                            忽略此稿
+                        </Button>
+                    </section>
+                )}
                 {editing && active && seriesSeedRef && (script.shots.some(independentVoice) || selectedVideos.some(Boolean)) && (
                     <p className="ecs-video-warning">
                         {selectedVideos.some(Boolean) && "长视频会按全稿重新生成。复用已有镜头请选择「合成完整视频」。"}
@@ -1073,7 +1150,7 @@ function ScriptEditor({
                             )}
                         </p>
                     )}
-                    {script.pending && !reconnecting && <p role="status">策划中，离开后可回来继续查看。</p>}
+                    {script.pending && !reconnecting && <p role="status">{received ? `正在生成分镜，已接收 ${received} 个字符。` : "策划中，离开后可回来继续查看。"}</p>}
                 </div>
                 <footer className="ecs-video-submit">
                     <div className="ecs-script-status">

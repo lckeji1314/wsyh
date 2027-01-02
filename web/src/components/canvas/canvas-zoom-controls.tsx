@@ -98,7 +98,8 @@ function useViewLayout(pillRef: RefObject<HTMLDivElement | null>, containerRef: 
             else toolbar.style.removeProperty(MAIN_TOOLBAR_SHIFT);
         };
         const resize = new ResizeObserver(measure);
-        for (const element of [shell, pill, viewport, main, toolbar, dock, ...main.querySelectorAll(".canvas-workspace-shell,.canvas-project-sidebar,[data-canvas-timeline],.canvas-timeline-panel")]) if (element) resize.observe(element);
+        for (const element of [shell, pill, viewport, main, toolbar, dock, ...main.querySelectorAll(".canvas-workspace-rail,.canvas-workspace-shell > aside,.canvas-project-sidebar,[data-canvas-timeline],.canvas-timeline-panel")])
+            if (element) resize.observe(element);
         const state = new MutationObserver(measure);
         state.observe(main, { attributes: true, attributeFilter: ["class"] });
         state.observe(pill, { attributes: true, attributeFilter: ["data-wide"], childList: true });
@@ -139,7 +140,8 @@ export function CanvasZoomControls(props: CanvasZoomControlsProps) {
             const value = Math.round(next * 100);
             liveScale.current = next;
             percent.set(value);
-            if (description.current && description.current.textContent !== `${value}%`) description.current.textContent = `${value}%`;
+            const label = description.current?.firstChild;
+            if (label?.nodeType === Node.TEXT_NODE && label.nodeValue !== `${value}%`) label.nodeValue = `${value}%`;
             if (input.current && !input.current.dataset.edited) input.current.value = String(value);
             const wide = String(value >= 100);
             if (pillRef.current && pillRef.current.dataset.wide !== wide) pillRef.current.dataset.wide = wide;
@@ -211,7 +213,7 @@ export function CanvasZoomControls(props: CanvasZoomControlsProps) {
                 <i className="canvas-view-divider is-last" aria-hidden />
                 <button {...trigger("zoom", "精确缩放")} className="canvas-view-scale" aria-describedby={scaleDescriptionId}>
                     <span ref={description} id={scaleDescriptionId} className="sr-only">
-                        {Math.round(scale * 100)}%
+                        {`${Math.round(scale * 100)}%`}
                     </span>
                     <span className="canvas-view-number">
                         <CanvasZoomReadout target={percent} />

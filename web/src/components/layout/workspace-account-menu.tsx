@@ -1,6 +1,6 @@
 import { Button, Popover, Spin } from "antd";
 import { Switch } from "@/components/ui/base/switch";
-import { ArrowUpRight, LogOut, Moon, Sun, Users } from "lucide-react";
+import { ArrowUpRight, ChevronDown, LogIn, LogOut, Moon, Sun, Users } from "lucide-react";
 import { CreditStar } from "@/components/ui/credit-star";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -8,8 +8,10 @@ import { useTranslation } from "react-i18next";
 import { AuthLoginLink } from "@/components/auth/auth-login-link";
 import { AppChangelogButton } from "@/components/layout/app-changelog-modal";
 import { AppModal } from "@/components/ui/product/app-modal";
+import { cn } from "@/lib/utils";
 import { useWorkspaceLogout } from "@/hooks/use-workspace-logout";
 import { useUserFeedbackEnabled } from "@/lib/plugins/builtin/user-feedback";
+import { LanguageMenu } from "./language-menu";
 import { WorkspaceAccountCard } from "./workspace-account-card";
 import { UserAvatar } from "./user-avatar";
 import { UserGroupAvatarRing } from "./user-group-badge";
@@ -20,8 +22,17 @@ import { openWorkspaceWallet } from "@/lib/workspace-wallet";
 
 const FeedbackModal = lazy(() => import("@/components/feedback/feedback-modal").then((module) => ({ default: module.FeedbackModal })));
 
-/** 顶部账户菜单包含账户卡片、版本和主题偏好。 */
-export function WorkspaceAccountMenu({ showSpaceCredits = false, showWallet = false }: { showSpaceCredits?: boolean; showWallet?: boolean }) {
+type WorkspaceAccountMenuProps = {
+    variant?: "topbar" | "sidebar";
+    collapsed?: boolean;
+    onNavigate?: () => void;
+    showSpaceCredits?: boolean;
+    showWallet?: boolean;
+};
+
+/** 侧栏和紧凑顶栏共用账户操作，侧栏展开时补充昵称。 */
+export function WorkspaceAccountMenu({ variant = "topbar", collapsed = false, onNavigate, showSpaceCredits = false, showWallet = false }: WorkspaceAccountMenuProps) {
+    const sidebar = variant === "sidebar";
     const theme = useThemeStore((state) => state.theme);
     const setTheme = useThemeStore((state) => state.setTheme);
     const user = useUserStore((state) => state.user);
@@ -45,11 +56,23 @@ export function WorkspaceAccountMenu({ showSpaceCredits = false, showWallet = fa
         return <span className="size-9 animate-pulse rounded-[var(--r-md)] bg-foreground/[.06]" aria-hidden />;
     }
 
-    return user ? (
+    if (!user) {
+        const loginLabel = t(sidebar ? "auth.panel.dialogLabel" : "shell.login");
+        return (
+            <AuthLoginLink className={sidebar ? cn("app-workspace-sidebar-login", collapsed && "is-collapsed") : "app-workspace-topbar-login-pill"} aria-label={loginLabel} title={loginLabel} onClick={onNavigate}>
+                {sidebar && <LogIn aria-hidden />}
+                {(!sidebar || !collapsed) && <span>{loginLabel}</span>}
+                {!sidebar && <ArrowUpRight aria-hidden />}
+            </AuthLoginLink>
+        );
+    }
+
+    const name = user.displayName || user.username;
+    return (
         <>
             <Popover
                 trigger="click"
-                placement="bottomRight"
+                placement={sidebar ? (collapsed ? "rightBottom" : "topLeft") : "bottomRight"}
                 align={{ overflow: { shiftX: true, shiftY: true } }}
                 arrow={false}
                 rootClassName="workspace-account-popover"
@@ -78,7 +101,10 @@ export function WorkspaceAccountMenu({ showSpaceCredits = false, showWallet = fa
                         }}
                     >
                         <WorkspaceAccountCard
-                            onNavigate={() => setMenuOpen(false)}
+                            onNavigate={() => {
+                                setMenuOpen(false);
+                                onNavigate?.();
+                            }}
                             onOpenFeedback={
                                 feedbackEnabled
                                     ? () => {
@@ -116,12 +142,13 @@ export function WorkspaceAccountMenu({ showSpaceCredits = false, showWallet = fa
                                     <span className="workspace-account-menu-label">查看各空间额度</span>
                                 </button>
                             ) : null}
-                            <AppChangelogButton className="workspace-account-menu-row" showLabel showVersion versionClassName="workspace-account-menu-version" />
+                            <LanguageMenu variant="account" />
                             <label className="workspace-account-menu-row workspace-topbar-account-theme">
                                 {theme === "dark" ? <Moon aria-hidden /> : <Sun aria-hidden />}
                                 <span className="workspace-account-menu-label">{t("shell.darkMode")}</span>
                                 <Switch size="sm" checked={theme === "dark"} onChange={(checked) => setTheme(checked ? "dark" : "light")} aria-label={t("shell.darkMode")} />
                             </label>
+                            <AppChangelogButton className="workspace-account-menu-row" showLabel showVersion versionClassName="workspace-account-menu-version" />
                         </div>
                         <div className="workspace-account-menu-signout">
                             <Button type="text" className="workspace-account-menu-row workspace-account-menu-logout" icon={<LogOut aria-hidden />} loading={loggingOut} onClick={() => void handleLogout()}>
@@ -134,15 +161,15 @@ export function WorkspaceAccountMenu({ showSpaceCredits = false, showWallet = fa
                 <button
                     ref={triggerRef}
                     type="button"
-                    className="app-workspace-topbar-icon-button app-workspace-account-trigger"
-                    aria-label={t("shell.accountMenu")}
+                    className={sidebar ? cn("app-workspace-sidebar-account", collapsed && "is-collapsed") : "app-workspace-topbar-icon-button app-workspace-account-trigger"}
+                    aria-label={sidebar ? `${name} · ${t("shell.accountMenu")}` : t("shell.accountMenu")}
                     aria-expanded={menuOpen}
                     aria-haspopup="dialog"
                     aria-controls={menuOpen ? menuId : undefined}
-                    title={user.displayName || user.username}
+                    title={name}
                     onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") openedByKeyboard.current = true;
-                        if (event.key === "ArrowDown") {
+                        if (event.key === "ArrowDown" || (sidebar && !collapsed && event.key === "ArrowUp")) {
                             event.preventDefault();
                             if (menuOpen) contentRef.current?.querySelector<HTMLElement>("a, button:not(:disabled)")?.focus({ preventScroll: true });
                             else {
@@ -159,6 +186,12 @@ export function WorkspaceAccountMenu({ showSpaceCredits = false, showWallet = fa
                     <UserGroupAvatarRing>
                         <UserAvatar user={user} className="size-7 text-[12px] [&>img]:rounded-full" />
                     </UserGroupAvatarRing>
+                    {sidebar && !collapsed && (
+                        <>
+                            <span className="app-workspace-sidebar-account-name truncate">{name}</span>
+                            <ChevronDown className="app-workspace-sidebar-account-chevron" aria-hidden />
+                        </>
+                    )}
                 </button>
             </Popover>
             {feedbackEnabled && currentFeedback ? (
@@ -175,10 +208,5 @@ export function WorkspaceAccountMenu({ showSpaceCredits = false, showWallet = fa
                 </Suspense>
             ) : null}
         </>
-    ) : (
-        <AuthLoginLink className="app-workspace-topbar-login-pill" aria-label={t("shell.login")} title={t("shell.login")}>
-            <span>{t("shell.login")}</span>
-            <ArrowUpRight aria-hidden="true" />
-        </AuthLoginLink>
     );
 }

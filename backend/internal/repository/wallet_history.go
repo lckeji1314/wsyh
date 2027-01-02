@@ -6,6 +6,12 @@ import (
 	"yingce/backend/internal/model"
 )
 
+type SkillPurchaseMetadata struct {
+	Scene     string `json:"scene"`
+	SkillID   string `json:"skillId"`
+	SkillName string `json:"skillName"`
+}
+
 // WalletHistoryEntry is a read projection: one billing order or one standalone credit entry.
 type WalletHistoryEntry struct {
 	ID                    string              `json:"id"`
@@ -26,6 +32,8 @@ type WalletHistoryEntry struct {
 	InvoiceEligible       bool                `json:"invoiceEligible"`
 	InvoiceStatus         string              `json:"invoiceStatus,omitempty" gorm:"-"`
 	InvoiceDeliveryStatus string              `json:"invoiceDeliveryStatus,omitempty" gorm:"-"`
+
+	Metadata *SkillPurchaseMetadata `json:"metadata,omitempty" gorm:"-"`
 }
 
 func (r *Repository) WalletHistory(userID string, entryType string, limit int, offset int) ([]WalletHistoryEntry, int64, error) {
@@ -52,14 +60,14 @@ func (r *Repository) WalletHistory(userID string, entryType string, limit int, o
 	switch entryType {
 	case "income":
 		ledger = ledger.Where("(type IN ? OR (type = ? AND amount_microcredits > 0))", []model.CreditLedgerType{
-			model.CreditLedgerRedeem, model.CreditLedgerPaymentTopup, model.CreditLedgerMembershipBonus, model.CreditLedgerAdminGrant,
+			model.CreditLedgerRedeem, model.CreditLedgerPaymentTopup, model.CreditLedgerAdminGrant,
 			model.CreditLedgerAdminAdjust, model.CreditLedgerSignupBonus, model.CreditLedgerCheckinBonus, model.CreditLedgerReferral,
 		}, model.CreditLedgerTeamTransfer)
 		orders = orders.Where("1 = 0")
 	case "expenses":
-		ledger = ledger.Where("(type IN ? OR (type = ? AND amount_microcredits < 0))", []model.CreditLedgerType{model.CreditLedgerConsume, model.CreditLedgerRefund}, model.CreditLedgerTeamTransfer)
+		ledger = ledger.Where("(type IN ? OR (type = ? AND amount_microcredits < 0))", []model.CreditLedgerType{model.CreditLedgerConsume, model.CreditLedgerSkillPurchase, model.CreditLedgerRefund}, model.CreditLedgerTeamTransfer)
 	case "consume":
-		ledger = ledger.Where("type = ?", model.CreditLedgerConsume)
+		ledger = ledger.Where("type IN ?", []model.CreditLedgerType{model.CreditLedgerConsume, model.CreditLedgerSkillPurchase})
 		orders = orders.Where("status = ?", model.BillingStatusSettled)
 	case "refund":
 		ledger = ledger.Where("type = ?", model.CreditLedgerRefund)
@@ -72,6 +80,29 @@ func (r *Repository) WalletHistory(userID string, entryType string, limit int, o
 		return nil, 0, err
 	}
 	items := make([]WalletHistoryEntry, 0)
-	err := query.Order("created_at DESC, id DESC").Limit(limit).Offset(offset).Find(&items).Error
-	return items, total, err
+	if err := query.Order("created_at DESC, id DESC").Limit(limit).Offset(offset).Find(&items).Error; err != nil {
+		return nil, 0, err
+	}
+	// 只补充当前页的购买信息。技能名取自成交时的流水，后续更名不改变账单。
+	var ids []string
+	entries := make(map[string]*WalletHistoryEntry)
+	for i := range items {
+		if items[i].Type == string(model.CreditLedgerSkillPurchase) {
+			ids = append(ids, items[i].ID)
+			entries[items[i].ID] = &items[i]
+		}
+	}
+	if len(ids) > 0 {
+		var purchases []model.SkillEntitlement
+		if err := r.db.Select("skill_id", "ledger_entry_id").
+			Where("user_id = ? AND source = ? AND ledger_entry_id IN ?", userID, model.SkillEntitlementPurchase, ids).
+			Find(&purchases).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, purchase := range purchases {
+			entry := entries[purchase.LedgerEntryID]
+			entry.Metadata = &SkillPurchaseMetadata{Scene: entry.Scene, SkillID: purchase.SkillID, SkillName: entry.Note}
+		}
+	}
+	return items, total, nil
 }

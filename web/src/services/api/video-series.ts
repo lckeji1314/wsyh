@@ -1,10 +1,24 @@
 import { http } from "./request";
+import type { NarrationCue, NarrationMarker } from "@/lib/digital-human/narration-cues";
 import type { AiConfig } from "@/stores/use-config-store";
 
 export type VideoSeriesSource = "digital-human" | "ecommerce";
 export type VideoSeriesMode = "smart" | "continuous" | "independent";
 export type VideoSeriesReference = { resourceId: string; kind: "image" | "video" | "audio"; role?: string };
 export type VideoSeriesPerformance = { format: "act" | "silent" | "speak" | "drive"; prompt: string };
+export type VideoSeriesNarration = {
+    resourceId: string;
+    fingerprint: string;
+    sampleRate: number;
+    totalSamples: number;
+    boundaries: number[];
+    mode: "reference" | "overlay";
+    consent: boolean;
+    validUntil?: string;
+    cues?: NarrationCue[];
+    markers?: NarrationMarker[];
+    binding?: string;
+};
 export type VideoSeriesPart = { prompt: string; seconds: number; useMs: number; link: boolean; autoLinkPrompt?: boolean; generateAudio?: boolean; references?: VideoSeriesReference[] };
 export type VideoSeriesPlan = {
     source: VideoSeriesSource;
@@ -20,6 +34,7 @@ export type VideoSeriesPlan = {
     personaId?: string;
     personaVersion?: number;
     performance?: VideoSeriesPerformance;
+    narration?: VideoSeriesNarration;
     totalSeconds: number;
     baseResourceId?: string;
     merge: boolean;
@@ -28,11 +43,14 @@ export type VideoSeriesPlan = {
 export type VideoSeriesView = {
     id: string;
     version: number;
-    status: "quoted" | "running" | "paused" | "failed" | "done";
+    status: "quoted" | "running" | "paused" | "failed" | "done" | "cancelling" | "cancelled";
     plan: VideoSeriesPlan;
     state: {
         parts: { status: "waiting" | "running" | "failed" | "done"; amountMicrocredits: number; taskId?: string; resourceId?: string; tailResourceId?: string }[];
         durationLimitMs?: number;
+        batchEnds?: number[];
+        budgetMicrocredits?: number;
+        consentWithdrawn?: boolean;
         outputResourceId?: string;
         mergeTaskId?: string;
         stage: string;
@@ -73,6 +91,9 @@ export function getVideoSeries(id: string, signal?: AbortSignal) {
 export function quoteVideoSeries(plan: VideoSeriesPlan, signal?: AbortSignal) {
     return http.post<VideoSeriesView>(root + "/quote", plan, { signal });
 }
-export function controlVideoSeries(item: VideoSeriesView, action: "start" | "pause" | "requote", signal?: AbortSignal) {
+export function controlVideoSeries(item: VideoSeriesView, action: "start" | "pause" | "requote" | "cancel" | "revoke", signal?: AbortSignal) {
     return http.post<VideoSeriesView>(root + "/" + encodeURIComponent(item.id) + "/" + action, { version: item.version }, { signal });
+}
+export function quoteNarrationRetake(item: VideoSeriesView, partIndex: number, signal?: AbortSignal) {
+    return http.post<VideoSeriesView>(root + "/" + encodeURIComponent(item.id) + "/retake", { version: item.version, partIndex }, { signal });
 }

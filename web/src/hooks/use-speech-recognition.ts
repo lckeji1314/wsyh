@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type Recognition = {
@@ -66,7 +67,7 @@ export function useSpeechRecognition({ lang = "zh-CN" }: { lang?: string } = {})
         cancel();
         const Constructor = getRecognition();
         if (!Constructor) {
-            setError({ code: "unsupported", message: "当前浏览器不支持语音识别，请使用 Chrome 或 Edge" });
+            setError({ code: "unsupported", message: translate("create.sound.browserUnsupported") });
             return;
         }
         const recognition = new Constructor();
@@ -93,12 +94,12 @@ export function useSpeechRecognition({ lang = "zh-CN" }: { lang?: string } = {})
             if (active.current !== recognition) return;
             const message =
                 code === "not-allowed" || code === "service-not-allowed"
-                    ? "麦克风权限被拒绝，请在浏览器设置中允许访问麦克风"
+                    ? translate("create.sound.accessDenied")
                     : code === "no-speech"
-                      ? "未检测到语音，请重试"
+                      ? translate("create.sound.noSpeech")
                       : code === "network"
-                        ? "语音识别服务不可用，请检查网络后重试"
-                        : `语音识别失败（${code}）`;
+                        ? translate("create.sound.recognitionUnavailable")
+                        : translate("create.sound.recognitionError", { code });
             setError({ code, message });
             finish(recognition, true);
         };
@@ -106,7 +107,7 @@ export function useSpeechRecognition({ lang = "zh-CN" }: { lang?: string } = {})
         try {
             recognition.start();
         } catch (cause) {
-            setError({ code: "start-failed", message: cause instanceof Error ? cause.message : "语音识别启动失败" });
+            setError({ code: "start-failed", message: cause instanceof Error ? cause.message : translate("create.sound.startError") });
             finish(recognition, true);
         }
     }, [cancel, finish, lang]);

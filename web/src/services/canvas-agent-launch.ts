@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { createClientUUID } from "@/lib/client-id";
 import { getNodeSpec } from "@/constant/canvas";
 import { appendAgentNodeReferences, mergeAgentFocusNodeIds, AGENT_ATTACHMENT_MAX } from "@/lib/canvas/agent-composer-attachments";
@@ -68,13 +69,13 @@ function storageKey(requestId: string) {
 
 function requireLaunchSession(scope = getActiveUserScope()) {
     const session = captureUserSession();
-    if (!useUserStore.getState().hydrated || !useUserStore.getState().user?.id || scope !== session.scope || workspaceTeamId) throw new Error("请在已登录的个人空间打开画布");
+    if (!useUserStore.getState().hydrated || !useUserStore.getState().user?.id || scope !== session.scope || workspaceTeamId) throw new Error(translate("create.handoff.personalSpace"));
     return session;
 }
 
 function requireLocks() {
     const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-    if (!locks) throw new Error("当前浏览器无法安全交接 Agent 请求，请使用支持 Web Locks 的 HTTPS 浏览器");
+    if (!locks) throw new Error(translate("create.handoff.locksUnavailable"));
     return locks;
 }
 
@@ -84,7 +85,7 @@ async function persistTicket(ticket: CanvasAgentLaunchTicket) {
     const serialized = JSON.stringify(ticket);
     await storage.setItem(storageKey(ticket.requestId), serialized);
     assertCurrentUserSession(session);
-    if ((await storage.getItem(storageKey(ticket.requestId))) !== serialized) throw new Error("浏览器未保存画布交接记录，请检查本地存储后重试");
+    if ((await storage.getItem(storageKey(ticket.requestId))) !== serialized) throw new Error(translate("create.handoff.saveFailed"));
 }
 
 export function getCanvasAgentLaunchRequestId() {
@@ -96,15 +97,15 @@ export function getCanvasAgentLaunchRequestId() {
 export async function openCanvasAgentLaunch(input: CanvasAgentLaunchInput) {
     const requestId = createClientUUID();
     const { text, nodes, pinnedSkillIds } = prepareLaunchContent(input, requestId);
-    if (!input.modelKey.trim()) throw new Error("请先选择文本模型");
+    if (!input.modelKey.trim()) throw new Error(translate("create.handoff.chooseTextModel"));
     const session = requireLaunchSession();
     requireLocks();
     const tab = window.open("about:blank", "_blank");
-    if (!tab) throw new Error("浏览器拦截了新标签页，请允许此网站打开弹窗后重试");
+    if (!tab) throw new Error(translate("create.handoff.popupBlocked"));
     try {
         tab.opener = null;
-        tab.document.title = "正在创建画布";
-        tab.document.body.textContent = "正在创建画布，请稍候…";
+        tab.document.title = translate("create.handoff.creating");
+        tab.document.body.textContent = translate("create.handoff.creatingWait");
         const canvasId = createClientUUID();
         const ticket: CanvasAgentLaunchTicket = {
             version: 1,
@@ -122,13 +123,13 @@ export async function openCanvasAgentLaunch(input: CanvasAgentLaunchInput) {
         };
         const [{ useCanvasStore }, { prepareCanvasForCloudAction }] = await Promise.all([import("@/stores/canvas/use-canvas-store"), import("@/services/user-data-sync")]);
         assertCurrentUserSession(session);
-        if (tab.closed) throw new Error("新标签页已关闭，已停止创建画布");
-        useCanvasStore.getState().createDraftProject("未命名画布", canvasId);
+        if (tab.closed) throw new Error(translate("create.handoff.tabClosed"));
+        useCanvasStore.getState().createDraftProject(translate("create.recent.untitledCanvas"), canvasId);
         if (nodes.length) useCanvasStore.getState().updateProject(canvasId, { nodes });
         await prepareCanvasForCloudAction(canvasId);
         assertCurrentUserSession(session);
         await persistTicket(ticket);
-        if (tab.closed) throw new Error("画布已创建，但新标签页已关闭；可从最近画布重新打开");
+        if (tab.closed) throw new Error(translate("create.handoff.reopenRecent"));
         const url = new URL(workspacePath(`/canvas/${canvasId}`), window.location.origin);
         url.searchParams.set("agent", "1");
         url.searchParams.set(LAUNCH_QUERY, requestId);
@@ -142,27 +143,27 @@ export async function openCanvasAgentLaunch(input: CanvasAgentLaunchInput) {
 
 function prepareLaunchContent(input: CanvasAgentLaunchInput, requestId: string) {
     let text = input.text.trim();
-    if (!text) throw new Error("请输入画布创作要求");
+    if (!text) throw new Error(translate("create.handoff.promptRequired"));
     const pinnedSkillIds = [...new Set(input.pinnedSkillIds || [])];
-    if (pinnedSkillIds.length > 16 || pinnedSkillIds.some((id) => !id.trim() || id !== id.trim() || /[\s\u0000-\u001f\u007f]/u.test(id))) throw new Error("技能选择无效，请重新选择");
+    if (pinnedSkillIds.length > 16 || pinnedSkillIds.some((id) => !id.trim() || id !== id.trim() || /[\s\u0000-\u001f\u007f]/u.test(id))) throw new Error(translate("create.handoff.invalidSkills"));
     const attachments = input.attachments || [];
-    if (attachments.length > AGENT_ATTACHMENT_MAX) throw new Error(`每次最多添加 ${AGENT_ATTACHMENT_MAX} 个画布附件`);
+    if (attachments.length > AGENT_ATTACHMENT_MAX) throw new Error(translate("create.handoff.attachmentLimit", { max: AGENT_ATTACHMENT_MAX }));
     const seen = new Set<string>();
     const nodes: CanvasNodeData[] = attachments.map((attachment, index) => {
-        if (!attachment.id || seen.has(attachment.id) || /[\]\u0000-\u001f\u007f]/u.test(attachment.id) || !attachment.title.trim()) throw new Error("附件标识无效或重复，请移除后重新添加");
+        if (!attachment.id || seen.has(attachment.id) || /[\]\u0000-\u001f\u007f]/u.test(attachment.id) || !attachment.title.trim()) throw new Error(translate("create.handoff.invalidAttachmentId"));
         seen.add(attachment.id);
         const resourceId = resourceIdFromStorageKey(attachment.storageKey);
-        if (attachment.storageKey && !resourceId) throw new Error(`「${attachment.title}」尚未上传到服务器，请上传完成后重试`);
+        if (attachment.storageKey && !resourceId) throw new Error(translate("create.handoff.uploadPending", { title: attachment.title }));
         if (attachment.kind === "text") {
-            if (!attachment.text?.trim() || (!resourceId && !attachment.assetId)) throw new Error(`「${attachment.title}」缺少可读取的文本正文或服务端资源`);
+            if (!attachment.text?.trim() || (!resourceId && !attachment.assetId)) throw new Error(translate("create.handoff.textUnavailable", { title: attachment.title }));
         } else if (!["image", "video", "audio"].includes(attachment.kind) || !resourceId) {
-            throw new Error(`「${attachment.title}」尚未上传到服务器，请上传完成后重试`);
+            throw new Error(translate("create.handoff.uploadPending", { title: attachment.title }));
         }
         const id = `launch-${requestId}-${index + 1}`;
         const token = canvasNodeMentionToken(id);
         const tokens = [`@[attachment:${attachment.id}]`, ...(attachment.assetId ? [`@[asset:${attachment.assetId}]`] : []), ...(attachment.mentionToken ? [attachment.mentionToken] : [])];
         for (const source of tokens) {
-            if (!/^@\[(?:attachment|asset):[^\]]+\]$/u.test(source)) throw new Error("附件引用格式无效，请重新添加");
+            if (!/^@\[(?:attachment|asset):[^\]]+\]$/u.test(source)) throw new Error(translate("create.handoff.invalidReference"));
             text = text.split(source).join(token);
         }
         const type = attachment.kind === "text" ? CanvasNodeType.Text : attachment.kind === "image" ? CanvasNodeType.Image : attachment.kind === "video" ? CanvasNodeType.Video : CanvasNodeType.Audio;
@@ -195,19 +196,19 @@ function prepareLaunchContent(input: CanvasAgentLaunchInput, requestId: string) 
         text,
         nodes.map((node) => node.id),
     );
-    if (/@\[(?:attachment|asset):[^\]]+\]/u.test(text)) throw new Error("有引用没有对应的附件，请重新添加或移除后发送");
-    if (Array.from(text).length > AGENT_PROMPT_MAX_CHARS) throw new Error("画布要求和附件引用超过 16000 字，请精简后发送");
+    if (/@\[(?:attachment|asset):[^\]]+\]/u.test(text)) throw new Error(translate("create.handoff.missingAttachment"));
+    if (Array.from(text).length > AGENT_PROMPT_MAX_CHARS) throw new Error(translate("create.handoff.promptTooLong", { max: AGENT_PROMPT_MAX_CHARS }));
     return { text, nodes, pinnedSkillIds };
 }
 
 async function readTicket(canvasId: string, requestId: string, scope: string) {
     const value = await localForageStorageForScope(scope).getItem(storageKey(requestId));
-    if (!value) throw new Error("画布交接记录不可用，请返回创作页重新发送");
+    if (!value) throw new Error(translate("create.handoff.ticketUnavailable"));
     let ticket: CanvasAgentLaunchTicket;
     try {
         ticket = JSON.parse(value) as CanvasAgentLaunchTicket;
     } catch {
-        throw new Error("画布交接记录损坏，已停止自动发送");
+        throw new Error(translate("create.handoff.ticketCorrupt"));
     }
     if (
         !ticket ||
@@ -222,21 +223,22 @@ async function readTicket(canvasId: string, requestId: string, scope: string) {
         !ticket.modelKey.trim() ||
         !["ready", "claimed", "prepared", "accepted"].includes(ticket.status)
     ) {
-        throw new Error("画布交接记录与当前账号或画布不符，已停止自动发送");
+        throw new Error(translate("create.handoff.ticketMismatch"));
     }
     if (ticket.pending && (!ticket.pending.request || ticket.pending.key !== requestId || ticket.pending.request.idempotencyKey !== requestId || ticket.pending.request.canvasId !== canvasId || ticket.pending.parentRunId))
-        throw new Error("画布待确认请求记录无效，已停止自动发送");
-    if ((ticket.status === "prepared" && !ticket.pending) || (ticket.status === "accepted" && !ticket.receipt?.runId)) throw new Error("画布交接状态不完整，已停止自动发送");
-    if (ticket.displayText !== undefined && typeof ticket.displayText !== "string") throw new Error("画布展示文案格式无效，已停止自动发送");
-    if (ticket.pinnedSkillIds !== undefined && (!Array.isArray(ticket.pinnedSkillIds) || ticket.pinnedSkillIds.length > 16 || ticket.pinnedSkillIds.some((id) => typeof id !== "string" || !id.trim()))) throw new Error("画布技能记录无效，已停止自动发送");
+        throw new Error(translate("create.handoff.pendingInvalid"));
+    if ((ticket.status === "prepared" && !ticket.pending) || (ticket.status === "accepted" && !ticket.receipt?.runId)) throw new Error(translate("create.handoff.ticketIncomplete"));
+    if (ticket.displayText !== undefined && typeof ticket.displayText !== "string") throw new Error(translate("create.handoff.displayInvalid"));
+    if (ticket.pinnedSkillIds !== undefined && (!Array.isArray(ticket.pinnedSkillIds) || ticket.pinnedSkillIds.length > 16 || ticket.pinnedSkillIds.some((id) => typeof id !== "string" || !id.trim())))
+        throw new Error(translate("create.handoff.skillsInvalid"));
     if (ticket.attachmentNodeIds !== undefined && (!Array.isArray(ticket.attachmentNodeIds) || ticket.attachmentNodeIds.length > AGENT_ATTACHMENT_MAX || ticket.attachmentNodeIds.some((id, index) => id !== `launch-${requestId}-${index + 1}`)))
-        throw new Error("画布附件记录无效，已停止自动发送");
+        throw new Error(translate("create.handoff.attachmentsInvalid"));
     return ticket;
 }
 
 /** 锁持有到 release / 页面退出；其他标签等到回执落盘后只恢复相同运行。 */
 export async function claimCanvasAgentLaunch(canvasId: string, requestId: string, signal?: AbortSignal): Promise<CanvasAgentLaunchClaim> {
-    if (!canvasId || !requestId || requestId.length < 8 || requestId.length > 128) throw new Error("画布交接标识无效");
+    if (!canvasId || !requestId || requestId.length < 8 || requestId.length > 128) throw new Error(translate("create.handoff.invalidId"));
     const session = requireLaunchSession();
     const locks = requireLocks();
     return new Promise<CanvasAgentLaunchClaim>((resolve, reject) => {
@@ -270,16 +272,16 @@ export async function claimCanvasAgentLaunch(canvasId: string, requestId: string
 
 function assertClaim(ticket: CanvasAgentLaunchTicket) {
     requireLaunchSession(ticket.scope);
-    if (!claims.has(ticket)) throw new Error("画布交接已离开当前标签，已停止自动发送");
+    if (!claims.has(ticket)) throw new Error(translate("create.handoff.tabInactive"));
 }
 
 /** 首次提交冻结完整请求；重载、超时与重试始终返回这份原始正文和幂等键。 */
 export async function prepareCanvasAgentLaunch(ticket: CanvasAgentLaunchTicket, pending: CloudAgentPendingSubmission) {
     assertClaim(ticket);
     if (ticket.pending) return structuredClone(ticket.pending);
-    if (ticket.receipt) throw new Error("画布请求已被接收，请恢复已有运行");
+    if (ticket.receipt) throw new Error(translate("create.handoff.alreadyAccepted"));
     if (!pending.request || pending.key !== ticket.requestId || pending.request.idempotencyKey !== ticket.requestId || pending.request.canvasId !== ticket.canvasId || pending.request.prompt !== ticket.text || pending.parentRunId)
-        throw new Error("画布请求与原始交接不符，已停止发送");
+        throw new Error(translate("create.handoff.requestMismatch"));
     const frozen = structuredClone(pending);
     const next: CanvasAgentLaunchTicket = { ...ticket, status: "prepared", pending: frozen };
     await persistTicket(next);
@@ -290,8 +292,8 @@ export async function prepareCanvasAgentLaunch(ticket: CanvasAgentLaunchTicket, 
 
 export async function markCanvasAgentLaunchAccepted(ticket: CanvasAgentLaunchTicket, run: AgentRun) {
     assertClaim(ticket);
-    if (run.idempotencyKey !== ticket.requestId || run.canvasId !== ticket.canvasId || run.parentId) throw new Error("Agent 回执与画布交接请求不符");
-    if (ticket.receipt && ticket.receipt.runId !== run.id) throw new Error("画布交接已绑定其他运行");
+    if (run.idempotencyKey !== ticket.requestId || run.canvasId !== ticket.canvasId || run.parentId) throw new Error(translate("create.handoff.receiptMismatch"));
+    if (ticket.receipt && ticket.receipt.runId !== run.id) throw new Error(translate("create.handoff.otherRun"));
     const next: CanvasAgentLaunchTicket = { ...ticket, status: "accepted", receipt: { runId: run.id, serverConversationId: run.conversationId } };
     await persistTicket(next);
     assertClaim(ticket);
@@ -310,7 +312,7 @@ export async function resumeCanvasAgentLaunch(canvasId: string, requestId: strin
     try {
         check();
         if (!ticket.pending && !ticket.receipt) {
-            if (!selectableModelsByCapability(config, "text").includes(ticket.modelKey)) throw new Error("所选文本模型当前不可用，请返回创作台选择模型后重新发送");
+            if (!selectableModelsByCapability(config, "text").includes(ticket.modelKey)) throw new Error(translate("create.handoff.modelUnavailable"));
             const profile = await getAgentProfile({ canvasId });
             check();
             const requestConfig = resolveModelRequestConfig({ ...config, model: ticket.modelKey }, ticket.modelKey);
@@ -334,7 +336,7 @@ export async function resumeCanvasAgentLaunch(canvasId: string, requestId: strin
         let run: AgentRun;
         if (ticket.receipt) {
             run = (await getAgentRun(ticket.receipt.runId)).run;
-            if (run.id !== ticket.receipt.runId || run.idempotencyKey !== requestId || run.canvasId !== canvasId || run.parentId) throw new Error("Agent 回执与画布交接请求不符");
+            if (run.id !== ticket.receipt.runId || run.idempotencyKey !== requestId || run.canvasId !== canvasId || run.parentId) throw new Error(translate("create.handoff.receiptMismatch"));
         } else {
             const pending = ticket.pending!;
             await saveCloudAgentPendingSubmission(ticket.conversationId, pending, session.scope);
@@ -360,7 +362,7 @@ export async function resumeCanvasAgentLaunch(canvasId: string, requestId: strin
         check();
         const document = await loadCloudAgentConversations(session.scope);
         const existing = document.conversations.find((item) => item.id === ticket.conversationId);
-        if (existing?.serverConversationId && existing.serverConversationId !== (run.conversationId || run.id)) throw new Error("画布交接与已有对话不符，已保留原会话");
+        if (existing?.serverConversationId && existing.serverConversationId !== (run.conversationId || run.id)) throw new Error(translate("create.handoff.conversationMismatch"));
         const pending = await loadCloudAgentPendingSubmission(ticket.conversationId, session.scope);
         const firstSubmission = pending?.key === requestId;
         const remote = await loadCloudAgentConversation(run.conversationId || run.id, {

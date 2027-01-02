@@ -10,8 +10,8 @@ import { modelPromptLengthError } from "@/lib/model-selection";
 import { workspaceTeamId } from "@/lib/workspace-routes";
 import { refreshResource, resourceFileUrl, resourceStorageKey, resolveResourceVariantUrl } from "@/services/api/resources";
 import { ApiError } from "@/services/api/request";
-import { controlVideoSeries, getVideoSeries, listVideoSeries, quoteVideoSeries, type VideoSeriesMode, type VideoSeriesPlan, type VideoSeriesSeed, type VideoSeriesSource, type VideoSeriesView } from "@/services/api/video-series";
-import { downloadBrowserMedia } from "@/services/browser-download";
+import { controlVideoSeries, getVideoSeries, listVideoSeries, quoteNarrationRetake, quoteVideoSeries, type VideoSeriesMode, type VideoSeriesPlan, type VideoSeriesSeed, type VideoSeriesSource, type VideoSeriesView } from "@/services/api/video-series";
+import { downloadBrowserMedia, startBrowserDownload } from "@/services/browser-download";
 import { modelOptionName, modelSelectionLabel } from "@/stores/config-model-options";
 import { type AiConfig, logicalModelIDForConfig, resolveModelChannel, selectableModelsByCapability, useEffectiveConfig } from "@/stores/use-config-store";
 import "./video-series.css";
@@ -34,7 +34,7 @@ type Editor = {
     prompts: Record<number, string>;
     audioReminder?: boolean;
 };
-type Operation = "quote" | "start" | "pause" | "requote";
+type Operation = "quote" | "retake" | Parameters<typeof controlVideoSeries>[1];
 
 const presets = [30, 45, 60];
 const pageSize = 20;
@@ -45,6 +45,7 @@ const isExpired = (record: VideoSeriesView) => record.status === "quoted" && quo
 function replaceableQuote(record: VideoSeriesView) {
     const { state, plan } = record;
     return (
+        !plan.narration &&
         record.version === 1 &&
         isExpired(record) &&
         !state.mergeTaskId &&
@@ -59,12 +60,55 @@ function latestRecord(selected?: VideoSeriesView, polled?: VideoSeriesView) {
     return selected && polled && selected.id === polled.id && polled.version >= selected.version ? polled : selected;
 }
 const modes = { smart: "智能衔接", continuous: "连续续拍", independent: "独立分镜" };
-const statuses = { quoted: "待确认", running: "制作中", paused: "已暂停", failed: "制作失败", done: "已完成" };
+const statuses = { quoted: "待确认", running: "制作中", paused: "已暂停", failed: "制作失败", done: "已完成", cancelling: "取消中", cancelled: "已取消" };
+const inProgress = (row?: VideoSeriesView) => row?.status === "running" || row?.status === "cancelling";
+const canCancel = (row: VideoSeriesView) => !!row.plan.narration && ["running", "paused", "failed", "quoted"].includes(row.status);
+const canResume = (row: VideoSeriesView) => row.status === "paused" || row.status === "failed" || (!!row.plan.narration && row.status === "cancelled");
+function narrationConsentIssue(record: VideoSeriesView) {
+    const n = record.plan.narration;
+    if (!n) return "";
+    if (record.state.consentWithdrawn) return "授权已撤回";
+    if (!n.consent) return "尚未确认授权";
+    if (n.validUntil) {
+        const until = Date.parse(n.validUntil);
+        if (!Number.isFinite(until)) return "授权截止时间无效";
+        if (until <= Date.now()) return "授权已到期";
+    }
+    return "";
+}
+function canRevoke(record: VideoSeriesView) {
+    return record.plan.source === "digital-human" && !!record.plan.narration && !record.state.consentWithdrawn && ["running", "quoted", "paused", "failed", "cancelled", "done"].includes(record.status);
+}
+function canRetake(record: VideoSeriesView) {
+    return (
+        record.plan.source === "digital-human" &&
+        !!record.plan.narration &&
+        !narrationConsentIssue(record) &&
+        (record.status === "done" || record.status === "failed") &&
+        record.plan.parts.length > 0 &&
+        record.state.parts.length === record.plan.parts.length &&
+        record.state.parts.every((part) => part.status === "done" && !!part.resourceId && !!part.taskId)
+    );
+}
+// 新报价只能替换选中的一个片段。沿用的素材、配音和完整计划不可被自动改为重新生成。
+function checkRetakeQuote(previous: VideoSeriesView, next: VideoSeriesView, index: number) {
+    if (
+        next.id === previous.id ||
+        next.status !== "quoted" ||
+        !next.plan.narration ||
+        next.plan.narration.fingerprint !== previous.plan.narration?.fingerprint ||
+        next.state.parts.length !== previous.state.parts.length ||
+        !validQuote(next) ||
+        next.state.parts.some((part, i) => (i === index ? part.status !== "waiting" || !!part.taskId || !!part.resourceId : part.status !== "done" || part.resourceId !== previous.state.parts[i].resourceId))
+    )
+        throw new Error("重做报价与所选片段不符，请刷新原记录后核对。");
+}
 const clipStates = { waiting: "待制作", running: "生成中", failed: "失败", done: "已完成" };
 const costFormatter = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 });
 const validCost = (value: number) => Number.isSafeInteger(value) && value >= 0;
 const cost = (value: number) => (validCost(value) ? costFormatter.format(value / 1_000_000) + " 积分" : "暂无报价");
 const secondsLabel = (ms: number) => ms / 1000 + " 秒";
+const planDuration = (plan: VideoSeriesPlan) => (plan.narration ? secondsLabel(Math.ceil((plan.narration.totalSamples * 1000) / plan.narration.sampleRate)) : plan.totalSeconds + " 秒");
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "操作失败，请刷新后重试");
 
 function remainingSeconds(seed: VideoSeriesSeed) {
@@ -240,7 +284,7 @@ function EditorFields({ editor, change, busy }: { editor: Editor; change: (edito
     );
 }
 
-function ClipActions({ id, title, onContinue, disabled }: { id: string; title: string; onContinue?: () => void; disabled: boolean }) {
+function ClipActions({ id, title, onContinue, onRetake, disabled }: { id: string; title: string; onContinue?: () => void; onRetake?: () => void; disabled: boolean }) {
     const { message } = App.useApp();
     const [playing, setPlaying] = useState(false);
     const [error, setError] = useState(false);
@@ -280,20 +324,211 @@ function ClipActions({ id, title, onContinue, disabled }: { id: string; title: s
                         续拍
                     </Button>
                 )}
+                {onRetake && (
+                    <Popconfirm title="仅重做这段画面？" description="原作品保留，其他镜头不变。请复核重做后与相邻镜头的衔接。查看新报价不会扣费。" okText="查看新报价" cancelText="返回" onConfirm={onRetake} disabled={disabled}>
+                        <Button size="small" disabled={disabled} icon={<RefreshCw size={14} />}>
+                            仅重做此段
+                        </Button>
+                    </Popconfirm>
+                )}
             </div>
         </div>
     );
 }
 
-function Parts({ plan, item, onEdit, onContinue, disabled }: { plan: VideoSeriesPlan; item?: VideoSeriesView; onEdit?: (index: number, text: string) => void; onContinue?: (id: string, index: number) => void; disabled: boolean }) {
+function NarrationPermission({ record, operation, onRevoke }: { record: VideoSeriesView; operation?: Operation; onRevoke: () => void }) {
+    const [confirming, setConfirming] = useState(false);
+    const issue = narrationConsentIssue(record);
+    const until = record.plan.narration?.validUntil;
+    return (
+        <div className="vsd-group" role="group" aria-label="当次授权">
+            <div className="vsd-row">
+                <strong>当次授权</strong>
+                {canRevoke(record) && !confirming && (
+                    <Button size="small" type="text" danger disabled={!!operation} onClick={() => setConfirming(true)}>
+                        撤回当次授权
+                    </Button>
+                )}
+            </div>
+            {until && Number.isFinite(Date.parse(until)) ? (
+                <p>
+                    有效期至 <time dateTime={until}>{new Date(until).toLocaleString()}</time>（本地时间）
+                </p>
+            ) : (
+                !until && <p>未设置截止时间</p>
+            )}
+            {issue && <Alert type="warning" showIcon title={issue + "，本计划不可继续生成或重做。"} />}
+            {canRevoke(record) && confirming && (
+                <div className="vsd-group" role="group" aria-label="确认撤回当次授权">
+                    <p>撤回后本计划无法恢复，已提交的任务仍按实际结果结算。原作品保留，其他计划不受影响。</p>
+                    <div className="vsd-tools">
+                        <Button size="small" disabled={!!operation} onClick={() => setConfirming(false)}>
+                            返回
+                        </Button>
+                        <Button size="small" danger disabled={!!operation} loading={operation === "revoke"} onClick={onRevoke}>
+                            确认撤回
+                        </Button>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function NarrationSummary({ record }: { record: VideoSeriesView }) {
+    const { message } = App.useApp();
+    const { state, plan } = record;
+    const n = plan.narration!;
+    const [saving, setSaving] = useState(false);
+    const [checking, setChecking] = useState(false);
+    const [bill, setBill] = useState<{ version: number; text: string }>();
+    const costs = { done: 0, waiting: 0, running: 0, failed: 0 };
+    for (const part of state.parts) costs[part.status] += part.amountMicrocredits;
+    const taskIds = state.parts.flatMap((part) => (part.taskId ? [part.taskId] : []));
+    const waiting = state.parts.flatMap((part, i) => (part.status === "waiting" ? [i + 1] : []));
+    const retained = state.parts.some((part) => part.status === "done");
+    // 完成状态只代表拿到了素材。只有任务账单返回的实收可计为已扣，查不到的旧账单保持待核实。
+    async function checkCharges() {
+        const session = captureUserSession();
+        setChecking(true);
+        try {
+            const { listGenerationTasks } = await import("@/services/api/task-center");
+            assertCurrentUserSession(session);
+            const tasks = await listGenerationTasks(Math.max(100, taskIds.length), {}, undefined, session.signal);
+            assertCurrentUserSession(session);
+            const charges = new Map(tasks.map((task) => [task.id, task.billing]));
+            let amount = 0,
+                unknown = 0;
+            for (const id of taskIds) {
+                const billing = charges.get(id);
+                if (billing?.status === "refunded") continue;
+                if (billing?.status === "settled" && typeof billing.chargedMicrocredits === "number" && validCost(billing.chargedMicrocredits)) amount += billing.chargedMicrocredits;
+                else unknown++;
+            }
+            setBill({ version: record.version, text: "当前片段任务已核实 " + (taskIds.length - unknown) + " 笔，实收 " + cost(amount) + (unknown ? "。另有 " + unknown + " 笔待结算或未在近期账单中找到。" : "。") });
+        } catch (err) {
+            if (!session.signal.aborted) message.error(errorText(err));
+        } finally {
+            setChecking(false);
+        }
+    }
+    async function saveCaptions() {
+        const session = captureUserSession();
+        setSaving(true);
+        try {
+            let srt: string;
+            // 续拍成片的时间原点在原片之前。直接下载渲染器生成的字幕，不能按整数秒反推原片时长。
+            if (state.mergeTaskId && state.outputResourceId) {
+                const { queryGenerationTask } = await import("@/services/api/task-center");
+                assertCurrentUserSession(session);
+                const task = await queryGenerationTask(state.mergeTaskId, { signal: session.signal });
+                const result = JSON.parse(task.resultJson || "{}");
+                if (task.id !== state.mergeTaskId || task.status !== "succeeded" || result?.resourceId !== state.outputResourceId || typeof result.subtitleSrt !== "string" || !result.subtitleSrt.trim())
+                    throw new Error("成片字幕暂不可用，请核对合成结果。");
+                srt = result.subtitleSrt;
+            } else {
+                const { narrationSrt } = await import("@/lib/digital-human/narration-cues");
+                srt = narrationSrt(n.cues ?? [], n.sampleRate, n.totalSamples);
+            }
+            assertCurrentUserSession(session);
+            const url = URL.createObjectURL(new Blob([srt], { type: "application/x-subrip;charset=utf-8" }));
+            try {
+                startBrowserDownload(url, plan.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_") + (state.outputResourceId ? "-成片" : "-配音") + ".srt");
+            } finally {
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }
+        } catch (err) {
+            if (!session.signal.aborted) message.error(errorText(err));
+        } finally {
+            setSaving(false);
+        }
+    }
+    return (
+        <>
+            <div className="vsd-group">
+                <div className="vsd-row">
+                    <strong>视频总预算</strong>
+                    <span>{cost(state.budgetMicrocredits ?? costs.done + costs.running + costs.waiting + costs.failed)}</span>
+                </div>
+                <p>
+                    完成段报价 {cost(costs.done)} · 待制作 {cost(costs.waiting)}
+                </p>
+                {record.status === "quoted" && retained && (
+                    <p>
+                        总预算含沿用的镜头，已完成片段不重复收费。{waiting.length === 1 ? "本次只制作第 " + waiting[0] + " 段，" : ""}本次预计支付 {cost(state.amountMicrocredits)}。{waiting.length > 0 && "请在成片后复核前后镜头衔接。"}
+                    </p>
+                )}
+                {(costs.running > 0 || costs.failed > 0) && <p>执行中或失败段报价 {cost(costs.running + costs.failed)}，请核对实际结算。</p>}
+                {taskIds.length > 0 && (
+                    <div className="vsd-tools">
+                        <Button size="small" loading={checking} onClick={() => void checkCharges()}>
+                            核对实收
+                        </Button>
+                        {bill?.version === record.version && <p role="status">{bill.text}</p>}
+                    </div>
+                )}
+            </div>
+            <div className="vsd-group">
+                <div className="vsd-row">
+                    <strong>原始配音</strong>
+                    <span>{planDuration(plan)}</span>
+                </div>
+                <audio aria-label="试听原始配音" controls preload="none" src={resourceFileUrl(n.resourceId)} style={{ width: "100%" }} />
+                <p>{n.mode === "reference" ? "音频切片将交给所选视频模型作参考，不保证口型同步。" : "仅在后期配音，视频模型不接收这条音轨。"}合成时保留完整配音，忽略新片段原声。</p>
+                {!!n.cues?.length && (
+                    <div className="vsd-tools">
+                        <Button size="small" icon={<Download size={14} />} loading={saving} onClick={() => void saveCaptions()}>
+                            {state.outputResourceId ? "成片字幕" : "配音字幕"} SRT
+                        </Button>
+                        <small>
+                            {n.cues.length} 条{n.cues.some((c) => c.source === "estimated") ? " · 含估算时间" : ""}
+                        </small>
+                    </div>
+                )}
+                {!!n.markers?.length && (
+                    <details>
+                        <summary>表演标记 · {n.markers.length} 项</summary>
+                        <div className="vsd-copy">
+                            {n.markers.map((marker, index) => (
+                                <p key={index}>
+                                    {(marker.sample / n.sampleRate).toFixed(3)} 秒 · {marker.kind} · {marker.label}
+                                </p>
+                            ))}
+                        </div>
+                    </details>
+                )}
+            </div>
+        </>
+    );
+}
+
+function Parts({
+    plan,
+    item,
+    onEdit,
+    onContinue,
+    onRetake,
+    disabled,
+}: {
+    plan: VideoSeriesPlan;
+    item?: VideoSeriesView;
+    onEdit?: (index: number, text: string) => void;
+    onContinue?: (id: string, index: number) => void;
+    onRetake?: (index: number) => void;
+    disabled: boolean;
+}) {
     const generated = plan.parts.reduce((amount, part) => amount + part.seconds, 0);
+    const batches = item?.state.batchEnds;
+    const narration = plan.narration;
     return (
         <div className="vsd-stack">
             <div className="vsd-group">
                 <div className="vsd-row">
-                    <strong>{plan.parts.length} 个片段</strong>
+                    <strong>
+                        {plan.parts.length} 个片段{batches?.length ? " · " + batches.length + " 批" : ""}
+                    </strong>
                     <span>
-                        {plan.baseResourceId ? "新增" : "目标"} {plan.totalSeconds} 秒
+                        {plan.baseResourceId ? "新增" : "目标"} {planDuration(plan)}
                     </span>
                 </div>
                 <p>
@@ -302,6 +537,7 @@ function Parts({ plan, item, onEdit, onContinue, disabled }: { plan: VideoSeries
             </div>
             {plan.parts.map((part, i) => {
                 const stage = item?.state.parts[i];
+                const batch = batches?.findIndex((end) => end > i) ?? -1;
                 const duration = secondsLabel(part.useMs);
                 const link = part.link ? (i === 0 ? "接原片尾帧" : "接上段尾帧") : i === 0 && !plan.baseResourceId ? "首段" : "独立起镜";
                 const id = stage?.resourceId;
@@ -309,15 +545,20 @@ function Parts({ plan, item, onEdit, onContinue, disabled }: { plan: VideoSeries
                     <article className="vsd-clip" key={i}>
                         <div className="vsd-row">
                             <strong>
-                                第 {i + 1} 段 · {link}
+                                {batch >= 0 ? "第 " + (batch + 1) + " 批 · " : ""}第 {i + 1} 段 · {link}
                             </strong>
-                            {stage && <span>{stage.status === "done" ? "已完成" : cost(stage.amountMicrocredits)}</span>}
+                            {stage && <span>{stage.status === "done" ? "已完成" + (narration ? " · " + cost(stage.amountMicrocredits) : "") : cost(stage.amountMicrocredits)}</span>}
                         </div>
                         <p>
                             {part.seconds} 秒档{part.useMs !== part.seconds * 1000 ? (plan.merge ? " · 取前 " : " · 建议取前 ") + duration : " · 全段取用"}
                             {stage && stage.status !== "done" ? " · " + clipStates[stage.status] : ""}
                             {(part.generateAudio ?? plan.generateAudio) === false ? " · 静音生成" : ""}
                         </p>
+                        {narration && (
+                            <p>
+                                配音位置 {(narration.boundaries[i] / narration.sampleRate).toFixed(3)}–{(narration.boundaries[i + 1] / narration.sampleRate).toFixed(3)} 秒
+                            </p>
+                        )}
                         {onEdit ? (
                             <Input.TextArea
                                 aria-label={"第 " + (i + 1) + " 段提示词"}
@@ -333,7 +574,9 @@ function Parts({ plan, item, onEdit, onContinue, disabled }: { plan: VideoSeries
                                 <p className="vsd-copy">{part.prompt}</p>
                             </details>
                         )}
-                        {id && stage.status === "done" && <ClipActions key={id} id={id} title={plan.title + "-第" + (i + 1) + "段"} onContinue={onContinue ? () => onContinue(id, i) : undefined} disabled={disabled} />}
+                        {id && stage.status === "done" && (
+                            <ClipActions key={id} id={id} title={plan.title + "-第" + (i + 1) + "段"} onContinue={onContinue ? () => onContinue(id, i) : undefined} onRetake={onRetake ? () => onRetake(i) : undefined} disabled={disabled} />
+                        )}
                     </article>
                 );
             })}
@@ -343,6 +586,7 @@ function Parts({ plan, item, onEdit, onContinue, disabled }: { plan: VideoSeries
 
 type Opening = {
     session: ReturnType<typeof captureUserSession>;
+    record?: VideoSeriesView;
     seed?: Promise<{ seed?: VideoSeriesSeed; error?: string }>;
     source: VideoSeriesSource;
     projectId?: string;
@@ -353,8 +597,8 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
     const config = useEffectiveConfig();
     const [editor, setEditor] = useState<Editor>();
     const [seedError, setSeedError] = useState("");
-    const [pane, setPane] = useState<"edit" | "list" | "detail">(opening.seed ? "edit" : "list");
-    const [selected, setSelected] = useState<VideoSeriesView>();
+    const [pane, setPane] = useState<"edit" | "list" | "detail">(opening.record ? "detail" : opening.seed ? "edit" : "list");
+    const [selected, setSelected] = useState<VideoSeriesView | undefined>(opening.record);
     const [issued, setIssued] = useState("");
     const [operation, setOperation] = useState<Operation>();
     const [error, setError] = useState("");
@@ -389,7 +633,7 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
         enabled: pane === "list",
         retry: false,
         refetchOnWindowFocus: true,
-        refetchInterval: ({ state }) => (state.data?.some((row) => row.status === "running") ? 4000 : false),
+        refetchInterval: ({ state }) => (state.data?.some(inProgress) ? 4000 : false),
     });
     const list = history.data ?? [];
     async function readRecord(id: string, signal: AbortSignal) {
@@ -407,19 +651,24 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
         enabled: pane === "detail" && !!selected?.id && !busy,
         retry: false,
         refetchOnWindowFocus: true,
-        refetchInterval: ({ state }) => (latestRecord(selected, state.data)?.status === "running" ? 4000 : false),
+        refetchInterval: ({ state }) => (inProgress(latestRecord(selected, state.data)) ? 4000 : false),
     });
     const remote = pane === "list" ? history : detail;
     const record = latestRecord(selected, detail.data);
     const changedQuote = record?.status === "quoted" && selected?.version !== record.version;
-    const expiresAt = pane === "detail" && record?.status === "quoted" ? quoteExpiresAt(record) : 0;
+    const consentIssue = record ? narrationConsentIssue(record) : "";
+    const consentDeadline = record?.plan.narration?.validUntil;
+    const quoteDeadline = pane === "detail" && record?.status === "quoted" ? quoteExpiresAt(record) : 0;
     const expired = !!record && isExpired(record);
-    const [, refreshClock] = useState(0);
+    // 报价和授权各有独立的截止时间，即使详情停止轮询也要及时关闭操作入口。
+    const [clock, refreshClock] = useState(0);
+    const deadlines = pane === "list" ? list.map((row) => Date.parse(row.plan.narration?.validUntil ?? "")) : [quoteDeadline, Date.parse(consentDeadline ?? "")];
+    const expiresAt = Math.min(...deadlines.filter((timestamp) => timestamp > Date.now()));
     useEffect(() => {
-        if (!expiresAt || expiresAt <= Date.now()) return;
-        const timer = window.setTimeout(() => refreshClock((v) => v + 1), expiresAt - Date.now() + 1);
+        if (!Number.isFinite(expiresAt)) return;
+        const timer = window.setTimeout(() => refreshClock((v) => v + 1), Math.min(2_147_483_647, expiresAt - Date.now() + 1));
         return () => window.clearTimeout(timer);
-    }, [expiresAt]);
+    }, [expiresAt, clock]);
 
     function checkScope(plan: VideoSeriesPlan | VideoSeriesSeed) {
         assertCurrentUserSession(session);
@@ -496,6 +745,8 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
         if (!record || !id || busy) return;
         try {
             checkScope(record.plan);
+            const issue = narrationConsentIssue(record);
+            if (issue) throw new Error(issue + "，请重新确认素材授权并创建新计划。");
             beginEdit(continuation(config, record.plan, id, index));
             setIssued("");
             setError("");
@@ -505,7 +756,7 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
         }
     }
 
-    async function operate(action: Operation) {
+    async function operate(action: Operation, partIndex?: number) {
         if (pending.current) return;
         const controller = new AbortController();
         pending.current = controller;
@@ -525,11 +776,19 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
             } else {
                 if (!record || !record.id || !(record.version > 0)) throw new Error("记录状态不完整，请刷新后重试。");
                 checkScope(record.plan);
+                const issue = narrationConsentIssue(record);
+                if (issue && (action === "start" || action === "requote" || action === "retake")) throw new Error(issue + "，请重新核实授权并创建新计划。");
+                if (action === "revoke" && !canRevoke(record)) throw new Error("当前状态无法撤回授权，请刷新后核对。");
                 if (action === "start" && isExpired(record)) throw new Error("报价已过期，请重新核价。");
                 if (action === "start" && (changedQuote || record.status !== "quoted" || !validQuote(record))) throw new Error("报价不完整，请重新核价。");
                 if (action === "pause" && record.status !== "running") throw new Error("任务状态已变化，请刷新。");
-                if (action === "requote" && !["quoted", "failed", "paused"].includes(record.status)) throw new Error("当前状态不支持重新核价。");
-                if (action === "requote" && replaceableQuote(record)) {
+                if (action === "cancel" && !canCancel(record)) throw new Error("当前状态不支持取消。");
+                if (action === "requote" && record.status !== "quoted" && !canResume(record)) throw new Error("当前状态不支持重新核价。");
+                if (action === "retake") {
+                    if (!canRetake(record) || partIndex === undefined || !Number.isSafeInteger(partIndex) || !record.state.parts[partIndex]) throw new Error("当前片段不可重做，请刷新进度后再试。");
+                    result = await quoteNarrationRetake(record, partIndex, signal);
+                    checkRetakeQuote(record, result, partIndex);
+                } else if (action === "requote" && replaceableQuote(record)) {
                     // 先排除其他窗口已启动的情况。只有这份过期首报被清理时，才允许按留存计划重新询价。
                     const latest = await readRecord(record.id, signal).catch((e) => {
                         if (e instanceof ApiError && (e.status === 404 || e.code === 404)) return undefined;
@@ -550,6 +809,7 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
             }
             signal.throwIfAborted();
             checkScope(result.plan);
+            if (action === "revoke" && !result.state.consentWithdrawn) throw new Error("未能确认授权已撤回，请刷新后核对。");
             if (!result.id || !(result.version > 0)) throw new Error("未能核实任务记录，请刷新后查看。");
             if ((action === "quote" || action === "requote") && result.status !== "quoted") throw new Error("未收到待确认报价，请刷新后查看。");
             if (action === "quote" || (action === "requote" && record?.id === issued)) setIssued(result.id);
@@ -671,10 +931,10 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
                                         <strong>{row.plan.title}</strong>
                                         <small>
                                             {new Date(row.updatedAt).toLocaleString()} · {row.plan.baseResourceId ? "新增 " : ""}
-                                            {row.plan.totalSeconds} 秒 · {row.plan.parts.length} 段
+                                            {planDuration(row.plan)} · {row.plan.parts.length} 段{row.plan.narration ? " · 连续配音" : ""}
                                         </small>
                                     </span>
-                                    <span>{isExpired(row) ? "报价已过期" : statuses[row.status]}</span>
+                                    <span>{narrationConsentIssue(row) || (isExpired(row) ? "报价已过期" : statuses[row.status])}</span>
                                     <ArrowRight size={15} />
                                 </button>
                             ))}
@@ -707,9 +967,11 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
                                             }
                                         />
                                     )}
-                                    {expired && <Alert type="warning" showIcon title="报价已超过 30 分钟，请重新核价后再确认。" />}
-                                    {record.status === "quoted" && !expired && !quoteReady && <Alert type="warning" showIcon title="报价数据不完整，请重新核价。" />}
+                                    {!consentIssue && expired && <Alert type="warning" showIcon title={record.plan.narration ? "报价已过期，请重新核价。若首份报价已清理，请从配音编辑区重新准备。" : "报价已超过 30 分钟，请重新核价后再确认。"} />}
+                                    {!consentIssue && record.status === "quoted" && !expired && !quoteReady && <Alert type="warning" showIcon title="报价数据不完整，请重新核价。" />}
                                 </div>
+                                {record.plan.narration && <NarrationPermission key={"consent-" + record.id} record={record} operation={operation} onRevoke={() => void operate("revoke")} />}
+                                {record.plan.narration && <NarrationSummary key={record.id} record={record} />}
                                 {record.state.outputResourceId && (
                                     <div className="vsd-output">
                                         <h3>合并成片</h3>
@@ -717,9 +979,10 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
                                             key={record.state.outputResourceId}
                                             id={record.state.outputResourceId}
                                             title={record.plan.title + "-成片"}
-                                            disabled={busy}
+                                            disabled={busy || !!consentIssue || (!!record.plan.narration && record.plan.narration.totalSamples > (MAX_VIDEO_SERIES_SECONDS - 1) * record.plan.narration.sampleRate)}
                                             onContinue={() => extend(record.state.outputResourceId!, record.plan.parts.length - 1)}
                                         />
+                                        {record.plan.narration && <p>普通续拍含原片最长 {MAX_VIDEO_SERIES_SECONDS} 秒。需要新配音或更长时长时，请在数字人导演台选择成片并添加新配音。</p>}
                                     </div>
                                 )}
                                 {record.plan.baseResourceId && (
@@ -728,10 +991,10 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
                                         <ClipActions key={record.plan.baseResourceId} id={record.plan.baseResourceId} title={record.plan.title + "-原片"} disabled={busy} />
                                     </div>
                                 )}
-                                {(record.status === "paused" || record.status === "failed") && <p>重新核价后需再次确认。已完成的片段会保留。</p>}
+                                {!consentIssue && canResume(record) && <p>重新核价后需再次确认。已完成的片段会保留。</p>}
                             </div>
                             <div className="vsd-panel">
-                                <Parts plan={record.plan} item={record} onContinue={extend} disabled={busy} />
+                                <Parts plan={record.plan} item={record} onContinue={record.plan.narration ? undefined : extend} onRetake={canRetake(record) ? (index) => void operate("retake", index) : undefined} disabled={busy} />
                             </div>
                         </div>
                     )}
@@ -762,10 +1025,18 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
                 )}
                 {pane === "detail" && record && (
                     <footer className="vsd-footer">
+                        {canCancel(record) && (
+                            <Popconfirm title="取消本次连续生成？" description="将停止提交后续片段。已提交的任务仍可能产生费用，已完成的片段将保留。" okText="取消制作" cancelText="返回" disabled={busy} onConfirm={() => void operate("cancel")}>
+                                <Button danger disabled={busy} loading={operation === "cancel"}>
+                                    取消制作
+                                </Button>
+                            </Popconfirm>
+                        )}
+                        {record.status === "cancelling" && <p role="status">已停止提交新片段，正在核对已提交任务。</p>}
                         {record.status === "quoted" && (
                             <>
                                 <strong>
-                                    {expired ? "过期报价 " : done ? "剩余预计 " : "预计合计 "}
+                                    {expired ? "过期报价 " : record.plan.narration && done ? "本次预计支付 " : done ? "剩余预计 " : "预计合计 "}
                                     {cost(record.state.amountMicrocredits)}
                                 </strong>
                                 {issued === record.id && editor && !done && (
@@ -773,10 +1044,10 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
                                         调整方案
                                     </Button>
                                 )}
-                                <Button disabled={busy} loading={operation === "requote"} onClick={() => void operate("requote")}>
+                                <Button disabled={busy || !!consentIssue} loading={operation === "requote"} onClick={() => void operate("requote")}>
                                     重新核价
                                 </Button>
-                                <Button type="primary" disabled={!quoteReady || busy || changedQuote || expired} loading={operation === "start"} onClick={() => void operate("start")}>
+                                <Button type="primary" disabled={!quoteReady || busy || changedQuote || expired || !!consentIssue} loading={operation === "start"} onClick={() => void operate("start")}>
                                     确认{done ? "继续" : "生成"}
                                 </Button>
                             </>
@@ -789,12 +1060,17 @@ function Dialog({ opening, close }: { opening: Opening; close: () => void }) {
                                 </Button>
                             </>
                         )}
-                        {(record.status === "paused" || record.status === "failed") && (
-                            <Button type="primary" loading={operation === "requote"} onClick={() => void operate("requote")}>
-                                重新核价
+                        {canResume(record) && (
+                            <Button type="primary" disabled={busy || !!consentIssue} loading={operation === "requote"} onClick={() => void operate("requote")}>
+                                {record.plan.narration ? "核对任务并重新报价" : "重新核价"}
                             </Button>
                         )}
-                        {record.status === "done" && <Button onClick={openList}>查看全部记录</Button>}
+                        {operation === "retake" && <p role="status">正在核对单段报价…</p>}
+                        {record.status === "done" && (
+                            <Button disabled={busy} onClick={openList}>
+                                查看全部记录
+                            </Button>
+                        )}
                     </footer>
                 )}
             </section>
@@ -806,12 +1082,25 @@ function validQuote(record: VideoSeriesView) {
     const { state, plan } = record;
     if (!Number.isFinite(quoteExpiresAt(record)) || !validCost(state.amountMicrocredits) || !plan.parts.length || state.parts.length !== plan.parts.length) return false;
     let total = 0;
+    let retained = 0;
     for (const part of state.parts) {
-        if (part.status === "done") continue;
+        if (part.status === "done") {
+            if (plan.narration && (!part.resourceId || !validCost(part.amountMicrocredits))) return false;
+            retained += part.amountMicrocredits;
+            continue;
+        }
         if (part.status !== "waiting" || !validCost(part.amountMicrocredits)) return false;
         total += part.amountMicrocredits;
     }
+    if (plan.narration && (!plan.narration.consent || !validCost(total + retained) || total + retained !== (state.budgetMicrocredits ?? 0))) return false;
     return total === state.amountMicrocredits;
+}
+
+// 长配音沿用长视频历史和版本锁，通过已报价记录进入详情，不再经过 120 秒规划器。
+export function NarrationRecordDialog({ record, onClose }: { record: VideoSeriesView; onClose: () => void }) {
+    const [opening] = useState<Opening>(() => ({ session: captureUserSession(), record, source: "digital-human" }));
+    if (workspaceTeamId || opening.session.scope !== getActiveUserScope() || record.plan.source !== "digital-human" || !record.plan.narration || record.plan.projectId || !record.id) return null;
+    return <Dialog opening={opening} close={onClose} />;
 }
 
 // 作品区会同时挂载大量续拍按钮。只有用户打开这一项时才读取创作上下文、模型目录与历史。

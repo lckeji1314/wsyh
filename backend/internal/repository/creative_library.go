@@ -1,6 +1,9 @@
 package repository
 
 import (
+	"encoding/json"
+	"maps"
+	"slices"
 	"time"
 
 	"gorm.io/gorm/clause"
@@ -153,15 +156,31 @@ func (r *Repository) creativeResourceReferences(userID string, ids []string) ([]
 	}
 	refs = append(refs, series...)
 
-	// 只保护有效拆镜作业仍在读取的原片。完成后的关键帧和音轨清单是可重建缓存。
+	commerce, err := r.ecommerceDeliveryReferences(userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	refs = append(refs, commerce...)
+
+	// 只保护有效租约中的原片和可选成片。完成后的证据清单仍是可重建缓存。
+	comparisons := make(map[string]string, len(ids))
+	for _, id := range ids {
+		encoded, _ := json.Marshal(id)
+		comparisons[string(encoded)] = id
+	}
 	var jobs []model.RemakeMediaJob
-	if err := r.db.Select("id", "stage", "resource_id").
-		Where("user_id = ? AND resource_id IN ? AND status = ? AND lease_until > ?", userID, ids, "running", time.Now()).
+	if err := r.db.Select("id", "stage", "resource_id", "result_json").
+		Where("user_id = ? AND (resource_id IN ? OR result_json IN ?) AND status = ? AND lease_until > ?", userID, ids, slices.Collect(maps.Keys(comparisons)), "running", time.Now()).
 		Find(&jobs).Error; err != nil {
 		return nil, err
 	}
 	for _, job := range jobs {
-		refs = append(refs, ResourceDirectReference{Kind: "视频拆镜", ID: job.ID, Title: job.Stage, ResourceID: job.ResourceID})
+		if slices.Contains(ids, job.ResourceID) {
+			refs = append(refs, ResourceDirectReference{Kind: "视频拆镜", ID: job.ID, Title: job.Stage, ResourceID: job.ResourceID})
+		}
+		if id, ok := comparisons[job.ResultJSON]; ok {
+			refs = append(refs, ResourceDirectReference{Kind: "成片比较", ID: job.ID, Title: job.Stage, ResourceID: id})
+		}
 	}
 	return refs, nil
 }

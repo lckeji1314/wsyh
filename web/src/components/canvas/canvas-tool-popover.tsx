@@ -5,7 +5,7 @@ import { usePopoverAnchorAlign } from "@/hooks/use-popover-anchor-align";
 /** 浮层与视口边缘的最小间距；AntD 的 shift 只会贴边，因此用外层透明内边距留出。 */
 const TOOL_POPOVER_VIEWPORT_GAP = 12;
 
-/** 节点面板内的工具菜单：固定向下展开跟随锚点，不翻转/移位，可超出屏幕。 */
+/** 跟随画布锚点，允许弹层沿视口边缘平移。 */
 export function CanvasToolPopover({ open, onOpenChange, content, label, ...props }: Pick<PopoverProps, "children" | "open" | "onOpenChange" | "trigger" | "autoAdjustOverflow"> & { content: ReactNode; label: string }) {
     const [internalOpen, setInternalOpen] = useState(false);
     const actualOpen = open ?? internalOpen;
@@ -23,6 +23,8 @@ export function CanvasToolPopover({ open, onOpenChange, content, label, ...props
             open={actualOpen}
             onOpenChange={change}
             arrow={false}
+            fresh
+            destroyOnHidden
             getPopupContainer={() => document.body}
             autoAdjustOverflow={false}
             // 放大编辑器里锚点靠右时菜单会伸出视口被切掉：允许贴边平移进视口（不翻转方向）。
@@ -36,8 +38,9 @@ export function CanvasToolPopover({ open, onOpenChange, content, label, ...props
                     className="thin-scrollbar overflow-auto overscroll-contain"
                     data-canvas-wheel-scroll
                     style={{ maxWidth: `calc(100vw - ${TOOL_POPOVER_VIEWPORT_GAP * 2}px)`, maxHeight: "calc(100dvh - 32px)" }}
-                    onKeyDownCapture={(event) => {
-                        if (event.key !== "Escape") return;
+                    onKeyDown={(event) => {
+                        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                        event.preventDefault();
                         event.stopPropagation();
                         change(false);
                         popoverRef.current?.nativeElement?.focus();

@@ -272,6 +272,11 @@ func collectStrings(value any, out *strings.Builder) {
 }
 
 func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
+	const skillName = "商品卖点主图与信息图"
+	const skillSection = "### 3、主图版式的三个区"
+	const imageRule = "图文分区清楚，使缩略图首先显示商品"
+	const materialName = "珠宝与透明反光材质摄影"
+	const materialRule = "透明处透出本张背景"
 	t.Setenv("AI_MODE", "live")
 	t.Setenv("TEXT_API_KEY", "")
 	t.Setenv("REDIS_URL", "")
@@ -284,6 +289,7 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 	}
 	var mu sync.Mutex
 	prompts := map[string]string{}
+	selectionCalls := 0
 	textUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -292,7 +298,22 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 		prompt := text.String()
 		var answer any
 		stage := "creative-directions"
-		if strings.Contains(prompt, "你正在执行电商 Agent 工作台策划") {
+		if strings.Contains(prompt, "电商技能选择") {
+			stage = "skill-selection"
+			_, catalog, ok := strings.Cut(prompt, "\n【候选】\n")
+			var options []ecommerceMethodOption
+			if !ok || json.NewDecoder(strings.NewReader(catalog)).Decode(&options) != nil {
+				t.Error("missing skill shortlist")
+			}
+			numbers := make(map[string]int)
+			for _, option := range options {
+				numbers[option.Name] = option.Number
+			}
+			if numbers[skillName] == 0 || numbers[materialName] == 0 {
+				t.Errorf("missing infographic or transparent material skill: %v", numbers)
+			}
+			answer = map[string]any{"choices": []int{numbers[skillName], numbers[materialName]}}
+		} else if strings.Contains(prompt, "你正在执行电商 Agent 工作台策划") {
 			stage = "planning"
 			images := []map[string]any{}
 			for i := 1; i <= 3; i++ {
@@ -304,6 +325,9 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 			answer = ecommerceagent.Analysis{Brief: ecommerceagent.Brief{Category: "母婴奶瓶"}, Recommendations: ecommerceagent.MockStyleRecommendations(ecommerceagent.Brief{Category: "奶瓶"}, p, "main", 3, "1:1")}
 		}
 		mu.Lock()
+		if stage == "skill-selection" {
+			selectionCalls++
+		}
 		prompts[stage] = prompt
 		mu.Unlock()
 		encoded, _ := json.Marshal(answer)
@@ -345,6 +369,14 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 		}
 	}
 	saveDraft()
+	checkPublicTask := func(task *model.Task) {
+		t.Helper()
+		for _, private := range []string{"ecommerceSkillSelection", "ecommerceManagedSkills", "ecommerceSkillProvenance", skillSection} {
+			if strings.Contains(task.InputJSON, private) || strings.Contains(task.Prompt, private) || strings.Contains(task.ResultJSON, private) {
+				t.Fatalf("public task exposed internal skill data: %s", private)
+			}
+		}
+	}
 	runText := func(stage, prompt string) map[string]any {
 		t.Helper()
 		req := creationTextRequest()
@@ -355,9 +387,15 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s admission: %v", stage, err)
 		}
+		checkPublicTask(task)
 		if err := svc.ProcessNextTask(); err != nil {
 			t.Fatalf("%s worker: %v", stage, err)
 		}
+		detail, err := svc.Task("user", task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkPublicTask(detail.Task)
 		stored, err := svc.repo.Task(task.ID)
 		if err != nil || stored.Status != model.TaskStatusSucceeded {
 			t.Fatalf("%s task = %+v err=%v", stage, stored, err)
@@ -408,7 +446,24 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 	saveDraft()
 	instruction, _ := json.Marshal(selection.PlanningContext)
 	planningRun := runText("planning", "【已选创意方向】"+chosen.Name+"\n知识约束："+string(instruction))
+	mu.Lock()
+	selectionPrompt, calls := prompts["skill-selection"], selectionCalls
 	planningPrompt := prompts["planning"]
+	mu.Unlock()
+	var selectorLogs []model.ApiCallLog
+	if err := db.Where("task_id = ? AND request_kind = ?", planningRun["task"].(*model.Task).ID, ecommerceSkillSelectionKind).Find(&selectorLogs).Error; err != nil || len(selectorLogs) != 1 {
+		t.Fatalf("selector log count=%d err=%v", len(selectorLogs), err)
+	}
+	entry := selectorLogs[0]
+	if entry.Billable || entry.BillingOrderID != "" || entry.RequestBody != "" || entry.ResponseBody != "" {
+		t.Fatal("private selection must not become a billable request or store method prompts")
+	}
+	if calls != 1 || !strings.Contains(selectionPrompt, draft.ProductName) || !strings.Contains(selectionPrompt, skillName) || strings.Contains(selectionPrompt, skillSection) {
+		t.Fatalf("expected one selection using product facts and skill descriptions only, got %d calls", calls)
+	}
+	if !strings.Contains(planningPrompt, skillSection) || !strings.Contains(planningPrompt, materialRule) || strings.Contains(selectionPrompt, materialRule) {
+		t.Fatal("the selected skill did not reach the planning model")
+	}
 	if !strings.Contains(planningPrompt, locks[chosen.ID]) || !strings.Contains(planningPrompt, "【文案 Skill 输出") {
 		t.Fatal("planning prompt lacks the selected direction lock or copy skill output")
 	}
@@ -425,8 +480,8 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 	if stringValue(metadata["ecommerceDirectionLock"]) != locks[chosen.ID] || metadata["ecommerceSkillTrace"] == nil {
 		t.Fatalf("planning task metadata = %+v", metadata)
 	}
-	if metadata["ecommerceManagedSkills"] == nil {
-		t.Fatal("managed skill routing receipt missing from planning task")
+	if planInput["ecommerceManagedSkills"] != nil || metadata["ecommerceManagedSkills"] != nil || metadata["ecommerceSkillSelection"] != nil {
+		t.Fatal("planning task retained a managed skill receipt in public fields")
 	}
 	// The run's drawn layouts close the planning prompt and travel with the task.
 	if variation, _ := metadata["ecommerceDesignVariation"].(map[string]any); variation == nil || strings.LastIndex(planningPrompt, "【本轮版式方案·"+ecommerceagent.DesignPlaybookVersion+"】") < strings.Index(planningPrompt, "【视觉策略 Skill 输出") {
@@ -440,6 +495,9 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 		if !strings.Contains(image.Prompt, locks[chosen.ID]) || !strings.Contains(image.Prompt, ecommerceProductAnchor) {
 			t.Fatalf("image %s prompt lost the selected lock: %s", image.ID, image.Prompt)
 		}
+		if !strings.Contains(image.Prompt, "本轮图片执行约束") || !strings.Contains(image.Prompt, imageRule) || !strings.Contains(image.Prompt, materialRule) || strings.Contains(image.Prompt, skillName) || strings.Contains(image.Prompt, materialName) {
+			t.Fatalf("image %s should carry the selected rule without the skill name", image.ID)
+		}
 	}
 
 	// Stage 3: the image task created from plan image 1 carries the lock to
@@ -447,9 +505,6 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 	var account model.CreditAccount
 	db.First(&account, "user_id = ?", "user")
 	creditsBefore := account.AvailableMicrocredits
-	if !strings.Contains(plan.Images[0].Prompt, "本轮已选Skills图片执行约束") {
-		t.Fatal("managed skill execution rules did not reach image prompt")
-	}
 	imageTask, err := svc.CreateWorkbenchTask("user", WorkbenchTaskInput{Kind: WorkbenchKindImage, Prompt: plan.Images[0].Prompt, Model: "gpt-image-2", ChannelID: "image-channel", Parameters: map[string]any{"size": "1024x1024", "count": 1}}, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -471,8 +526,8 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 		t.Fatalf("image task status=%s consume=%d credits %d -> %d", storedImage.Status, len(consume), creditsBefore, account.AvailableMicrocredits)
 	}
 	providerPrompt := stringValue(imageRequest["prompt"])
-	if !strings.Contains(providerPrompt, locks[chosen.ID]) {
-		t.Fatalf("provider prompt lost the selected direction: %s", providerPrompt)
+	if !strings.Contains(providerPrompt, locks[chosen.ID]) || !strings.Contains(providerPrompt, imageRule) || !strings.Contains(providerPrompt, materialRule) || strings.Contains(providerPrompt, skillName) || strings.Contains(providerPrompt, materialName) {
+		t.Fatalf("provider prompt must preserve the direction and anonymous image rule: %s", providerPrompt)
 	}
 	writeAcceptanceReport(t, "selected-direction-chain.json", map[string]any{
 		"directions":       response.Directions,

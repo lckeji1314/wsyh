@@ -82,6 +82,72 @@ func TestMCPAdmissionRejectsForgedOrStaleApprovalWithoutExternalIO(t *testing.T)
 	}
 }
 
+func TestMCPAdmissionFencesFormerRunnerAndReplaysCommittedReceipt(t *testing.T) {
+	remote := newAgentMCPTestServer(t)
+	s, db, _, _ := creationTestService(t)
+	view := enabledAgentMCPConnection(t, s, remote, &model.User{ID: "user", Role: model.UserRoleUser}, false, "")
+	call := agentMCPToolCall(t, view, "before-handoff", "只执行一次")
+	state := approvedAgentMCPState(t, s, call)
+	runID := state.RuntimeRunID
+	claim := func(token string) context.Context {
+		t.Helper()
+		ok, err := s.repo.ClaimCloudAgentRunner("user", runID, token, time.Minute)
+		if err != nil || !ok {
+			t.Fatalf("claim: %v %v", ok, err)
+		}
+		return repository.WithCloudAgentRunner(t.Context(), runID, token)
+	}
+	old := claim("former")
+	if err := s.repo.ReleaseCloudAgentRunner("user", runID, "former"); err != nil {
+		t.Fatal(err)
+	}
+	live := claim("current")
+	requests := remote.requests.Load()
+	state.runnerCtx = old
+	if _, err := cloudAgentHandleMCPCall(s.repo, "user", state, call, s); !errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+		t.Fatalf("stale runner retained approval: %v", err)
+	}
+	state.runnerCtx = nil
+	if _, err := cloudAgentHandleMCPCall(s.repo.WithContext(old), "user", state, call, s); !errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+		t.Fatalf("gateway grant was dropped: %v", err)
+	}
+	// Redis lease lost while checking approval, DB ownership still current.
+	// The receipt must roll back even when the grant was live on entry.
+	slot, stop := context.WithCancel(live)
+	defer stop()
+	ctx := repository.WithCloudAgentRunner(t.Context(), runID, "current", slot)
+	args, err := cloudAgentDecodeMCPCall(call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.mcpDomain().Call(ctx, "user", runID, call.ID, args, func(*model.CloudAgentExecution) error {
+		stop()
+		return nil
+	})
+	if !errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+		t.Fatalf("grant lost during claim: %v", err)
+	}
+	var count int64
+	if err := db.Model(&model.MCPToolExecution{}).Where("run_id = ?", runID).Count(&count).Error; err != nil || count != 0 ||
+		remote.requests.Load() != requests || remote.calls.Load() != 0 {
+		t.Fatalf("stale admission left a receipt or issued an external request: %d %v", count, err)
+	}
+	state.runnerCtx = live
+	if _, err := cloudAgentHandleMCPCall(s.repo, "user", state, call, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repo.ReleaseCloudAgentRunner("user", runID, "current"); err != nil {
+		t.Fatal(err)
+	}
+	state.runnerCtx = claim("successor")
+	if _, err := cloudAgentHandleMCPCall(s.repo, "user", state, call, s); err != nil {
+		t.Fatal(err)
+	}
+	if remote.calls.Load() != 1 {
+		t.Fatalf("successor repeated an admitted call: %d", remote.calls.Load())
+	}
+}
+
 func TestMCPDomainCallRequiresDurableApprovalCallback(t *testing.T) {
 	remote := newAgentMCPTestServer(t)
 	s, _, _, _ := creationTestService(t)

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { clearAgentOutboxKeepingInFlight, hydrateAgentOutbox, type PendingAgentOutboxEnqueue } from "@/lib/canvas/agent-outbox-store";
-import type { AgentOutbox, AgentOutboxItem } from "@/lib/canvas/agent-outbox";
+import { agentOutboxInterjectBlocker, parseAgentOutbox, rebindAgentOutboxItem, type AgentOutbox, type AgentOutboxItem } from "@/lib/canvas/agent-outbox";
+import { assertAgentTargetCurrent, isAgentTargetScope, selectionForAgent } from "@/lib/canvas/agent-target-scope";
+import { CanvasNodeType } from "@/types/canvas";
 
 function outboxItem(id: string, status: AgentOutboxItem["status"] = "queued"): AgentOutboxItem {
     return {
@@ -25,6 +27,29 @@ function outboxItem(id: string, status: AgentOutboxItem["status"] = "queued"): A
 }
 
 describe("Agent outbox hydration", () => {
+    it("keeps all selected nodes, the original rectangle and revision through queue restore", () => {
+        const nodes = Array.from({ length: 100 }, (_, i) => ({ id: "target-" + i, title: "图", type: CanvasNodeType.Image, position: { x: i, y: 0 }, width: 1, height: 1 }));
+        const canvas = { canvasId: "one", selectedNodeIds: nodes.map((node) => node.id), selectedRect: { x: 0, y: 0, width: 100, height: 1 }, canvasNodes: nodes, references: [], nodeCount: nodes.length, hasCloudRevision: true };
+        const scope = selectionForAgent(canvas, "edit", 4);
+        canvas.selectedNodeIds.pop();
+        canvas.selectedRect.x = 4;
+        expect(scope.kind).toBe("region");
+        expect(scope.rect?.x).toBe(0);
+        expect(scope.nodeIds).toHaveLength(100);
+        expect(() => assertAgentTargetCurrent(scope, canvas, "one", 4)).not.toThrow();
+        expect(() => assertAgentTargetCurrent(scope, canvas, "one", 5)).toThrow();
+        expect(() => assertAgentTargetCurrent(scope, { ...canvas, canvasNodes: nodes.slice(1) }, "one", 4)).toThrow();
+        expect(() => selectionForAgent({ ...canvas, selectedNodeIds: [...scope.nodeIds, "overflow"] }, "edit", 4)).toThrow();
+        expect(() => selectionForAgent({ ...canvas, selectedNodeIds: ["target-0"], canvasNodes: [{ ...nodes[0], metadata: { locked: true } }] }, "edit", 4)).toThrow();
+        const item = { ...outboxItem("selection-1"), canvasId: "one", targetScope: scope, professionalSources: [{ type: "ecommerce" as const, id: "shop", subId: "red", outputIndex: 2 }] };
+        const restored = parseAgentOutbox(JSON.parse(JSON.stringify({ version: 1, items: [item] })))!;
+        expect(restored.items[0]).toEqual(item);
+        expect(rebindAgentOutboxItem(restored, item.id, "two")).toBe(restored);
+        expect(agentOutboxInterjectBlocker(item, { run: null, stopping: false, canvasBusy: false, connected: true, requestPending: false })).toContain("独立轮次");
+        expect(isAgentTargetScope({ ...scope, rect: { ...scope.rect, width: 0 } })).toBe(false);
+        expect(parseAgentOutbox({ version: 1, items: [{ ...item, targetScope: { ...scope, nodeIds: [] } }] })).toBeNull();
+        expect(parseAgentOutbox({ version: 1, items: [{ ...item, professionalSources: [{ type: "ecommerce", id: "shop", outputIndex: -1 }] }] })).toBeNull();
+    });
     it("读取失败时不写回，待入队条目留在内存中", async () => {
         const pending: PendingAgentOutboxEnqueue[] = [{ conversationId: "c1", item: outboxItem("queued-item-1") }];
         const saved: AgentOutbox[] = [];

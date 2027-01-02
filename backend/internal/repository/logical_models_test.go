@@ -249,7 +249,7 @@ func TestSaveLogicalModelBundlePersistsImagePricingOnUpdate(t *testing.T) {
 
 func TestSwitchTaskLogicalRouteCarriesImagePricingSnapshots(t *testing.T) {
 	repo, db := imageBillingTestRepo(t)
-	if err := db.AutoMigrate(&model.Task{}); err != nil {
+	if err := db.AutoMigrate(&model.Task{}, &model.TaskResourceReference{}); err != nil {
 		t.Fatal(err)
 	}
 	task := model.Task{ID: "image-route-task", UserID: "image-user", Status: model.TaskStatusRunning, RouteID: "old-image-route"}

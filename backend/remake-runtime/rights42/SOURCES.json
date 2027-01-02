@@ -1,0 +1,1896 @@
+{
+ "base_zip_sha256": "35ff853500983d5f47fa11d981f74ccd1a188ee4aa58af923092ee8e98d88876",
+ "engine": "c0106cc04ad5a5b85b8ca0f293d0b1c16ab84a0ec11452211826fbfe611b20b8",
+ "excludes": [
+  "private media",
+  "fonts",
+  "dictionaries",
+  "models",
+  "binary dependencies",
+  "production code"
+ ],
+ "external_distribution_approved": false,
+ "notices": {
+  "peers/a02/r42/licenses/CHANGES.md": {
+   "path": "runtime/peers/a02/r42/licenses/CHANGES.md",
+   "sha256": "28445862336fdda2ce2dd15e6f291c384c004a8cad6ed6f19840c1e3d521490f"
+  },
+  "peers/a02/r42/licenses/attribution.json": {
+   "path": "runtime/peers/a02/r42/licenses/attribution.json",
+   "sha256": "0eabfc8cc7767419c0d02b90848d19d6411bc2a16c2f31f6deb35b6009547a74"
+  },
+  "peers/a02/r42/licenses/rea/LICENSE": {
+   "path": "runtime/peers/a02/r42/licenses/rea/LICENSE",
+   "sha256": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458"
+  },
+  "peers/a02/r42/licenses/rea/NOTICE": {
+   "path": "runtime/peers/a02/r42/licenses/rea/NOTICE",
+   "sha256": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b"
+  },
+  "peers/c04/r42/licenses/ATTRIBUTION.md": {
+   "path": "runtime/peers/c04/r42/licenses/ATTRIBUTION.md",
+   "sha256": "24d52a6f8e163e3494a84cf42eaaeb53597412c0acb95eb1dee0bb0817809331"
+  },
+  "peers/c04/r42/licenses/ATTRIBUTION05.md": {
+   "path": "runtime/peers/c04/r42/licenses/ATTRIBUTION05.md",
+   "sha256": "87d736d53dfb0ab19c67021251fa168fe7789966e4e3fa408bea20a4750cb12e"
+  },
+  "peers/c04/r42/licenses/LICENSE-open-design": {
+   "path": "runtime/peers/c04/r42/licenses/LICENSE-open-design",
+   "sha256": "9d95806a26532623360eb84bb17d298f394b55ef73fb4c0796d99b4319b2b0da"
+  },
+  "peers/c04/r42/licenses/NOTICE.md": {
+   "path": "runtime/peers/c04/r42/licenses/NOTICE.md",
+   "sha256": "b9114162590ee1c1cddbd6f6e575730eae8ee3e1a0f3c098d003d5114771eef7"
+  },
+  "peers/c04/r42/licenses/SOURCES.md": {
+   "path": "runtime/peers/c04/r42/licenses/SOURCES.md",
+   "sha256": "d23005a7bd84a1386f68acc6941d0daa5ee786be823bb348e4c110e5c522da95"
+  },
+  "peers/c04/r42/licenses/hyperframes.LICENSE": {
+   "path": "runtime/peers/c04/r42/licenses/hyperframes.LICENSE",
+   "sha256": "4259155fb06f127687ee7b0a8a3682d45132db0f2da26cbc0b7a2d1e796436b8"
+  },
+  "peers/c04/r42/licenses/openmotion.LICENSE": {
+   "path": "runtime/peers/c04/r42/licenses/openmotion.LICENSE",
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "peers/c04/r42/licenses/origin.json": {
+   "path": "runtime/peers/c04/r42/licenses/origin.json",
+   "sha256": "1ac6995c9ffef33b9d333c5204cc771d2a002dd52ae7684d6d440868237e4d05"
+  },
+  "peers/c04/r42/licenses/origin05.json": {
+   "path": "runtime/peers/c04/r42/licenses/origin05.json",
+   "sha256": "ef615058c6913f7109981217801276afb0bd1cdbcf1c2df4c9884212b2df8e33"
+  },
+  "peers/c04/r42/licenses/ui-animation.LICENSE": {
+   "path": "runtime/peers/c04/r42/licenses/ui-animation.LICENSE",
+   "sha256": "81ac64b19ea7ae7f9a8d197705df58f48ffca02c74fca13e565dedf4f7595b46"
+  },
+  "peers/c04/r42/licenses/ultrafast.LICENSE-MIT": {
+   "path": "runtime/peers/c04/r42/licenses/ultrafast.LICENSE-MIT",
+   "sha256": "a493b1976649090796f2b5ddf16e522d755c3a663ac4900be445fd481e87f378"
+  },
+  "peers/camera03/r42/licenses/editast/LICENSE": {
+   "path": "runtime/peers/camera03/r42/licenses/editast/LICENSE",
+   "sha256": "0df6c673e8420a035289ff5046f687af5a0ad5ff8c511cb01bb562670dfeee3d"
+  },
+  "peers/camera03/r42/licenses/manifest.json": {
+   "path": "runtime/peers/camera03/r42/licenses/manifest.json",
+   "sha256": "0bb1b219abbea7d93e16e505c5c2583454323abb9b8683cad2943174bd717ec2"
+  },
+  "peers/camera03/r42/licenses/rea/LICENSE": {
+   "path": "runtime/peers/camera03/r42/licenses/rea/LICENSE",
+   "sha256": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458"
+  },
+  "peers/camera03/r42/licenses/rea/NOTICE": {
+   "path": "runtime/peers/camera03/r42/licenses/rea/NOTICE",
+   "sha256": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b"
+  },
+  "peers/camera03/r42/licenses/sharingan/LICENSE": {
+   "path": "runtime/peers/camera03/r42/licenses/sharingan/LICENSE",
+   "sha256": "424e091fa39012cc1666da1619578d9605d70c87b54159e6f528afa780f23354"
+  },
+  "peers/d06/r42/ATTRIBUTION.md": {
+   "path": "runtime/peers/d06/r42/ATTRIBUTION.md",
+   "sha256": "d0316435d8204ffd5291aacbd34f57eb640a5bbc0794752cbef6d90577f3abb3"
+  },
+  "peers/d06/r42/licenses/EditAST-MIT.txt": {
+   "path": "runtime/peers/d06/r42/licenses/EditAST-MIT.txt",
+   "sha256": "0df6c673e8420a035289ff5046f687af5a0ad5ff8c511cb01bb562670dfeee3d"
+  },
+  "peers/d06/r42/licenses/REA-LICENSE": {
+   "path": "runtime/peers/d06/r42/licenses/REA-LICENSE",
+   "sha256": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458"
+  },
+  "peers/d06/r42/licenses/REA-NOTICE": {
+   "path": "runtime/peers/d06/r42/licenses/REA-NOTICE",
+   "sha256": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b"
+  },
+  "peers/e08/r42/exchange_v42/INTERFACE.md": {
+   "path": "runtime/peers/e08/r42/exchange_v42/INTERFACE.md",
+   "sha256": "1f363e420fb854ce5e672ae580713adca57df4637eb54b74599c114cd02635d7"
+  },
+  "peers/e08/r42/licenses/R42.md": {
+   "path": "runtime/peers/e08/r42/licenses/R42.md",
+   "sha256": "19fcfaecf552b490d88087f12b341231425a78373e8e2618fcdb13bbc3a839fd"
+  },
+  "peers/e08/r42/licenses/SOURCES.md": {
+   "path": "runtime/peers/e08/r42/licenses/SOURCES.md",
+   "sha256": "cc69f9e48ce5dd03a93339237c4f473578e9454c0f06f84c0ee9c3bb69d0e8a6"
+  },
+  "peers/e08/r42/licenses/editast/LICENSE": {
+   "path": "runtime/peers/e08/r42/licenses/editast/LICENSE",
+   "sha256": "0df6c673e8420a035289ff5046f687af5a0ad5ff8c511cb01bb562670dfeee3d"
+  },
+  "peers/f09/r42/licenses/MODEL_LICENSES.md": {
+   "path": "runtime/peers/f09/r42/licenses/MODEL_LICENSES.md",
+   "sha256": "7eb62bd5765467f8b6f1b610054b414c0e21cb9e32b1b70fb487b13363e6798a"
+  },
+  "peers/f09/r42/licenses/PaddleOCR-LICENSE": {
+   "path": "runtime/peers/f09/r42/licenses/PaddleOCR-LICENSE",
+   "sha256": "ff6311c56c1b22c9209c96cc8afc16da91c24ee55a15e14ebc46fe1960dbd856"
+  },
+  "peers/f09/r42/licenses/RapidOCR-LICENSE": {
+   "path": "runtime/peers/f09/r42/licenses/RapidOCR-LICENSE",
+   "sha256": "3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333"
+  },
+  "peers/f09/r42/licenses/SOURCES.md": {
+   "path": "runtime/peers/f09/r42/licenses/SOURCES.md",
+   "sha256": "d5e5cc96e6c5d5f3dc68ce1f524e4b0c62f5f0a010dc05c180e3b836dd79f190"
+  },
+  "peers/f09/r42/licenses/onnxruntime-LICENSE": {
+   "path": "runtime/peers/f09/r42/licenses/onnxruntime-LICENSE",
+   "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+  },
+  "peers/f09/r42/licenses/onnxruntime-ThirdPartyNotices.txt": {
+   "path": "runtime/peers/f09/r42/licenses/onnxruntime-ThirdPartyNotices.txt",
+   "sha256": "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866"
+  },
+  "peers/m01/r41/THIRD-PARTY.md": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "c183224a96a013006ea9106cf943466cae0aebd549c169dd973a48a35447e766"
+  },
+  "peers/m01/r41/licenses/leanscene/LICENSE": {
+   "path": "rights42/origins/peers/m01/r41/licenses/leanscene/LICENSE",
+   "sha256": "398c4715d3c7336afddaaae17326a583454fd6d72eda59837c45943c419b1169"
+  },
+  "peers/m01/r41/licenses/new-rea/LICENSE": {
+   "path": "runtime/peers/d06/r42/licenses/REA-LICENSE",
+   "sha256": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458"
+  },
+  "peers/m01/r41/licenses/new-rea/NOTICE": {
+   "path": "runtime/peers/d06/r42/licenses/REA-NOTICE",
+   "sha256": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b"
+  },
+  "peers/m01/r41/licenses/new-rea/jump-source.json": {
+   "path": "rights/origins/licenses/new-rea/jump-source.json",
+   "sha256": "b7510393c7553dc5919e869eb023dc0e51dd11f70999a971c0c314b25cafa9f4"
+  },
+  "peers/m01/r41/licenses/new-rea/locked-source.json": {
+   "path": "rights/origins/licenses/new-rea/locked-source.json",
+   "sha256": "1f0b8e5c0e62c4e3d04a6f00f573c50e215f85692559d1f1772643f4ef260c5a"
+  },
+  "peers/m01/r41/licenses/new-rea/selected.json": {
+   "path": "rights/origins/licenses/new-rea/selected.json",
+   "sha256": "87360a81631b35aca9937337cf5f34f250ff88e02fb567cdbb01255484e5d860"
+  },
+  "peers/m01/r41/licenses/notices/ffmpeg/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+  },
+  "peers/m01/r41/licenses/notices/ffmpeg/LICENSE.md": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "2e1d16c72fd74e12063776371da757322f8b77589386532f4fd8634bde7de1af"
+  },
+  "peers/m01/r41/licenses/notices/numpy/LICENSE.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "596b953e1dcbe829b32ae444387efa15003fc6abdeca8a2179f364a6364c286e"
+  },
+  "peers/m01/r41/licenses/notices/numpy/LICENSES_bundled.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "7fe52683ce840a3103e9cc82fe92252b2c533061ca4f9b8d6f3d4d835f7c32f9"
+  },
+  "peers/m01/r41/licenses/notices/numpy/SOURCE-LICENSE.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "1be1df33863f97a7bc1c4d67980bd6c69c9a6fef0a5ee76e6ad6cb91e56e8491"
+  },
+  "peers/m01/r41/licenses/notices/numpy/dragon4-LICENSE.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "314d37e839e58a966839d94cba51c35a880c7824190d87aa88210b75761e61c4"
+  },
+  "peers/m01/r41/licenses/notices/numpy/lapack-lite-LICENSE.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "a14cc25e10d40a3aa705b7de2fb764a6535d8ee9b2db4e1724900585457dfd55"
+  },
+  "peers/m01/r41/licenses/notices/numpy/libdivide-LICENSE.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "fbc539f47d0cf83bc61378080fb873d5c14630126cacbfe754035c3926daa5ec"
+  },
+  "peers/m01/r41/licenses/notices/numpy/numpy/_core/include/numpy/random/LICENSE.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "d544761558b510866c21f7e8a2d5716fca76e0b98117e3b6b86314db7244d150"
+  },
+  "peers/m01/r41/licenses/notices/numpy/numpy/ma/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "d78dbb208b80d92b4d333e41a4baae50d12444f46e53199fa7726a91de6e2da7"
+  },
+  "peers/m01/r41/licenses/notices/numpy/numpy/random/LICENSE.md": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "b4bc2f4fa1c95778f1ed3dd8f14706bece399475b978f9f34b5d3cd72521b48a"
+  },
+  "peers/m01/r41/licenses/notices/opencv-python-headless/LICENSE-3RD-PARTY.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "e24e3768561906cc7ccba808f2e8bb4b4bcb2988fece11656b7b56cf14da6bc5"
+  },
+  "peers/m01/r41/licenses/notices/opencv-python-headless/LICENSE.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "edef0fac1eb08d29d34563f724742e078da2513e196133a12c6ad9ff01e26107"
+  },
+  "peers/m01/r41/licenses/notices/opencv-python-headless/cv2/LICENSE-3RD-PARTY.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "e24e3768561906cc7ccba808f2e8bb4b4bcb2988fece11656b7b56cf14da6bc5"
+  },
+  "peers/m01/r41/licenses/notices/opencv-python-headless/cv2/LICENSE.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "edef0fac1eb08d29d34563f724742e078da2513e196133a12c6ad9ff01e26107"
+  },
+  "peers/m01/r41/licenses/notices/opencv/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "peers/m01/r41/licenses/notices/opencv/ade/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "peers/m01/r41/licenses/notices/opencv/ffmpeg/aom/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2"
+  },
+  "peers/m01/r41/licenses/notices/opencv/ffmpeg/aom/PATENTS": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "661fb8e504744e95587b556b94a58343448300606a41bea8c7a9b97125696e61"
+  },
+  "peers/m01/r41/licenses/notices/opencv/ffmpeg/libvpx/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615"
+  },
+  "peers/m01/r41/licenses/notices/opencv/ffmpeg/libvpx/PATENTS": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c"
+  },
+  "peers/m01/r41/licenses/notices/opencv/ffmpeg/license.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "1f9d4168b4a9a2bdd1851023735a41d0ab09ffa5fcc1a721a99ebc1d7d35a9c5"
+  },
+  "peers/m01/r41/licenses/notices/opencv/ffmpeg/openh264/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "dd5c1c9668512530fa5a96e4c29ac4033d70a7eeb0eed7a42fddb6dd794ebdbb"
+  },
+  "peers/m01/r41/licenses/notices/opencv/ffmpeg/readme.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "26e4734e7ac1e72adac7a06a747ac9a997ee3714bc2ed8b745ff27dee35a2ad9"
+  },
+  "peers/m01/r41/licenses/notices/opencv/flatbuffers/LICENSE.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "peers/m01/r41/licenses/notices/opencv/ippicv/EULA.rtf": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "37f11c79f36fb5e1b00aca31c1234a7435c2929d83e181ee802a349ca8571749"
+  },
+  "peers/m01/r41/licenses/notices/opencv/ippicv/third-party-programs.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "75b8e68f815cefc85d58b644ce9e868f5194ffe79901fd697768dce42c3ca6ce"
+  },
+  "peers/m01/r41/licenses/notices/opencv/ittnotify/src/ittnotify/BSD-3-Clause.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "cf48cdd9ed87c2031b68fb1b9f4cfb55d00dcf815b21a30bf8304aa1e5e6f76a"
+  },
+  "peers/m01/r41/licenses/notices/opencv/ittnotify/src/ittnotify/GPL-2.0-only.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "cbe0f9505c5ca02ee34bfca453df31a98e31e6d56afcdf8ab0f87f4c94f1181b"
+  },
+  "peers/m01/r41/licenses/notices/opencv/libjpeg-turbo/LICENSE.md": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "96f5b328adbb78eeaaec6980d73fd558cb1e4d62560ed615646bc3cf5e532430"
+  },
+  "peers/m01/r41/licenses/notices/opencv/libjpeg-turbo/README.ijg": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6"
+  },
+  "peers/m01/r41/licenses/notices/opencv/libpng/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526"
+  },
+  "peers/m01/r41/licenses/notices/opencv/libtiff/LICENSE.md": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "0e27c2382d7b8147972bbb746e04059a1152c8d0fda9d03ef1399d1a433c4ade"
+  },
+  "peers/m01/r41/licenses/notices/opencv/libwebp/COPYING": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf"
+  },
+  "peers/m01/r41/licenses/notices/opencv/openexr/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "14eba5f05238f57c77e94f0ebd29a0b3736ba0456ff990cda16e21b6903ac453"
+  },
+  "peers/m01/r41/licenses/notices/opencv/openjpeg/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6"
+  },
+  "peers/m01/r41/licenses/notices/opencv/protobuf/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d"
+  },
+  "peers/m01/r41/licenses/notices/opencv/zlib/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2"
+  },
+  "peers/m01/r41/licenses/notices/python/LICENSE.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "62bec384df47b0328307db41455ff6ea2559e5546b394ac69148561b21703120"
+  },
+  "peers/m01/r41/licenses/notices/python/SOURCE-LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb"
+  },
+  "peers/m01/r41/licenses/optional-runtime/dependencies/flatbuffers-25.12.19.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "peers/m01/r41/licenses/optional-runtime/dependencies/numpy-2.3.5.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "d50c51ef08e0a7b6010047a3d902ff638eec97689d31ca5ad887adfabef8dd76"
+  },
+  "peers/m01/r41/licenses/optional-runtime/dependencies/packaging-26.2.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "c5173d3729c4ca33f138276f47d00a3a830aba11f61fed0436997b517ce04585"
+  },
+  "peers/m01/r41/licenses/optional-runtime/dependencies/protobuf-7.35.1.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d"
+  },
+  "peers/m01/r41/licenses/optional-runtime/onnxruntime-1.28.0/LICENSE": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+  },
+  "peers/m01/r41/licenses/optional-runtime/onnxruntime-1.28.0/ThirdPartyNotices.txt": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866"
+  },
+  "peers/m01/r41/proof/rights.json": {
+   "path": null,
+   "scope": "host only; preserved in immutable source snapshot",
+   "sha256": "1f4d66e3748992c87fa1a7ffa0cf3ed56d60efbf0cdfdfbb52b43414bd7701d8"
+  }
+ },
+ "peer": {
+  "a02": {
+   "base_count": 33,
+   "installed_manifest": {
+    "base_count": 11,
+    "kind": "derived",
+    "parent": "fe492c71125be0fec285f83bf802d2a4330d7e43a11b0b061044c7cc7830a211",
+    "sha256": "3d0ba2710a7f756e084b17e0d5ce9b20aa237877d8e5a63cf914b832beff292f",
+    "sources": 5
+   },
+   "manifest_sha256": "fe492c71125be0fec285f83bf802d2a4330d7e43a11b0b061044c7cc7830a211",
+   "other_drift": [],
+   "runtime": {
+    "plan02/__init__.py": {
+     "changes": null,
+     "imports": [
+      "transitions41"
+     ],
+     "sha256": "2487757b3354f958dedbb04a5ee6ff7170711f4879455dfdc7267d525ca0930e",
+     "source_sha256": "2487757b3354f958dedbb04a5ee6ff7170711f4879455dfdc7267d525ca0930e"
+    },
+    "plan02/front.py": {
+     "changes": null,
+     "imports": [
+      "numpy",
+      "transitions41"
+     ],
+     "sha256": "ce36eb1b593dfd14aca5f3535f628daf25f22c50983377ab12ce4859a2700631",
+     "source_sha256": "ce36eb1b593dfd14aca5f3535f628daf25f22c50983377ab12ce4859a2700631"
+    },
+    "plan02/plan.py": {
+     "changes": null,
+     "imports": [
+      "bisect",
+      "engine",
+      "fractions",
+      "hashlib",
+      "math",
+      "pathlib",
+      "re",
+      "statistics",
+      "transitions41"
+     ],
+     "sha256": "f4a0d0916d543db8ed3c9edf3d22939b9a3fd6893deee96775caa1fcbbc2277f",
+     "source_sha256": "f4a0d0916d543db8ed3c9edf3d22939b9a3fd6893deee96775caa1fcbbc2277f"
+    },
+    "plan02/reconcile.py": {
+     "changes": null,
+     "imports": [
+      "bisect",
+      "engine",
+      "transitions41"
+     ],
+     "sha256": "f6acb80a94c8d5618db6e8966639513f5576c4cb58a091bbc8400e4096305db7",
+     "source_sha256": "f6acb80a94c8d5618db6e8966639513f5576c4cb58a091bbc8400e4096305db7"
+    },
+    "plan02/windows.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "bisect",
+      "collections",
+      "engine",
+      "fractions",
+      "hashlib",
+      "json",
+      "numpy",
+      "transitions41"
+     ],
+     "sha256": "78ef0aacbbdac12798a374787b0370c03be8af9b04a560fad6eb457b248bda5d",
+     "source_sha256": "78ef0aacbbdac12798a374787b0370c03be8af9b04a560fad6eb457b248bda5d"
+    }
+   },
+   "schema": "wsyh.exchange.v42",
+   "state": "ready",
+   "verified": true,
+   "version": "02.0.4.2-lab"
+  },
+  "c04": {
+   "base_count": 37,
+   "installed_manifest": {
+    "base_count": 26,
+    "kind": "derived",
+    "parent": "74cf4de48989620526da8094d80ef1173c6daa6b41b2a6311384229a6795e22e",
+    "sha256": "bfcb7e0fefedfa81801e2dad524681cb542fe275e01010ffb0f35f52f9e37fcf",
+    "sources": 28
+   },
+   "manifest_sha256": "74cf4de48989620526da8094d80ef1173c6daa6b41b2a6311384229a6795e22e",
+   "other_drift": [],
+   "runtime": {
+    "continuity04/__init__.py": {
+     "changes": null,
+     "imports": [],
+     "sha256": "7042fc71d3f3fb96aeda805b0cc87607fc757b6d13a07426147526b707553a80",
+     "source_sha256": "7042fc71d3f3fb96aeda805b0cc87607fc757b6d13a07426147526b707553a80"
+    },
+    "continuity04/blocks.py": {
+     "changes": null,
+     "imports": [
+      "copy",
+      "engine",
+      "motion04"
+     ],
+     "sha256": "2b427b192c037df6c58d841bd8068351e760092279d362bc05204fd8d31bc2a8",
+     "source_sha256": "2b427b192c037df6c58d841bd8068351e760092279d362bc05204fd8d31bc2a8"
+    },
+    "continuity04/evidence.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "copy",
+      "easing05",
+      "engine",
+      "layers05",
+      "motion04"
+     ],
+     "sha256": "cce4627bb36e0c67f177e68becfaf4e052ff548cb9f0c2fe4557397f8b2f270d",
+     "source_sha256": "cce4627bb36e0c67f177e68becfaf4e052ff548cb9f0c2fe4557397f8b2f270d"
+    },
+    "continuity04/owned.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "hashlib",
+      "motion04"
+     ],
+     "sha256": "824b8210283717f7281506d7a5d27025327a7309da6297904c55181b699b8a9e",
+     "source_sha256": "824b8210283717f7281506d7a5d27025327a7309da6297904c55181b699b8a9e"
+    },
+    "continuity04/segments.py": {
+     "changes": null,
+     "imports": [
+      "copy",
+      "engine",
+      "hashlib",
+      "itertools",
+      "motion04",
+      "numpy",
+      "re"
+     ],
+     "sha256": "8bee2dd851dc274ca4367833382e4cae92e95bd87dc74ccb892059549161fa1f",
+     "source_sha256": "8bee2dd851dc274ca4367833382e4cae92e95bd87dc74ccb892059549161fa1f"
+    },
+    "continuity04/side.py": {
+     "changes": null,
+     "imports": [
+      "copy",
+      "engine",
+      "layers05",
+      "motion04"
+     ],
+     "sha256": "4a2d3714f195a341bb446ece2ff18a9717933f534e74898650bbbb71449db502",
+     "source_sha256": "4a2d3714f195a341bb446ece2ff18a9717933f534e74898650bbbb71449db502"
+    },
+    "continuity04/stream.py": {
+     "changes": null,
+     "imports": [
+      "copy",
+      "engine",
+      "hashlib",
+      "itertools",
+      "json",
+      "motion04",
+      "numpy",
+      "re"
+     ],
+     "sha256": "c5de3507ff1872ab96a23121153122c8ce7fdcbb41915759ce96a51c89634d75",
+     "source_sha256": "c5de3507ff1872ab96a23121153122c8ce7fdcbb41915759ce96a51c89634d75"
+    },
+    "easing05/__init__.py": {
+     "changes": null,
+     "imports": [],
+     "sha256": "c7227dc75c403caf36f2927f8a88afd555376a98561245571eea0b3dbda9aec4",
+     "source_sha256": "c7227dc75c403caf36f2927f8a88afd555376a98561245571eea0b3dbda9aec4"
+    },
+    "easing05/fit.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "fractions",
+      "math",
+      "numpy"
+     ],
+     "sha256": "1965f020f178c3786f40145fbe7453ab42eb30dd6a4a9ad382ebdf996eee8123",
+     "source_sha256": "1965f020f178c3786f40145fbe7453ab42eb30dd6a4a9ad382ebdf996eee8123"
+    },
+    "easing05/models.py": {
+     "changes": null,
+     "imports": [
+      "itertools",
+      "numpy"
+     ],
+     "sha256": "ec6ff5d9a9ca9f57012c25fb086539321cbfd0727ee4dba9082032c5336c79fa",
+     "source_sha256": "ec6ff5d9a9ca9f57012c25fb086539321cbfd0727ee4dba9082032c5336c79fa"
+    },
+    "easing05/multichannel.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "math"
+     ],
+     "sha256": "078673e5599aec778e6ace27927bbd461cde09e1c84e862cdabc8c1317d31cac",
+     "source_sha256": "078673e5599aec778e6ace27927bbd461cde09e1c84e862cdabc8c1317d31cac"
+    },
+    "layers05/__init__.py": {
+     "changes": null,
+     "imports": [],
+     "sha256": "9303fbd96b6260d0b9701021669ce4c4aad090577eb41711ff774fc83a7b7dba",
+     "source_sha256": "9303fbd96b6260d0b9701021669ce4c4aad090577eb41711ff774fc83a7b7dba"
+    },
+    "layers05/replay.py": {
+     "changes": null,
+     "imports": [
+      "copy",
+      "easing05",
+      "engine",
+      "fractions",
+      "math",
+      "motion04",
+      "re"
+     ],
+     "sha256": "5bcb052ac15850446b8dec253b5adc24851e0f53b11b5fd90d099a901208deb3",
+     "source_sha256": "5bcb052ac15850446b8dec253b5adc24851e0f53b11b5fd90d099a901208deb3"
+    },
+    "layers05/segments.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "easing05",
+      "engine",
+      "hashlib",
+      "json",
+      "math",
+      "re"
+     ],
+     "sha256": "9605e4e897e1f3e2c5cd970c854a20aa23b26e23d6c63d736c578fe76cdf60f2",
+     "source_sha256": "9605e4e897e1f3e2c5cd970c854a20aa23b26e23d6c63d736c578fe76cdf60f2"
+    },
+    "motion04/__init__.py": {
+     "changes": null,
+     "imports": [],
+     "sha256": "01dce8861504de3a97db7b5dd6a2935768ea6fd6d4d6de0055cb77d98765ba48",
+     "source_sha256": "01dce8861504de3a97db7b5dd6a2935768ea6fd6d4d6de0055cb77d98765ba48"
+    },
+    "motion04/analyze.py": {
+     "changes": null,
+     "imports": [
+      "cv2",
+      "engine",
+      "math",
+      "numpy"
+     ],
+     "sha256": "67fdb7f0f6e5a5878fc3e2f452f3715182ee1525e356dabcc7ed67defa2bb1c1",
+     "source_sha256": "67fdb7f0f6e5a5878fc3e2f452f3715182ee1525e356dabcc7ed67defa2bb1c1"
+    },
+    "motion04/contracts.py": {
+     "changes": null,
+     "imports": [
+      "bisect",
+      "engine",
+      "numpy"
+     ],
+     "sha256": "a1ef6dcc12803b36839e9a9976e1fc092b2907209f0b5787cb9610f541f139c5",
+     "source_sha256": "a1ef6dcc12803b36839e9a9976e1fc092b2907209f0b5787cb9610f541f139c5"
+    },
+    "motion04/exchange.py": {
+     "changes": null,
+     "imports": [
+      "continuity04",
+      "engine",
+      "hashlib",
+      "numpy",
+      "re"
+     ],
+     "sha256": "32e28248d6c64f9b6a313d6de69456dde2331d9ad55d480736382091906dce59",
+     "source_sha256": "32e28248d6c64f9b6a313d6de69456dde2331d9ad55d480736382091906dce59"
+    },
+    "motion04/geometry.py": {
+     "changes": null,
+     "imports": [
+      "cv2",
+      "math",
+      "numpy"
+     ],
+     "sha256": "c84dcf3ff29f58b42f993ced1334d4e6330efce6454e435de97e613932dc28e6",
+     "source_sha256": "c84dcf3ff29f58b42f993ced1334d4e6330efce6454e435de97e613932dc28e6"
+    },
+    "motion04/layer.py": {
+     "changes": null,
+     "imports": [
+      "numpy"
+     ],
+     "sha256": "3bf68b4c8575d45696a67ae21e024b3716b107a26e77c585e1613f973fd5456c",
+     "source_sha256": "3bf68b4c8575d45696a67ae21e024b3716b107a26e77c585e1613f973fd5456c"
+    },
+    "motion04/linkage.py": {
+     "changes": null,
+     "imports": [
+      "cv2",
+      "math",
+      "numpy"
+     ],
+     "sha256": "5e389e4d3553fbc4c04ef583eee837ca1ac043c7c23d6199d14e08a9ca078b87",
+     "source_sha256": "5e389e4d3553fbc4c04ef583eee837ca1ac043c7c23d6199d14e08a9ca078b87"
+    },
+    "motion04/overlap.py": {
+     "changes": null,
+     "imports": [
+      "cv2",
+      "math",
+      "numpy"
+     ],
+     "sha256": "56332d9ed96f6d3268e15ecd96a41b8c57a3d9878960060fbbc9ee1072f0c0cc",
+     "source_sha256": "56332d9ed96f6d3268e15ecd96a41b8c57a3d9878960060fbbc9ee1072f0c0cc"
+    },
+    "motion04/recovery.py": {
+     "changes": null,
+     "imports": [
+      "cv2",
+      "math",
+      "numpy"
+     ],
+     "sha256": "d0db81d3dd32cd5f477ec0578069c7249034716314e140c3c495a1d6416745e0",
+     "source_sha256": "d0db81d3dd32cd5f477ec0578069c7249034716314e140c3c495a1d6416745e0"
+    },
+    "motion04/review.py": {
+     "changes": null,
+     "imports": [
+      "copy"
+     ],
+     "sha256": "8ca5caf2c4afa8af8ea50372b6dc59bb6aed0277132ec5b5225b6e40f39e2bcd",
+     "source_sha256": "8ca5caf2c4afa8af8ea50372b6dc59bb6aed0277132ec5b5225b6e40f39e2bcd"
+    },
+    "motion04/roi_lk.py": {
+     "changes": null,
+     "imports": [
+      "cv2",
+      "numpy"
+     ],
+     "sha256": "d47bbb136f6e12525a77d829cc0f01ee7a97ad52c2acaf1126401efbedc2469c",
+     "source_sha256": "d47bbb136f6e12525a77d829cc0f01ee7a97ad52c2acaf1126401efbedc2469c"
+    },
+    "motion04/support.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "copy",
+      "cv2",
+      "math",
+      "numpy",
+      "weakref"
+     ],
+     "sha256": "9a0e16f970b9ae0cd01b4c307fb69411760898c350a23766c485cc5f24edbcc3",
+     "source_sha256": "9a0e16f970b9ae0cd01b4c307fb69411760898c350a23766c485cc5f24edbcc3"
+    },
+    "motion04/tracking.py": {
+     "changes": null,
+     "imports": [
+      "cv2",
+      "dataclasses",
+      "numpy"
+     ],
+     "sha256": "96bfc4e43155a05935e83bd4e41168be5c60c4bf337fdb59d53131dc918e39ee",
+     "source_sha256": "96bfc4e43155a05935e83bd4e41168be5c60c4bf337fdb59d53131dc918e39ee"
+    },
+    "motion04/ui_mask.py": {
+     "changes": null,
+     "imports": [
+      "cv2",
+      "numpy"
+     ],
+     "sha256": "a4dccb1f3e8e6cac8e7634298d02c672ead7d1ef601989981c28da3cbc511a75",
+     "source_sha256": "a4dccb1f3e8e6cac8e7634298d02c672ead7d1ef601989981c28da3cbc511a75"
+    }
+   },
+   "schema": "wsyh.exchange.v42",
+   "state": "ready",
+   "verified": true,
+   "version": "04.5.0/05.4.0"
+  },
+  "camera03": {
+   "base_count": 18,
+   "installed_manifest": {
+    "base_count": 14,
+    "kind": "derived",
+    "parent": "99e9bedc9094a690ed4647b79f0cb47a5f2dd12501b3a9c73b14d93ee07bef8f",
+    "sha256": "f6818e54170407425e362f37517821eda7b61523a05ee75a6543f0b1716e5764",
+    "sources": 16
+   },
+   "manifest_sha256": "99e9bedc9094a690ed4647b79f0cb47a5f2dd12501b3a9c73b14d93ee07bef8f",
+   "other_drift": [],
+   "runtime": {
+    "camera03_r42/__init__.py": {
+     "changes": null,
+     "imports": [],
+     "sha256": "1258a147f896210adb2246f55c6ad57208bd5fca7d060d90b10d4853dd7cecb6",
+     "source_sha256": "1258a147f896210adb2246f55c6ad57208bd5fca7d060d90b10d4853dd7cecb6"
+    },
+    "camera03_r42/bounded.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "copy",
+      "dataclasses",
+      "engine"
+     ],
+     "sha256": "f3956492706fe17564e9ce067282cc1164fd71afe6069a8742a7e1e2ba36b675",
+     "source_sha256": "f3956492706fe17564e9ce067282cc1164fd71afe6069a8742a7e1e2ba36b675"
+    },
+    "camera03_r42/contract.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "bisect",
+      "engine",
+      "fractions",
+      "json",
+      "math",
+      "pathlib",
+      "re"
+     ],
+     "sha256": "1cd0ce5bf0f5a5290e5ed9317fa079956969a020ec781d44c18856d2b1239627",
+     "source_sha256": "1cd0ce5bf0f5a5290e5ed9317fa079956969a020ec781d44c18856d2b1239627"
+    },
+    "camera03_r42/geometry.py": {
+     "changes": null,
+     "imports": [
+      "cv2",
+      "math",
+      "numpy"
+     ],
+     "sha256": "2ad85781df54649e6132c7df92c8d0795042fbb3e4ee2a8f24d00dbc068a9b70",
+     "source_sha256": "2ad85781df54649e6132c7df92c8d0795042fbb3e4ee2a8f24d00dbc068a9b70"
+    },
+    "camera03_r42/path_review.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "math",
+      "numpy"
+     ],
+     "sha256": "f1477bae74c383e8193c796bf37e648f16cca99c3d2a2fb8146f2a8867cade47",
+     "source_sha256": "f1477bae74c383e8193c796bf37e648f16cca99c3d2a2fb8146f2a8867cade47"
+    },
+    "camera03_r42/perimeter.py": {
+     "changes": null,
+     "imports": [
+      "cv2",
+      "numpy"
+     ],
+     "sha256": "4669f09f52cbfee270fba9a3593898e6a9f94df9ec4904b01fe013a52527c2d9",
+     "source_sha256": "4669f09f52cbfee270fba9a3593898e6a9f94df9ec4904b01fe013a52527c2d9"
+    },
+    "camera03_r42/quality.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "cv2",
+      "numpy"
+     ],
+     "sha256": "6aeef38b5b00699df6ad7eda70b744a24db0d1ab1f93f9a0741cca5549695773",
+     "source_sha256": "6aeef38b5b00699df6ad7eda70b744a24db0d1ab1f93f9a0741cca5549695773"
+    },
+    "camera03_r42/reader.py": {
+     "changes": null,
+     "imports": [
+      "bisect",
+      "copy",
+      "engine",
+      "fractions",
+      "math",
+      "numpy",
+      "pathlib",
+      "types"
+     ],
+     "sha256": "a537ea12f5b9456916cc0ea0aa0ab9abf0c1e670fa1835e9026fc6d9929b2831",
+     "source_sha256": "a537ea12f5b9456916cc0ea0aa0ab9abf0c1e670fa1835e9026fc6d9929b2831"
+    },
+    "camera03_r42/stream.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "collections",
+      "copy",
+      "cv2",
+      "engine",
+      "hashlib",
+      "json",
+      "math",
+      "numpy",
+      "pathlib",
+      "re"
+     ],
+     "sha256": "67576ba32abf7c9da780a8db9f08d475e728627b6525422dfc521ac41fbb49bc",
+     "source_sha256": "67576ba32abf7c9da780a8db9f08d475e728627b6525422dfc521ac41fbb49bc"
+    },
+    "camera03_r42/support.py": {
+     "changes": null,
+     "imports": [
+      "cv2",
+      "engine",
+      "numpy"
+     ],
+     "sha256": "da3e0b4407204ca12c14d13cc6fe418e600b1a1978dedcee7876f5c33ef8cf45",
+     "source_sha256": "da3e0b4407204ca12c14d13cc6fe418e600b1a1978dedcee7876f5c33ef8cf45"
+    },
+    "camera03_r42/trajectory.py": {
+     "changes": null,
+     "imports": [
+      "itertools",
+      "math",
+      "numpy"
+     ],
+     "sha256": "e9c62faeafe3b42a320ef38b65f17273cec678306bbff74f6f951e0d775d75d0",
+     "source_sha256": "e9c62faeafe3b42a320ef38b65f17273cec678306bbff74f6f951e0d775d75d0"
+    },
+    "camera03_r42/upstream/editast.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "math",
+      "numpy",
+      "typing"
+     ],
+     "sha256": "a5ede04d0b8a7c8c3c14ec38319b076c355f86dfee7dea7139bebfb165e9e0de",
+     "source_sha256": "a5ede04d0b8a7c8c3c14ec38319b076c355f86dfee7dea7139bebfb165e9e0de"
+    },
+    "camera03_r42/upstream/rea.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "cv2",
+      "math",
+      "numpy"
+     ],
+     "sha256": "04d5db276cbc24eedc02db7f098d199a7a4239b04039718decb0e9fb0208138a",
+     "source_sha256": "04d5db276cbc24eedc02db7f098d199a7a4239b04039718decb0e9fb0208138a"
+    },
+    "camera03_r42/upstream/sharingan.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "cv2",
+      "numpy"
+     ],
+     "sha256": "3218d497b9b8e6f3881ca027998c193990909082660ef655b242f77c861ace38",
+     "source_sha256": "3218d497b9b8e6f3881ca027998c193990909082660ef655b242f77c861ace38"
+    },
+    "camera03_r42/vibration.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "itertools",
+      "math",
+      "numpy"
+     ],
+     "sha256": "6d77c897f7165ee875f182da578746d4df7e51b01cf17f10941ea24a64a37bb4",
+     "source_sha256": "6d77c897f7165ee875f182da578746d4df7e51b01cf17f10941ea24a64a37bb4"
+    },
+    "licenses/manifest.json": {
+     "changes": null,
+     "imports": [],
+     "sha256": "0bb1b219abbea7d93e16e505c5c2583454323abb9b8683cad2943174bd717ec2",
+     "source_sha256": "0bb1b219abbea7d93e16e505c5c2583454323abb9b8683cad2943174bd717ec2"
+    }
+   },
+   "schema": "wsyh.exchange.v42",
+   "state": "ready",
+   "verified": true,
+   "version": "camera03-cpu-0.4.2"
+  },
+  "d06": {
+   "base_count": 36,
+   "installed_manifest": {
+    "base_count": 32,
+    "kind": "derived",
+    "parent": "7bd21799eefcfaf008e4aed7c52d7e2df84d3a41253b54eb9d9c7cfafa97f33b",
+    "sha256": "224f7086a9ee4eba7fff9f4a5f687395524bb56664ceac5c21bc60502e92df24",
+    "sources": 6
+   },
+   "manifest_sha256": "7bd21799eefcfaf008e4aed7c52d7e2df84d3a41253b54eb9d9c7cfafa97f33b",
+   "other_drift": [],
+   "runtime": {
+    "wsyh_d42/__init__.py": {
+     "changes": null,
+     "imports": [],
+     "sha256": "0fbc17b3b70059214e7ff1c07751b4d2fdb1b2f972c2ac008399bbb0cc141572",
+     "source_sha256": "0fbc17b3b70059214e7ff1c07751b4d2fdb1b2f972c2ac008399bbb0cc141572"
+    },
+    "wsyh_d42/api.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "engine",
+      "fractions",
+      "hashlib",
+      "math",
+      "pathlib",
+      "wsyh_d06",
+      "wsyh_d41"
+     ],
+     "sha256": "1756e2d1ca52397301295bb717e18787f091220a18e5a9e0569b3a5a72c0b776",
+     "source_sha256": "1756e2d1ca52397301295bb717e18787f091220a18e5a9e0569b3a5a72c0b776"
+    },
+    "wsyh_d42/archive.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "engine",
+      "fractions",
+      "hashlib",
+      "json",
+      "pathlib",
+      "wsyh_d06",
+      "wsyh_d41"
+     ],
+     "sha256": "cfac0cccebcef0ae3731927a266361582c09105e78448f05883783bf46f5ef00",
+     "source_sha256": "cfac0cccebcef0ae3731927a266361582c09105e78448f05883783bf46f5ef00"
+    },
+    "wsyh_d42/camera.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "engine",
+      "hashlib",
+      "json",
+      "math",
+      "pathlib",
+      "re",
+      "sys",
+      "wsyh_d06",
+      "wsyh_r4"
+     ],
+     "sha256": "c0928e568c1358725fa8790a7dc7b021b6801073701bd035cb83587bb5629632",
+     "source_sha256": "c0928e568c1358725fa8790a7dc7b021b6801073701bd035cb83587bb5629632"
+    },
+    "wsyh_d42/consumer.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "fractions",
+      "wsyh_d06",
+      "wsyh_d41"
+     ],
+     "sha256": "37a6e6df9ead637032c94a6a89aba1276bb5d33799d4e797238eafea9bf557ff",
+     "source_sha256": "37a6e6df9ead637032c94a6a89aba1276bb5d33799d4e797238eafea9bf557ff"
+    },
+    "wsyh_d42/evidence.py": {
+     "changes": null,
+     "imports": [
+      "bisect",
+      "collections",
+      "fractions",
+      "statistics",
+      "wsyh_d06",
+      "wsyh_d07"
+     ],
+     "sha256": "d78e8f56228e678a508977b82725430140ef6f3fe9afdda7d5ac79793f5f634d",
+     "source_sha256": "d78e8f56228e678a508977b82725430140ef6f3fe9afdda7d5ac79793f5f634d"
+    }
+   },
+   "schema": "wsyh.exchange.v42",
+   "state": "ready",
+   "verified": true,
+   "version": "0.4.2-d42"
+  },
+  "e08": {
+   "base_count": 35,
+   "installed_manifest": {
+    "base_count": 28,
+    "kind": "derived",
+    "parent": "8338a1810fbadff3b06c149eb1afb7f1e6e04e12941f4c2701ec587c76456c9f",
+    "sha256": "f4bc0f01de379dd8b1152b4844b7d8954a42dfa418b640b04191e472c443504a",
+    "sources": 38
+   },
+   "manifest_sha256": "8338a1810fbadff3b06c149eb1afb7f1e6e04e12941f4c2701ec587c76456c9f",
+   "other_drift": [],
+   "runtime": {
+    "audio/av42.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "fractions",
+      "wsyh_d06",
+      "wsyh_d41",
+      "wsyh_d42"
+     ],
+     "sha256": "c16edeffa48884557fb27879b2b05e46b0153edc9213a63b48902f593f0b4caf",
+     "source_sha256": "c16edeffa48884557fb27879b2b05e46b0153edc9213a63b48902f593f0b4caf"
+    },
+    "business/review42.py": {
+     "changes": null,
+     "imports": [
+      "hashlib",
+      "json",
+      "math",
+      "re"
+     ],
+     "sha256": "95d0ccddcd2024b7d9ba15905db4dcd7f9fd4badf9caa405d506c857965a2543",
+     "source_sha256": "95d0ccddcd2024b7d9ba15905db4dcd7f9fd4badf9caa405d506c857965a2543"
+    },
+    "e08_r41/__init__.py": {
+     "changes": null,
+     "imports": [],
+     "sha256": "d2fc4033eaad0c4d7f9e8d6227a1464798e86f1d3d5eb3fdb4b82c49ebe19a9a",
+     "source_sha256": "d2fc4033eaad0c4d7f9e8d6227a1464798e86f1d3d5eb3fdb4b82c49ebe19a9a"
+    },
+    "e08_r41/api.py": {
+     "changes": null,
+     "imports": [
+      "e08_v3",
+      "e08_v4",
+      "engine",
+      "math",
+      "statistics",
+      "wsyh_e08"
+     ],
+     "sha256": "babb7aaac77b9251c4908f224b5eea084e45f57c06b5a4dfb566687116b38713",
+     "source_sha256": "babb7aaac77b9251c4908f224b5eea084e45f57c06b5a4dfb566687116b38713"
+    },
+    "e08_r41/cores.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "engine",
+      "gzip",
+      "hashlib",
+      "json",
+      "math",
+      "pathlib"
+     ],
+     "sha256": "81a9d318842339b3687ee5e43bf3c7734abdfac763c3ac8cefabfcdbeacb81fa",
+     "source_sha256": "81a9d318842339b3687ee5e43bf3c7734abdfac763c3ac8cefabfcdbeacb81fa"
+    },
+    "e08_r41/matching.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "cv2",
+      "engine",
+      "numpy",
+      "wsyh_e08"
+     ],
+     "sha256": "35a8d45ca097991ea8cbce22abeb22dc99a09955b586bfeae58bee56badfb662",
+     "source_sha256": "35a8d45ca097991ea8cbce22abeb22dc99a09955b586bfeae58bee56badfb662"
+    },
+    "e08_r41/peers.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "copy",
+      "e08_v3",
+      "e08_v4",
+      "easing05",
+      "engine",
+      "hashlib",
+      "layers05",
+      "numpy",
+      "wsyh_e08"
+     ],
+     "sha256": "6f58656742f3e22744653eeb31666c383b4006f372c9526f6be8707e56d70b0f",
+     "source_sha256": "6f58656742f3e22744653eeb31666c383b4006f372c9526f6be8707e56d70b0f"
+    },
+    "e08_r41/rollup.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "math",
+      "wsyh_e08"
+     ],
+     "sha256": "545ab9eb104c4331c95d76de1b1d5b6b430a6db779aeaa8885f6cc77d058c0ad",
+     "source_sha256": "545ab9eb104c4331c95d76de1b1d5b6b430a6db779aeaa8885f6cc77d058c0ad"
+    },
+    "e08_r41/segments.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "e08_v3",
+      "engine",
+      "fractions",
+      "hashlib",
+      "json",
+      "math",
+      "pathlib",
+      "wsyh_e08"
+     ],
+     "sha256": "43b0e9737f54aea5648b9920054c583a9213aa54ef3ef94ad508ac5a936ffa52",
+     "source_sha256": "43b0e9737f54aea5648b9920054c583a9213aa54ef3ef94ad508ac5a936ffa52"
+    },
+    "e08_r41/timing.py": {
+     "changes": null,
+     "imports": [
+      "bisect",
+      "engine",
+      "fractions",
+      "wsyh_e08"
+     ],
+     "sha256": "f19878feaee0513a9f64ee31fa17b43de011297c5301e1946ae8c468e3309d6f",
+     "source_sha256": "f19878feaee0513a9f64ee31fa17b43de011297c5301e1946ae8c468e3309d6f"
+    },
+    "e08_r41/visual.py": {
+     "changes": null,
+     "imports": [
+      "bisect",
+      "cv2",
+      "dataclasses",
+      "engine",
+      "hashlib",
+      "numpy",
+      "wsyh_e08"
+     ],
+     "sha256": "0c1d7a4d8d4313c4438d67a61b201c2e25ade61544959751f6295b0b33a8eb92",
+     "source_sha256": "0c1d7a4d8d4313c4438d67a61b201c2e25ade61544959751f6295b0b33a8eb92"
+    },
+    "e08_r42/__init__.py": {
+     "changes": null,
+     "imports": [],
+     "sha256": "5e75608ec42f6772197fc9c2bfd70d69f62038de59d172765aee9909e80b9b9c",
+     "source_sha256": "5e75608ec42f6772197fc9c2bfd70d69f62038de59d172765aee9909e80b9b9c"
+    },
+    "e08_r42/api.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "e08_r41",
+      "e08_v3",
+      "e08_v4",
+      "engine",
+      "wsyh_e08"
+     ],
+     "sha256": "d7dbe18d44b8e9b38e5420f30199a68e7afe33bfad8ae5ede6756b9779552300",
+     "source_sha256": "d7dbe18d44b8e9b38e5420f30199a68e7afe33bfad8ae5ede6756b9779552300"
+    },
+    "e08_r42/receipt.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "wsyh_e08"
+     ],
+     "sha256": "d127ffea63991a40e531805e92966b36af5c5fa7b6646692a6550fdd58a69b04",
+     "source_sha256": "d127ffea63991a40e531805e92966b36af5c5fa7b6646692a6550fdd58a69b04"
+    },
+    "e08_r42/windows.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "cv2",
+      "dataclasses",
+      "e08_r41",
+      "engine",
+      "hashlib",
+      "itertools",
+      "math",
+      "numpy",
+      "wsyh_e08"
+     ],
+     "sha256": "017b3bce6a8a23d0beca3dcbc9fd9a50a3951be51b936cac7f2b54c5a0e70c91",
+     "source_sha256": "017b3bce6a8a23d0beca3dcbc9fd9a50a3951be51b936cac7f2b54c5a0e70c91"
+    },
+    "e08_v3/__init__.py": {
+     "changes": null,
+     "imports": [],
+     "sha256": "33f722fd46e35242f38544e38a689db71f9a85ebbf0ff3b0958b4af8d2e5e0e9",
+     "source_sha256": "33f722fd46e35242f38544e38a689db71f9a85ebbf0ff3b0958b4af8d2e5e0e9"
+    },
+    "e08_v3/audio.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "dataclasses",
+      "engine",
+      "fractions",
+      "math",
+      "re",
+      "wsyh_e08"
+     ],
+     "sha256": "fd4426e77bd7bad1f800fea7b73cca6a8de9a11ce1bd67a665169db4e6f7498c",
+     "source_sha256": "fd4426e77bd7bad1f800fea7b73cca6a8de9a11ce1bd67a665169db4e6f7498c"
+    },
+    "e08_v3/report.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "copy",
+      "dataclasses",
+      "engine",
+      "pathlib",
+      "wsyh_e08"
+     ],
+     "sha256": "ec2240c60852efdfb740a00f8767eb6faff99ce76493dfbc43ce67dfeb87b2a5",
+     "source_sha256": "ec2240c60852efdfb740a00f8767eb6faff99ce76493dfbc43ce67dfeb87b2a5"
+    },
+    "e08_v3/spatial.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "engine",
+      "fractions",
+      "math",
+      "numpy",
+      "statistics",
+      "wsyh_e08"
+     ],
+     "sha256": "212804de8593d06b8adc02396e3967bbaddde759f291b8a8b1b885093ad60370",
+     "source_sha256": "212804de8593d06b8adc02396e3967bbaddde759f291b8a8b1b885093ad60370"
+    },
+    "e08_v4/__init__.py": {
+     "changes": null,
+     "imports": [],
+     "sha256": "611dbcc9120dde6fbefe4f63734fd53a800e51c902504024f34b76bef73fa621",
+     "source_sha256": "611dbcc9120dde6fbefe4f63734fd53a800e51c902504024f34b76bef73fa621"
+    },
+    "e08_v4/api.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "dataclasses",
+      "e08_v3",
+      "engine",
+      "hashlib",
+      "pathlib",
+      "statistics",
+      "wsyh_e08"
+     ],
+     "sha256": "1537af6d39a2f8556605c81b2eefe1ee11b926723e957624dbc278364e79a15e",
+     "source_sha256": "1537af6d39a2f8556605c81b2eefe1ee11b926723e957624dbc278364e79a15e"
+    },
+    "e08_v4/geometry.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "math",
+      "wsyh_e08"
+     ],
+     "sha256": "70a5dfa588d54ed869de8a79f959a2d62dad6fffffa6f623cc81c220fb14ca6b",
+     "source_sha256": "70a5dfa588d54ed869de8a79f959a2d62dad6fffffa6f623cc81c220fb14ca6b"
+    },
+    "e08_v4/pixels.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "easing05",
+      "engine",
+      "f11_motion",
+      "hashlib",
+      "numpy",
+      "wsyh_e08"
+     ],
+     "sha256": "ab225556c7139cde59bbd0d21e0fa6316c9494902407453f35a0ca5d4c70c758",
+     "source_sha256": "ab225556c7139cde59bbd0d21e0fa6316c9494902407453f35a0ca5d4c70c758"
+    },
+    "e08_v4/product.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "wsyh_e08"
+     ],
+     "sha256": "b1926e0f1cde6fd7cf5a8c2227b35b64f6d09c1b190b9e2c0ea7ae6f8fbbf9df",
+     "source_sha256": "b1926e0f1cde6fd7cf5a8c2227b35b64f6d09c1b190b9e2c0ea7ae6f8fbbf9df"
+    },
+    "e08_v4/windows.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "wsyh_e08"
+     ],
+     "sha256": "cc36a3094fedc1a0039b0d92be7d94f343286b8a41b729c805b512988cb1c800",
+     "source_sha256": "cc36a3094fedc1a0039b0d92be7d94f343286b8a41b729c805b512988cb1c800"
+    },
+    "product/__init__.py": {
+     "changes": null,
+     "imports": [
+      "e08_r41",
+      "engine",
+      "hashlib",
+      "itertools",
+      "json"
+     ],
+     "sha256": "71eb961c1885aaf1c9498bd44d41abe6992db1faa0a9cfe051203024d0ac4a1b",
+     "source_sha256": "71eb961c1885aaf1c9498bd44d41abe6992db1faa0a9cfe051203024d0ac4a1b"
+    },
+    "product/v42.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "e08_r41",
+      "engine",
+      "itertools",
+      "wsyh_e08"
+     ],
+     "sha256": "f7e4c403bccdc80d0552691dd5edd973a83f48297c872c0d76683cadaf068f0a",
+     "source_sha256": "f7e4c403bccdc80d0552691dd5edd973a83f48297c872c0d76683cadaf068f0a"
+    },
+    "wsyh_e08/__init__.py": {
+     "changes": null,
+     "imports": [],
+     "sha256": "0ab955ffa8d29903205137bc04ccce323a3d5b8a6e2879aa58ab6aac1aaa2e8d",
+     "source_sha256": "0ab955ffa8d29903205137bc04ccce323a3d5b8a6e2879aa58ab6aac1aaa2e8d"
+    },
+    "wsyh_e08/alignment.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "collections",
+      "dataclasses"
+     ],
+     "sha256": "dcc42e081c82c277ff9de8b0e549ee8a2ba298238f9058d01405b411c574d469",
+     "source_sha256": "dcc42e081c82c277ff9de8b0e549ee8a2ba298238f9058d01405b411c574d469"
+    },
+    "wsyh_e08/baselines.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "numpy"
+     ],
+     "sha256": "b717bd29a492050d42e3cc55bf957a8c8436574232dae2430dfbe1c5cc1bc593",
+     "source_sha256": "b717bd29a492050d42e3cc55bf957a8c8436574232dae2430dfbe1c5cc1bc593"
+    },
+    "wsyh_e08/channels.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "collections",
+      "engine",
+      "fractions",
+      "math",
+      "numpy",
+      "statistics"
+     ],
+     "sha256": "da7d2f15e876bf8bb3e54e12ee79f3739e05e05fe9ccf028527c376aa9f20747",
+     "source_sha256": "da7d2f15e876bf8bb3e54e12ee79f3739e05e05fe9ccf028527c376aa9f20747"
+    },
+    "wsyh_e08/comparison.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "collections",
+      "engine",
+      "fractions"
+     ],
+     "sha256": "903d10b18846405af643d5273939034c43f10866c7df3183690c41217adc72b9",
+     "source_sha256": "903d10b18846405af643d5273939034c43f10866c7df3183690c41217adc72b9"
+    },
+    "wsyh_e08/contracts.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "dataclasses",
+      "engine",
+      "fractions",
+      "hashlib",
+      "json",
+      "math",
+      "pathlib",
+      "re"
+     ],
+     "sha256": "05ffa2379350f36e0d5df4e1a5b9515630b5f91a01bc0414a215cc833e134799",
+     "source_sha256": "05ffa2379350f36e0d5df4e1a5b9515630b5f91a01bc0414a215cc833e134799"
+    },
+    "wsyh_e08/editast_math.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "math",
+      "numpy",
+      "typing"
+     ],
+     "sha256": "4d71adca19cb4f0af2dcaa699a068bfa7103ace5fec055b948885971f31f7adc",
+     "source_sha256": "4d71adca19cb4f0af2dcaa699a068bfa7103ace5fec055b948885971f31f7adc"
+    },
+    "wsyh_e08/evidence.py": {
+     "changes": null,
+     "imports": [
+      "fractions"
+     ],
+     "sha256": "530e132cc878d00b8848ec846d87477a56bc0ae5dc31a8e48482292b1b50de99",
+     "source_sha256": "530e132cc878d00b8848ec846d87477a56bc0ae5dc31a8e48482292b1b50de99"
+    },
+    "wsyh_e08/examples.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "hashlib"
+     ],
+     "sha256": "bbbae653eb3fa3fcc2d7a79a16265f901d52ab7e74f84586eb83fcabfc59ca91",
+     "source_sha256": "bbbae653eb3fa3fcc2d7a79a16265f901d52ab7e74f84586eb83fcabfc59ca91"
+    },
+    "wsyh_e08/exchange.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "engine",
+      "math",
+      "re"
+     ],
+     "sha256": "5814d8cef76db4445f848fbb13dd5ebca87b51a8d67158f77aaabeb5fc8f8ffc",
+     "source_sha256": "5814d8cef76db4445f848fbb13dd5ebca87b51a8d67158f77aaabeb5fc8f8ffc"
+    },
+    "wsyh_e08/handoff.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "engine",
+      "math",
+      "pathlib"
+     ],
+     "sha256": "dc6db7f01352e0deb393d50ede585be9626377b8defa0efc6e64ca519e907b49",
+     "source_sha256": "dc6db7f01352e0deb393d50ede585be9626377b8defa0efc6e64ca519e907b49"
+    }
+   },
+   "schema": "wsyh.exchange.v42",
+   "state": "ready",
+   "verified": true,
+   "version": "08.2.0"
+  },
+  "f09": {
+   "base_count": 89,
+   "installed_manifest": {
+    "base_count": 12,
+    "kind": "derived",
+    "parent": "13e1a5e1f175076e0cc2a2dd46157d8399f104c4be63515c109205286679830a",
+    "sha256": "c0582b5e2166b19b6a1ff261772e5531308d3a47e7cbe0b241a535902df51009",
+    "sources": 9
+   },
+   "manifest_sha256": "13e1a5e1f175076e0cc2a2dd46157d8399f104c4be63515c109205286679830a",
+   "other_drift": [],
+   "runtime": {
+    "replay42.py": {
+     "changes": null,
+     "imports": [
+      "copy",
+      "easing05",
+      "engine",
+      "f09_bridge",
+      "f09_product",
+      "math",
+      "motion41",
+      "numpy",
+      "plan02",
+      "r4",
+      "transitions41"
+     ],
+     "sha256": "99dcadb1ac5fda4b79bd0766111d38246fd199739599f04bddd89b8e3bfacd7c",
+     "source_sha256": "99dcadb1ac5fda4b79bd0766111d38246fd199739599f04bddd89b8e3bfacd7c"
+    },
+    "sku42.py": {
+     "changes": null,
+     "imports": [
+      "copy",
+      "e08_v4",
+      "engine",
+      "f09_product",
+      "handoff09",
+      "numpy",
+      "pathlib",
+      "product41",
+      "r4",
+      "re"
+     ],
+     "sha256": "997f7342e8be068da5146c2f95384730ad2d6e0909d085d53fa74671a0b5314b",
+     "source_sha256": "997f7342e8be068da5146c2f95384730ad2d6e0909d085d53fa74671a0b5314b"
+    },
+    "text42/__init__.py": {
+     "changes": null,
+     "imports": [
+      "engine",
+      "f09_product",
+      "f10_layout",
+      "hashlib",
+      "json",
+      "numpy",
+      "pathlib",
+      "products",
+      "sys"
+     ],
+     "sha256": "453aaddc2fde1f7ad37d8e15bb9f6390e4c108a65853dbea5b45c0bc76a555f4",
+     "source_sha256": "453aaddc2fde1f7ad37d8e15bb9f6390e4c108a65853dbea5b45c0bc76a555f4"
+    },
+    "text42/_font.py": {
+     "changes": null,
+     "imports": [
+      "ctypes",
+      "engine",
+      "f10_layout",
+      "functools",
+      "numpy",
+      "pathlib",
+      "struct"
+     ],
+     "sha256": "8585abd8e40581661de9d96e02b9ff93e27df53b044d61973cd8856f13761465",
+     "source_sha256": "8585abd8e40581661de9d96e02b9ff93e27df53b044d61973cd8856f13761465"
+    },
+    "text42/_models.py": {
+     "changes": null,
+     "imports": [
+      "base64",
+      "csv",
+      "hashlib",
+      "importlib",
+      "io",
+      "os",
+      "pathlib",
+      "sys"
+     ],
+     "sha256": "7af73082bd994581a6d83a23015d2df80827f0664ba103153bcadb553403e9b3",
+     "source_sha256": "7af73082bd994581a6d83a23015d2df80827f0664ba103153bcadb553403e9b3"
+    },
+    "text42/_ocr.py": {
+     "changes": null,
+     "imports": [
+      "cv2",
+      "engine",
+      "f09_product",
+      "f10_layout",
+      "math",
+      "numpy",
+      "pathlib",
+      "types",
+      "weakref"
+     ],
+     "sha256": "e31072e54817088a7a182e07f6926875304472fc83a01a3d4e9628dd62ccee33",
+     "source_sha256": "e31072e54817088a7a182e07f6926875304472fc83a01a3d4e9628dd62ccee33"
+    },
+    "text42/_slot.py": {
+     "changes": null,
+     "imports": [
+      "contextlib",
+      "ctypes",
+      "shutil",
+      "tempfile",
+      "time"
+     ],
+     "sha256": "5acf75ed086c18f3d7b9529ad6349253ad24490779f4efca2de8599e365691bf",
+     "source_sha256": "5acf75ed086c18f3d7b9529ad6349253ad24490779f4efca2de8599e365691bf"
+    },
+    "text42/assets.json": {
+     "changes": null,
+     "imports": [],
+     "sha256": "2e720e20d04cd8eb87a4c537b85c7cac7156debc4d1a2534f125eb42a7db0b77",
+     "source_sha256": "2e720e20d04cd8eb87a4c537b85c7cac7156debc4d1a2534f125eb42a7db0b77"
+    },
+    "text42/edit.py": {
+     "changes": null,
+     "imports": [
+      "collections",
+      "copy",
+      "cv2",
+      "engine",
+      "f10_layout",
+      "hashlib",
+      "numpy",
+      "sys"
+     ],
+     "sha256": "9f984c069ca856aef0431b3ed9568d5de546bf6f789a2c0842006de3bb247732",
+     "source_sha256": "9f984c069ca856aef0431b3ed9568d5de546bf6f789a2c0842006de3bb247732"
+    }
+   },
+   "schema": "wsyh.exchange.v42",
+   "state": "ready",
+   "verified": true,
+   "version": "4.2.0-dev.1"
+  },
+  "m01": {
+   "base_count": 62,
+   "installed_manifest": {
+    "base_count": 62,
+    "kind": "derived",
+    "parent": "768ba0ad28d2ab74f196caf347de8652f82a10cc22850f5f0335f31f17c269c3",
+    "sha256": "4d616bac9f2779cd625a3ac9258e3d7a6c664fbb6dcf8bc0e0ea7aab7f70665c",
+    "sources": 5
+   },
+   "manifest_sha256": "768ba0ad28d2ab74f196caf347de8652f82a10cc22850f5f0335f31f17c269c3",
+   "other_drift": [],
+   "runtime": {
+    "wsyh_m01_r41/__init__.py": {
+     "changes": "visual-only, model loader and mode removed",
+     "imports": [
+      "__future__",
+      "copy",
+      "cv2",
+      "hashlib",
+      "json",
+      "numpy",
+      "pathlib",
+      "sys"
+     ],
+     "sha256": "47577d4d720636814d05c8448b8c1e2300f7b9a580d4e4f228bb9840d8411b56",
+     "source_sha256": "bdaa20b69b0c055b9d65e801bd6ba34358eb09aef42ce9b66740f3cd52df8e02"
+    },
+    "wsyh_m01_r41/contract.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "fractions",
+      "hashlib",
+      "json",
+      "math",
+      "numpy",
+      "pathlib",
+      "re"
+     ],
+     "sha256": "7970a63a94e70698f7f73236184625f8ec655a98a8528ed9de626cf2f4dffde0",
+     "source_sha256": "7970a63a94e70698f7f73236184625f8ec655a98a8528ed9de626cf2f4dffde0"
+    },
+    "wsyh_m01_r41/decision.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "bisect",
+      "collections",
+      "copy",
+      "cv2",
+      "numpy"
+     ],
+     "sha256": "6b55f11ca0e9535d4263c44c3c60c6f31524e84a67873930076d6c36c6fc842c",
+     "source_sha256": "6b55f11ca0e9535d4263c44c3c60c6f31524e84a67873930076d6c36c6fc842c"
+    },
+    "wsyh_m01_r41/geometry.py": {
+     "changes": null,
+     "imports": [
+      "__future__",
+      "collections",
+      "cv2",
+      "numpy"
+     ],
+     "sha256": "ffef978f7b1ebc07e48639f845cd7684d6648bc7ab689af94f923a338fb5c6c6",
+     "source_sha256": "ffef978f7b1ebc07e48639f845cd7684d6648bc7ab689af94f923a338fb5c6c6"
+    },
+    "wsyh_m01_r41/identity.py": {
+     "changes": "visual-only, model loader and mode removed",
+     "imports": [
+      "__future__",
+      "engine",
+      "hashlib",
+      "json",
+      "pathlib"
+     ],
+     "sha256": "ee966bbe42fbe43a3c571107519480258377ee783c9f615cca0d58aadd11d959",
+     "source_sha256": "a11da69ac85450e5033503d9f9d1ff3205001c1c7a3c9fea6c511d8aaeca20c0"
+    }
+   },
+   "schema": "wsyh.exchange.v41",
+   "state": "ready",
+   "verified": true,
+   "version": "01.41.0-rc4"
+  }
+ },
+ "schema_version": "wsyh.rights.v42",
+ "scope": "internal development only",
+ "selections": [
+  {
+   "changes": "Only calculation retained. Dropped CLI, file I/O and unrelated imports.",
+   "commit": "7390abc9237e80bf1846d5975f00a532c5c5466c",
+   "copyright": "OpenMotion。UI Animation 的 MIT 摘编为 Copyright (c) 2026 Matthew Blode",
+   "license": "Apache-2.0",
+   "notices": [
+    "runtime/peers/f09/licenses/LICENSE-open-design",
+    "runtime/peers/f09/licenses/open-design.NOTICE.md",
+    "runtime/peers/f09/licenses/ui-animation.SOURCES.md",
+    "runtime/peers/f09/licenses/openmotion.LICENSE",
+    "runtime/peers/f09/licenses/ui-animation.LICENSE"
+   ],
+   "path": "runtime/peers/c04/r42/motion04/roi_lk.py",
+   "rc2_path": "runtime/peers/c04/r41/motion04/roi_lk.py",
+   "scope": "control_only",
+   "sha256": "d47bbb136f6e12525a77d829cc0f01ee7a97ad52c2acaf1126401efbedc2469c",
+   "source_repo": "nexu-io/openmotion",
+   "upstream_sha256": {
+    "skills/openmotion-recreate/scripts/measure_motion.py": "a2a3ad11c31cda98219fb592361553efec52112851e6b3b0891431fe070cc7e7"
+   }
+  },
+  {
+   "changes": "Only calculation retained. Dropped CLI, file I/O and unrelated imports.",
+   "commit": "7390abc9237e80bf1846d5975f00a532c5c5466c",
+   "copyright": "OpenMotion。UI Animation 的 MIT 摘编为 Copyright (c) 2026 Matthew Blode",
+   "license": "MIT + Open Design notices",
+   "notices": [
+    "runtime/peers/f09/licenses/LICENSE-open-design",
+    "runtime/peers/f09/licenses/open-design.NOTICE.md",
+    "runtime/peers/f09/licenses/ui-animation.SOURCES.md",
+    "runtime/peers/f09/licenses/openmotion.LICENSE",
+    "runtime/peers/f09/licenses/ui-animation.LICENSE"
+   ],
+   "path": "runtime/peers/c04/r42/motion04/ui_mask.py",
+   "rc2_path": "runtime/peers/c04/r41/motion04/ui_mask.py",
+   "scope": "runtime",
+   "sha256": "a4dccb1f3e8e6cac8e7634298d02c672ead7d1ef601989981c28da3cbc511a75",
+   "source_repo": "nexu-io/openmotion",
+   "upstream_sha256": {
+    "library/design/skills/ui-animation/scripts/track_motion.py": "a8b5c60c1da1cea05e6e21307021d6e9369e76388a50c16293ff18eebe35dda7"
+   }
+  },
+  {
+   "changes": "Selected numerical definitions only. Replaced imports. Removed CLI and unrelated logic. Unindented _zoom_center as an unbound function. Annotations are postponed.",
+   "commit": "13a692b932a5be16bb2cf5608b3844366a281d91",
+   "copyright": "Copyright (c) 2026 Pranav T",
+   "license": "MIT",
+   "notices": [
+    "rights/origins/peers/camera03/licenses/editast/LICENSE"
+   ],
+   "path": "runtime/peers/camera03/r42/camera03_r42/upstream/editast.py",
+   "rc2_path": "runtime/peers/camera03/r41/camera03_r41/upstream/editast.py",
+   "scope": "runtime_and_control",
+   "sha256": "a5ede04d0b8a7c8c3c14ec38319b076c355f86dfee7dea7139bebfb165e9e0de",
+   "source_repo": "Pranav-Conova/video-reverse-engineer",
+   "upstream_sha256": {
+    "editast/analyzers/motion.py": "2b87beba4fb2214c92dded0551970d3c09e6a98b11125a30c36afb43bac869c4"
+   }
+  },
+  {
+   "changes": "Selected numerical definitions only. Replaced imports. Removed CLI and unrelated logic.",
+   "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+   "copyright": "Copyright 2026 JuneYaooo",
+   "license": "Apache-2.0",
+   "notices": [
+    "runtime/peers/f09/licenses/rea.LICENSE",
+    "runtime/peers/f09/licenses/rea.NOTICE"
+   ],
+   "path": "runtime/peers/camera03/r42/camera03_r42/upstream/rea.py",
+   "rc2_path": "runtime/peers/camera03/r41/camera03_r41/upstream/rea.py",
+   "scope": "runtime_and_control",
+   "sha256": "04d5db276cbc24eedc02db7f098d199a7a4239b04039718decb0e9fb0208138a",
+   "source_repo": "JuneYaooo/rea-video",
+   "upstream_sha256": {
+    "rea_video/camera_track.py": "f3d3383560f3c31a87e796188969851b9be01fe15abf5c61834dd750179c5dfc"
+   }
+  },
+  {
+   "changes": "Selected numerical definitions only. Replaced imports. Removed CLI and unrelated logic.",
+   "commit": "c7c2458335042eddc38b23777e13807ac627e3d1",
+   "copyright": "Copyright (c) 2026 Nikolas Faria",
+   "license": "MIT",
+   "notices": [
+    "rights/origins/peers/camera03/licenses/sharingan/LICENSE"
+   ],
+   "path": "runtime/peers/camera03/r42/camera03_r42/upstream/sharingan.py",
+   "rc2_path": "runtime/peers/camera03/r41/camera03_r41/upstream/sharingan.py",
+   "scope": "control_only",
+   "sha256": "3218d497b9b8e6f3881ca027998c193990909082660ef655b242f77c861ace38",
+   "source_repo": "nikolasfaria/video-sharingan",
+   "upstream_sha256": {
+    "scripts/camera_track.py": "4c98ffee858b06df8089a1e3af76689d9ead3b177946513bdc6fb95172b148ef"
+   }
+  },
+  {
+   "changes": "Adapted timed signature.",
+   "commit": "13a692b932a5be16bb2cf5608b3844366a281d91",
+   "copyright": "Copyright (c) 2026 Pranav T",
+   "license": "MIT",
+   "notices": [
+    "rights/origins/peers/camera03/licenses/editast/LICENSE"
+   ],
+   "path": "runtime/peers/e08/r42/wsyh_e08/baselines.py",
+   "rc2_path": "runtime/peers/e08/r41/wsyh_e08/baselines.py",
+   "scope": "diagnostic_not_scored",
+   "sha256": "b717bd29a492050d42e3cc55bf957a8c8436574232dae2430dfbe1c5cc1bc593",
+   "source_repo": "Pranav-Conova/video-reverse-engineer",
+   "upstream_sha256": {
+    "editast/bench/evaluate.py": "9fe80a61ec54c0bfe00584bec74ef659583978a7f50be447100727cbacc24b22"
+   }
+  },
+  {
+   "changes": "Only numeric definitions.",
+   "commit": "13a692b932a5be16bb2cf5608b3844366a281d91",
+   "copyright": "Copyright (c) 2026 Pranav T",
+   "license": "MIT",
+   "notices": [
+    "rights/origins/peers/camera03/licenses/editast/LICENSE"
+   ],
+   "path": "runtime/peers/e08/r42/wsyh_e08/editast_math.py",
+   "rc2_path": "runtime/peers/e08/r41/wsyh_e08/editast_math.py",
+   "scope": "diagnostic_not_scored",
+   "sha256": "4d71adca19cb4f0af2dcaa699a068bfa7103ace5fec055b948885971f31f7adc",
+   "source_repo": "Pranav-Conova/video-reverse-engineer",
+   "upstream_sha256": {
+    "editast/bench/evaluate.py": "9fe80a61ec54c0bfe00584bec74ef659583978a7f50be447100727cbacc24b22"
+   }
+  }
+ ],
+ "snapshot_id": "380f81b398ba601d1856ad2347a4c42f9a426d8737be2a3178d6a8b7a929b7f8",
+ "snapshot_sha256": "f98dbb3f804dbd44674869143143acc1836bcb8baf0ec73cd747bd6af0278978"
+}

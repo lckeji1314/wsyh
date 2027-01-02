@@ -27,6 +27,7 @@ function cast(id: string, patch: Partial<DramaCast> = {}): DramaCast {
 function shot(id: string, patch: Partial<DramaShot> = {}): DramaShot {
     return {
         id,
+        updatedAt: "2026-01-01T00:00:00Z",
         projectId: "project",
         episodeId: "episode",
         position: 0,

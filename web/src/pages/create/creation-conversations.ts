@@ -1,6 +1,6 @@
 import { translate } from "@/i18n";
 import { createClientId } from "@/lib/client-id";
-import { generationErrorMessage } from "@/lib/generation-error";
+import { generationHistoryErrorMessage } from "@/lib/generation-error";
 import { creationMessageMayHaveExternalVideoResult } from "@/lib/creation-message-recovery";
 import type { BackendGenerationResult } from "@/services/api/generation-task";
 import type { GenerationTask } from "@/services/api/task-center";
@@ -123,7 +123,7 @@ export async function materializeCreationTaskResults(runtime: CreationRuntime, t
                 const creationResultUrls = runtime.generationTaskMaterializedUrls(materialized);
                 const creationResultStorageKeys = runtime.generationTaskMaterializedStorageKeys(materialized);
                 const creationResult = task.type === "canvas_audio" || task.type === "canvas_model" ? creationResultSnapshot(runtime.parseBackendGenerationResult(task), creationResultStorageKeys) : undefined;
-                if (creationResult && [...(creationResult.audios || []), ...(creationResult.files || []), ...(creationResult.models || [])].some((entry) => !entry.storageKey)) throw new Error("生成结果尚未保存，请重新获取结果");
+                if (creationResult && [...(creationResult.audios || []), ...(creationResult.files || []), ...(creationResult.models || [])].some((entry) => !entry.storageKey)) throw new Error(translate("create.flow.resultUnsaved"));
                 return { ...materialized, ...(creationResult ? { creationResult } : {}), ...(creationResultUrls.length ? { creationResultUrls } : {}), ...(creationResultStorageKeys.length ? { creationResultStorageKeys } : {}) };
             } catch (error) {
                 return { ...task, creationError: error instanceof Error ? error.message : translate("create.conversation.materializeFailed") };
@@ -224,9 +224,9 @@ export function reconcileCreationTaskMessages(runtime: CreationRuntime, conversa
                     (result?.data !== undefined
                         ? JSON.stringify(result.data, null, 2)
                         : message.mode === "audio"
-                          ? "音频任务已完成"
+                          ? translate("create.flow.audioDone")
                           : message.mode === "model"
-                            ? "3D 模型已生成"
+                            ? translate("create.flow.modelDone")
                             : message.mode === "video"
                               ? translate("create.status.videoGenerated")
                               : failedCount
@@ -258,7 +258,7 @@ export function reconcileCreationTaskMessages(runtime: CreationRuntime, conversa
                     status: "error" as const,
                     content: translate("create.status.failed"),
                     errorKind: "sync" as const,
-                    error: generationErrorMessage(unavailable.creationError || translate("create.conversation.resultUnreadable")),
+                    error: generationHistoryErrorMessage(unavailable.creationError || translate("create.conversation.resultUnreadable")),
                     generationStatus: "succeeded" as const,
                     taskIds: nextTaskIds,
                 };
@@ -270,7 +270,7 @@ export function reconcileCreationTaskMessages(runtime: CreationRuntime, conversa
                 content: translate("create.status.failed"),
                 errorKind: "task" as const,
                 mediaRecoverable: matches.some((task) => task.status === "failed" && task.canRecoverMedia) || undefined,
-                error: generationErrorMessage(failed?.error || translate("create.conversation.noResult")),
+                error: generationHistoryErrorMessage(failed?.error || translate("create.conversation.noResult")),
                 generationStatus: failed ? ("failed" as const) : message.generationStatus,
                 generationMediaStage: failed?.mediaStage,
                 taskIds: nextTaskIds,

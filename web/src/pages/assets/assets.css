@@ -10,10 +10,11 @@
 .asset-workspace-page > div {
     max-width: 1920px;
     margin-inline: auto;
-    padding: var(--space-6) var(--space-8) var(--space-8);
+    padding: var(--space-4) var(--space-8) var(--space-8);
 }
 
 .asset-workspace-header,
+.asset-workspace-heading,
 .asset-workspace-title,
 .asset-workspace-actions,
 .asset-workspace-toolbar,
@@ -27,24 +28,28 @@
 
 .asset-workspace-header {
     justify-content: space-between;
-    gap: var(--space-6);
-    padding-bottom: var(--space-5);
+    min-height: 44px;
+    gap: var(--space-4);
+    padding-bottom: 8px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid var(--user-border);
 }
 
 .asset-workspace-heading {
-    min-width: 0;
+    flex-wrap: wrap;
+    gap: var(--space-3);
 }
 .asset-workspace-source {
     display: flex;
-    margin-bottom: var(--space-3);
 }
 .asset-workspace-source .app-segmented {
-    min-width: 224px;
-    height: 36px;
+    min-width: 196px;
+    height: 32px;
 }
 .asset-workspace-source .app-segmented-item {
     flex: 1 1 0;
-    padding-inline: 16px;
+    padding-inline: 14px;
+    font-size: 13px;
 }
 .official-assets-count {
     color: var(--user-ink-muted);
@@ -153,32 +158,41 @@
     display: none;
 }
 .asset-workspace-title {
-    gap: var(--space-3);
+    gap: var(--space-2);
 }
 .asset-workspace-title h1 {
     margin: 0;
     color: var(--user-ink);
-    font-size: var(--typ-display-sm);
+    font-size: 15px;
     font-weight: 600;
-    line-height: var(--lh-heading);
-    letter-spacing: var(--ls-title);
+    line-height: 1.3;
+    letter-spacing: -0.02em;
+}
+.asset-workspace-title h1.asset-workspace-trash-heading {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--status-warning) 14%, transparent);
+    color: var(--status-warning);
+    font-size: 12.5px;
 }
 .asset-workspace-title > span {
     display: inline-flex;
     height: 22px;
     align-items: center;
-    padding: 0 9px;
-    border: 1px solid rgba(99, 102, 241, 0.16);
+    padding: 0 8px;
+    border: 1px solid var(--user-border);
     border-radius: 999px;
-    background: color-mix(in srgb, var(--user-studio-accent, #6366f1) 8%, var(--user-surface));
+    background: var(--user-surface-muted);
     color: var(--user-ink-muted);
     font-size: 11.5px;
     font-weight: 500;
     font-variant-numeric: tabular-nums;
 }
 .dark .asset-workspace-title > span {
-    border-color: rgba(165, 180, 252, 0.18);
-    background: rgba(129, 140, 248, 0.1);
+    border-color: var(--user-border);
+    background: var(--user-surface-muted);
 }
 .asset-workspace-actions {
     flex-shrink: 0;
@@ -191,11 +205,13 @@
 }
 
 .asset-workspace-page .assets-storage-usage {
-    display: flex;
+    display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-    margin-top: var(--space-3);
+    margin-top: 0;
+    padding-left: var(--space-3);
+    border-left: 1px solid var(--user-border);
     color: var(--asset-muted);
     font-size: var(--fs-caption);
     line-height: 20px;
@@ -259,26 +275,29 @@
 .asset-workspace-kind-nav {
     display: flex;
     align-items: center;
-    gap: var(--space-5);
+    gap: var(--space-4);
     min-width: 0;
     border-bottom: 1px solid var(--user-border);
     overflow-x: auto;
     overscroll-behavior-inline: contain;
-    scrollbar-width: thin;
+    scrollbar-width: none;
+}
+.asset-workspace-kind-nav::-webkit-scrollbar {
+    display: none;
 }
 .asset-workspace-kind-nav > button {
     display: inline-flex;
     flex: 0 0 auto;
     align-items: center;
-    gap: var(--space-2);
-    min-height: 46px;
-    padding: var(--space-2) var(--space-1);
+    gap: 6px;
+    min-height: 38px;
+    padding: 5px var(--space-1);
     border: 0;
     border-bottom: 2px solid transparent;
     background: transparent;
     color: var(--asset-muted);
     font: inherit;
-    font-size: var(--fs-body);
+    font-size: 13.5px;
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -290,16 +309,17 @@
     color: var(--user-ink);
 }
 .asset-workspace-kind-nav > button[aria-pressed="true"] {
-    border-bottom-color: var(--user-studio-accent, #6366f1);
+    border-bottom-color: var(--user-ink);
     color: var(--user-ink);
+    font-weight: 600;
 }
 .asset-workspace-kind-nav > button:disabled {
     opacity: 0.5;
     cursor: wait;
 }
 .asset-workspace-kind-nav svg {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
 }
 .asset-workspace-kind-nav small {
     display: inline-flex;
@@ -316,16 +336,16 @@
     font-variant-numeric: tabular-nums;
 }
 .asset-workspace-kind-nav > button[aria-pressed="true"] small {
-    background: color-mix(in srgb, var(--user-studio-accent, #6366f1) 14%, transparent);
-    color: var(--user-studio-accent, #6366f1);
+    background: color-mix(in srgb, var(--user-ink) 10%, transparent);
+    color: var(--user-ink);
 }
 
 .asset-workspace-toolbar {
     justify-content: space-between;
     flex-wrap: wrap;
-    min-height: 76px;
+    min-height: 46px;
     gap: var(--space-3);
-    padding-block: var(--space-4);
+    padding-block: 8px 12px;
 }
 .asset-workspace-filters {
     flex: 1;
@@ -444,16 +464,12 @@
         flex-direction: column;
         min-width: 0;
         margin: 0;
-        padding: var(--space-2);
+        padding: 0;
         border: 0;
-        border-radius: var(--user-radius-card);
-        background: var(--user-surface);
-        box-shadow:
-            inset 0 0 0 1px var(--asset-card-edge),
-            var(--asset-card-shadow) !important;
-        transition:
-            box-shadow var(--user-motion),
-            background-color var(--user-motion);
+        border-radius: 10px;
+        background: transparent;
+        box-shadow: none !important;
+        transition: opacity var(--user-motion);
         transform: none;
         animation: none !important;
     }
@@ -462,20 +478,16 @@
     }
     .asset-workspace-page .asset-library-card.asset-browser-card:hover {
         --asset-card-edge: var(--user-border-strong);
-        box-shadow:
-            inset 0 0 0 1px var(--asset-card-edge),
-            var(--asset-hover-shadow) !important;
+        box-shadow: none !important;
         transform: none;
     }
     .asset-workspace-page .asset-library-card.asset-browser-card.is-selected {
         --asset-card-edge: var(--control-selected-border);
-        background: var(--control-selected-bg) !important;
-        outline: 2px solid var(--control-selected-border);
-        outline-offset: 2px;
+        background: transparent !important;
     }
     .asset-workspace-page .asset-library-card.asset-browser-card:has(:focus-visible) {
         outline: 2px solid var(--control-focus-ring);
-        outline-offset: 2px;
+        outline-offset: 3px;
     }
     .asset-workspace-page .asset-library-card.asset-browser-card > .asset-browser-cover {
         width: 100%;
@@ -483,12 +495,24 @@
         min-height: 0;
         aspect-ratio: 4 / 3;
         flex: 0 0 auto;
-        border-radius: var(--user-radius-media);
-        background: var(--user-surface-muted);
+        border: 1px solid var(--asset-card-edge);
+        border-radius: 10px;
+        background: var(--user-surface);
+        transition:
+            border-color var(--user-motion),
+            box-shadow var(--user-motion);
+    }
+    .asset-workspace-page .asset-library-card.asset-browser-card.is-selected > .asset-browser-cover {
+        border-color: var(--control-selected-border);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--control-selected-border) 28%, transparent);
     }
 }
 .asset-browser-cover > .assets-cover-link {
     height: 100%;
+    background-color: color-mix(in srgb, var(--user-ink) 3.5%, var(--user-surface));
+    background-image: radial-gradient(circle, color-mix(in srgb, var(--user-ink) 9%, transparent) 0.85px, transparent 1.15px);
+    background-position: center;
+    background-size: 16px 16px;
 }
 .asset-browser-cover .assets-cover-media,
 .asset-browser-cover .cached-resource-image-shell,
@@ -505,7 +529,7 @@
     display: flex;
     align-items: flex-start;
     gap: var(--space-1);
-    padding: var(--space-3) var(--space-1) var(--space-1);
+    padding: 8px 2px 2px;
     min-width: 0;
     flex: 1;
 }
@@ -523,25 +547,25 @@
 .asset-workspace-page .asset-browser-title {
     display: -webkit-box;
     margin: 0;
-    min-height: 40px;
+    min-height: 0;
     overflow: hidden;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    font-size: var(--fs-body);
+    -webkit-line-clamp: 1;
+    font-size: 13px;
     font-weight: 500;
-    line-height: 20px;
+    line-height: 19px;
     overflow-wrap: anywhere;
 }
 .asset-browser-summary,
 .asset-browser-expiry {
-    margin-top: var(--space-2);
-    min-height: 20px;
+    margin-top: 2px;
+    min-height: 18px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--asset-muted);
-    font-size: var(--fs-caption);
-    line-height: 20px;
+    font-size: 11.5px;
+    line-height: 18px;
     font-variant-numeric: tabular-nums;
 }
 .asset-browser-expiry {
@@ -560,10 +584,22 @@
     text-overflow: ellipsis;
 }
 .asset-workspace-page .asset-browser-rename {
-    width: 26px;
-    height: 26px;
+    width: 24px;
+    height: 24px;
     flex-shrink: 0;
     color: var(--asset-muted);
+    transition:
+        opacity var(--user-motion),
+        color var(--user-motion),
+        background-color var(--user-motion);
+}
+@media (hover: hover) and (pointer: fine) {
+    .asset-workspace-page .asset-browser-rename {
+        opacity: 0;
+    }
+    .asset-workspace-page .asset-browser-card:is(:hover, :focus-within) .asset-browser-rename {
+        opacity: 1;
+    }
 }
 .asset-workspace-page .asset-browser-rename:hover {
     color: var(--user-ink);

@@ -1,7 +1,10 @@
 package app
 
 import (
+	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -75,9 +78,27 @@ func castImagePriority(position int) int {
 	return dramaPriorityCastImage - min(max(position, 0), 99_999)
 }
 
-// sortDramaJobsForDispatch 是派发顺序：优先级高的在前，同优先级先排队的在前。
+// 仅改变同作品内的尝试顺序。实际派单还须满足依赖、退避、审批和预算。
+// 等待超过半小时的作业进入先到先服务，避免后续批量操作一直挤占旧作业。
+const dramaDispatchMaxWait = 30 * time.Minute
+
+func dramaDispatchAged(job model.DramaJob, now time.Time) bool {
+	return !job.CreatedAt.IsZero() && now.Sub(job.CreatedAt) >= dramaDispatchMaxWait
+}
+
 func sortDramaJobsForDispatch(jobs []model.DramaJob) {
+	now := time.Now()
 	sort.SliceStable(jobs, func(i, j int) bool {
+		agedI, agedJ := dramaDispatchAged(jobs[i], now), dramaDispatchAged(jobs[j], now)
+		if agedI != agedJ {
+			return agedI
+		}
+		if agedI && !jobs[i].CreatedAt.Equal(jobs[j].CreatedAt) {
+			return jobs[i].CreatedAt.Before(jobs[j].CreatedAt)
+		}
+		if jobs[i].DispatchRank != jobs[j].DispatchRank {
+			return jobs[i].DispatchRank > jobs[j].DispatchRank
+		}
 		if jobs[i].Priority != jobs[j].Priority {
 			return jobs[i].Priority > jobs[j].Priority
 		}
@@ -115,6 +136,157 @@ func dramaProductionWait(p *model.DramaProduction) string {
 		return "制作未在运行，点“继续制作”后开始"
 	}
 	return ""
+}
+
+// dispatch 按优先级把排队工作提交为生成任务，受各并发池的同时生成数、账号并发与预算约束。
+// 挡住提交的条件与 dramaDispatchWaits 同源，详情页和队列显示的等待原因就是这里的判断。
+func (r *dramaRun) dispatch(allowGeneration bool) error {
+	queued, err := r.s.repo.DramaJobsByStatus(r.project.ID, model.DramaJobQueued)
+	if err != nil {
+		return err
+	}
+	if r.approval.directed() && allowGeneration {
+		queued = slices.DeleteFunc(queued, func(job model.DramaJob) bool { return !r.directorAllows(&job) })
+	}
+	if r.approval.retrying() && allowGeneration {
+		queued = slices.DeleteFunc(queued, func(job model.DramaJob) bool { return !r.approval.allows(&job) })
+		if len(queued) == 0 && len(r.running) == 0 {
+			r.production.Status, r.production.PauseReason = model.DramaStatusPaused, "本次审批范围内的重试已结束"
+			return nil
+		}
+	}
+	sortDramaJobsForDispatch(queued)
+	scopedWork := !allowGeneration && slices.ContainsFunc(queued, func(job model.DramaJob) bool { return job.RunWhilePaused })
+	if scopedWork {
+		if err := r.loadCasts(); err != nil {
+			return err
+		}
+	}
+	waits, err := r.queuedVideoWaits(queued, nil)
+	if err != nil {
+		return err
+	}
+	r.applyPromptDependencies(queued, waits)
+	if allowGeneration && r.approval.retrying() && len(r.running) == 0 && !slices.ContainsFunc(queued, func(job model.DramaJob) bool { return waits[job.ID] == "" }) {
+		r.production.Status, r.production.PauseReason = model.DramaStatusPaused, "重试依赖尚未就绪，请先处理等待事项"
+		return nil
+	}
+	// 预算按订单口径保守判断：流水线与画布精修的实收加上所有未结算订单的冻结额。每轮只汇总一次，
+	// 本轮新提交任务的冻结额逐项累加；同时把流水线实收回写到 spent_microcredits 缓存。
+	var committed int64
+	budgeted := (allowGeneration || scopedWork) && r.production.BudgetMicrocredits > 0 && len(queued) > 0
+	if budgeted {
+		totals, err := r.s.dramaBillingTotals(r.production)
+		if err != nil {
+			return err
+		}
+		committed = totals.ChargedMicrocredits() + totals.HeldMicrocredits()
+		r.production.SpentMicrocredits = totals.PipelineChargedMicrocredits
+	}
+	for i := range queued {
+		if err := r.scheduleError(); err != nil {
+			return err
+		}
+		job := &queued[i]
+		job.ScheduleToken = r.production.ScheduleToken
+		if !allowGeneration && r.approval.forJob(r.production, job) != nil {
+			continue
+		}
+		if r.heldStoryboards[job.EpisodeID] && job.Kind != model.DramaJobScript {
+			continue
+		}
+		if job.Kind == model.DramaJobRender || job.Kind == model.DramaJobCompose {
+			now := time.Now()
+			job.Status, job.FinishedAt = model.DramaJobCanceled, &now
+			if err := r.s.repo.BindDramaJobTask(job, model.DramaJobQueued, job.TaskID); err != nil && !errors.Is(err, repository.ErrDramaJobChanged) {
+				return err
+			}
+			continue
+		}
+		if (!allowGeneration && !job.RunWhilePaused) || waits[job.ID] != "" || (job.NextRetryAt != nil && time.Now().Before(*job.NextRetryAt)) {
+			continue
+		}
+		pool := dramaDispatchPool(job.Kind)
+		if r.pendingShotDeletes[job.EpisodeID] {
+			continue
+		}
+		if r.running[pool] >= r.settings.poolLimit(pool) {
+			continue
+		}
+		if budgeted && committed >= r.production.BudgetMicrocredits {
+			if !allowGeneration {
+				if err := r.failJob(job, dramaBudgetPauseReason); err != nil {
+					return err
+				}
+				continue
+			}
+			r.production.Status, r.production.PauseReason = model.DramaStatusPaused, dramaBudgetPauseReason
+			return nil
+		}
+		task, skip, err := r.submit(job)
+		if dramaApprovalStopsDispatch(err) {
+			r.production.Status, r.production.PauseReason = model.DramaStatusPaused, err.Error()
+			return nil
+		}
+		if errors.Is(err, errDramaVideoWaiting) {
+			continue
+		}
+		if errors.Is(err, repository.ErrDramaJobChanged) {
+			// 派发期间作业被取消或重试：任务与计费预留已随绑定一起回滚，按最新状态在下一轮处理。
+			continue
+		}
+		if err != nil {
+			message := err.Error()
+			switch {
+			case strings.Contains(message, "同时排队或运行的任务最多"):
+				return nil
+			case strings.Contains(message, "积分不足"):
+				if allowGeneration {
+					r.production.Status, r.production.PauseReason = model.DramaStatusPaused, dramaCreditsReason
+					return nil
+				}
+			case strings.Contains(message, "维护"):
+				return nil
+			}
+			var rejected *dramaSubmitRejected
+			if !errors.As(err, &rejected) && !dramaSubmitDeterministic(err) {
+				// 瞬时错误（数据库繁忙、上游超时等）：作业保持排队，下一轮重试。
+				return &dramaSyncDeferred{err: err}
+			}
+			recordDramaAttempt(job, "", "rejected", message, 0)
+			if failErr := r.failJob(job, message); failErr != nil {
+				return failErr
+			}
+			continue
+		}
+		if skip {
+			now := time.Now()
+			job.Status, job.FinishedAt = model.DramaJobCanceled, &now
+			if err := r.s.repo.BindDramaJobTask(job, model.DramaJobQueued, job.TaskID); err != nil && !errors.Is(err, repository.ErrDramaJobChanged) {
+				return err
+			}
+			continue
+		}
+		if job.Status != model.DramaJobRunning {
+			if err := r.s.repo.Transaction(func(repo *repository.Repository) error {
+				return bindDramaRunningTask(repo, job, task.ID)
+			}); err != nil {
+				return err
+			}
+		}
+		r.running[pool]++
+		if budgeted && task.BillingOrderID != "" {
+			order, err := r.s.repo.BillingOrder(task.BillingOrderID)
+			if err != nil {
+				// 读不到刚提交任务的冻结额时本轮不再派发，下一轮按订单重新汇总。
+				slog.Warn("drama dispatch billing read failed", "project", r.project.ID, "task", task.ID, "error", err)
+				return nil
+			}
+			charged, held, _ := dramaOrderSpend(*order)
+			committed += charged + held
+		}
+	}
+	return nil
 }
 
 type dramaDispatchWaitSnapshot struct {
@@ -170,6 +342,10 @@ func (s *Service) dramaDispatchWaits(p *model.DramaProduction, snapshot *dramaDi
 		if p.Status != model.DramaStatusRunning && (!job.RunWhilePaused || grant != nil) && job.Kind != model.DramaJobCompose {
 			waits[job.ID] = productionWait
 		}
+		// 仅作队列说明。下一轮仍重新比对镜头、事实和放行版本，不用旧提示决定是否派发。
+		if waits[job.ID] == "" && strings.HasPrefix(job.Error, dramaPreflightWaitPrefix) {
+			waits[job.ID] = job.Error
+		}
 		if waits[job.ID] != "" {
 			continue
 		}
@@ -212,7 +388,7 @@ func (r *dramaRun) queuedVideoWaits(queued []model.DramaJob, snapshot *dramaDisp
 	waits := map[string]string{}
 	byEpisode := map[string]map[string]model.DramaJob{}
 	for _, job := range queued {
-		if job.Kind == model.DramaJobSegmentVideo && (job.RunWhilePaused || job.PayloadJSON != "") {
+		if job.Kind == model.DramaJobSegmentVideo {
 			if byEpisode[job.EpisodeID] == nil {
 				byEpisode[job.EpisodeID] = map[string]model.DramaJob{}
 			}
@@ -241,8 +417,8 @@ func (r *dramaRun) queuedVideoWaits(queued []model.DramaJob, snapshot *dramaDisp
 	if snapshot != nil {
 		states[snapshot.state.Episode.ID] = snapshot.state
 	}
-	for episodeID, selected := range byEpisode {
-		state := states[episodeID]
+	for episodeID, state := range states {
+		selected := byEpisode[episodeID]
 		resolveProfile := r.videoProfile
 		if snapshot != nil && state == snapshot.state && snapshot.videoProfile != nil {
 			resolveProfile = snapshot.videoProfile

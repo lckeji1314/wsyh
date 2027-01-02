@@ -11,7 +11,7 @@ import (
 // 只缓存与域名、登录状态无关的公开字段。不要把完整外观、作者信息或作品详情传给模板。
 type publicHome struct {
 	Brand, Title, Description, Keywords string
-	ThemeColor, IconRevision           string
+	IconRevision                        string
 	Cards                               []publicHomeCard
 }
 
@@ -26,17 +26,16 @@ func (s *Service) PublicHome(ctx context.Context) (*publicHome, error) {
 		if err != nil {
 			return nil, 0, err
 		}
-		// 首页只需要公开外观的文字、主题色和版本，不在 SSI 的等待时间内转换 Logo。
+		// 首页只需要公开外观的文字和版本，不在 SSI 的等待时间内转换 Logo。
 		public := publicAppearanceSetting(setting, appearance)
 		home := &publicHome{
 			Brand: public.BrandName, Title: public.SEOTitle,
 			Description: public.SEODescription, Keywords: public.SEOKeywords,
-			ThemeColor: public.ActiveSkin.Tokens.Light.Canvas,
 		}
 		if public.LogoConfigured {
 			home.IconRevision = public.Revision
 		}
-		size := len(home.Brand) + len(home.Title) + len(home.Description) + len(home.Keywords) + len(home.ThemeColor) + len(home.IconRevision)
+		size := len(home.Brand) + len(home.Title) + len(home.Description) + len(home.Keywords) + len(home.IconRevision)
 		// 沿用灵感大厅的匿名推荐排序，列表最后一条仅用于判断是否有下一页。
 		const limit = 24
 		entries, err := reader.userInspirationDomain().UserEntries("", model.InspirationQuery{

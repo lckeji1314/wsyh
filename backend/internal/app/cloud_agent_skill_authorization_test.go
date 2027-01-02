@@ -134,8 +134,25 @@ func TestCloudAgentSkillAuthorizationRejectsUninstalledSkills(t *testing.T) {
 			assertSkillRuntimeStatus(t, err, 400)
 		})
 	}
-	if _, err := s.SetSkillAdded("user", public.SkillID, true); err != nil {
+	installed, err := s.SetSkillAdded("user", public.SkillID, true)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if installed.ReadRef == "" || installed.ReadRef == public.ReadRef {
+		t.Fatal("member must receive their own skill reference")
+	}
+	contextReq := SkillContextRequest{Profile: "canvas", Roots: []SkillContextRef{{SkillID: public.SkillID, ReadRef: installed.ReadRef}}}
+	content, err := s.ResolveSkillContext(t.Context(), "user", contextReq)
+	if err != nil || len(content.Entries) != 1 || content.Entries[0].ReadRef != installed.ReadRef || len(content.Entries[0].Files) == 0 {
+		t.Fatalf("missing public reference or document: %+v, %v", content, err)
+	}
+	raw, err := json.Marshal(content)
+	if err != nil || strings.Contains(string(raw), "versionId") || strings.Contains(string(raw), "sha256") {
+		t.Fatalf("private document metadata in user context: %s, %v", raw, err)
+	}
+	contextReq.Roots[0].ReadRef = public.ReadRef
+	if _, err := s.ResolveSkillContext(t.Context(), "user", contextReq); err == nil {
+		t.Fatal("read reference issued to another account accepted")
 	}
 	pool, err := s.cloudAgentBuildSkillPool("user", "使用 @[skill:"+public.SkillID+"]", nil)
 	if err != nil || len(pool.Pinned) != 1 || pool.Versions[public.SkillID] == "" {

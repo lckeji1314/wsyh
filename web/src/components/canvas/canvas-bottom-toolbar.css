@@ -1,14 +1,16 @@
 .canvas-bottom-dock {
-    --dock-border: var(--cn-stroke);
-    --dock-shadow: var(--shadow-sm);
-    --dock-item-radius: var(--r-full);
-    --canvas-main-tool-size: calc(var(--space-8) - var(--space-half));
-    gap: var(--space-half);
+    --dock-border: var(--canvas-island-border, var(--cn-stroke));
+    --dock-shadow: var(--canvas-island-highlight, inset 0 1px 0 transparent), var(--canvas-island-shadow, var(--shadow-sm));
+    --dock-item-radius: 8px;
+    --canvas-main-tool-size: 32px;
+    gap: 3px;
     min-width: 0;
     max-width: 100%;
-    padding: var(--space-1);
+    padding: 4px;
     border: var(--stroke-1) solid var(--dock-border);
-    border-radius: var(--r-full);
+    border-radius: 12px;
+    background: var(--canvas-island-surface, var(--dock-surface)) !important;
+    box-shadow: var(--dock-shadow);
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
@@ -32,11 +34,11 @@
 .canvas-bottom-dock :is(.aceternity-dock-command, .aceternity-dock-switch-option) {
     width: var(--canvas-main-tool-size);
     height: var(--canvas-main-tool-size);
-    border-radius: var(--r-full);
+    border-radius: 8px;
 }
 
 .canvas-bottom-dock .aceternity-dock-switch {
-    gap: var(--space-half);
+    gap: 3px;
     padding: 0;
     background: transparent;
 }
@@ -46,8 +48,8 @@
 }
 
 .canvas-bottom-dock .aceternity-dock-switch-thumb {
-    border-radius: var(--r-full);
-    background: var(--button-tonal-hover-bg);
+    border-radius: 8px;
+    background: var(--canvas-frame-selected, var(--button-tonal-hover-bg));
     box-shadow: none;
 }
 

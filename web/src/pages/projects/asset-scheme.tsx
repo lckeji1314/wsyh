@@ -1,15 +1,18 @@
-import { useSkillLibraryAccess } from "@/lib/skill-access";
+import { useSkillAdministrationAccess, useSkillLibraryAccess } from "@/lib/skill-access";
 import { memo, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
-import { BookMarked, Check, Eye, FileText, PenLine, RotateCcw, TriangleAlert, Blocks } from "lucide-react";
+import { BookMarked, Check, Eye, FileText, Lock, PenLine, RotateCcw, TriangleAlert, Blocks } from "lucide-react";
 
+import { SkillUnlockModal } from "@/components/skills/skill-unlock-modal";
 import { AppModal } from "@/components/ui/product/app-modal";
+import { formatCredits } from "@/constant/credits";
 import { CHARACTER_VARIABLES, PROP_VARIABLES, renderAssetPrompt, SCENE_VARIABLES, unknownAssetVariables } from "@/lib/drama/asset-prompt";
 import { cn } from "@/lib/utils";
 import { getDramaAssetSchemes, type DramaAssetMode, type DramaAssetSchemeCatalog, type DramaAssetSettings, type DramaModelOption } from "@/services/api/drama";
-import { skillFileRawURL } from "@/services/api/skills";
+import { ApiError } from "@/services/api/request";
+import { SKILL_PURCHASE_REQUIRED_REASON, isSkillPaid, isSkillUnlocked, skillFileRawURL, skillPriceMicrocredits } from "@/services/api/skills";
 import { SkillLibraryColumn, type SkillChoice } from "./skill-library-column";
 import { useSkillMethodFile } from "./use-skill-method-file";
 
@@ -299,12 +302,19 @@ export const AssetSchemePicker = memo(function AssetSchemePicker({
 
 function SkillPromptImportModal({ open, subject, onClose, onImport }: { open: boolean; subject: "角色" | "场景" | "道具"; onClose: () => void; onImport: (input: { text: string; skillId: string; skillName: string; path: string }) => void }) {
     const { message } = App.useApp();
+    const isAdmin = useSkillAdministrationAccess();
+    const queryClient = useQueryClient();
     const [skill, setSkill] = useState<SkillChoice>();
+    const [unlockOpen, setUnlockOpen] = useState(false);
     const skillId = skill?.skillId || "";
     const [path, setPath] = useState("");
     const contentRef = useRef<HTMLPreElement>(null);
-    const { filesQuery, files, largeFile, content, preview, canReference } = useSkillMethodFile(open, skillId, path);
-    const canImport = canReference && !largeFile;
+    const lockedByMeta = Boolean(skill && isSkillPaid(skill) && !isSkillUnlocked(skill, isAdmin));
+    const { filesQuery, files, largeFile, content, preview, canReference } = useSkillMethodFile(open, skillId, path, lockedByMeta);
+    const lockedByError = filesQuery.error instanceof ApiError && filesQuery.error.reason === SKILL_PURCHASE_REQUIRED_REASON;
+    const isLocked = lockedByMeta || lockedByError;
+    const priceMicro = skill ? skillPriceMicrocredits(skill) : 0;
+    const canImport = !isLocked && canReference && !largeFile;
 
     const importText = (whole: boolean) => {
         const selection = window.getSelection();
@@ -344,8 +354,19 @@ function SkillPromptImportModal({ open, subject, onClose, onImport }: { open: bo
                                     <span title={file.path}>{file.path}</span>
                                 </button>
                             ))}
-                            {filesQuery.isError && <ImportEmpty>{filesQuery.error.message}</ImportEmpty>}
-                            {skillId && filesQuery.isSuccess && !files.length ? <ImportEmpty>这个技能没有可导入的文本文件。</ImportEmpty> : null}
+                            {isLocked ? (
+                                <ImportEmpty>
+                                    <div className="flex flex-col items-center gap-2.5">
+                                        <Lock className="size-4 text-[var(--user-studio-accent)]" aria-hidden="true" />
+                                        <span>该精品技能需解锁后才可查看与导入段落。</span>
+                                        <Button size="small" type="primary" onClick={() => setUnlockOpen(true)}>
+                                            {priceMicro > 0 ? `${formatCredits(priceMicro, 2)} 积分解锁` : "解锁此技能"}
+                                        </Button>
+                                    </div>
+                                </ImportEmpty>
+                            ) : null}
+                            {!isLocked && filesQuery.isError && <ImportEmpty>{filesQuery.error.message}</ImportEmpty>}
+                            {!isLocked && skillId && filesQuery.isSuccess && !files.length ? <ImportEmpty>这个技能没有可导入的文本文件。</ImportEmpty> : null}
                             {!skillId ? <ImportEmpty>先在左侧选择技能</ImportEmpty> : null}
                         </div>
                     </aside>
@@ -360,7 +381,7 @@ function SkillPromptImportModal({ open, subject, onClose, onImport }: { open: bo
                             )}
                         </div>
                         <pre ref={contentRef} className="drama-skill-import-content thin-scrollbar">
-                            {largeFile ? "文件超过 512 KB。请打开原始文件，复制所需段落到参考图提示词。" : preview || "选择文件后在这里查看原文，用鼠标选中需要的段落。"}
+                            {isLocked ? "解锁后即可读取技能规范文档并导入参考图约束，一次购买永久可用。" : largeFile ? "文件超过 512 KB。请打开原始文件，复制所需段落到参考图提示词。" : preview || "选择文件后在这里查看原文，用鼠标选中需要的段落。"}
                         </pre>
                     </section>
                 </div>
@@ -377,6 +398,17 @@ function SkillPromptImportModal({ open, subject, onClose, onImport }: { open: bo
                     </Button>
                 </footer>
             </div>
+            {unlockOpen && skill ? (
+                <SkillUnlockModal
+                    skill={skill}
+                    onClose={() => setUnlockOpen(false)}
+                    onUnlocked={(result) => {
+                        setSkill(result.skill);
+                        setUnlockOpen(false);
+                        void queryClient.invalidateQueries({ queryKey: ["skills"] });
+                    }}
+                />
+            ) : null}
         </AppModal>
     );
 }

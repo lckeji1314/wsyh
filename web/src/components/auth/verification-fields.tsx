@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { App, Button, Input } from "antd";
-import { Mail } from "lucide-react";
+import { App, Button } from "antd";
+import { Mail, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { startVerification, type VerificationDraft, type VerificationMethod, type VerificationPurpose } from "@/services/api/verification";
 import type { CaptchaProof } from "@/services/api/captcha";
+import { AuthInput, validateAuthContact } from "./auth-fields";
 import { CaptchaCancelledError, type AuthCaptchaController } from "./use-auth-captcha";
 
 // 登录和注册显示字段标签，个人设置的绑定表单保持原布局。
@@ -15,8 +16,6 @@ export function VerificationFields({
     onChange,
     disabled = false,
     password,
-    autoRegister = false,
-    registrationTicket,
     captcha,
 }: {
     purpose: VerificationPurpose;
@@ -25,8 +24,6 @@ export function VerificationFields({
     onChange: (value: VerificationDraft) => void;
     disabled?: boolean;
     password?: string;
-    autoRegister?: boolean;
-    registrationTicket?: string;
     captcha?: AuthCaptchaController;
 }) {
     const { message } = App.useApp();
@@ -37,7 +34,7 @@ export function VerificationFields({
     const [remaining, setRemaining] = useState(0);
     const inFlight = useRef(false);
     const mounted = useRef(false);
-    const targetKey = `${purpose}:${method}:${value.email}:${value.phone}:${autoRegister}:${registrationTicket ?? ""}`;
+    const targetKey = `${purpose}:${method}:${value.email}:${value.phone}`;
     const targetRef = useRef(targetKey);
     targetRef.current = targetKey;
     useEffect(() => {
@@ -73,8 +70,6 @@ export function VerificationFields({
                     method,
                     ...(email ? { email: value.email.trim() } : {}),
                     ...(sms ? { phone: value.phone.trim() } : {}),
-                    ...(purpose === "login" && autoRegister ? { autoRegister: true } : {}),
-                    ...(purpose === "register" && registrationTicket ? { registrationTicket } : {}),
                     password,
                     ...proof,
                 });
@@ -83,8 +78,7 @@ export function VerificationFields({
             if (!mounted.current || targetRef.current !== targetKey) return;
             onChange({ ...value, email: email ? value.email.trim().toLowerCase() : "", phone: sms ? value.phone.trim() : "", emailCode: "", smsCode: "", ticket: result.ticket });
             setRemaining(result.retryAfter);
-            if (purpose === "login" && autoRegister) message.success(t("auth.verification.sentLoginOrRegister"));
-            else message.success(purpose === "login" || purpose === "password_reset" ? t("auth.verification.sentLogin") : t("auth.verification.sent"));
+            message.success(purpose === "login" || purpose === "password_reset" ? t("auth.verification.sentLogin") : t("auth.verification.sent"));
         } catch (error) {
             if (error instanceof CaptchaCancelledError || !mounted.current || targetRef.current !== targetKey) return;
             message.error(error instanceof Error ? error.message : t("auth.verification.sendFailed"));
@@ -94,8 +88,9 @@ export function VerificationFields({
         }
     };
     const counting = remaining > 0;
-    // 按钮在联系方式为空时保持禁用，避免用户点了才发现没填邮箱/手机号。
-    const targetReady = (sms ? Boolean(value.phone.trim()) : true) && (email ? Boolean(value.email.trim()) : true) && (purpose !== "bind" || Boolean(password));
+    // 个人设置的绑定表单仍按联系方式与当前密码控制发码资格。
+    const bindIncomplete = purpose === "bind" && (!password || (sms && !value.phone.trim()) || (email && !value.email.trim()));
+    const codeRules = purpose === "bind" ? {} : { required: true, pattern: "[0-9]{6}", prefix: <ShieldCheck aria-hidden /> };
     const codeLabel = sms ? t("auth.verification.smsCode") : t("auth.verification.emailCode");
     return (
         <div className="auth-form-fields">
@@ -103,7 +98,7 @@ export function VerificationFields({
             {sms && (
                 <div className={showLabels ? "auth-field" : undefined}>
                     {showLabels && <label htmlFor={`${fieldId}-phone`}>{t("auth.verification.phone")}</label>}
-                    <Input
+                    <AuthInput
                         id={`${fieldId}-phone`}
                         size="large"
                         className="auth-phone-input"
@@ -126,7 +121,7 @@ export function VerificationFields({
             {email && (
                 <div className={showLabels ? "auth-field" : undefined}>
                     {showLabels && <label htmlFor={`${fieldId}-email`}>{t("auth.verification.email")}</label>}
-                    <Input
+                    <AuthInput
                         id={`${fieldId}-email`}
                         prefix={showLabels ? <Mail aria-hidden /> : undefined}
                         size="large"
@@ -144,9 +139,10 @@ export function VerificationFields({
             <div className={showLabels ? "auth-field" : undefined}>
                 {showLabels && <label htmlFor={`${fieldId}-code`}>{codeLabel}</label>}
                 <div className="auth-code-row">
-                    <Input
+                    <AuthInput
                         id={`${fieldId}-code`}
                         size="large"
+                        {...codeRules}
                         value={method === "email" ? value.emailCode : value.smsCode}
                         onChange={(event) => {
                             const code = event.target.value.replace(/\D/g, "").slice(0, 6);
@@ -164,8 +160,10 @@ export function VerificationFields({
                         size="large"
                         data-counting={counting ? "true" : "false"}
                         loading={sending}
-                        disabled={disabled || sending || counting || !targetReady || captcha?.blocked || captcha?.busy}
-                        onClick={() => void send()}
+                        disabled={disabled || sending || counting || bindIncomplete || captcha?.blocked || captcha?.busy}
+                        onClick={(event) => {
+                            if (purpose === "bind" || validateAuthContact(event.currentTarget.closest("form"))) void send();
+                        }}
                     >
                         {counting ? t("auth.verification.resendIn", { seconds: remaining }) : t("auth.verification.send")}
                     </Button>
@@ -174,9 +172,10 @@ export function VerificationFields({
             {method === "sms_email" && (
                 <div className={showLabels ? "auth-field" : undefined}>
                     {showLabels && <label htmlFor={`${fieldId}-email-code`}>{t("auth.verification.emailCode")}</label>}
-                    <Input
+                    <AuthInput
                         id={`${fieldId}-email-code`}
                         size="large"
+                        {...codeRules}
                         inputMode="numeric"
                         value={value.emailCode}
                         autoComplete="off"

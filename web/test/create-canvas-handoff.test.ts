@@ -2,14 +2,20 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import enUS from "../src/i18n/catalogs/en-US";
+import zhCN from "../src/i18n/catalogs/zh-CN";
 import { createGenerationTaskSubscriptionService, type GenerationTask } from "../src/services/api/task-center";
 import { removeCreationConversationSnapshot, updateCreationConversationSnapshot } from "../src/services/creation-conversation-store";
 import { moduleGroupSource } from "./helpers/module-group-source";
 
 test("Create exposes one accessible copy action beside each displayed user prompt", async () => {
     const source = await Promise.resolve(moduleGroupSource("pages/create/creation-workspace.tsx"));
-    expect(source).toContain('"复制提示词"');
-    expect(source).toContain('copyText(visiblePrompt, "提示词已复制")');
+    expect(source).toContain('aria-label={copied ? t("create.thread.promptCopied") : t("canvasB.imageTools.copyPromptLabel")}');
+    expect(source).toContain('copyText(visiblePrompt, t("create.thread.promptCopied"))');
+    expect(zhCN.canvasB.imageTools.copyPromptLabel).toBe("复制提示词");
+    expect(enUS.canvasB.imageTools.copyPromptLabel).toBe("Copy prompt");
+    expect(zhCN.create.thread.promptCopied).toBe("提示词已复制");
+    expect(enUS.create.thread.promptCopied).toBe("Prompt copied");
 });
 
 test("Create submit button does not forward the browser click event as retry context", async () => {

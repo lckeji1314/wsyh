@@ -119,6 +119,13 @@ export type SystemPerformanceAgent = {
     limit: number;
     queued: number;
     configuredLimit: number;
+    defaultLimit?: number;
+    effectiveLimit?: number;
+    sdkBundleState?: "disabled" | "missing" | "incomplete" | "invalid" | "ready" | "unknown";
+    warmTarget?: number;
+    warmReady?: number;
+    warmStarting?: number;
+    adaptiveAdmission?: boolean;
     statusMessage?: string;
 };
 

@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { workspacePath } from "@/lib/workspace-routes";
 import { Check, Clapperboard, CloudUpload, Download, FileText, Frame, Image as ImageIcon, MoreHorizontal, Music2, Pencil, Play, Plus, Settings2, SquareDashed, Trash2, Video, X, Blocks } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -174,6 +175,7 @@ export function ProjectPreview({ project, preferLatestImage = false, quiet = fal
     const syncProgress = useSyncProgressStore((state) => state.syncingProjects[project.id]);
     const isSyncing = Boolean(syncProgress && (syncProgress.phase === "uploading" || syncProgress.phase === "saving"));
     const media = projectPreviewMedia(project.nodes, preferLatestImage);
+    const { t } = useTranslation();
     const showMosaic = mosaic ?? (preferLatestImage && media?.node.type === CanvasNodeType.Image);
     const mosaicItems = showMosaic ? projectPreviewMediaList(project.nodes, 3, preferLatestImage) : [];
     const quietPlaceholder = (icon: ReactNode, kind: "empty" | "video") => (
@@ -198,26 +200,26 @@ export function ProjectPreview({ project, preferLatestImage = false, quiet = fal
         <div className="canvas-project-media size-full">
             {media.node.type === CanvasNodeType.Video ? (
                 <div className="canvas-project-video size-full">
-                    <Video className="size-8" aria-label={media.node.title || "项目视频"} />
+                    <Video className="size-8" aria-label={media.node.title || t("create.flow.projectVideo")} />
                 </div>
             ) : (
                 <CachedResourceImage
                     storageKey={media.storageKey}
                     src={media.url}
-                    alt={media.node.title || "项目图片"}
+                    alt={media.node.title || t("create.flow.projectImage")}
                     loading="lazy"
                     decoding="async"
                     className="size-full min-h-0 object-cover"
                     fallback={<MediaPlaceholder failed />}
-                    loadingFallback={<MediaPlaceholder label="正在读取封面" />}
+                    loadingFallback={<MediaPlaceholder label={t("create.flow.loadingCover")} />}
                 />
             )}
         </div>
     ) : !project.nodes.length ? (
         <div className="canvas-project-empty size-full">
             <Plus className="canvas-project-empty-icon" />
-            <span>空白画布</span>
-            <small>等待第一幕</small>
+            <span>{t("create.flow.blank")}</span>
+            <small>{t("create.flow.firstScene")}</small>
         </div>
     ) : (
         <div className="canvas-project-preview-canvas relative size-full overflow-hidden">
@@ -240,13 +242,13 @@ export function ProjectPreview({ project, preferLatestImage = false, quiet = fal
                 <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-stone-950/75 p-3 text-center backdrop-blur-sm transition-opacity duration-200 pointer-events-none select-none" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center gap-2 text-amber-400">
                         <CloudUpload className="size-4 animate-bounce" />
-                        <span className="text-xs font-medium tracking-wide">云端同步中</span>
+                        <span className="text-xs font-medium tracking-wide">{t("create.flow.syncing")}</span>
                     </div>
                     <div className="w-full max-w-[150px] space-y-1">
                         {syncProgress.total > 0 ? (
                             <>
                                 <div className="flex items-center justify-between text-[var(--fs-label)] text-white/80">
-                                    <span>媒体上传</span>
+                                    <span>{t("create.flow.uploadMedia")}</span>
                                     <span className="font-mono text-amber-300">
                                         {syncProgress.completed}/{syncProgress.total}
                                     </span>
@@ -261,9 +263,9 @@ export function ProjectPreview({ project, preferLatestImage = false, quiet = fal
                                 </div>
                             </>
                         ) : (
-                            <div className="text-[var(--fs-label)] text-white/80">正在写入云端结构...</div>
+                            <div className="text-[var(--fs-label)] text-white/80">{t("create.flow.savingLayout")}</div>
                         )}
-                        <div className="text-[var(--fs-label)] text-white/60">请勿关闭或刷新浏览器</div>
+                        <div className="text-[var(--fs-label)] text-white/60">{t("create.flow.keepOpen")}</div>
                     </div>
                 </div>
             ) : null}

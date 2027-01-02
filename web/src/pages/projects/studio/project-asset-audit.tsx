@@ -122,135 +122,134 @@ export function ProjectAssetAudit({ projectId, episodes, cast, activeEpisodeId, 
     };
     return (
         <section className="drama-asset-audit" aria-label="按集核查资产">
-            <div className="drama-audit-intro">
-                <div>
-                    <h2>分集资产配置</h2>
-                    <p>逐段核对人物、环境与道具，查看镜头配置和当前请求使用的参考图。</p>
+            <h2 className="sr-only">分集资产配置</h2>
+            <div className="drama-audit-shell">
+                <div className="drama-audit-top">
+                    <nav className="drama-audit-episodes thin-scrollbar" aria-label="选择核查的集">
+                        {episodes.map((episode) => (
+                            <button
+                                type="button"
+                                key={episode.id}
+                                className="drama-audit-episode"
+                                aria-pressed={episode.id === episodeId}
+                                onClick={() => {
+                                    setSelectedId(episode.id);
+                                    setPreview(undefined);
+                                }}
+                            >
+                                <span>第 {episode.number} 集</span>
+                                <strong>{episode.title || "未命名"}</strong>
+                                <small>
+                                    {episode.shotCount} 个镜头{episode.id === episodeId ? " · 当前核查" : " · 点击查看"}
+                                </small>
+                            </button>
+                        ))}
+                    </nav>
+                    <span className="drama-audit-note drama-audit-count-note">共 {episodes.length} 集 · 逐段核对人物、环境与道具参考配置</span>
                 </div>
-                <span className="drama-audit-note">选择一集读取配置 · 共 {episodes.length} 集</span>
-            </div>
-            <nav className="drama-audit-episodes thin-scrollbar" aria-label="选择核查的集">
-                {episodes.map((episode) => (
-                    <button
-                        type="button"
-                        key={episode.id}
-                        className="drama-audit-episode"
-                        aria-pressed={episode.id === episodeId}
-                        onClick={() => {
-                            setSelectedId(episode.id);
-                            setPreview(undefined);
-                        }}
-                    >
-                        <span>第 {episode.number} 集</span>
-                        <strong>{episode.title || "未命名"}</strong>
-                        <small>
-                            {episode.shotCount} 个镜头{episode.id === episodeId ? " · 当前核查" : " · 点击查看"}
-                        </small>
-                    </button>
-                ))}
-            </nav>
-            {!episodes.length ? (
-                <WorkspaceState compact title="还没有可核查的分集" description="完成分集与分镜后，可在这里核对每一段的资产配置。" />
-            ) : query.isError && !detail ? (
-                <WorkspaceErrorState compact title="本集资产配置读取失败" description={query.error instanceof Error ? query.error.message : "请重试，当前无法判断本集使用了哪些资产。"} onRetry={() => void query.refetch()} />
-            ) : !usage || !detail ? (
-                <WorkspaceLoadingState label={`正在读取第 ${selected?.number} 集的资产配置`} detail="尚未读取的集不会记为零资产。" />
-            ) : (
-                <>
-                    <div className="drama-audit-toolbar">
-                        <Input aria-label="搜索本集资产" placeholder="搜索本集资产" prefix={<Search className="size-4" />} value={search} allowClear onChange={(event) => setSearch(event.target.value)} />
-                        <div className="drama-audit-filters" role="group" aria-label="资产类型">
-                            {(["all", ...KINDS] as const).map((value) => (
-                                <button key={value} type="button" aria-pressed={kind === value} onClick={() => setKind(value)}>
-                                    {value === "all" ? "全部" : KIND_LABEL[value]}
-                                    <span>{value === "all" ? usage.assetCount : usage.counts[value]}</span>
-                                </button>
-                            ))}
+                {!episodes.length ? (
+                    <WorkspaceState compact title="还没有可核查的分集" description="完成分集与分镜后，可在这里核对每一段的资产配置。" />
+                ) : query.isError && !detail ? (
+                    <WorkspaceErrorState compact title="本集资产配置读取失败" description={query.error instanceof Error ? query.error.message : "请重试，当前无法判断本集使用了哪些资产。"} onRetry={() => void query.refetch()} />
+                ) : !usage || !detail ? (
+                    <WorkspaceLoadingState label={`正在读取第 ${selected?.number} 集的资产配置`} detail="尚未读取的集不会记为零资产。" />
+                ) : (
+                    <>
+                        <div className="drama-audit-toolbar">
+                            <Input aria-label="搜索本集资产" placeholder="搜索本集资产" prefix={<Search className="size-4" />} value={search} allowClear onChange={(event) => setSearch(event.target.value)} />
+                            <div className="drama-audit-filters" role="group" aria-label="资产类型">
+                                {(["all", ...KINDS] as const).map((value) => (
+                                    <button key={value} type="button" aria-pressed={kind === value} onClick={() => setKind(value)}>
+                                        {value === "all" ? "全部" : KIND_LABEL[value]}
+                                        <span>{value === "all" ? usage.assetCount : usage.counts[value]}</span>
+                                    </button>
+                                ))}
+                            </div>
+                            <Button aria-pressed={issuesOnly} icon={<AlertCircle className="size-4" />} onClick={() => setIssuesOnly(!issuesOnly)}>
+                                只看待核查
+                            </Button>
                         </div>
-                        <Button aria-pressed={issuesOnly} icon={<AlertCircle className="size-4" />} onClick={() => setIssuesOnly(!issuesOnly)}>
-                            只看待核查
-                        </Button>
-                    </div>
-                    <div className="drama-audit-content thin-scrollbar" aria-busy={query.isFetching}>
-                        {query.isError ? (
-                            <div className="drama-audit-notice" role="alert">
-                                <AlertCircle className="size-4" />
-                                <span>刷新失败，以下为上次读取的配置。</span>
-                                <Button size="small" onClick={() => void query.refetch()}>
-                                    重试
-                                </Button>
-                            </div>
-                        ) : null}
-                        {usage.warnings.length ? (
-                            <div className="drama-audit-notice" role="alert">
-                                <AlertCircle className="size-4" />
-                                <div>
-                                    {usage.warnings.map((warning) => (
-                                        <p key={warning}>{warning}</p>
-                                    ))}
-                                </div>
-                            </div>
-                        ) : null}
-                        <p className="drama-audit-note">以下展示当前配置；历史视频可能使用了不同版本的参考图。未附图的原因请进入对应剧情段查看。</p>
-                        {filteredSegments?.map(({ segment, shots, visibleAssets, issueCount }) => (
-                            <section className="drama-audit-segment" key={segment.id} aria-label={`第 ${segment.index + 1} 段资产配置`}>
-                                <header className="drama-audit-segment-head">
-                                    <span className="drama-audit-segment-index">{String(segment.index + 1).padStart(2, "0")}</span>
-                                    <div className="drama-audit-segment-heading">
-                                        <h3>{segment.title || `第 ${segment.index + 1} 段`}</h3>
-                                        <span>
-                                            {shots.length} 个镜头 · {formatDuration(segment.durationMs)}
-                                            {issueCount ? ` · ${issueCount} 项待核查` : ""}
-                                        </span>
-                                    </div>
-                                    <Button icon={<ArrowUpRight className="size-4" />} onClick={() => onOpenSegment(episodeId, segment.index)}>
-                                        进入剧情段
+                        <div className="drama-audit-content thin-scrollbar" aria-busy={query.isFetching}>
+                            {query.isError ? (
+                                <div className="drama-audit-notice" role="alert">
+                                    <AlertCircle className="size-4" />
+                                    <span>刷新失败，以下为上次读取的配置。</span>
+                                    <Button size="small" onClick={() => void query.refetch()}>
+                                        重试
                                     </Button>
-                                </header>
-                                {visibleAssets.length ? (
-                                    <div className="drama-audit-assets">
-                                        {visibleAssets.map((asset) => (
-                                            <AuditAsset key={asset.key} asset={asset} onOpenCast={onOpenCast} onPreview={setPreview} />
+                                </div>
+                            ) : null}
+                            {usage.warnings.length ? (
+                                <div className="drama-audit-notice" role="alert">
+                                    <AlertCircle className="size-4" />
+                                    <div>
+                                        {usage.warnings.map((warning) => (
+                                            <p key={warning}>{warning}</p>
                                         ))}
                                     </div>
+                                </div>
+                            ) : null}
+                            <p className="drama-audit-note">以下展示当前配置；历史视频可能使用了不同版本的参考图。未附图的原因请进入对应剧情段查看。</p>
+                            {filteredSegments?.map(({ segment, shots, visibleAssets, issueCount }) => (
+                                <section className="drama-audit-segment" key={segment.id} aria-label={`第 ${segment.index + 1} 段资产配置`}>
+                                    <header className="drama-audit-segment-head">
+                                        <span className="drama-audit-segment-index">{String(segment.index + 1).padStart(2, "0")}</span>
+                                        <div className="drama-audit-segment-heading">
+                                            <h3>{segment.title || `第 ${segment.index + 1} 段`}</h3>
+                                            <span>
+                                                {shots.length} 个镜头 · {formatDuration(segment.durationMs)}
+                                                {issueCount ? ` · ${issueCount} 项待核查` : ""}
+                                            </span>
+                                        </div>
+                                        <Button icon={<ArrowUpRight className="size-4" />} onClick={() => onOpenSegment(episodeId, segment.index)}>
+                                            进入剧情段
+                                        </Button>
+                                    </header>
+                                    {visibleAssets.length ? (
+                                        <div className="drama-audit-assets">
+                                            {visibleAssets.map((asset) => (
+                                                <AuditAsset key={asset.key} asset={asset} onOpenCast={onOpenCast} onPreview={setPreview} />
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <p className="drama-audit-note">本段尚未配置资产或参考图，可进入剧情段补充。</p>
+                                    )}
+                                    {shots.length ? (
+                                        <details className="drama-audit-shot-details">
+                                            <summary>
+                                                <Clapperboard className="size-4" />
+                                                查看 {shots.length} 个镜头的资产配置
+                                                <ChevronDown className="size-4" />
+                                            </summary>
+                                            <AuditShots shots={shots} onOpenCast={onOpenCast} />
+                                        </details>
+                                    ) : null}
+                                </section>
+                            ))}
+                            {usage.unassignedShots.length ? (
+                                <section className="drama-audit-segment">
+                                    <header className="drama-audit-segment-head">
+                                        <AlertCircle className="size-4" />
+                                        <div className="drama-audit-segment-heading">
+                                            <h3>{usage.unassignedShots.length} 个镜头尚未关联剧情段</h3>
+                                            <span>保留镜头资产供核查，尚无可对照的段参考请求。</span>
+                                        </div>
+                                    </header>
+                                    <AuditShots shots={usage.unassignedShots} onOpenCast={onOpenCast} />
+                                </section>
+                            ) : null}
+                            {!filteredSegments?.length && !usage.unassignedShots.length ? (
+                                detail.segments.length ? (
+                                    <WorkspaceNoResultsState compact query={search || undefined} title="没有符合筛选的资产" onClear={resetFilters} />
                                 ) : (
-                                    <p className="drama-audit-note">本段尚未配置资产或参考图，可进入剧情段补充。</p>
-                                )}
-                                {shots.length ? (
-                                    <details className="drama-audit-shot-details">
-                                        <summary>
-                                            <Clapperboard className="size-4" />
-                                            查看 {shots.length} 个镜头的资产配置
-                                            <ChevronDown className="size-4" />
-                                        </summary>
-                                        <AuditShots shots={shots} onOpenCast={onOpenCast} />
-                                    </details>
-                                ) : null}
-                            </section>
-                        ))}
-                        {usage.unassignedShots.length ? (
-                            <section className="drama-audit-segment">
-                                <header className="drama-audit-segment-head">
-                                    <AlertCircle className="size-4" />
-                                    <div className="drama-audit-segment-heading">
-                                        <h3>{usage.unassignedShots.length} 个镜头尚未关联剧情段</h3>
-                                        <span>保留镜头资产供核查，尚无可对照的段参考请求。</span>
-                                    </div>
-                                </header>
-                                <AuditShots shots={usage.unassignedShots} onOpenCast={onOpenCast} />
-                            </section>
-                        ) : null}
-                        {!filteredSegments?.length && !usage.unassignedShots.length ? (
-                            detail.segments.length ? (
-                                <WorkspaceNoResultsState compact query={search || undefined} title="没有符合筛选的资产" onClear={resetFilters} />
-                            ) : (
-                                <WorkspaceState compact title="本集还没有分镜资产配置" description="剧本与分镜生成后，这里会显示每一段的角色、环境、道具和参考素材。" />
-                            )
-                        ) : null}
-                    </div>
-                </>
-            )}
-            {preview?.resourceId ? <CanvasImagePreview storageKey={`resource:${preview.resourceId}`} alt={preview.name} onClose={() => setPreview(undefined)} /> : null}
+                                    <WorkspaceState compact title="本集还没有分镜资产配置" description="剧本与分镜生成后，这里会显示每一段的角色、环境、道具和参考素材。" />
+                                )
+                            ) : null}
+                        </div>
+                    </>
+                )}
+                {preview?.resourceId ? <CanvasImagePreview storageKey={`resource:${preview.resourceId}`} alt={preview.name} onClose={() => setPreview(undefined)} /> : null}
+            </div>
         </section>
     );
 }

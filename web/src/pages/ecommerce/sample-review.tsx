@@ -3,7 +3,7 @@ import { Button, Input, Radio } from "antd";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import type { EcommerceDraft, EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
 import { resourceStorageKey } from "@/services/api/resources";
-import { commerceImageAllowsText } from "./workflow";
+import { commerceImageAllowsText, commerceScopedSample } from "./workflow";
 import { commerceGroupLabels, commerceImageGroup } from "./production-groups";
 import "./sample-review.css";
 
@@ -30,9 +30,11 @@ export function SampleReview({
     onEdit?: (request: string) => void;
     onDismiss: () => void;
 }) {
-    const original = draft.references.find((ref) => ref.role === "primary");
+    const sku = image.skuId ? draft.skus.find((item) => item.id === image.skuId) : undefined;
+    const original = draft.references.find((ref) => ref.role === "sku" && ref.resourceId === sku?.resourceId) ?? draft.references.find((ref) => ref.role === "primary");
     const group = image.groupId;
-    const pending = plan.images.filter((entry) => !entry.taskId);
+    const candidate: Sample = { imageId: image.id, taskId: image.taskId!, resourceId, description: "" };
+    const pending = plan.images.filter((entry) => !entry.taskId && commerceScopedSample(plan.images, entry, candidate));
     const remaining = pending.filter((entry) => entry.groupId === group);
     const canScope = Boolean(group && remaining.length && remaining.length < pending.length);
     const [local, setLocal] = useState(canScope && (!plan.sample || Boolean(plan.sample.groupId)));
@@ -41,10 +43,10 @@ export function SampleReview({
     const [error, setError] = useState("");
     const lock = useRef(false);
     const scoped = canScope && local;
-    const sample: Sample = { imageId: image.id, taskId: image.taskId!, resourceId, description: description.trim(), groupId: scoped ? group : undefined };
+    const sample: Sample = { ...candidate, description: description.trim(), groupId: scoped ? group : undefined };
     const notice = warning?.(sample);
     const save = async () => {
-        if (lock.current || !sample.description || disabled || !image.taskId) return;
+        if (lock.current || !pending.length || !sample.description || disabled || !image.taskId) return;
         lock.current = true;
         setBusy(true);
         setError("");
@@ -113,17 +115,25 @@ export function SampleReview({
                         <Radio value={true}>
                             仅{commerceGroupLabels[commerceImageGroup(image, draft)]} · {remaining.length} 张
                         </Radio>
-                        <Radio value={false}>整套余图 · {pending.length} 张</Radio>
+                        <Radio value={false}>
+                            {sku ? "本款余图" : "同语言余图"} · {pending.length} 张
+                        </Radio>
                     </Radio.Group>
                 )}
-                <p>仅影响尚未提交的 {(scoped ? remaining : pending).length} 张图片。返回方案核对费用后再生成。</p>
+                {pending.length ? (
+                    <p>
+                        {sku ? "仅应用于「" + sku.name + "」" : "仅应用于"}同语言的 {(scoped ? remaining : pending).length} 张待制作图片。返回方案核对费用后再生成。
+                    </p>
+                ) : (
+                    <p role="status">当前样稿没有同款、同语言的待制作图片。</p>
+                )}
                 {notice && <p role="status">{notice}</p>}
                 {error && <p role="alert">{error}</p>}
                 <div className="ecs-sample-actions">
                     <Button disabled={busy} onClick={onDismiss}>
                         暂不采用
                     </Button>
-                    <Button type="primary" disabled={disabled || !sample.description} loading={busy} onClick={save}>
+                    <Button type="primary" disabled={disabled || !pending.length || !sample.description} loading={busy} onClick={save}>
                         采用样稿，核对余图
                     </Button>
                 </div>

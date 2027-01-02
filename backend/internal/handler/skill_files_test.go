@@ -27,7 +27,7 @@ func TestSkillPackageFilesEditHTTP(t *testing.T) {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	defer sqlDB.Close()
-	if err := db.AutoMigrate(&model.User{}, &model.AuthSession{}, &model.UserIdentity{}, &model.Skill{}, &model.SkillVersion{}, &model.SkillFile{}, &model.UserSkillState{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.AuthSession{}, &model.UserIdentity{}, &model.Skill{}, &model.SkillEntitlement{}, &model.SkillVersion{}, &model.SkillFile{}, &model.UserSkillState{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"owner", "other"} {
@@ -90,5 +90,55 @@ func TestSkillPackageFilesEditHTTP(t *testing.T) {
 	stale := send("owner", body)
 	if stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), `"reason":"skill_version_conflict"`) || !strings.Contains(stale.Body.String(), success.Data.Skill.VersionID) {
 		t.Fatalf("stale base: %d %s", stale.Code, stale.Body.String())
+	}
+}
+
+func TestSkillPackagePublicDeliveryHTTP(t *testing.T) {
+	router, db, id := skillAuthorizationFixture(t)
+	const admin, member = "skill-admin", "skill-member"
+	base := "/api/skills/" + id
+	var skill model.Skill
+	if err := db.First(&skill, "id = ?", id).Error; err != nil {
+		t.Fatal(err)
+	}
+	edit := `{"baseVersionId":"` + skill.CurrentVersionID + `","operations":[
+		{"op":"write","path":"references/guide.md","content":"Shared guide"},
+		{"op":"write","path":"scripts/check.py","content":"internal_only"},
+		{"op":"write","path":"tests/cases.md","content":"internal_only"},
+		{"op":"write","path":"assets/Scripts/guide.md","content":"internal_only"},
+		{"op":"write","path":"assets/code.ts","content":"internal_only"}
+	]}`
+	if out := skillAuthorizationRequest(router, http.MethodPut, base+"/files", admin, strings.NewReader(edit)); out.Code != http.StatusOK {
+		t.Fatalf("edit package: %d %s", out.Code, out.Body.String())
+	}
+	get := func(actor, suffix string, status int) string {
+		t.Helper()
+		out := skillAuthorizationRequest(router, http.MethodGet, base+suffix, actor, nil)
+		if out.Code != status {
+			t.Fatalf("%s %s: %d %s", actor, suffix, out.Code, out.Body.String())
+		}
+		return out.Body.String()
+	}
+	for _, suffix := range []string{"", "/files", "/file?path=references/guide.md", "/bundle", "/search?q=internal_only"} {
+		body := get(member, suffix, http.StatusOK)
+		for _, field := range []string{`"versionId"`, `"version"`, `"contentHash"`, `"sha256"`, `"sourceType"`, `"syncStatus"`, "internal_only", "scripts/check.py", "tests/cases.md", "Scripts/guide.md", "assets/code.ts"} {
+			if strings.Contains(body, field) {
+				t.Fatalf("%s exposed %q", suffix, field)
+			}
+		}
+	}
+	for _, name := range []string{"scripts/check.py", "tests/cases.md", "assets/Scripts/guide.md", "assets/code.ts"} {
+		get(member, "/file?path="+name, http.StatusBadRequest)
+		get(member, "/file/raw?path="+name, http.StatusBadRequest)
+	}
+	if get(member, "/file/raw?path=references/guide.md", http.StatusOK) != "Shared guide" ||
+		!strings.Contains(get(member, "/bundle", http.StatusOK), "references/guide.md") ||
+		!strings.Contains(get(member, "/search?q=Shared", http.StatusOK), "references/guide.md") {
+		t.Fatal("ordinary users lost access to the guide")
+	}
+	if !strings.Contains(get(admin, "/files", http.StatusOK), `"sha256"`) ||
+		get(admin, "/file/raw?path=scripts/check.py", http.StatusOK) != "internal_only" ||
+		!strings.Contains(get(admin, "/bundle", http.StatusOK), "scripts/check.py") {
+		t.Fatal("administrator lost access to the package")
 	}
 }

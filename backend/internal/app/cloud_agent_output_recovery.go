@@ -18,7 +18,7 @@ func cloudAgentOutputViolation(text string, callCount int) string {
 }
 
 func (s *Service) correctCloudAgentOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime, violation string) error {
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+	return s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		state.Canonical.Messages = append(state.Canonical.Messages, cloudAgentRuntimeMessage(cloudAgentRuntimeContext{
 			Kind: cloudAgentContextInvalidOutput, Detail: violation,
 			MaxOutputBytes: cloudAgentMaxOutputBytes, MaxToolCalls: cloudAgentMaxToolCalls,
@@ -46,7 +46,7 @@ func cloudAgentTruncatedArgumentsContext(task *model.Task) cloudAgentRuntimeCont
 }
 
 func (s *Service) correctCloudAgentTruncatedCalls(run *model.CloudAgentExecution, state *cloudAgentRuntime, task *model.Task) error {
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+	return s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		state.Canonical.Messages = append(state.Canonical.Messages, cloudAgentRuntimeMessage(cloudAgentTruncatedArgumentsContext(task)))
 		state.ActiveTaskID = ""
 		state.Calls = nil

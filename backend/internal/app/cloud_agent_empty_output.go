@@ -20,7 +20,7 @@ func cloudAgentEmptyModelOutput(task *model.Task) bool {
 }
 
 func (s *Service) correctCloudAgentEmptyOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+	return s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		state.EmptyOutputNudged++
 		state.Canonical.Messages = append(state.Canonical.Messages, cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextEmptyOutput}))
 		state.ActiveTaskID = ""
@@ -33,7 +33,7 @@ func (s *Service) correctCloudAgentEmptyOutput(run *model.CloudAgentExecution, s
 // correctCloudAgentEmptyOutputEscalation 是空输出的兜底：催办无效时关掉上游思考并放大输出预算，
 // 重新发同一步（不追加催办消息，避免模型误以为出现了新任务）。
 func (s *Service) correctCloudAgentEmptyOutputEscalation(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+	return s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		state.EmptyOutputEscalated++
 		state.ForceThinkingOff = true
 		state.BoostStepOutputBudget = true

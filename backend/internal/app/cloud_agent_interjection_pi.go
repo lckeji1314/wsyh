@@ -19,12 +19,12 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"log"
 	"strings"
-	"time"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -68,6 +68,7 @@ func cloudAgentPiDeliverInterjections(runID string, state *cloudAgentRuntime) []
 		texts = append(texts, content)
 	}
 	state.PendingInterjections = nil
+	state.reviewPlanAfterInterjection(runID)
 	return texts
 }
 
@@ -152,8 +153,16 @@ func cloudAgentPiRunAtFinalAnswer(state *cloudAgentRuntime) bool {
 // 想再开一步）不满足最终回答边界，保持原有失败路径。收尾后运行时以模型步失败
 // 退出，failPiRunner 看到终态不会再写状态。
 func (s *Service) settleCloudAgentPiFinalAnswer(userID, runID string) {
+	s.settleCloudAgentPiFinalAnswerContext(context.Background(), userID, runID)
+}
+
+func (s *Service) settleCloudAgentPiFinalAnswerContext(ctx context.Context, userID, runID string) {
+	repo := s.repo.WithCloudAgentRunnerContext(ctx)
 	for attempt := 0; attempt < cloudAgentInterjectionAttempts; attempt++ {
-		run, err := s.repo.CloudAgent(userID, runID)
+		if ctx.Err() != nil {
+			return
+		}
+		run, err := repo.CloudAgent(userID, runID)
 		if err != nil {
 			log.Printf("pi final answer settle load run %s failed: %v", runID, err)
 			return
@@ -169,7 +178,7 @@ func (s *Service) settleCloudAgentPiFinalAnswer(userID, runID string) {
 		if !cloudAgentPiRunAtFinalAnswer(&state) {
 			return
 		}
-		err = s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		err = repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 			if cloudAgentRunTerminal(current.Status) || current.Status == "waiting_approval" || current.Status == "waiting_user" {
 				return nil
 			}
@@ -178,7 +187,7 @@ func (s *Service) settleCloudAgentPiFinalAnswer(userID, runID string) {
 				return cloudAgentSave(current, &state)
 			}
 			current.Status = "completed"
-			state.event(runID, "run_completed", map[string]any{"text": "Agent 已完成", "timestamp": time.Now().Unix()})
+			state.event(runID, "run_completed", agentDeliveryCompletionPayload(&state))
 			return cloudAgentSave(current, &state)
 		})
 		if !errors.Is(err, repository.ErrCreationConflict) {

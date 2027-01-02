@@ -44,7 +44,16 @@ func TestCloudAgentPiProviderContextOverflowReleasesStep(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&model.Task{}).Where("id = ?", taskID).Update("status", model.TaskStatusFailed).Error; err != nil {
+	task, err := s.repo.TaskForUser("user", taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repo.RefundBillingOrder(task.BillingOrderID, "上下文超限，已确认未派发"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Task{}).Where("id = ?", taskID).Updates(map[string]any{
+		"status": model.TaskStatusFailed, "execution_diagnostic_json": `{"code":"context_length_exceeded","submissionOutcome":"not_submitted","retryClass":"correct_input"}`,
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	select {

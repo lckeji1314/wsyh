@@ -35,6 +35,8 @@ writeFileSync(join(dir, "scope.ts"), 'export const getActiveUserScope = () => "t
 writeFileSync(
     join(dir, "conversations.ts"),
     readFileSync(new URL("services/cloud-agent-conversations.ts", root), "utf8")
+        .replace('"@/lib/canvas/agent-production"', JSON.stringify(fileURLToPath(new URL("lib/canvas/agent-production.ts", root))))
+        .replace('"@/lib/canvas/agent-target-scope"', JSON.stringify(fileURLToPath(new URL("lib/canvas/agent-target-scope.ts", root))))
         .replace('"@/lib/localforage-storage"', JSON.stringify(storagePath))
         .replace('"@/lib/user-scope"', JSON.stringify(join(dir, "scope.ts")))
         .replace('"@/lib/agent-page-context"', JSON.stringify(fileURLToPath(new URL("lib/agent-page-context.ts", root))))
@@ -66,6 +68,7 @@ writeFileSync(join(dir, "launch-routes.ts"), "export const workspaceTeamId = nul
 writeFileSync(
     join(dir, "launch.ts"),
     readFileSync(new URL("services/canvas-agent-launch.ts", root), "utf8")
+        .replaceAll('"@/i18n"', JSON.stringify(fileURLToPath(new URL("i18n/index.ts", root))))
         .replaceAll('"@/lib/localforage-storage"', JSON.stringify(storagePath))
         .replaceAll('"@/lib/client-id"', JSON.stringify(fileURLToPath(new URL("lib/client-id.ts", root))))
         .replaceAll('"@/constant/canvas"', JSON.stringify(fileURLToPath(new URL("constant/canvas.ts", root))))
@@ -166,6 +169,61 @@ function observe(options: { timeoutMs?: number; after?: number } = {}) {
 }
 
 describe("Agent SSE recovery", () => {
+    it("updates delivery and reservations without advancing the cursor or accepting older snapshots", async () => {
+        const cursors: string[] = [];
+        const delivery = { status: "partial", summary: "待复核一项", items: [{ tool: "generate_media", callId: "image", status: "unknown", outputIndex: 0 }] };
+        const receipt = frame("agent_event", { runId: "run", eventId: "run:1", seq: 1, type: "delivery_updated", payload: { delivery } });
+        const budgetSummary = { costKnown: false, unknownCostTasks: 1 };
+        const recoveryOptions = [{ action: "query_original", callId: "image" }];
+        const targetScope = { kind: "nodes", mode: "edit", nodeIds: ["x"], canvasRevision: 3 };
+        globalThis.fetch = (async (url) => {
+            cursors.push(new URL(String(url)).searchParams.get("after")!);
+            if (cursors.length === 1) return stream(receipt + snapshot("running", { revision: 5, delivery, budgetSummary, targetScope }));
+            return stream(receipt + snapshot("completed", { revision: 4, spentCredits: 0 }) + snapshot("completed", { revision: 6, delivery, recoveryOptions, budgetSummary, targetScope }));
+        }) as typeof fetch;
+        const result = observe();
+        expect(await result.done).toBeUndefined();
+        expect(cursors).toEqual(["0", "1"]);
+        expect(result.events.filter((e) => e.seq > 0)).toHaveLength(1);
+        const statuses = result.events.filter((e) => e.type === "run_status");
+        expect(statuses.map((e) => api.agentEventPayload(e).revision)).toEqual([5, 6]);
+        expect(statuses.every((e) => e.seq === 0)).toBe(true);
+        expect(api.agentEventPayload(statuses[1])).toMatchObject({ delivery, targetScope, budgetSummary, recoveryOptions });
+        expect(api.agentEventPayload(statuses[1]).spentCredits).toBeUndefined();
+    });
+
+    it("sends only the server recovery selector, requires a positive revision and never repeats an ambiguous POST", async () => {
+        const requests: unknown[][] = [];
+        const request = { expectedRevision: 4, action: "query_original" as const, callId: "call", stepId: "item", idempotencyKey: "stable-key" };
+        const signal = new AbortController().signal;
+        transport.http.post = async (...args: unknown[]) => {
+            requests.push(args);
+            return { action: "query_original", runId: "run/id", revision: 5, status: "pending", message: "待核对" };
+        };
+        await expect(api.recoverAgentRun("run/id", { ...request, expectedRevision: 0 }, signal)).rejects.toThrow();
+        const forged = { ...request, orderId: "not-allowed", maxCredits: 500 };
+        expect((await api.recoverAgentRun("run/id", forged, signal)).status).toBe("pending");
+        expect(requests).toEqual([["/agent/runs/run%2Fid/recovery", request, { signal, timeout: 20_000 }]]);
+        transport.http.post = async (...args: unknown[]) => {
+            requests.push(args);
+            throw Object.assign(new Error("lost receipt"), { retryable: true });
+        };
+        await expect(api.recoverAgentRun("run/id", request)).rejects.toThrow("lost receipt");
+        expect(requests).toHaveLength(2);
+    });
+
+    it("keeps skill evaluation scoped and does not count legacy usage as evaluated", async () => {
+        const calls: unknown[][] = [];
+        transport.http.get = async (...args: unknown[]) => {
+            calls.push(args);
+            return { scannedRuns: 6, searchCalls: 1, skills: [] };
+        };
+        const signal = new AbortController().signal;
+        await expect(api.getAgentSkillUsage(" ", signal)).rejects.toThrow();
+        expect(await api.getAgentSkillUsage("session", signal)).toMatchObject({ evaluations: [], unattributedRuns: 6 });
+        expect(calls).toEqual([["/agent/skills/usage", { params: { runId: "session" }, signal, timeout: 15_000 }]]);
+    });
+
     it("sends the user's final image settings with the approval and keeps cancellation", async () => {
         const requests: unknown[][] = [];
         transport.http.post = async (...args: unknown[]) => {
@@ -310,6 +368,23 @@ function localConversation(id: string, updatedAt: string, draft = ""): CloudAgen
 }
 
 describe("Agent conversation storage across tabs", () => {
+    it("keeps a locked draft across reload and isolates a corrupt selection instead of restoring an unrestricted prompt", async () => {
+        const selected = localConversation("locked", "2026-11-30T00:00:01Z", "只更改这里");
+        selected.draftTarget = { canvasId: "scene", targetScope: { mode: "edit", kind: "nodes", canvasRevision: 2, nodeIds: ["actor"] } };
+        const other = localConversation("unrelated", "2026-11-30T00:00:02Z", "旧版草稿");
+        await conversations.saveCloudAgentConversations(selected.id, [selected, other]);
+        expect((await conversations.loadCloudAgentConversations()).conversations[0].draftTarget).toEqual(selected.draftTarget);
+        const key = [...storage.data.keys()][0];
+        const document = JSON.parse(storage.data.get(key));
+        document.conversations[0].draftTarget.targetScope.nodeIds = [];
+        storage.data.set(key, JSON.stringify(document));
+        const [blocked, untouched] = (await conversations.loadCloudAgentConversations()).conversations;
+        expect(blocked.draftTarget).toBeUndefined();
+        expect(blocked.draft).toBeUndefined();
+        expect(blocked.messages.at(-1)?.text).toContain("只更改这里");
+        expect(untouched.draft).toBe(other.draft);
+    });
+
     it("merges stale snapshots without overwriting another tab or reviving explicit deletions", async () => {
         const first = localConversation("first", "2026-11-30T00:00:01Z", "旧草稿");
         await conversations.saveCloudAgentConversations(first.id, [first]);
@@ -595,6 +670,32 @@ describe("Agent admission replay and durable pending records", () => {
         }
     });
 
+    it("recovers the exact locked region and selected product output, rejecting damaged persisted scope", async () => {
+        const targetScope = { kind: "region" as const, mode: "edit" as const, canvasRevision: 7, rect: { x: -10, y: 20, width: 800, height: 900 }, nodeIds: Array.from({ length: 12 }, (_, i) => "node-" + i) };
+        const professionalSources = [{ type: "ecommerce" as const, id: "item", variantId: "slot", outputIndex: 0 }];
+        const request = { ...input, canvasId: "canvas", contextScope: ["canvas"], targetScope, professionalSources };
+        const pending = { fingerprint: "original", key: request.idempotencyKey, request };
+        await conversations.saveCloudAgentPendingSubmission("scope", pending);
+        expect((await conversations.loadCloudAgentPendingSubmission("scope"))?.request).toEqual(request);
+        const key = [...storage.data.keys()][0];
+        for (const patch of [{ targetScope: { ...targetScope, canvasRevision: 0 } }, { professionalSources: [{ ...professionalSources[0], outputIndex: -1 }] }]) {
+            storage.data.set(key, JSON.stringify({ ...pending, request: { ...request, ...patch } }));
+            await expect(conversations.loadCloudAgentPendingSubmission("scope")).rejects.toThrow("已暂停本对话发送");
+        }
+    });
+
+    it("keeps the explicit production grant version and rejects damaged budget identity", async () => {
+        const production = { id: "work", kind: "ad" as const, goal: "拍摄 30 秒广告", revision: 4, maxCredits: 100 };
+        const request = { ...input, production };
+        const pending = { fingerprint: "original", key: input.idempotencyKey, request, parentRunId: "parent" };
+        await conversations.saveCloudAgentPendingSubmission("production", pending);
+        expect((await conversations.loadCloudAgentPendingSubmission("production"))?.request).toEqual(request);
+        const key = [...storage.data.keys()][0];
+        for (const patch of [{ revision: 0 }, { maxCredits: 0 }, { id: undefined }]) {
+            storage.data.set(key, JSON.stringify({ ...pending, request: { ...request, production: { ...production, ...patch } } }));
+            await expect(conversations.loadCloudAgentPendingSubmission("production")).rejects.toThrow("已暂停本对话发送");
+        }
+    });
     it("restores the full original request and message identity, isolated by conversation", async () => {
         const pending = { fingerprint: "fingerprint", key: input.idempotencyKey, request: input, parentRunId: "parent", messageId: "bubble" };
         await conversations.saveCloudAgentPendingSubmission("conversation", pending);

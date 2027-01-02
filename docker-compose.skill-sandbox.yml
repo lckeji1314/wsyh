@@ -3,7 +3,8 @@
 services:
   backend:
     environment:
-      CANVAS_SKILL_PYTHON_ENABLED: "${CANVAS_SKILL_PYTHON_ENABLED:-false}"
+      # 技能包程序已暂停，旧环境变量不能恢复执行。
+      CANVAS_SKILL_PYTHON_ENABLED: "false"
       CANVAS_SKILL_PYTHON_WORKER_UID: "${CANVAS_SKILL_PYTHON_WORKER_UID:?configure the dedicated worker UID}"
     group_add:
       - "${CANVAS_SKILL_PYTHON_WORKER_GID:?configure the dedicated IPC group GID}"

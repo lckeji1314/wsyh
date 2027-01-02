@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { useState } from "react";
 import "./image-size-picker.css";
 import { Input, Button } from "antd";
@@ -121,7 +122,7 @@ export function ImageSizePicker({
                 if (first) select(first);
             }
         } catch (reason) {
-            setError(reason instanceof Error ? reason.message : "尺寸格式无效");
+            setError(reason instanceof Error ? reason.message : translate("create.imageOptions.invalidSize"));
         }
     };
     const applyCustom = () => {
@@ -131,7 +132,7 @@ export function ImageSizePicker({
                 return;
             }
             const match = custom.trim().match(/^(\d+)\s*[x×]\s*(\d+)$/i);
-            if (!match) throw new Error("输入比例 16:9，或像素 1824x1024");
+            if (!match) throw new Error(translate("create.imageOptions.enterRatioOrSize"));
             const width = Number(match[1]),
                 height = Number(match[2]);
             if (profile.size.parameter === "aspect_ratio") {
@@ -148,27 +149,40 @@ export function ImageSizePicker({
             };
             select(preset);
         } catch (reason) {
-            setError(reason instanceof Error ? reason.message : "尺寸格式无效");
+            setError(reason instanceof Error ? reason.message : translate("create.imageOptions.invalidSize"));
         }
     };
     if (profile.size.parameter === "none")
         return profile.resolution.supported ? (
             <div className="image-size-picker">
-                <div className="image-size-label">分辨率</div>
+                <div className="image-param-header">
+                    <span className="image-param-title image-size-label">{translate("library.tasks.params.resolution")}</span>
+                    {imageResolution ? <span className="image-param-current">{imageResolution.toLowerCase() === "auto" ? translate("canvasB.common.auto") : imageResolution.toUpperCase()}</span> : null}
+                </div>
                 <div className="image-size-tiers">
                     {profile.resolution.values.map((value) => (
                         <button type="button" key={value} aria-pressed={value === imageResolution} disabled={Boolean(canSelectResolution && !canSelectResolution(value))} onClick={() => onChange(size, undefined, value)}>
-                            {value.toUpperCase()}
+                            {value.toLowerCase() === "auto" ? translate("canvasB.common.auto") : value.toUpperCase()}
                         </button>
                     ))}
                 </div>
             </div>
         ) : null;
+    const activeResolutionValue = profile.resolution.supported
+        ? profile.resolution.values.find((value) => value === imageResolution || (imageResolution === undefined && size !== "auto" && active?.tier === value))
+        : size !== "auto"
+          ? visibleTiers.find((value) => active?.tier === value)
+          : undefined;
+    const activeResolutionSummary = activeResolutionValue ? (activeResolutionValue.toLowerCase() === "auto" ? translate("canvasB.common.auto") : activeResolutionValue.toUpperCase()) : undefined;
+    const activeRatioSummary = size === "auto" ? translate("canvasB.common.auto") : active?.ratio || (size.includes(":") ? size : undefined);
     return (
         <div className="image-size-picker">
             {profile.resolution.supported ? (
-                <>
-                    <div className="image-size-label">分辨率</div>
+                <div className="image-param-section">
+                    <div className="image-param-header">
+                        <span className="image-param-title image-size-label">{translate("library.tasks.params.resolution")}</span>
+                        {activeResolutionSummary ? <span className="image-param-current">{activeResolutionSummary}</span> : null}
+                    </div>
                     <div className="image-size-tiers">
                         {profile.resolution.values.map((value) => (
                             <button
@@ -182,22 +196,31 @@ export function ImageSizePicker({
                                     else onChange(size, undefined, value);
                                 }}
                             >
-                                {value.toUpperCase()}
+                                {value.toLowerCase() === "auto" ? translate("canvasB.common.auto") : value.toUpperCase()}
                             </button>
                         ))}
                     </div>
-                </>
+                </div>
             ) : (!ungrouped || imageResolutionUsesQuality(profile)) && visibleTiers.length && (profile.size.parameter === "size" || !profile.quality.supported || imageResolutionUsesQuality(profile)) ? (
-                <>
-                    <div className="image-size-label">分辨率</div>
+                <div className="image-param-section">
+                    <div className="image-param-header">
+                        <span className="image-param-title image-size-label">{translate("library.tasks.params.resolution")}</span>
+                        {activeResolutionSummary ? <span className="image-param-current">{activeResolutionSummary}</span> : null}
+                    </div>
                     <div className="image-size-tiers">
                         {visibleTiers.map((value) => (
                             <button type="button" key={value} aria-pressed={size !== "auto" && active?.tier === value} onClick={() => changeTier(value)}>
-                                {value.toUpperCase()}
+                                {value.toLowerCase() === "auto" ? translate("canvasB.common.auto") : value.toUpperCase()}
                             </button>
                         ))}
                     </div>
-                </>
+                </div>
+            ) : null}
+            {choices.length ? (
+                <div className="image-param-header">
+                    <span className="image-param-title image-size-label">{translate("create.imageOptions.aspectRatio")}</span>
+                    {activeRatioSummary ? <span className="image-param-current">{activeRatioSummary}</span> : null}
+                </div>
             ) : null}
             {profile.size.values.includes("auto") ? (
                 <button
@@ -209,10 +232,9 @@ export function ImageSizePicker({
                         onChange("auto");
                     }}
                 >
-                    自动尺寸
+                    {translate("create.imageOptions.autoSize")}
                 </button>
             ) : null}
-            {choices.length ? <div className="image-size-label">宽高比</div> : null}
             <div className="image-size-ratios">
                 {choices.map((preset) => {
                     const hint = ratioHint?.(preset.ratio);
@@ -224,24 +246,32 @@ export function ImageSizePicker({
                             aria-pressed={size !== "auto" && active?.size === preset.size && active?.tier === tier}
                             onClick={() => select(preset)}
                         >
-                            <span className="image-size-ratio-icon" style={{ width: 24 * Math.min(1, preset.width / preset.height), height: 24 * Math.min(1, preset.height / preset.width) }} />
+                            <span
+                                className="image-size-ratio-icon"
+                                style={{
+                                    width: Math.max(7, Math.round(20 * Math.min(1, preset.width / preset.height))),
+                                    height: Math.max(7, Math.round(20 * Math.min(1, preset.height / preset.width))),
+                                }}
+                            />
                             <span>{preset.ratio}</span>
                             {hint ? <small className="image-size-ratio-hint">{hint.label}</small> : null}
                         </button>
                     );
                 })}
             </div>
-            {!choices.length ? <p className="image-size-hint">未配置预设尺寸{profile.size.allowCustom ? "，可输入自定义比例或尺寸" : ""}</p> : null}
+            {!choices.length ? <p className="image-size-hint">{translate(profile.size.allowCustom ? "create.imageOptions.noPresetCustom" : "create.imageOptions.noPreset")}</p> : null}
             <output aria-live="polite" className="image-size-output">
-                {size === "auto" || !size ? "尺寸由模型决定" : active ? `${active.ratio} · ${active.width} × ${active.height} px` : size.replace("x", " × ")}
+                {size === "auto" || !size ? translate("create.imageOptions.modelSize") : active ? `${active.ratio} · ${active.width} × ${active.height} px` : size.replace("x", " × ")}
             </output>
-            {profile.size.parameter === "aspect_ratio" ? <p className="image-size-hint">尺寸为换算参考，实际像素由模型决定{!imageResolutionUsesQuality(profile) && visibleTiers.length <= 1 ? "；当前协议未配置独立分辨率" : ""}。</p> : null}
+            {profile.size.parameter === "aspect_ratio" ? (
+                <p className="image-size-hint">{translate(!imageResolutionUsesQuality(profile) && visibleTiers.length <= 1 ? "create.imageOptions.estimatedSizeFixed" : "create.imageOptions.estimatedSize")}</p>
+            ) : null}
             {profile.size.allowCustom ? (
                 <details className="image-size-custom">
-                    <summary>自定义比例或尺寸</summary>
+                    <summary>{translate("create.imageOptions.customSize")}</summary>
                     <div className="image-size-custom-input">
-                        <Input aria-label="自定义比例或尺寸" placeholder="16:9 或 1824x1024" value={custom} onChange={(event) => setCustom(event.target.value)} onPressEnter={applyCustom} />
-                        <Button onClick={applyCustom}>应用</Button>
+                        <Input aria-label={translate("create.imageOptions.customSize")} placeholder={translate("create.imageOptions.sizePlaceholder")} value={custom} onChange={(event) => setCustom(event.target.value)} onPressEnter={applyCustom} />
+                        <Button onClick={applyCustom}>{translate("canvasB.common.apply")}</Button>
                     </div>
                 </details>
             ) : null}

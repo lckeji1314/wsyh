@@ -12,22 +12,23 @@ import (
 
 // AgentSkillCatalogEntry 是 Agent 技能目录与检索使用的技能元数据，不含正文。
 type AgentSkillCatalogEntry struct {
-	SkillID     string     `json:"skillId"`
-	Name        string     `json:"name"`
-	Description string     `json:"description"`
-	Tag         string     `json:"tag"`
-	VersionID   string     `json:"versionId"`
-	Version     string     `json:"version"`
-	ContentHash string     `json:"contentHash"`
-	FileCount   int        `json:"fileCount"`
-	SortWeight  int        `json:"sortWeight"`
-	Owned       bool       `json:"owned"`
-	Installed   bool       `json:"installed"`
-	AgentMode   string     `json:"agentMode"`
-	UseCount    int64      `json:"useCount"`
-	LastUsedAt  *time.Time `json:"lastUsedAt,omitempty"`
-	InstalledAt *time.Time `json:"installedAt,omitempty"`
-	AddedCount  int64      `json:"addedCount,omitempty"`
+	SkillID          string     `json:"skillId"`
+	Name             string     `json:"name"`
+	Description      string     `json:"description"`
+	Tag              string     `json:"tag"`
+	VersionID        string     `json:"versionId"`
+	Version          string     `json:"version"`
+	ContentHash      string     `json:"contentHash"`
+	FileCount        int        `json:"fileCount"`
+	SortWeight       int        `json:"sortWeight"`
+	Owned            bool       `json:"owned"`
+	Installed        bool       `json:"installed"`
+	PurchaseRequired bool       `json:"-"`
+	AgentMode        string     `json:"agentMode"`
+	UseCount         int64      `json:"useCount"`
+	LastUsedAt       *time.Time `json:"lastUsedAt,omitempty"`
+	InstalledAt      *time.Time `json:"installedAt,omitempty"`
+	AddedCount       int64      `json:"addedCount,omitempty"`
 }
 
 // NormalizeSkillAgentMode 把空值和未知值都归为 auto，只有显式 manual 才退出自动发现。
@@ -42,7 +43,8 @@ func agentSkillCatalogEntry(userID string, row repository.AgentSkillCatalogRow) 
 	return AgentSkillCatalogEntry{
 		SkillID: row.ID, Name: strings.TrimSpace(row.Name), Description: strings.TrimSpace(row.Description), Tag: row.Tag,
 		VersionID: row.CurrentVersionID, Version: row.VersionLabel, ContentHash: row.ContentHash, FileCount: row.FileCount,
-		SortWeight: row.SortWeight, Owned: row.OwnerID == userID, Installed: row.OwnerID == userID || row.Added, AgentMode: NormalizeSkillAgentMode(row.AgentMode),
+		SortWeight: row.SortWeight, Owned: row.OwnerID == userID, AgentMode: NormalizeSkillAgentMode(row.AgentMode),
+		Installed: !row.PurchaseRequired && (row.OwnerID == userID || row.Added), PurchaseRequired: row.PurchaseRequired,
 		UseCount: row.AgentUseCount, LastUsedAt: row.AgentLastUsedAt, InstalledAt: row.InstalledAt, AddedCount: row.InitialAddedCount,
 	}
 }
@@ -124,6 +126,9 @@ func (s *Service) SetSkillAgentMode(userID, id, mode string) (*SkillItem, error)
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireSkillUnlocked(userID, skill); err != nil {
+		return nil, err
+	}
 	state, err := s.skillState(userID, skill.ID)
 	if err != nil {
 		return nil, err
@@ -152,7 +157,7 @@ func (s *Service) RecordSkillAgentUse(userID string, skillIDs []string) error {
 }
 
 // SkillVersionTextPaths 返回技能版本中可供 Agent 读取的文本文件路径（含 SKILL.md）。
-// 二进制和脚本文件不列出：Agent 只读取文字资料，从不执行包内文件。
+// 文件阅读与脚本审批分开，不能把脚本或测试目录作为阅读资料。
 func (s *Service) SkillVersionTextPaths(versionIDs []string) (map[string][]string, error) {
 	rows, err := s.repo.SkillFilePathsByVersionIDs(versionIDs)
 	if err != nil {
@@ -173,10 +178,24 @@ func (s *Service) SkillVersionTextPaths(versionIDs []string) (map[string][]strin
 
 // AgentReadableSkillPath 是 Agent 可读文件的唯一判定：只读 Markdown、纯文本和 JSON。
 func AgentReadableSkillPath(filePath string) bool {
+	if internalSkillPath(filePath) {
+		return false
+	}
 	switch strings.ToLower(path.Ext(filePath)) {
 	case ".md", ".txt", ".json":
 		return true
 	default:
 		return false
 	}
+}
+
+func (s *Service) SkillDocumentForAgent(userID, skillID, filePath string) (*SkillPackageFileContent, error) {
+	if !AgentReadableSkillPath(filePath) {
+		return nil, kernel.BadAuthRequest("技能文件不可读")
+	}
+	snapshot, err := s.loadSkillPackageSnapshot(userID, skillID)
+	if err != nil {
+		return nil, err
+	}
+	return s.skillPackageFileContent(snapshot, filePath)
 }

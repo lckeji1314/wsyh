@@ -1,20 +1,19 @@
 import { PaymentBrandIcon } from "@/components/payment-brand-icons";
-import { Callout } from "@/pages/admin/ui/controls";
-import { App, Button, ColorPicker, DatePicker, Form, Input, InputNumber, Tabs, Typography } from "antd";
+import { AdminSegmented, Callout, Switch } from "@/pages/admin/ui/controls";
+import { App, Button, DatePicker, Form, Input, InputNumber, Tabs, Typography, type FormInstance } from "antd";
 import { AdminDrawer } from "@/pages/admin/ui/overlays";
 import { AdminFieldTag, AdminRecordCell, AdminRecordFacts, AdminRecordTime } from "../ui/record";
-import { Switch } from "@/pages/admin/ui/controls";
 import type { ColumnsType } from "antd/es/table";
 import dayjs, { type Dayjs } from "dayjs";
 import { Eye, Plus, RefreshCw, Search, Settings2, TicketCheck, XCircle } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { PaginationBar } from "@/pages/admin/components/admin-ui";
 import { WalletProductPreviewCard } from "@/components/layout/workspace-wallet-topup";
 import { paymentOrderGrantLabel } from "@/lib/payment-order-grant";
-import { normalizeTopupCardTheme, topupBadgeForeground } from "@/lib/topup-product";
+import { useThemeStore, type ThemeName } from "@/stores/use-theme-store";
 import {
     closeAdminPaymentOrder,
     exportAdminPaymentOrders,
@@ -44,7 +43,6 @@ import {
     type TopupCardTheme,
     type TopupProduct,
     type TopupProductInput,
-    type TopupPromotionDisplay,
 } from "@/services/api/payments";
 
 import { AdminPageFrame } from "../components/admin-shell";
@@ -52,11 +50,10 @@ import { AdminDataTable, AdminExportButton, AdminFilterChip, AdminFilterField, A
 import { AdminUserDetailDrawer } from "../components/admin-user-detail-drawer";
 import { PaymentInvoicesPanel } from "./payment-invoices-panel";
 import "./payments-page.css";
-import { MembershipCardsPanel } from "./membership-cards-panel";
 import { Select } from "@/components/ui/base/select";
 
 const RedemptionCodesPanel = lazy(() => import("../components/redemption-codes-panel"));
-const PAYMENT_TAB_KEYS = new Set(["providers", "products", "membership", "redemption", "orders", "invoices", "reconciliation"]);
+const PAYMENT_TAB_KEYS = new Set(["providers", "products", "redemption", "orders", "invoices", "reconciliation"]);
 
 type ProviderFormValues = {
     enabled: boolean;
@@ -75,15 +72,14 @@ type ProductFormValues = {
     storageGB?: number;
     bonusStorageGB?: number;
     referenceAmountYuan?: number;
-    promotionDisplay: TopupPromotionDisplay;
     badgeText?: string;
-    badgeColor?: string;
-    featured: boolean;
     cardTheme: TopupCardTheme;
+    featured: boolean;
     subtitle?: string;
-    perksText?: string;
+    usageEstimate?: string;
     urgencyText?: string;
     showUnitValue: boolean;
+    perksText?: string;
     storageDurationMode?: "permanent" | "days";
     storageDurationDays?: number;
     enabled: boolean;
@@ -102,6 +98,13 @@ function splitConfigList(value?: string) {
         .map((item) => item.trim())
         .filter(Boolean);
 }
+
+const cardThemeLabels: Record<TopupCardTheme, string> = {
+    standard: "标准简约",
+    popular: "主推优选",
+    flash: "限时特惠",
+    vip: "尊享黑金",
+};
 
 const paymentOrderStatus: Record<string, { label: string; tone: "neutral" | "success" | "warning" | "error" | "info" }> = {
     created: { label: "创建中", tone: "info" },
@@ -163,15 +166,12 @@ export default function AdminPaymentsPage() {
     const [providerForm] = Form.useForm<ProviderFormValues>();
 
     const [productDrawer, setProductDrawer] = useState<TopupProduct | null | undefined>();
-    const [productPreviewCollapsed, setProductPreviewCollapsed] = useState(false);
     const [productSaving, setProductSaving] = useState(false);
     const [productForm] = Form.useForm<ProductFormValues>();
-    const selectedPromotion = Form.useWatch("promotionDisplay", productForm) || "none";
     const selectedProductStrategy = Form.useWatch("saleStrategy", productForm) || "unlimited";
     const selectedProductKind = Form.useWatch("kind", productForm) || "credits";
     const selectedStorageDurationMode = Form.useWatch("storageDurationMode", productForm) || "permanent";
     const selectedProductCurrency: PaymentCurrency = Form.useWatch("currency", productForm) || defaultCurrency;
-    const watchedProductValues = Form.useWatch([], productForm);
 
     const [orders, setOrders] = useState<AdminPaymentOrder[]>([]);
     const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
@@ -375,23 +375,22 @@ export default function AdminPaymentsPage() {
             product
                 ? {
                       name: product.name,
-                      kind: product.kind || "credits",
-                      currency: product.currency || "CNY",
+                      kind: product.kind,
+                      currency: product.currency,
                       amountYuan: product.amountFen / 100,
-                      credits: product.kind === "storage" ? undefined : (product.creditsMicrocredits - product.bonusCreditsMicrocredits) / 1_000_000,
+                      credits: product.kind === "credits" ? product.creditsMicrocredits / 1_000_000 : undefined,
                       bonusCredits: product.bonusCreditsMicrocredits / 1_000_000,
-                      storageGB: product.kind === "storage" ? (product.storageBytes - product.bonusStorageBytes) / 1024 ** 3 : undefined,
+                      storageGB: product.kind === "storage" ? product.storageBytes / 1024 ** 3 : undefined,
                       bonusStorageGB: product.bonusStorageBytes / 1024 ** 3,
                       referenceAmountYuan: product.referenceAmountFen ? product.referenceAmountFen / 100 : undefined,
-                      promotionDisplay: product.promotionDisplay,
                       badgeText: product.badgeText,
-                      badgeColor: product.badgeColor || "#D5B574",
+                      cardTheme: product.cardTheme || "standard",
                       featured: product.featured,
-                      cardTheme: normalizeTopupCardTheme(product.cardTheme),
                       subtitle: product.subtitle || "",
-                      perksText: (product.perks || []).join("\n"),
+                      usageEstimate: product.usageEstimate || "",
                       urgencyText: product.urgencyText || "",
                       showUnitValue: Boolean(product.showUnitValue),
+                      perksText: (product.perks || []).join("\n"),
                       storageDurationMode: product.storageDurationDays ? "days" : "permanent",
                       storageDurationDays: product.storageDurationDays || undefined,
                       enabled: product.enabled,
@@ -413,15 +412,14 @@ export default function AdminPaymentsPage() {
                       bonusCredits: 0,
                       storageGB: 10,
                       bonusStorageGB: 0,
-                      promotionDisplay: "none",
                       badgeText: "",
-                      badgeColor: "#D5B574",
-                      featured: false,
                       cardTheme: "standard",
+                      featured: false,
                       subtitle: "",
-                      perksText: "",
+                      usageEstimate: "",
                       urgencyText: "",
-                      showUnitValue: true,
+                      showUnitValue: false,
+                      perksText: "",
                       storageDurationMode: "days",
                       storageDurationDays: 30,
                       saleStrategy: "unlimited",
@@ -602,7 +600,22 @@ export default function AdminPaymentsPage() {
         {
             title: "商品",
             key: "name",
-            render: (_, product) => <AdminRecordCell primary={product.name} />,
+            render: (_, product) => {
+                const themeTag = product.cardTheme && product.cardTheme !== "standard" ? cardThemeLabels[product.cardTheme] : "";
+                return (
+                    <AdminRecordCell
+                        primary={product.name}
+                        secondary={
+                            product.featured || themeTag ? (
+                                <span className="inline-flex flex-wrap items-center gap-1">
+                                    {product.featured ? <AdminFieldTag>主推</AdminFieldTag> : null}
+                                    {themeTag ? <AdminFieldTag>{themeTag}</AdminFieldTag> : null}
+                                </span>
+                            ) : undefined
+                        }
+                    />
+                );
+            },
         },
         { title: "售价", dataIndex: "amountFen", width: 130, align: "right", render: (value, product) => <span className="font-medium tabular-nums">{formatPaymentAmount(value, product.currency)}</span> },
         {
@@ -815,7 +828,7 @@ export default function AdminPaymentsPage() {
     return (
         <AdminPageFrame
             title="支付与兑换"
-            description="管理系统支付渠道、充值商品、会员卡、兑换码批次与 T+1 对账"
+            description="管理支付渠道、积分充值、存储扩容、兑换码批次与 T+1 对账"
             actions={
                 <>
                     <Button icon={<RefreshCw className="size-4" />} loading={loading || ordersLoading || runsLoading} onClick={() => void refresh()}>
@@ -884,15 +897,10 @@ export default function AdminPaymentsPage() {
                                         <span className="text-foreground/65">CNY</span>
                                     </label>
                                 }
-                                table={{ rowKey: "id", loading, columns: productColumns, dataSource: products.filter((p) => p.kind !== "membership"), pagination: false, scroll: { x: 820 } }}
+                                table={{ rowKey: "id", loading, columns: productColumns, dataSource: products, pagination: false, scroll: { x: 820 } }}
                                 empty={<AdminTableEmpty title="还没有充值商品" />}
                             />
                         ),
-                    },
-                    {
-                        key: "membership",
-                        label: "会员卡",
-                        children: <MembershipCardsPanel products={products} loading={loading} defaultCurrency={defaultCurrency} reload={loadBase} />,
                     },
                     {
                         key: "redemption",
@@ -991,7 +999,7 @@ export default function AdminPaymentsPage() {
                     },
                     {
                         key: "invoices",
-                        label: "发票申请",
+                        label: "发票管理",
                         children: <PaymentInvoicesPanel active={activeTab === "invoices"} />,
                     },
                     {
@@ -1072,9 +1080,6 @@ export default function AdminPaymentsPage() {
                                 ["状态", <AdminStatusBadge {...(paymentOrderStatus[selectedOrder.status] || { label: selectedOrder.status, tone: "neutral" })} />],
                                 ["订单金额", formatPaymentAmount(selectedOrder.amountFen, selectedOrder.currency)],
                                 ["到账权益", paymentOrderGrantLabel(selectedOrder)],
-                                ...(selectedOrder.membershipStartsAt && selectedOrder.membershipEndsAt
-                                    ? [["会员权益时段", `${formatDateTime(selectedOrder.membershipStartsAt)} – ${formatDateTime(selectedOrder.membershipEndsAt)}`] as [string, string]]
-                                    : []),
                                 [
                                     "用户",
                                     selectedOrder.user ? (
@@ -1197,7 +1202,7 @@ export default function AdminPaymentsPage() {
 
             <AdminDrawer
                 title={productDrawer ? "编辑套餐" : "新增套餐"}
-                width={620}
+                size="min(980px, 100vw)"
                 rootClassName="admin-payment-product-drawer"
                 open={productDrawer !== undefined}
                 destroyOnHidden
@@ -1209,66 +1214,78 @@ export default function AdminPaymentsPage() {
                 }
             >
                 <div className="admin-product-editor">
-                    <aside className="admin-product-live-preview is-sticky" aria-label="前台卡片实时预览">
-                        <div className="admin-product-live-preview-head">
-                            <span className="admin-product-live-preview-label">前台卡片实时预览 · 修改任意字段即时同步</span>
-                            <Button size="small" type="text" onClick={() => setProductPreviewCollapsed((prev) => !prev)}>
-                                {productPreviewCollapsed ? "展开预览" : "收起预览"}
-                            </Button>
-                        </div>
-                        {!productPreviewCollapsed ? (
-                            <div className="admin-product-live-preview-stage wallet-topup">
-                                <WalletProductPreviewCard product={previewTopupProductFromValues(watchedProductValues, productDrawer || undefined, defaultCurrency)} selected now={Date.now()} />
-                            </div>
-                        ) : null}
-                    </aside>
+                    <ProductLivePreview form={productForm} existing={productDrawer ?? undefined} defaultCurrency={defaultCurrency} />
                     <Form form={productForm} layout="vertical" requiredMark="optional" className="admin-product-form">
                         <section className="admin-product-section" aria-labelledby="product-information">
-                            <h2 id="product-information">商品信息</h2>
-                            <Form.Item name="name" label="套餐名称" rules={[{ required: true, max: 120, whitespace: true, message: "请输入120字以内的套餐名称" }]}>
-                                <Input placeholder="例如：创作积分包 / 素材空间包" maxLength={120} />
-                            </Form.Item>
-                            <Form.Item name="kind" label="套餐类型" rules={[{ required: true }]} extra={productDrawer ? "类型创建后不能修改。" : "存储空间独立销售，不依赖积分功能开关。"}>
-                                <Select
-                                    disabled={Boolean(productDrawer)}
-                                    options={[
-                                        { value: "credits", label: "积分充值" },
-                                        { value: "storage", label: "存储空间扩容" },
-                                    ]}
-                                />
-                            </Form.Item>
-                        </section>
-                        <section className="admin-product-section" aria-labelledby="product-price">
-                            <h2 id="product-price">售价与到账</h2>
+                            <h2 id="product-information">商品基础信息</h2>
                             <div className="admin-product-fields">
-                                <Form.Item name="currency" label="售价货币" rules={[{ required: true }]}>
+                                <Form.Item name="name" label="套餐名称" rules={[{ required: true, max: 120, whitespace: true, message: "请输入 120 字以内的套餐名称" }]}>
+                                    <Input placeholder={selectedProductKind === "storage" ? "素材空间包" : "专业创作包"} maxLength={120} />
+                                </Form.Item>
+                                <Form.Item name="kind" label="商品类型" rules={[{ required: true }]} extra={productDrawer ? "创建后不能修改商品类型。" : undefined}>
                                     <Select
+                                        disabled={Boolean(productDrawer)}
                                         options={[
-                                            { value: "CNY", label: "CNY 人民币" },
-                                            { value: "USD", label: "USD 美元" },
+                                            { value: "credits", label: "积分充值" },
+                                            { value: "storage", label: "存储扩容" },
                                         ]}
                                     />
                                 </Form.Item>
-                                <Form.Item name="amountYuan" label={selectedProductCurrency === "USD" ? "售价（美元）" : "售价（元）"} rules={[{ required: true }, { type: "number", min: 0.01, max: 1_000_000 }]}>
+                            </div>
+                            <Form.Item name="subtitle" label="适用定位短句" rules={[{ max: 48, message: "定位短句最多 48 字" }]}>
+                                <Input maxLength={48} showCount placeholder={selectedProductKind === "storage" ? "适合长期保存项目素材" : "适合高频短剧与电商团队"} />
+                            </Form.Item>
+                            <div className="admin-product-fields">
+                                <Form.Item name="sortOrder" label="展示排序" rules={[{ required: true }]}>
+                                    <InputNumber precision={0} className="w-full" />
+                                </Form.Item>
+                                <Form.Item name="enabled" label="上架销售" valuePropName="checked">
+                                    <Switch />
+                                </Form.Item>
+                            </div>
+                        </section>
+                        <section className="admin-product-section" aria-labelledby="product-price">
+                            <h2 id="product-price">价格与到账权益</h2>
+                            <Form.Item name="currency" label="币种" rules={[{ required: true }]}>
+                                <Select
+                                    options={[
+                                        { value: "CNY", label: "CNY 人民币" },
+                                        { value: "USD", label: "USD 美元" },
+                                    ]}
+                                />
+                            </Form.Item>
+                            <div className="admin-product-fields">
+                                <Form.Item name="amountYuan" label={selectedProductCurrency === "USD" ? "实际售价（美元）" : "实际售价（元）"} rules={[{ required: true }, { type: "number", min: 0.01, max: 1_000_000 }]}>
                                     <InputNumber min={0.01} max={1_000_000} precision={2} className="w-full" />
+                                </Form.Item>
+                                <Form.Item
+                                    name="referenceAmountYuan"
+                                    label={selectedProductCurrency === "USD" ? "划线原价（美元）" : "划线原价（元）"}
+                                    dependencies={["amountYuan"]}
+                                    extra="高于实际售价时自动展示优惠。"
+                                    rules={[
+                                        { type: "number", min: 0.01, max: 1_000_000 },
+                                        { validator: (_, value) => (value == null || value >= productForm.getFieldValue("amountYuan") ? Promise.resolve() : Promise.reject(new Error("划线原价不能低于实际售价"))) },
+                                    ]}
+                                >
+                                    <InputNumber min={0.01} max={1_000_000} precision={2} className="w-full" placeholder="留空不展示" />
                                 </Form.Item>
                             </div>
                             {selectedProductKind === "storage" ? (
                                 <>
                                     <div className="admin-product-fields">
-                                        <Form.Item
-                                            name="storageGB"
-                                            label="基础容量（GB）"
-                                            dependencies={["bonusStorageGB"]}
-                                            rules={[
-                                                { required: true },
-                                                { type: "integer", min: 1, max: 100_000 },
-                                                { validator: (_, value) => (Number(value) + Number(productForm.getFieldValue("bonusStorageGB") || 0) <= 100_000 ? Promise.resolve() : Promise.reject(new Error("基础与赠送合计不能超过100000 GB"))) },
-                                            ]}
-                                        >
+                                        <Form.Item name="storageGB" label="到账总容量（GB）" rules={[{ required: true }, { type: "integer", min: 1, max: 100_000 }]}>
                                             <InputNumber min={1} max={100_000} precision={0} className="w-full" />
                                         </Form.Item>
-                                        <Form.Item name="bonusStorageGB" label="赠送容量（GB）" rules={[{ type: "integer", min: 0, max: 99_999 }]}>
+                                        <Form.Item
+                                            name="bonusStorageGB"
+                                            label="其中赠送容量（GB）"
+                                            dependencies={["storageGB"]}
+                                            rules={[
+                                                { type: "integer", min: 0, max: 99_999 },
+                                                { validator: (_, value) => (!value || value < productForm.getFieldValue("storageGB") ? Promise.resolve() : Promise.reject(new Error("赠送容量须小于到账总容量"))) },
+                                            ]}
+                                        >
                                             <InputNumber min={0} max={99_999} precision={0} className="w-full" />
                                         </Form.Item>
                                     </div>
@@ -1287,92 +1304,68 @@ export default function AdminPaymentsPage() {
                                             </Form.Item>
                                         ) : null}
                                     </div>
-                                    <p>基础与赠送容量一次到账，使用同一有效期；从到账时刻起算，每次购买独立生效。</p>
+                                    <p>到账总容量已含赠送容量。每次购买独立生效，赠送部分与套餐同时到期。</p>
                                 </>
                             ) : (
                                 <>
                                     <div className="admin-product-fields">
+                                        <Form.Item name="credits" label="到账总积分" rules={[{ required: true }, { type: "number", min: 0.000001, max: 1_000_000_000 }]}>
+                                            <InputNumber min={0.000001} max={1_000_000_000} precision={6} className="w-full" />
+                                        </Form.Item>
                                         <Form.Item
-                                            name="credits"
-                                            label="基础积分"
-                                            dependencies={["bonusCredits"]}
+                                            name="bonusCredits"
+                                            label="其中赠送积分"
+                                            dependencies={["credits"]}
                                             rules={[
-                                                { required: true },
+                                                { type: "number", min: 0, max: 1_000_000_000 },
                                                 {
-                                                    validator: (_, value) => {
-                                                        const base = Number(value),
-                                                            total = Math.round((base + Number(productForm.getFieldValue("bonusCredits") || 0)) * 1_000_000);
-                                                        return Number.isFinite(base) && base > 0 && total <= 1_000_000_000_000_000 && Number.isSafeInteger(total) ? Promise.resolve() : Promise.reject(new Error("基础积分须大于0，合计最多10亿积分"));
-                                                    },
+                                                    validator: (_, value) =>
+                                                        !value || Math.round(value * 1_000_000) < Math.round(productForm.getFieldValue("credits") * 1_000_000) ? Promise.resolve() : Promise.reject(new Error("赠送积分须小于到账总积分")),
                                                 },
                                             ]}
                                         >
-                                            <InputNumber min={0.000001} max={1_000_000_000} precision={6} className="w-full" />
-                                        </Form.Item>
-                                        <Form.Item name="bonusCredits" label="赠送积分" rules={[{ type: "number", min: 0, max: 1_000_000_000 }]}>
                                             <InputNumber min={0} max={1_000_000_000} precision={6} className="w-full" />
                                         </Form.Item>
                                     </div>
-                                    <p>基础与赠送积分合并为总到账数量，一次发放；不另设到期或消费规则。</p>
+                                    <p>到账总积分已含赠送积分。例如填写总计 1,200 分，其中赠送 200 分，用户实际收到 1,200 分。</p>
                                 </>
                             )}
                         </section>
-                        <section className="admin-product-section" aria-labelledby="product-marketing">
-                            <h2 id="product-marketing">展示营销</h2>
-                            <Form.Item name="promotionDisplay" label="优惠展示方式">
-                                <PromotionDisplayControl />
-                            </Form.Item>
-                            {selectedPromotion !== "none" ? (
-                                <Form.Item
-                                    name="referenceAmountYuan"
-                                    label={`参考价（${selectedProductCurrency === "USD" ? "美元" : "元"}）`}
-                                    dependencies={["amountYuan"]}
-                                    extra="填写真实参考价，货币与售价一致。"
-                                    rules={[
-                                        { required: true },
-                                        { type: "number", max: 1_000_000 },
-                                        { validator: (_, value) => (Number(value) > Number(productForm.getFieldValue("amountYuan")) ? Promise.resolve() : Promise.reject(new Error("参考价必须高于售价"))) },
-                                    ]}
-                                >
-                                    <InputNumber min={0.01} max={1_000_000} precision={2} className="w-full" />
-                                </Form.Item>
-                            ) : null}
-                            <Form.Item name="badgeText" label="徽章文字" rules={[{ max: 12, message: "徽章最多12个字" }]}>
-                                <Input maxLength={12} placeholder="例如：限时优惠 / 创作者推荐" />
-                            </Form.Item>
-                            <Form.Item
-                                name="badgeColor"
-                                label="徽章颜色"
-                                dependencies={["badgeText"]}
-                                rules={[{ validator: (_, value) => ((!productForm.getFieldValue("badgeText")?.trim() && !value) || topupBadgeForeground(value || "") ? Promise.resolve() : Promise.reject(new Error("请输入完整的 #RRGGBB 色值"))) }]}
-                            >
-                                <ProductBadgeColorControl />
-                            </Form.Item>
-                            <Form.Item name="featured" label="推荐套餐" valuePropName="checked" extra="突出展示该套餐，不代表销量或成交排名。">
-                                <Switch />
-                            </Form.Item>
+                        <section className="admin-product-section" aria-labelledby="product-display">
+                            <h2 id="product-display">前台展示</h2>
                             <div className="admin-product-fields">
-                                <Form.Item name="cardTheme" label="卡面视觉主题" extra="黑金尊享适合高客单大额档，限时秒杀适合促销档。">
+                                <Form.Item name="cardTheme" label="卡面风格" rules={[{ required: true }]}>
                                     <Select
                                         options={[
-                                            { value: "standard", label: "标准雅致卡" },
-                                            { value: "popular", label: "主推琥珀流光卡" },
-                                            { value: "vip", label: "黑金尊享卡（高价值档）" },
-                                            { value: "flash", label: "限时秒杀卡（大促氛围）" },
+                                            { value: "standard", label: "标准简约" },
+                                            { value: "popular", label: "主推优选" },
+                                            { value: "flash", label: "限时特惠" },
+                                            { value: "vip", label: "尊享黑金" },
                                         ]}
                                     />
                                 </Form.Item>
-                                <Form.Item name="showUnitValue" label="自动展示划算度折算" valuePropName="checked" extra="开启后自动显示「多送 +XX%」与单价折算。">
+                                <Form.Item name="badgeText" label="角标短词" rules={[{ max: 12, message: "角标最多 12 字" }]}>
+                                    <Input maxLength={12} showCount placeholder="推荐 / 限时特惠" />
+                                </Form.Item>
+                            </div>
+                            <div className="admin-product-fields">
+                                <Form.Item name="featured" label="设为主推套餐" valuePropName="checked" extra="每类商品最多一个主推套餐，保存后原主推自动取消。">
+                                    <Switch />
+                                </Form.Item>
+                                <Form.Item name="showUnitValue" label="展示折算单价" valuePropName="checked" extra="默认关闭。开启后展示「约 ¥X/积分」或「约 ¥X/GB」胶囊。">
                                     <Switch />
                                 </Form.Item>
                             </div>
-                            <Form.Item name="subtitle" label="价值副标题" extra="把抽象积分转化为具象创作产出，最多 60 字。" rules={[{ max: 60, message: "副标题最多 60 个字" }]}>
-                                <Input maxLength={60} placeholder="例如：约可生成 150 条高清短剧镜头 · 高频创作者首选" />
+                            <Form.Item name="urgencyText" label="底部营销提示" rules={[{ max: 28, message: "底部营销提示最多 28 字" }]}>
+                                <Input maxLength={28} showCount placeholder="例如：限时加赠 / 活动仅限 66 份" />
+                            </Form.Item>
+                            <Form.Item name="usageEstimate" label="创作产出换算" rules={[{ max: 28, message: "创作产出换算最多 28 字" }]}>
+                                <Input maxLength={28} showCount placeholder={selectedProductKind === "storage" ? "约可存放 2,000 条视频素材" : "约可生成 150 条高清短剧镜头"} />
                             </Form.Item>
                             <Form.Item
                                 name="perksText"
-                                label="权益卖点清单（每行一条，最多 4 条）"
-                                extra="前端以精致勾选列表展示，建议填写永久有效、赠金秒到账、支持开票等承诺。"
+                                label="权益卖点清单"
+                                extra="每行一条，最多 4 条，每条不超过 24 字。"
                                 rules={[
                                     {
                                         validator: (_, value?: string) => {
@@ -1384,21 +1377,18 @@ export default function AdminPaymentsPage() {
                                     },
                                 ]}
                             >
-                                <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} placeholder={"全站影视与生图模型通用\n积分永久有效不清零\n赠送积分支付后立即到账"} />
-                            </Form.Item>
-                            <Form.Item name="urgencyText" label="紧迫感/促销短语" extra="显示在卡片底部，最多 24 字。" rules={[{ max: 24, message: "促销短语最多 24 个字" }]}>
-                                <Input maxLength={24} placeholder="例如：首充必选 · 充得多省得多" />
+                                <Input.TextArea autoSize={{ minRows: 3, maxRows: 4 }} placeholder={selectedProductKind === "storage" ? "到账后即可使用\n支持多次扩容" : "支持图片和视频生成\n积分永久有效"} />
                             </Form.Item>
                         </section>
                         <section className="admin-product-section" aria-labelledby="product-availability">
-                            <h2 id="product-availability">销售限制</h2>
+                            <h2 id="product-availability">销售规则</h2>
                             <Form.Item name="saleStrategy" label="销售方式" rules={[{ required: true }]}>
                                 <Select
                                     options={[
-                                        { value: "unlimited", label: "不限量" },
-                                        { value: "periodic", label: "每人周期限购" },
-                                        { value: "inventory", label: "限量库存" },
+                                        { value: "unlimited", label: "常规销售" },
                                         { value: "timed", label: "限时销售" },
+                                        { value: "inventory", label: "限量销售" },
+                                        { value: "periodic", label: "周期限购" },
                                     ]}
                                 />
                             </Form.Item>
@@ -1455,14 +1445,6 @@ export default function AdminPaymentsPage() {
                                     </Form.Item>
                                 </div>
                             ) : null}
-                            <div className="admin-product-fields">
-                                <Form.Item name="sortOrder" label="展示排序" rules={[{ required: true }]}>
-                                    <InputNumber precision={0} className="w-full" />
-                                </Form.Item>
-                                <Form.Item name="enabled" label="上架销售" valuePropName="checked">
-                                    <Switch />
-                                </Form.Item>
-                            </div>
                         </section>
                     </Form>
                 </div>
@@ -1562,139 +1544,94 @@ function parsePerksLines(value?: string) {
         .filter(Boolean);
 }
 
-function previewTopupProductFromValues(values: Partial<ProductFormValues> | undefined, existing: TopupProduct | undefined, defaultCurrency: PaymentCurrency): TopupProduct {
-    const input = productInputFromValues(values || {}, existing?.revision || 1, defaultCurrency);
-    const totalStock = input.stockTotal || 100;
+function ProductLivePreview({ form, existing, defaultCurrency }: { form: FormInstance<ProductFormValues>; existing?: TopupProduct; defaultCurrency: PaymentCurrency }) {
+    const values = Form.useWatch([], { form, preserve: true });
+    const [collapsed, setCollapsed] = useState(false);
+    const [theme, setTheme] = useState<ThemeName>(() => useThemeStore.getState().theme);
+    const [now, setNow] = useState(Date.now);
+    const timed = !collapsed && values?.saleStrategy === "timed";
+
+    useEffect(() => {
+        if (!timed) return;
+        setNow(Date.now());
+        const timer = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => window.clearInterval(timer);
+    }, [timed]);
+
+    return (
+        <aside className="admin-product-live-preview" aria-label="前台卡片实时预览">
+            <div className="admin-product-live-preview-head">
+                <h2>实时预览</h2>
+                {!collapsed && (
+                    <AdminSegmented<ThemeName>
+                        ariaLabel="预览主题"
+                        options={[
+                            { value: "light", label: "亮色" },
+                            { value: "dark", label: "暗色" },
+                        ]}
+                        value={theme}
+                        onChange={setTheme}
+                    />
+                )}
+                <Button size="small" type="text" aria-expanded={!collapsed} aria-controls="product-preview" onClick={() => setCollapsed((prev) => !prev)}>
+                    {collapsed ? "展开预览" : "收起预览"}
+                </Button>
+            </div>
+            <div id="product-preview" className="admin-product-live-preview-stage" data-wallet-theme={theme} hidden={collapsed}>
+                {!collapsed && values && <WalletProductPreviewCard preview product={previewTopupProductFromValues(values, existing, defaultCurrency)} now={now} />}
+            </div>
+        </aside>
+    );
+}
+
+function previewTopupProductFromValues(values: Partial<ProductFormValues>, existing: TopupProduct | undefined, defaultCurrency: PaymentCurrency): TopupProduct {
+    const input = productInputFromValues(values, existing?.revision ?? 0, defaultCurrency);
+    const consumed = existing?.saleStrategy === "inventory" ? Math.max(0, (existing.stockTotal ?? 0) - (existing.stockRemaining ?? 0)) : 0;
+    const stockRemaining = input.saleStrategy === "inventory" ? Math.max(0, (input.stockTotal ?? 0) - consumed) : undefined;
     return {
-        id: existing?.id || "preview",
-        revision: input.revision || 1,
+        ...input,
+        id: existing?.id ?? "preview",
         name: input.name || "套餐预览",
-        kind: input.kind,
-        amountFen: Math.max(1, input.amountFen || 1000),
-        referenceAmountFen: input.referenceAmountFen,
-        promotionDisplay: input.promotionDisplay,
-        badgeText: input.badgeText,
-        badgeColor: input.badgeColor,
-        featured: input.featured,
-        cardTheme: input.cardTheme,
-        subtitle: input.subtitle,
-        perks: input.perks,
-        urgencyText: input.urgencyText,
-        showUnitValue: input.showUnitValue,
-        currency: input.currency,
-        creditsMicrocredits: input.kind === "credits" ? Math.max(1_000_000, input.creditsMicrocredits || 10_000_000) : 0,
-        bonusCreditsMicrocredits: input.bonusCreditsMicrocredits,
-        storageBytes: input.kind === "storage" ? Math.max(1024 ** 3, input.storageBytes || 10 * 1024 ** 3) : 0,
-        bonusStorageBytes: input.bonusStorageBytes,
-        storageDurationDays: input.storageDurationDays,
-        enabled: true,
-        sortOrder: input.sortOrder,
-        saleStrategy: input.saleStrategy,
-        periodDays: input.periodDays,
-        periodPurchaseLimit: input.periodPurchaseLimit,
-        stockTotal: totalStock,
-        stockRemaining: existing?.saleStrategy === "inventory" && existing.stockRemaining !== undefined ? existing.stockRemaining : Math.max(1, Math.round(totalStock * 0.35)),
-        saleStartAt: input.saleStartAt,
-        saleEndAt: input.saleEndAt,
-        saleStatus: "on_sale",
-        canPurchase: true,
-        createdBy: existing?.createdBy || "admin",
-        updatedBy: "admin",
-        createdAt: existing?.createdAt || "",
-        updatedAt: existing?.updatedAt || "",
+        stockRemaining,
+        saleStatus: stockRemaining === 0 ? "sold_out" : undefined,
+        canPurchase: input.enabled && stockRemaining !== 0,
+        createdBy: existing?.createdBy ?? "",
+        updatedBy: existing?.updatedBy ?? "",
+        createdAt: existing?.createdAt ?? "",
+        updatedAt: existing?.updatedAt ?? "",
     };
 }
 
 function productInputFromValues(values: Partial<ProductFormValues>, revision: number, defaultCurrency: PaymentCurrency): TopupProductInput {
     const storage = values.kind === "storage";
-    const bonusCreditsMicrocredits = storage ? 0 : Math.round((values.bonusCredits || 0) * 1_000_000);
-    const bonusStorageBytes = storage ? Math.round(values.bonusStorageGB || 0) * 1024 ** 3 : 0;
+    const saleStrategy = values.saleStrategy ?? "unlimited";
     return {
         revision,
         name: values.name?.trim() || "",
         kind: storage ? "storage" : "credits",
         amountFen: Math.round((values.amountYuan || 0) * 100),
         currency: values.currency || defaultCurrency,
-        referenceAmountFen: values.promotionDisplay && values.promotionDisplay !== "none" ? Math.round((values.referenceAmountYuan || 0) * 100) : 0,
-        promotionDisplay: values.promotionDisplay || "none",
+        referenceAmountFen: Math.round((values.referenceAmountYuan || 0) * 100),
         badgeText: values.badgeText?.trim() || "",
-        badgeColor: values.badgeColor?.trim().toUpperCase() || "",
+        cardTheme: values.cardTheme || "standard",
         featured: Boolean(values.featured),
-        cardTheme: normalizeTopupCardTheme(values.cardTheme),
         subtitle: values.subtitle?.trim() || "",
-        perks: parsePerksLines(values.perksText).slice(0, 4),
+        usageEstimate: values.usageEstimate?.trim() || "",
         urgencyText: values.urgencyText?.trim() || "",
         showUnitValue: Boolean(values.showUnitValue),
-        creditsMicrocredits: storage ? 0 : Math.round((values.credits || 0) * 1_000_000) + bonusCreditsMicrocredits,
-        bonusCreditsMicrocredits,
-        storageBytes: storage ? Math.round(values.storageGB || 0) * 1024 ** 3 + bonusStorageBytes : 0,
-        bonusStorageBytes,
+        perks: parsePerksLines(values.perksText).slice(0, 4),
+        creditsMicrocredits: storage ? 0 : Math.round((values.credits || 0) * 1_000_000),
+        bonusCreditsMicrocredits: storage ? 0 : Math.round((values.bonusCredits || 0) * 1_000_000),
+        storageBytes: storage ? Math.round(values.storageGB || 0) * 1024 ** 3 : 0,
+        bonusStorageBytes: storage ? Math.round(values.bonusStorageGB || 0) * 1024 ** 3 : 0,
         storageDurationDays: storage && values.storageDurationMode === "days" ? values.storageDurationDays || 0 : 0,
         enabled: Boolean(values.enabled),
         sortOrder: values.sortOrder || 0,
-        saleStrategy: values.saleStrategy || "unlimited",
-        periodDays: values.periodDays || 0,
-        periodPurchaseLimit: values.periodPurchaseLimit || 0,
-        stockTotal: values.stockTotal || 0,
-        saleStartAt: values.saleStartAt?.isValid() ? values.saleStartAt.toISOString() : undefined,
-        saleEndAt: values.saleEndAt?.isValid() ? values.saleEndAt.toISOString() : undefined,
+        saleStrategy,
+        periodDays: saleStrategy === "periodic" ? values.periodDays || 0 : 0,
+        periodPurchaseLimit: saleStrategy === "periodic" ? values.periodPurchaseLimit || 0 : 0,
+        stockTotal: saleStrategy === "inventory" ? values.stockTotal || 0 : 0,
+        saleStartAt: saleStrategy === "timed" && values.saleStartAt?.isValid() ? values.saleStartAt.toISOString() : undefined,
+        saleEndAt: saleStrategy === "timed" && values.saleEndAt?.isValid() ? values.saleEndAt.toISOString() : undefined,
     };
-}
-
-function PromotionDisplayControl({ value = "none", onChange }: { value?: TopupPromotionDisplay; onChange?: (value: TopupPromotionDisplay) => void }) {
-    return (
-        <div className="admin-product-display-options" role="group" aria-label="优惠展示方式">
-            {(
-                [
-                    { value: "none", label: "不展示" },
-                    { value: "amount", label: "直减金额" },
-                    { value: "discount", label: "折扣比例" },
-                ] as const
-            ).map((item) => (
-                <Button key={item.value} aria-pressed={value === item.value} onClick={() => onChange?.(item.value)}>
-                    {item.label}
-                </Button>
-            ))}
-        </div>
-    );
-}
-
-function ProductBadgeColorControl({ value = "", onChange, id }: { value?: string; onChange?: (value: string) => void; id?: string }) {
-    const [open, setOpen] = useState(false);
-    const trigger = useRef<ComponentRef<typeof Button>>(null);
-    const valid = topupBadgeForeground(value);
-    const color = valid ? value : "#D5B574";
-    return (
-        <div className="admin-product-color-control">
-            <ColorPicker
-                value={color}
-                format="hex"
-                disabledFormat
-                disabledAlpha
-                mode="single"
-                open={open}
-                onOpenChange={setOpen}
-                onChange={(next) => onChange?.(next.toHexString().toUpperCase())}
-                panelRender={(panel) => (
-                    <div
-                        onKeyDown={(event) => {
-                            if (event.key === "Escape") {
-                                event.stopPropagation();
-                                setOpen(false);
-                                trigger.current?.focus();
-                            }
-                        }}
-                    >
-                        {panel}
-                    </div>
-                )}
-            >
-                <Button ref={trigger} aria-label="选择套餐徽章颜色" aria-haspopup="dialog" aria-expanded={open}>
-                    <span className="admin-product-color-swatch" style={{ background: color }} aria-hidden="true" />
-                    取色
-                </Button>
-            </ColorPicker>
-            <Input id={id} aria-label="套餐徽章 HEX 色值" value={value} maxLength={7} placeholder="#RRGGBB" onChange={(event) => onChange?.(event.target.value.toUpperCase())} />
-        </div>
-    );
 }

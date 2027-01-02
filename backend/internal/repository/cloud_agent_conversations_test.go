@@ -18,6 +18,85 @@ import (
 	"yingce/backend/internal/model"
 )
 
+func TestCloudAgentConversationBatchedRecoveryControls(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			repo, _ := agentLifecycleRepositories(t, driver)
+			var ids []string
+			for i := 0; i < 4; i++ {
+				id := fmt.Sprintf("control-%d", i)
+				ids = append(ids, id)
+				run := model.CloudAgentExecution{ID: id, UserID: "owner", Status: "running", Revision: 3, CheckpointVersion: 2,
+					ConversationID: "c", EventCount: 45, MessageCount: 1, StateJSON: "private"}
+				task := model.Task{ID: id, UserID: run.UserID, Operation: "cloud_agent", InputJSON: "large", Status: model.TaskStatusTextReplay}
+				if err := repo.db.Create(&task).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := repo.db.Create(&run).Error; err != nil {
+					t.Fatal(err)
+				}
+				var events []model.CloudAgentEventRecord
+				for j := 1; j <= run.EventCount; j++ {
+					events = append(events, model.CloudAgentEventRecord{RunID: id, Sequence: j, UserID: run.UserID, EventJSON: "{}"})
+				}
+				if err := repo.db.Create(&events).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := repo.db.Create(&model.CloudAgentMessageRecord{RunID: id, UserID: run.UserID, Kind: "canonical", Sequence: 1, MessageJSON: "{}"}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if won, err := repo.ClaimCloudAgentRunner("owner", ids[1], "live-owner", time.Minute); err != nil || !won {
+				t.Fatalf("claim: %t %v", won, err)
+			}
+			queries := 0
+			if err := repo.db.Callback().Query().After("gorm:query").Register("agent:count_scan_reads", func(*gorm.DB) { queries++ }); err != nil {
+				t.Fatal(err)
+			}
+			defer repo.db.Callback().Query().Remove("agent:count_scan_reads")
+			controls, err := repo.ActiveCloudAgentControlsAfter("", 50)
+			if err != nil || len(controls) != 3 || queries != 1 {
+				t.Fatalf("controls=%d queries=%d err=%v", len(controls), queries, err)
+			}
+			for _, row := range controls {
+				if row.ID == ids[1] || row.StateJSON != "" || row.Journal != nil || row.Transcript != nil {
+					t.Fatalf("control scan leaked ownership or large fields: %+v", row)
+				}
+			}
+			if _, err := repo.CloudAgentControl("other", ids[1]); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Fatalf("cross-user control: %v", err)
+			}
+			queries = 0
+			full, err := repo.ActiveCloudAgentsAfter("", 50)
+			if err != nil || len(full) != 4 || queries != 3 {
+				t.Fatalf("full runs=%d queries=%d err=%v", len(full), queries, err)
+			}
+			for _, row := range full {
+				if len(row.Journal) != CloudAgentJournalWindow || row.Journal[0].Sequence != 6 || len(row.Transcript) != 1 || row.Transcript[0].RunID != row.ID {
+					t.Fatalf("invalid batch hydration for %s", row.ID)
+				}
+			}
+			rows, err := repo.CloudAgentViewRows("owner", "c", ids)
+			if err != nil || len(rows) != 4 {
+				t.Fatalf("history page: %v", err)
+			}
+			if _, err := repo.CloudAgentViewRows("owner", "another", ids); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Fatalf("cross-conversation hydration: %v", err)
+			}
+			count := 0
+			if err := repo.VisitRecentCloudAgentEvents("owner", 4, func(record model.CloudAgentEventRecord) error {
+				if record.RunID != ids[count/45] || record.Sequence != count%45+1 {
+					t.Fatalf("wrong cursor order at %d", count)
+				}
+				count++
+				return nil
+			}); err != nil || count != 180 {
+				t.Fatalf("visited=%d err=%v", count, err)
+			}
+		})
+	}
+}
+
 func TestCloudAgentConversationAdmissionAcrossConnections(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		for _, billed := range []bool{false, true} {
@@ -142,5 +221,55 @@ func testCloudAgentConversationAdmission(t *testing.T, a, b *Repository, billed 
 	var parent model.CloudAgentExecution
 	if err := a.db.First(&parent, "id = ?", "parent").Error; err != nil || parent.Revision != 7 {
 		t.Fatalf("admission changed parent checkpoint: %+v %v", parent, err)
+	}
+}
+
+func TestCloudAgentConversationBranchRechecksBeforeReservation(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			a, b := agentLifecycleRepositories(t, driver)
+			for _, row := range []any{
+				&model.CanvasProject{ID: "c", UserID: "u", ProjectID: "project"},
+				&model.CloudAgentExecution{ID: "chosen", UserID: "u", ConversationID: "chosen", CanvasID: "c", Status: "completed", Revision: 5},
+				&model.CloudAgentExecution{ID: "later", UserID: "u", ConversationID: "chosen", CanvasID: "c", Status: "completed", Revision: 8},
+				&model.CreditAccount{UserID: "u", AvailableMicrocredits: 500},
+			} {
+				if err := a.db.Create(row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			request := func(revision int, project string) *model.Task {
+				input, _ := json.Marshal(map[string]any{"cloudAgent": map[string]any{
+					"branchCanvasProjectId": project,
+					"request": map[string]any{"branchId": "branch", "memoryScope": "private",
+						"branchFrom": map[string]any{"runId": "chosen", "revision": revision}},
+				}})
+				return &model.Task{ID: "branch", UserID: "u", ProjectID: "c", Operation: "cloud_agent", Status: model.TaskStatusTextReplay, InputJSON: string(input)}
+			}
+			stale := request(5, "project")
+			if err := b.db.Model(&model.CloudAgentExecution{}).Where("id = ?", "chosen").Update("revision", 6).Error; err != nil {
+				t.Fatal(err)
+			}
+			order := &model.BillingOrder{ID: "order", UserID: "u", TaskID: stale.ID, BillingMode: "fixed_request", AmountMicrocredits: 100}
+			if err := a.CreateTaskWithCreditReservation(stale, order, 100); !errors.Is(err, ErrCloudAgentBranchSource) {
+				t.Fatalf("stale source accepted: %v", err)
+			}
+			if err := b.db.Model(&model.CanvasProject{}).Where("id = ?", "c").Update("project_id", "moved").Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := a.CreateTaskWithActiveLimit(request(6, "project"), 100); !errors.Is(err, ErrCloudAgentBranchScope) {
+				t.Fatalf("rebound canvas accepted: %v", err)
+			}
+			account, err := b.CreditAccount("u")
+			if err != nil || account.AvailableMicrocredits != 500 || account.ReservedMicrocredits != 0 {
+				t.Fatalf("invalid branch reserved credits: %+v %v", account, err)
+			}
+			if err := a.CreateTaskWithActiveLimit(request(6, "moved"), 100); err != nil {
+				t.Fatalf("historical branch refused: %v", err)
+			}
+			if revision, err := b.CloudAgentRevision("u", "chosen"); err != nil || revision != 6 {
+				t.Fatalf("source changed during admission: %d %v", revision, err)
+			}
+		})
 	}
 }

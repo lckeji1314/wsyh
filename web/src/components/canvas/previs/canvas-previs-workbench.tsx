@@ -1,6 +1,7 @@
 import { cameraMoveOptions, poseEditBones, BoneRotationFields, shotSizeOptions, ObjectInspector, LightInspector, ShotInspector } from "./previs-inspectors";
 import { snapPrevisTime, advancePrevisPlayhead, resolvePrevisKeyframeRecord, resolvePrevisObjectTransformEdit, resolvePrevisCameraAlignment } from "@/lib/canvas/previs/previs-animation-semantics";
-import { evaluatePrevisCamera } from "@/lib/canvas/previs/previs-camera-moves";
+import { usePrevisModelMetadata } from "./use-previs-model-metadata";
+import { resolvePrevisShotDepthRange } from "./previs-viewport-capture";
 import {
     interpolatePrevisKeyframeLift,
     interpolatePrevisTransform,
@@ -23,7 +24,7 @@ import {
     uniquePrevisName,
 } from "@/lib/canvas/previs/previs-scene";
 import { dropPrevisObjectToGround, groundPrevisScene } from "@/lib/canvas/previs/previs-grounding";
-import { type PrevisObject, type PrevisLight, type PrevisShot, type PrevisHumanoidBone, type PrevisQuat, type PrevisKeyframeDeleteTarget, type PrevisKeyframeEasing, type PrevisRig, type PrevisShotSize, type PrevisActorProfile } from "@/types/previs";
+import { type PrevisObject, type PrevisLight, type PrevisShot, type PrevisHumanoidBone, type PrevisQuat, type PrevisKeyframeDeleteTarget, type PrevisKeyframeEasing, type PrevisShotSize, type PrevisActorProfile } from "@/types/previs";
 import { resolvePrevisPlacementAnchor, resolvePrevisPlacement, type PrevisGroundPoint } from "@/lib/canvas/previs/previs-placement";
 import { uploadMediaFile } from "@/services/file-storage";
 import { saveRemoteUserDataNow, localSavedRemotePendingMessage } from "@/services/user-data-sync";
@@ -70,10 +71,18 @@ import { ConfigProvider, Dropdown } from "antd";
 import { getAntThemeConfig } from "@/lib/app-theme";
 import { formatPrevisTimeOfDay } from "@/lib/canvas/previs/previs-world";
 import { PrevisWorldToolbar } from "./previs-world-toolbar";
-import { previsModelClips } from "@/lib/canvas/previs/previs-model-paths";
 import { PrevisPilot } from "./previs-pilot";
 import { PrevisShotStrip } from "./previs-shot-strip";
 import { PrevisContactSheet } from "./previs-contact-sheet";
+import { PrevisShotReview } from "./previs-shot-review";
+import { PrevisCompositionOverlay } from "./previs-composition-overlay";
+import { PrevisBindingPanel } from "./previs-binding-panel";
+import { PrevisReferenceMotion } from "./previs-reference-motion";
+import { PrevisDramaWriteback } from "./previs-drama-writeback";
+import { PrevisVersions } from "./previs-versions";
+import { removePrevisObjectWithBindings } from "@/lib/canvas/previs/previs-object-bindings";
+import { duplicatePrevisCamera } from "@/lib/canvas/previs/previs-scene-versions";
+import { PREVIS_RENDER_QUALITY_OPTIONS, type PrevisRenderQuality } from "@/lib/canvas/previs/previs-render-quality";
 import { PrevisReferenceOverlay } from "./previs-reference-overlay";
 import { previsPilotCameraAt, updatePrevisPilotPoint } from "@/lib/canvas/previs/previs-pilot";
 import { continuePrevisScene, createDialogueCoverage } from "@/lib/canvas/previs/previs-shot-tools";
@@ -94,9 +103,9 @@ const PREVIS_ADD_BUTTONS: Array<{ kind: PrevisAddKind; label: string; icon: type
 import { nanoid } from "nanoid";
 import { type PrevisShortcutAction, resolvePrevisShortcut, blocksPrevisShortcut, releasePrevisFocusAfterPointer, PREVIS_SHORTCUT_GUIDE, PREVIS_TOOL_LABELS } from "@/lib/canvas/previs/previs-shortcuts";
 import { saveAs } from "file-saver";
-import { previsAspectOption, resolvePrevisDepthRange } from "@/lib/canvas/previs/previs-optics";
+import { previsAspectOption } from "@/lib/canvas/previs/previs-optics";
 import { formatPrevisTimecode, openPrevisMonitorWindow, type PrevisMonitorHandle } from "./previs-monitor-window";
-import { Euler, Vector3, type AnimationClip } from "three";
+import { Euler, Vector3 } from "three";
 import { compilePrevisPrompt } from "@/lib/canvas/previs/previs-prompt-compiler";
 import { Select } from "@/components/ui/base/select";
 import { PrevisViewport } from "./previs-viewport";
@@ -111,10 +120,14 @@ import { transcodeVideoToMp4 } from "@/lib/canvas/canvas-video-merge";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { type PrevisTransaction, createPrevisTransaction, installPrevisTerminalListeners } from "@/lib/canvas/previs/previs-gesture-transaction";
 import { movePrevisPathKeyframe } from "@/lib/canvas/previs/previs-path";
-import { applyPrevisMotionPath, insertPrevisPathPoint, nextPrevisSketchPathLabel, previsPathPointsFromStroke, removePrevisPathPoint, updatePrevisPathPoint } from "@/lib/canvas/previs/previs-motion-path";
+import { applyPrevisMotionPath, clearPrevisMotionPath, insertPrevisPathPoint, nextPrevisSketchPathLabel, previsPathPointsFromStroke, removePrevisPathPoint, updatePrevisPathPoint } from "@/lib/canvas/previs/previs-motion-path";
 import { recordPrevisDiagnostic } from "@/lib/canvas/previs/previs-diagnostics-recorder";
 import { shouldReinitializePrevisSession, isPrevisOutputSnapshotCurrent } from "@/lib/canvas/previs/previs-session";
-import { isPrevisPreviewRequestForWorkbench, previsPreviewRequestKey, type PrevisPreviewRequest } from "@/lib/canvas/previs/previs-preview";
+import { executeAgentPrevis, isPrevisPreviewRequestForWorkbench, previsPreviewRequestKey, revalidateAgentPrevis, type AgentPrevisEvidence, type PrevisPreviewRequest } from "@/lib/canvas/previs/previs-preview";
+import { createPrevisCollisionQuery } from "@/lib/canvas/previs/previs-camera-collision";
+import { inspectPrevisShot } from "@/lib/canvas/previs/previs-continuity";
+import { suggestPrevisCameras } from "@/lib/canvas/previs/previs-camera-suggestions";
+import { resolvePrevisViewFraming } from "@/lib/canvas/previs/previs-view-modes";
 import { describePrevisSaveStatus, shouldBlockPrevisUnload, resolvePrevisCloseOutcome } from "@/lib/canvas/previs/previs-save-wiring";
 import { usePrevisSaveCoordinator } from "@/components/canvas/previs/use-previs-save-coordinator";
 import "./previs-controls.css";
@@ -130,6 +143,8 @@ import { applyPrevisActorTravel, resolvePrevisTravelStyle } from "@/lib/canvas/p
 import { useAssetStore, type ModelAsset } from "@/stores/use-asset-store";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { usePrevisWorkbenchStore } from "@/stores/canvas/use-previs-workbench-store";
+import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { resourceIdFromStorageKey } from "@/services/api/resources";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { PREVIS_MODES, previsModeCapabilities, type PrevisMode } from "@/lib/canvas/previs/previs-modes";
 import type { CanvasDramaRef, CanvasNodeData } from "@/types/canvas";
@@ -137,6 +152,100 @@ import type { PrevisCanvasExport, PrevisRenderMode, PrevisScene, PrevisSceneOutp
 export { cameraMoveOptions, poseOptions, shotSizeOptions } from "./previs-inspectors";
 
 type VideoOutputMode = "beauty" | "clay" | "depth";
+
+type AgentPrevisOperation = { request: PrevisPreviewRequest; scene: PrevisScene; signal: AbortSignal };
+
+/** Replay a persisted candidate after a lost receipt. Partial pairs block
+ * recapture so editing or removing one node cannot overwrite the other. */
+function savedAgentCandidate(request: PrevisPreviewRequest): AgentPrevisEvidence | undefined {
+    if (!request.candidateKey || !/^[a-f0-9]{32}$/.test(request.candidateKey)) throw new Error("预演请求缺少有效的候选标识");
+    const project = useCanvasStore.getState().projects.find((item) => item.id === request.canvasId);
+    if (!project) throw new Error("原画布已不可用，未重新录制");
+    const imageNodeId = `image-previs-${request.candidateKey}`;
+    const videoNodeId = `video-previs-${request.candidateKey}`;
+    const image = project.nodes.find((node) => node.id === imageNodeId);
+    const video = project.nodes.find((node) => node.id === videoNodeId);
+    if (!image && !video) return undefined;
+    const sources = project.nodes.filter((node) => node.metadata?.workflowKind === "shot" && node.metadata.previsSceneId === request.sceneId);
+    const imageResourceId = resourceIdFromStorageKey(image?.metadata?.storageKey);
+    const videoResourceId = resourceIdFromStorageKey(video?.metadata?.storageKey);
+    if (
+        sources.length !== 1 ||
+        image?.type !== "image" ||
+        video?.type !== "video" ||
+        !imageResourceId ||
+        !videoResourceId ||
+        image.metadata?.previsShotId !== request.shotId ||
+        video.metadata?.previsShotId !== request.shotId ||
+        video.metadata?.previsPreviewNodeId !== imageNodeId ||
+        !project.connections.some((edge) => edge.fromNodeId === imageNodeId && edge.toNodeId === videoNodeId)
+    )
+        throw new Error("已有预演候选不完整或已变化，未重复录制");
+    return { sourceNodeId: sources[0].id, imageNodeId, videoNodeId, imageResourceId, videoResourceId };
+}
+
+/** Reuse the workbench's end-of-shot sampling without creating a new
+ * workstation or exposing other performers, asset addresses or bone data. */
+function agentEndFrame(scene: PrevisScene, shot: PrevisShot, selected: PrevisObject[], viewportAspect?: number): AgentPrevisEvidence["endFrame"] {
+    if (selected.some((actor) => actor.binding)) return undefined;
+    const time = Math.max(0, Math.ceil(shot.duration * shot.fps - 1e-8) - 1) / shot.fps;
+    const frame = resolvePrevisViewFraming({ scene, mode: "camera", cameraId: shot.cameraId, playhead: time, viewportAspect });
+    if (!frame?.lens || !Number.isFinite(time) || !Number.isFinite(frame.lens.focalLength) || frame.lens.focalLength <= 0) return undefined;
+    try {
+        const frozen = continuePrevisScene(scene, shot);
+        const actors = frozen.objects.filter((object) => selected.some((actor) => actor.id === object.id)).map(({ id, transform, visible }) => ({ id, position: transform.position, rotation: transform.rotation, visible }));
+        if (actors.length !== selected.length || actors.some((actor) => ![...actor.position, ...actor.rotation].every(Number.isFinite))) return undefined;
+        return { time, camera: { position: frame.position, target: frame.target, focalLength: frame.lens.focalLength }, actors };
+    } catch {
+        // A shot can remain reviewable when an imported animation cannot be
+        // frozen faithfully. Do not fabricate a continuation pose.
+        return undefined;
+    }
+}
+
+/** Run the inspector's existing geometry checks cooperatively on the live
+ * viewport. Camera proposals stay suggestions until a separate approved edit. */
+async function reviewAgentShot(operation: AgentPrevisOperation, shot: PrevisShot, viewport: PrevisViewportHandle, viewportAspect: number | undefined, assertCurrent: () => void): Promise<AgentPrevisEvidence> {
+    const { scene, request } = operation;
+    const world = viewport.readScene();
+    if (!world) throw new Error("三维视口尚未就绪，无法检查连戏");
+    const query = createPrevisCollisionQuery(scene, world);
+    if (query.pending.size) throw new Error("仍有模型网格未就绪，无法完整检查镜头");
+    const visible = scene.objects.filter((item) => query.visibility.frames(item, shot));
+    const actors = visible.filter((item) => item.kind === "actor" || item.primitive === "character");
+    const subject = request.subjectId ? actors.find((item) => item.id === request.subjectId) : undefined;
+    const partner = request.partnerId ? actors.find((item) => item.id === request.partnerId) : undefined;
+    if ((request.subjectId && !subject) || (request.partnerId && (!partner || !subject || partner === subject))) throw new Error("指定演员在该镜头中不可见或人物选择无效");
+    const input = { scene, query, subject, partner, viewportAspect };
+    async function collect<T>(job: Generator<number, T>) {
+        let start = performance.now();
+        for (;;) {
+            assertCurrent();
+            const step = job.next();
+            if (step.done) return step.value;
+            if (performance.now() - start >= 10) {
+                await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+                start = performance.now();
+            }
+        }
+    }
+    const risks = await collect(inspectPrevisShot(input));
+    const hints = subject && query.visibility.at(subject, 0) ? await collect(suggestPrevisCameras(input, 0, shot.shotSize ?? "medium")) : [];
+    assertCurrent();
+    if (query.approximated.size) risks.unshift({ start: 0, end: shot.duration, message: "部分模型的内部动画按当前姿态估算，需人工复核" });
+    if (risks.length > 16) risks.splice(15, risks.length - 15, { start: 0, end: shot.duration, message: "其余风险未列出，请在镜头检查器查看" });
+    return {
+        assetCount: visible.filter((item) => item.kind === "model" || item.kind === "actor" || item.primitive === "character" || (item.kind === "billboard" && item.url)).length,
+        endFrame: agentEndFrame(
+            scene,
+            shot,
+            actors.filter((actor) => actor === subject || actor === partner),
+            viewportAspect,
+        ),
+        risks: risks.map(({ start, end, message }) => ({ start, end, message: Array.from(message).slice(0, 160).join("") })),
+        suggestions: hints.map(({ name, position, target, focalLength, reason, shotSize }) => ({ name, position, target, focalLength, reason, shotSize })),
+    };
+}
 
 export function CanvasPrevisWorkbench({
     open,
@@ -164,7 +273,7 @@ export function CanvasPrevisWorkbench({
     onClose: () => void;
     onChange: (scene: PrevisScene) => void;
     onContinue?: (sourceSceneId: string, scene: PrevisScene) => void;
-    onApply: (output: PrevisSceneOutput) => Promise<void>;
+    onApply: (output: PrevisSceneOutput, beforeAgentWrite?: () => Promise<void>, candidateKey?: string) => Promise<AgentPrevisEvidence | void>;
     onAddToCanvas: (output: PrevisCanvasExport) => Promise<void>;
     onDeleteImageNode: (nodeId: string) => void;
     onFlush?: () => void | Promise<void>;
@@ -214,6 +323,8 @@ export function CanvasPrevisWorkbench({
     const [screenRecording, setScreenRecording] = useState<"shot" | "window" | null>(null);
     const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
     const [contactOpen, setContactOpen] = useState(false);
+    const [renderQuality, setRenderQuality] = useState<PrevisRenderQuality>("full");
+    const readScene = useCallback(() => viewportRef.current?.readScene?.() ?? null, []);
     const [referenceOpen, setReferenceOpen] = useState(false);
     const [piloting, setPiloting] = useState(false);
     const [pilotCamera, setPilotCamera] = useState<PrevisCamera | null>(null);
@@ -314,6 +425,10 @@ export function CanvasPrevisWorkbench({
     const renderModeOptions = PREVIS_RENDER_MODE_LABELS.filter((option) => capabilities.renderModes.includes(option.value));
 
     const draftRef = useRef<PrevisScene | null>(null);
+    // Legacy defaults are projected on first open only. The original
+    // persisted value can authorize this exact projection, never a later
+    // user edit, grounding fix, or a new rig/model metadata revision.
+    const initialProjection = useRef(new WeakMap<PrevisScene, PrevisScene>());
     const stagedRef = useRef<PrevisTransaction | null>(null);
     const initializedSceneIdRef = useRef<string | null>(null);
     const onChangeRef = useRef(onChange);
@@ -376,6 +491,7 @@ export function CanvasPrevisWorkbench({
         next.shots = next.shots.map((shot) => ({ ...shot, fps: shot.fps || 24 }));
         // 旧数据可能有掉到地下的对象（例如误拖 gizmo 的 Y 轴）：打开时一次性拉回地面并提示。
         const grounded = groundPrevisScene(next);
+        if (!grounded.fixed.length) initialProjection.current.set(grounded.scene, scene);
         if (grounded.fixed.length) message.info(`已将 ${grounded.fixed.slice(0, 3).join("、")}${grounded.fixed.length > 3 ? " 等" : ""} 放回地面`);
         stagedRef.current?.end("cancel");
         initializedSceneIdRef.current = scene.id;
@@ -419,7 +535,7 @@ export function CanvasPrevisWorkbench({
     }, [activeCamera?.id, draft?.cameras, selectedCameraId]);
     useEffect(() => {
         if (activeShot?.id) setSelectedCameraId(activeShot.cameraId || null);
-    }, [activeShot?.id]);
+    }, [activeShot?.id, activeShot?.cameraId]);
     const compiledPrompt = useMemo(() => (draft && activeShot ? compilePrevisPrompt(draft, activeShot) : ""), [activeShot, draft]);
     const selectedObject = draft?.objects?.find((item) => item.id === selectedObjectId) || null;
     const selectedLight = draft?.lights?.find((item) => item.id === selectedLightId) || null;
@@ -509,6 +625,7 @@ export function CanvasPrevisWorkbench({
         },
         [writeAndPublish],
     );
+    const { ready: handleActorRigReady, flush: flushModelMetadata } = usePrevisModelMetadata(open ? scene?.id : undefined, draftRef, stagedRef, writeAndPublish);
 
     // 打开会话时检查合法本地恢复候选之后，挂载暂存手势生命周期。
     // 暂存手势的终止生命周期：常驻安装，非活跃时 end 为空操作。
@@ -530,6 +647,7 @@ export function CanvasPrevisWorkbench({
         const onPageHide = () => {
             if (stagedTransaction.active()) stagedTransaction.end("commit");
             else mirrorDraft();
+            flushModelMetadata();
             // 只调用 handlePageHide：dirty 时它自己会 persist + flush，组件再叠一次就是重复落盘。
             void saveControllerRef.current?.handlePageHide();
         };
@@ -546,7 +664,7 @@ export function CanvasPrevisWorkbench({
             window.removeEventListener("pagehide", onPageHide);
             window.removeEventListener("beforeunload", onBeforeUnload);
         };
-    }, [mirrorDraft, stagedTransaction]);
+    }, [mirrorDraft, stagedTransaction, flushModelMetadata]);
 
     // 卸载兜底：只把最新 draft 镜像回项目，不制造新的 canonical revision。
     useEffect(
@@ -581,6 +699,7 @@ export function CanvasPrevisWorkbench({
         closingRef.current = true;
         outputLockRef.current?.abort();
         stagedTransaction.end("cancel");
+        flushModelMetadata();
         mirrorDraft();
 
         // capture 同步取出当前视口像素，编码可以在关闭后完成。预览只写本机缓存。
@@ -632,7 +751,7 @@ export function CanvasPrevisWorkbench({
         copy.id = nanoid();
         copy.name = `${source.name} 副本`;
         copy.transform = { ...copy.transform, position: [source.transform.position[0] + 0.8, source.transform.position[1], source.transform.position[2] + 0.8] };
-        copy.keyframes = copy.keyframes.map((keyframe) => ({ ...keyframe, id: nanoid() }));
+        copy.keyframes = copy.keyframes.map((keyframe) => ({ ...keyframe, id: keyframe.id.startsWith(source.id + "-path-") ? copy.id + keyframe.id.slice(source.id.length) : nanoid() }));
         copy.boneTracks = copy.boneTracks?.map((track) => ({ ...track, keyframes: track.keyframes.map((keyframe) => ({ ...keyframe, id: nanoid() })) }));
         commit((current) => ({ ...current, objects: [...current.objects, copy] }));
         setSelectedObjectId(copy.id);
@@ -642,7 +761,18 @@ export function CanvasPrevisWorkbench({
     const updateLight = (id: string, patch: Partial<PrevisLight>) => commit((current) => ({ ...current, lights: current.lights.map((item) => (item.id === id ? { ...item, ...patch } : item)) }));
     const updateShot = (id: string, patch: Partial<PrevisShot>) => commit((current) => ({ ...current, shots: current.shots.map((item) => (item.id === id ? { ...item, ...patch } : item)) }));
     const removeObject = (id: string) => {
-        commit((current) => ({ ...current, objects: current.objects.filter((item) => item.id !== id) }));
+        commit((current) => {
+            const next = removePrevisObjectWithBindings(current, id, readScene(), playhead);
+            return {
+                ...next,
+                cameras: next.cameras.map((camera) => {
+                    const targeting = camera.focusSubjectId === id;
+                    const following = camera.moves?.some((move) => move.subjectId === id);
+                    if (!targeting && !following) return camera;
+                    return { ...camera, ...(targeting ? { focusSubjectId: undefined, subjectHeightRatio: undefined } : {}), moves: camera.moves?.filter((move) => move.subjectId !== id) };
+                }),
+            };
+        });
         if (selectedObjectId === id) {
             setSelectedObjectId(null);
             setSelectedBone(null);
@@ -816,8 +946,7 @@ export function CanvasPrevisWorkbench({
             message.success(`已加入「${result.light.name}」`);
             return;
         }
-        commit((current) => ({ ...current, cameras: [...current.cameras, result.camera] }));
-        if (activeShot) updateShot(activeShot.id, { cameraId: result.camera.id });
+        commit((current) => ({ ...current, cameras: [...current.cameras, result.camera], shots: current.shots.map((shot) => (shot.id === activeShot?.id ? { ...shot, cameraId: result.camera.id } : shot)) }));
         selectSceneCamera(result.camera.id);
         message.success(`已加入「${result.camera.name}」，可直接拖动机位；点底部 CAM 查看取景`);
     };
@@ -843,10 +972,12 @@ export function CanvasPrevisWorkbench({
     };
 
     const addCameraKeyframe = () => {
-        if (!activeCamera) return;
+        if (!inspectorCamera) return;
         commit((current) => ({
             ...current,
-            cameras: current.cameras.map((item) => (item.id === activeCamera.id ? { ...item, keyframes: resolvePrevisKeyframeRecord({ base: item.transform, keyframes: item.keyframes, rawTime: playhead, snappedTime: snappedPlayhead }).keyframes } : item)),
+            cameras: current.cameras.map((item) =>
+                item.id === inspectorCamera.id ? { ...item, keyframes: resolvePrevisKeyframeRecord({ base: item.transform, keyframes: item.keyframes, rawTime: playhead, snappedTime: snappedPlayhead }).keyframes } : item,
+            ),
         }));
     };
 
@@ -1051,26 +1182,11 @@ export function CanvasPrevisWorkbench({
 
     const handleBoneTransform = useCallback((id: string, bone: string, rotation: PrevisQuat) => writeBoneRotation(id, bone, rotation, "commit"), [writeBoneRotation]);
 
-    const handleActorRigReady = useCallback(
-        (id: string, rig: PrevisRig, animations: AnimationClip[], modelSize?: PrevisVec3) => {
-            replaceWithoutHistory((current) => ({
-                ...current,
-                objects: current.objects.map((item) => {
-                    if (item.id !== id) return item;
-                    const existing = item.motionClips || [];
-                    const motionClips = existing.length ? existing : previsModelClips(item.libraryId, animations);
-                    return { ...item, rig, motionClips, modelSize: item.libraryId ? item.modelSize : modelSize };
-                }),
-            }));
-        },
-        [replaceWithoutHistory],
-    );
-
     const alignCameraToView = () => {
-        if (!activeCamera) return;
+        if (!inspectorCamera) return;
         const transform = viewportRef.current?.readCameraTransform();
         if (!transform) return;
-        commit((current) => ({ ...current, cameras: current.cameras.map((item) => (item.id === activeCamera.id ? resolvePrevisCameraAlignment(item, transform, snappedPlayhead) : item)) }));
+        commit((current) => ({ ...current, cameras: current.cameras.map((item) => (item.id === inspectorCamera.id ? resolvePrevisCameraAlignment(item, transform, snappedPlayhead) : item)) }));
         message.success("摄影机已对齐当前视图");
     };
 
@@ -1079,7 +1195,7 @@ export function CanvasPrevisWorkbench({
      * 用 ref 而不是 state 判断，Agent 的预览请求和连点按钮在同一帧里也不会并发启动。
      */
     const acquireOutputLock = () => {
-        if (!open || closingRef.current || outputLockRef.current) return null;
+        if (!open || closingRef.current || captureRequestRef.current || outputLockRef.current) return null;
         const controller = new AbortController();
         outputLockRef.current = controller;
         return controller;
@@ -1090,7 +1206,7 @@ export function CanvasPrevisWorkbench({
         setOutputStage(null);
     };
 
-    /** 浏览器录到的 WebM 在浏览器里转成固定帧率、裁到镜头时长的 MP4；转码进度显示在按钮上。 */
+    /** 将逐帧编码的画面或兼容录制结果在浏览器内转为固定帧率 MP4。 */
     const recordingToMp4 = (recorded: Blob, shot: PrevisShot, signal: AbortSignal) =>
         recorded.type === "video/mp4"
             ? Promise.resolve(recorded)
@@ -1111,46 +1227,79 @@ export function CanvasPrevisWorkbench({
         return next;
     };
 
-    /** 当前镜头深度范围：整段镜头固定一次，深度视频不闪烁。运镜会在镜头中途改变机位，按五个时刻采样。 */
-    const resolveShotDepthRange = () => {
-        const current = draftRef.current;
-        const camera = current?.cameras.find((item) => item.id === activeShot?.cameraId) || current?.cameras[0];
-        if (!current || !camera || !activeShot) return { near: 0, far: 30 };
-        const cameraPositions = [0, 0.25, 0.5, 0.75, 1].map((ratio) => evaluatePrevisCamera(current, camera, ratio * activeShot.duration).position);
-        const objectPositions = current.objects.filter((item) => item.visible).flatMap((item) => [0, activeShot.duration].map((time) => interpolatePrevisTransform(item.transform, item.keyframes, time).position));
-        return resolvePrevisDepthRange({ cameraPositions, objectPositions });
-    };
+    const resolveShotDepthRange = () => (draftRef.current ? resolvePrevisShotDepthRange(draftRef.current, activeShot?.id) : { near: 0, far: 30 });
 
     /** 静帧取当前播放头，视频从镜头起点独立求值，不移动播放头。 */
-    const applyToCanvas = async (mode: VideoOutputMode) => {
-        stagedTransaction.end("commit");
-        const current = draftRef.current;
+    const applyToCanvas = async (mode: VideoOutputMode, agent?: AgentPrevisOperation) => {
+        if (!agent) stagedTransaction.end("commit");
+        flushModelMetadata();
+        const initial = draftRef.current;
         const viewport = viewportRef.current;
-        if (!current || !activeShot || !viewport) return;
+        if (!initial || !activeShot || !viewport) return;
         const controller = acquireOutputLock();
         if (!controller) return;
-        const { signal } = controller;
-        const shot = activeShot;
-        const expected = { scene: current, shotId: shot.id };
+        const signal = agent ? AbortSignal.any([controller.signal, agent.signal]) : controller.signal;
+        const assertCurrent = () => {
+            signal.throwIfAborted();
+            if (agent && (closingRef.current || draftRef.current !== agent.scene || viewportRef.current !== viewport || stagedTransaction.active())) throw new Error("预演场景或镜头已变化，请重新核对");
+        };
+        const validateWrite = agent
+            ? async () => {
+                  assertCurrent();
+                  await revalidateAgentPrevis(agent.signal);
+                  assertCurrent();
+              }
+            : undefined;
         setOutputMode(mode);
         try {
+            assertCurrent();
+            if (agent && (agent.request.duration !== activeShot.duration || agent.request.fps !== activeShot.fps || agent.request.shotId !== activeShot.id)) throw new Error("当前镜头与预演请求的时长或帧率不符");
+            if (agent && agent.request.output !== "review") {
+                const saved = savedAgentCandidate(agent.request);
+                if (saved) return saved;
+            }
+            if (agent && !viewport.waitForAssets) throw new Error("三维资源就绪状态不可用");
+            setOutputStage("正在准备镜头资源…");
+            if (viewport.waitForAssets) await viewport.waitForAssets(signal);
+            signal.throwIfAborted();
+            flushModelMetadata();
+            const current = draftRef.current;
+            const shot = current?.shots.find((item) => item.id === activeShot.id);
+            if (!current || current.id !== initial.id || current.activeShotId !== initial.activeShotId || !shot || shot !== activeShot || viewport !== viewportRef.current) throw new Error("准备期间镜头已变化，请重试");
+            assertCurrent();
+            if (agent?.request.output === "review") {
+                setOutputStage("正在检查取景与连戏…");
+                const area = viewportArea.current;
+                return await reviewAgentShot(agent, shot, viewport, area ? area.clientWidth / Math.max(1, area.clientHeight) : undefined, assertCurrent);
+            }
+            const expected = { scene: current, shotId: shot.id };
             const range = mode === "depth" ? resolveShotDepthRange() : null;
-            const options = { shotId: shot.id, signal, depthNear: range?.near, depthFar: range?.far, primeEncoder: mode === "beauty" };
-            const beauty = await viewport.capture("beauty", { shotId: shot.id, time: playhead, signal });
+            const options = { shotId: shot.id, signal, depthNear: range?.near, depthFar: range?.far, primeEncoder: true };
+            const beauty = await viewport.capture("beauty", { shotId: shot.id, time: agent ? 0 : playhead, signal });
             signal.throwIfAborted();
             const depth = range ? await viewport.capture("depth", { ...options, time: playhead }) : undefined;
             signal.throwIfAborted();
             if (!isPrevisOutputSnapshotCurrent(draftRef.current, expected)) throw new Error("捕捉期间场景或镜头已变化，请重试");
             setOutputStage(`录制 ${shot.duration} 秒…`);
-            const recorded = await viewport.recordVideo(shot.duration, shot.fps, mode, options);
+            const recorded = await viewport.recordVideo(shot.duration, shot.fps, mode, { ...options, forMp4Transcode: true });
             signal.throwIfAborted();
             if (!isPrevisOutputSnapshotCurrent(draftRef.current, expected)) throw new Error("录制期间场景或镜头已变化，请重试");
             const video = await recordingToMp4(recorded, shot, signal);
             signal.throwIfAborted();
             setOutputStage("上传中…");
-            const next = publishOutputScene(current, shot.id);
+            if (validateWrite) await validateWrite();
+            const next = agent ? current : publishOutputScene(current, shot.id);
             const media = mode === "beauty" ? { beautyVideo: video } : mode === "clay" ? { clayVideo: video, clayVideoMimeType: video.type } : { depth, depthVideo: video };
-            await onApply({ scene: next, shot, prompt: compilePrevisPrompt(current, shot), beauty, ...media, signal });
+            const output = { scene: next, shot, prompt: compilePrevisPrompt(current, shot), beauty, ...media, signal };
+            if (agent) {
+                const evidence = await onApply(output, validateWrite, agent.request.candidateKey);
+                assertCurrent();
+                if (!evidence) throw new Error("未收到预演候选素材，无法确认回写");
+                await onFlushRef.current?.();
+                assertCurrent();
+                return evidence;
+            }
+            await onApply(output);
             if (signal.aborted) return;
             if (mode === "clay") {
                 setLastClayExport({ shotId: shot.id, at: Date.now() });
@@ -1161,6 +1310,7 @@ export function CanvasPrevisWorkbench({
                 message.success("构图图片与镜头预演视频已回写画布");
             }
         } catch (error) {
+            if (agent) throw error;
             if (!signal.aborted) message.error(error instanceof Error ? error.message : mode === "clay" ? "白膜视频导出失败" : mode === "depth" ? "深度捕捉失败" : "构图回写失败");
         } finally {
             releaseOutputLock();
@@ -1173,8 +1323,9 @@ export function CanvasPrevisWorkbench({
     /** 下载与侧栏共用同一帧；提示词、镜头和时间码在捕捉时冻结。 */
     async function downloadShotScreenshot() {
         stagedTransaction.end("commit");
+        flushModelMetadata();
         const current = draftRef.current;
-        if (!viewportRef.current || !current || !activeShot || captureRequestRef.current) return;
+        if (!viewportRef.current || !current || !activeShot || captureRequestRef.current || outputLockRef.current) return;
         const controller = new AbortController();
         captureRequestRef.current = controller;
         setCapturing(true);
@@ -1184,7 +1335,7 @@ export function CanvasPrevisWorkbench({
         const fileName = outputFileName(`${renderModeFileLabel()}-${timecode.replaceAll(":", "")}`, "png");
         try {
             const range = renderMode === "depth" ? resolveShotDepthRange() : null;
-            const blob = await viewportRef.current.capture(renderMode, { depthNear: range?.near, depthFar: range?.far, signal: controller.signal });
+            const blob = await viewportRef.current.capture(renderMode, { shotId: activeShot.id, time: playhead, depthNear: range?.near, depthFar: range?.far, signal: controller.signal });
             controller.signal.throwIfAborted();
             setScreenshot({ output: { kind: "screenshot", sceneId: current.id, shotId: activeShot.id, title, prompt, image: blob, renderMode, timecode, duration: activeShot.duration }, url: URL.createObjectURL(blob), added: false });
             setInspectorOpen(true);
@@ -1208,7 +1359,7 @@ export function CanvasPrevisWorkbench({
         setScreenRecording("shot");
         try {
             const range = renderMode === "depth" ? resolveShotDepthRange() : null;
-            const blob = await viewportRef.current.recordVideo(activeShot.duration, activeShot.fps, renderMode, { depthNear: range?.near, depthFar: range?.far, signal: controller.signal });
+            const blob = await viewportRef.current.recordVideo(activeShot.duration, activeShot.fps, renderMode, { shotId: activeShot.id, depthNear: range?.near, depthFar: range?.far, signal: controller.signal });
             controller.signal.throwIfAborted();
             saveAs(blob, outputFileName(`${renderModeFileLabel()}-录制`, blob.type.includes("mp4") ? "mp4" : "webm"));
             message.success("镜头录制已保存");
@@ -1572,7 +1723,7 @@ export function CanvasPrevisWorkbench({
             const rewrite = <T extends { id: string; transform: PrevisTransform; keyframes: PrevisObject["keyframes"]; motionPath?: PrevisObject["motionPath"] }>(item: T, locked: boolean): T => {
                 if (!item.motionPath) return item;
                 const next = edit(item.motionPath);
-                if (!next) return { ...item, keyframes: [], motionPath: undefined };
+                if (!next) return { ...item, ...clearPrevisMotionPath(item) };
                 try {
                     return applyPrevisMotionPath(item, next, shot.duration, locked);
                 } catch (error) {
@@ -1668,7 +1819,22 @@ export function CanvasPrevisWorkbench({
     useEffect(() => {
         const onPreviewRequested = (event: Event) => {
             const detail = (event as CustomEvent<PrevisPreviewRequest>).detail;
+            if (!detail || !open || !activeShot || !draft || !effectiveCanvasId) return;
             if (!isPrevisPreviewRequestForWorkbench({ request: detail, canvasId: effectiveCanvasId, sceneId: draft?.id, activeShotId: activeShot?.id })) return;
+            if (detail.runId || detail.callId || detail.snapshotHash || detail.output) {
+                if (!detail.runId || !detail.callId || !detail.snapshotHash || !detail.output || !["review", "clay_video", "beauty_video"].includes(detail.output)) return;
+                if (!previewReady || outputBusy || closingRef.current || stagedTransaction.active() || piloting || trajectoryDrawing || playing || contactOpen || outputLockRef.current || !viewportRef.current) return;
+                const source = initialProjection.current.get(draft);
+                const snapshot = source && scene && (scene === source || JSON.stringify(scene) === JSON.stringify(source)) ? source : draft;
+                void executeAgentPrevis(detail, snapshot, async (signal) => {
+                    const proof = await applyToCanvas(detail.output === "clay_video" ? "clay" : "beauty", { request: detail, scene: draft, signal });
+                    if (!proof) throw new Error("世界引擎暂时无法输出，请稍后重试");
+                    return proof;
+                }).catch((error: unknown) => {
+                    if (!closingRef.current && draftRef.current === draft) message.warning(error instanceof Error ? error.message : "预演结果未确认，请在助手中查看详情");
+                });
+                return;
+            }
             const requestKey = previsPreviewRequestKey(detail);
             if (handledPreviewRequestsRef.current.has(requestKey)) return;
             // 标记发生在 recording 判断之前：录制期间的重复/并发事件也不能在录制结束后再次执行。
@@ -1686,9 +1852,45 @@ export function CanvasPrevisWorkbench({
         };
         window.addEventListener("previs:preview-requested", onPreviewRequested);
         return () => window.removeEventListener("previs:preview-requested", onPreviewRequested);
-    }, [activeShot?.id, draft?.id, effectiveCanvasId, applyToCanvas, message]);
+    }, [open, activeShot, draft, scene, effectiveCanvasId, applyToCanvas, message, previewReady, outputBusy, stagedTransaction, piloting, trajectoryDrawing, playing, contactOpen]);
 
     if (!open || !draft || !activeShot) return null;
+
+    const applyShotPlan = (next: PrevisScene) => {
+        if (draftRef.current !== draft || next.id !== draft.id || outputLockRef.current || closingRef.current) {
+            message.warning("场景已变化或正在输出，请完成当前操作后重试");
+            return;
+        }
+        const bound = next.shots.find((shot) => shot.id === next.activeShotId);
+        if (!bound || !next.cameras.some((camera) => camera.id === bound.cameraId)) {
+            message.error("镜头缺少可用的摄影机");
+            return;
+        }
+        setPlaying(false);
+        commit(() => next);
+        setSelectedObjectId(null);
+        setSelectedBone(null);
+        setSelectedLightId(null);
+        setSelectedCameraId(bound.cameraId);
+        setPlayhead(0);
+        setViewMode("camera");
+    };
+    const bindInspectorCamera = (independent: boolean) => {
+        if (!inspectorCamera) return;
+        const camera = independent
+            ? duplicatePrevisCamera(
+                  inspectorCamera,
+                  draft,
+                  uniquePrevisName(
+                      draft.cameras.map((item) => item.name),
+                      inspectorCamera.name + " · 独立",
+                  ),
+              )
+            : inspectorCamera;
+        commit((current) => ({ ...current, cameras: independent ? [...current.cameras, camera] : current.cameras, shots: current.shots.map((shot) => (shot.id === activeShot.id ? { ...shot, cameraId: camera.id } : shot)) }));
+        setSelectedCameraId(camera.id);
+        setViewMode("camera");
+    };
 
     const seekShot = (id: string, time: number) => {
         setPlaying(false);
@@ -1705,6 +1907,7 @@ export function CanvasPrevisWorkbench({
         setSwitching(true);
         setPlaying(false);
         stagedTransaction.end("commit");
+        flushModelMetadata();
         const source = draftRef.current;
         try {
             if (!source) return;
@@ -1833,6 +2036,7 @@ export function CanvasPrevisWorkbench({
                             </button>
                         ) : null}
                         <Select className="previs-desk-header-select" aria-label="预览模式" value={renderMode} options={renderModeOptions} onChange={(value: PrevisRenderMode) => setRenderMode(value)} size="small" />
+                        <Select className="previs-desk-header-select" aria-label="预览画质" value={renderQuality} options={PREVIS_RENDER_QUALITY_OPTIONS} onChange={(value: PrevisRenderQuality) => setRenderQuality(value)} size="small" />
                         <button
                             type="button"
                             className="previs-desk-header-action"
@@ -2195,6 +2399,7 @@ export function CanvasPrevisWorkbench({
                         <PrevisViewport
                             ref={viewportRef}
                             onPreviewReady={markPreviewReady}
+                            renderQuality={renderQuality}
                             scene={previewScene ?? draft}
                             selectedObjectId={selectedObjectId}
                             selectedBone={null}
@@ -2232,14 +2437,7 @@ export function CanvasPrevisWorkbench({
                         <CanvasPrevisOnboarding scope={onboardingScope} open={open} restartSignal={onboardingRestartSignal} className="pv-onboarding" />
                         <PrevisReferenceOverlay imageNodes={imageNodes} open={referenceOpen} onOpenChange={setReferenceOpen} aspectRatio={activeShot.aspectRatio} />
                         {piloting && inspectorCamera ? <PrevisPilot scene={draft} shot={activeShot} camera={inspectorCamera} playhead={playhead} onPreview={setPilotCamera} onSave={savePilot} onCancel={stopPilot} /> : null}
-                        {viewMode === "camera" && (selectedCamera || activeCamera) ? (
-                            <div className="pv-cam-hud" role="status">
-                                <Camera className="size-3" />
-                                <span>{(selectedCamera || activeCamera)?.name}</span>
-                                <span className="pv-cam-hud__meta">{(selectedCamera || activeCamera)?.focalLength}mm</span>
-                                <span className="pv-cam-hud__meta">{previsAspectOption(activeShot.aspectRatio).label}</span>
-                            </div>
-                        ) : null}
+                        {!piloting && viewMode === "camera" && inspectorCamera ? <PrevisCompositionOverlay scene={draft} camera={inspectorCamera} playhead={playhead} readScene={readScene} /> : null}
                         {trajectoryDrawing ? (
                             <div className="pv-trajectory-guide" role="status" data-canvas-no-zoom onPointerDown={(event) => event.stopPropagation()}>
                                 <Route className="size-3.5" />
@@ -2412,30 +2610,33 @@ export function CanvasPrevisWorkbench({
                         ) : null}
                         <div className="pv-detail-block">
                             {selectedObject ? (
-                                <ObjectInspector
-                                    object={selectedObject}
-                                    markers={draft.markers ?? []}
-                                    sketchPaths={draft.paths ?? []}
-                                    onDeleteSketchPath={deleteSketchPath}
-                                    shotDuration={activeShot.duration}
-                                    rendered={selectedObjectRendered || selectedObject.transform}
-                                    playhead={snappedPlayhead}
-                                    selectedBone={selectedBone}
-                                    capabilities={capabilities}
-                                    playing={playing}
-                                    pathDrawing={trajectoryDrawing}
-                                    onSelectBone={setSelectedBone}
-                                    onUpdate={(patch) => updateObject(selectedObject.id, patch)}
-                                    onTransformEdit={(edited) => handleObjectTransform(selectedObject.id, selectedObjectRendered || selectedObject.transform, edited)}
-                                    onBoneRotationStage={(rotation) => selectedBone && writeBoneRotation(selectedObject.id, selectedBone, rotation, "stage")}
-                                    onBoneRotationCommit={() => stagedTransaction.end("commit")}
-                                    onAddKeyframe={recordSelectedKeyframe}
-                                    onTogglePlay={() => setPlaying(!playing)}
-                                    onToggleDrawPath={() => setTrajectoryDrawing((active) => !active)}
-                                    onClearPath={() => updateObject(selectedObject.id, { keyframes: [], motionPath: undefined })}
-                                    onDuplicate={() => duplicateObject(selectedObject.id)}
-                                    onDelete={() => removeObject(selectedObject.id)}
-                                />
+                                <>
+                                    <ObjectInspector
+                                        object={selectedObject}
+                                        markers={draft.markers ?? []}
+                                        sketchPaths={draft.paths ?? []}
+                                        onDeleteSketchPath={deleteSketchPath}
+                                        shotDuration={activeShot.duration}
+                                        rendered={selectedObjectRendered || selectedObject.transform}
+                                        playhead={snappedPlayhead}
+                                        selectedBone={selectedBone}
+                                        capabilities={capabilities}
+                                        playing={playing}
+                                        pathDrawing={trajectoryDrawing}
+                                        onSelectBone={setSelectedBone}
+                                        onUpdate={(patch) => updateObject(selectedObject.id, patch)}
+                                        onTransformEdit={(edited) => handleObjectTransform(selectedObject.id, selectedObjectRendered || selectedObject.transform, edited)}
+                                        onBoneRotationStage={(rotation) => selectedBone && writeBoneRotation(selectedObject.id, selectedBone, rotation, "stage")}
+                                        onBoneRotationCommit={() => stagedTransaction.end("commit")}
+                                        onAddKeyframe={recordSelectedKeyframe}
+                                        onTogglePlay={() => setPlaying(!playing)}
+                                        onToggleDrawPath={() => setTrajectoryDrawing((active) => !active)}
+                                        onClearPath={() => updateObject(selectedObject.id, clearPrevisMotionPath(selectedObject))}
+                                        onDuplicate={() => duplicateObject(selectedObject.id)}
+                                        onDelete={() => removeObject(selectedObject.id)}
+                                    />
+                                    <PrevisBindingPanel scene={draft} object={selectedObject} playhead={playhead} readScene={readScene} onApply={(next) => commit(() => next)} />
+                                </>
                             ) : selectedLight ? (
                                 <LightInspector light={selectedLight} onUpdate={(patch) => updateLight(selectedLight.id, patch)} onDelete={() => removeLight(selectedLight.id)} />
                             ) : (
@@ -2453,33 +2654,68 @@ export function CanvasPrevisWorkbench({
                                             </button>
                                         ))}
                                     </div>
-                                    {sceneTab === "frames" ? null : sceneTab === "world" ? (
+                                    {sceneTab === "frames" ? (
+                                        <section className="pv-production-tools" aria-label="镜头制作">
+                                            <PrevisShotReview
+                                                scene={draft}
+                                                playhead={playhead}
+                                                readScene={readScene}
+                                                onApply={applyShotPlan}
+                                                onSeek={(time) => seekShot(activeShot.id, time)}
+                                                viewportAspect={viewportArea.current ? viewportArea.current.clientWidth / Math.max(1, viewportArea.current.clientHeight) : undefined}
+                                            />
+                                            <PrevisReferenceMotion scene={draft} onApply={applyShotPlan} />
+                                            <PrevisVersions scene={draft} canvasId={effectiveCanvasId} imageNodes={imageNodes} onApply={applyShotPlan} />
+                                            <PrevisDramaWriteback scene={draft} dramaRef={dramaRef} />
+                                        </section>
+                                    ) : sceneTab === "world" ? (
                                         <PrevisWorldPanel world={draft.world} onChange={(world) => commit((current) => ({ ...current, world }))} />
                                     ) : (
-                                        <ShotInspector
-                                            shot={activeShot}
-                                            camera={inspectorCamera}
-                                            cameras={draft.cameras}
-                                            scene={draft}
-                                            playhead={snappedPlayhead}
-                                            capabilities={capabilities}
-                                            pathDrawing={trajectoryDrawing}
-                                            onUpdateShot={(patch) => updateShot(activeShot.id, patch)}
-                                            onUpdateCamera={(patch) => inspectorCamera && commit((current) => ({ ...current, cameras: current.cameras.map((item) => (item.id === inspectorCamera.id ? { ...item, ...patch } : item)) }))}
-                                            onAddCameraKeyframe={addCameraKeyframe}
-                                            onAlignCameraToView={alignCameraToView}
-                                            onSeek={(time) => {
-                                                setPlaying(false);
-                                                setPlayhead(time);
-                                            }}
-                                            onTransferCameraPath={(input) => inspectorCamera && transferPathToActor({ kind: "camera", id: inspectorCamera.id }, { ...input, cameraId: inspectorCamera.id })}
-                                            onDeleteSketchPath={deleteSketchPath}
-                                            onToggleDrawPath={() => {
-                                                // 运镜路径作用于当前镜头的摄影机：先选中它再进入绘制。
-                                                if (inspectorCamera) setSelectedCameraId(inspectorCamera.id);
-                                                setTrajectoryDrawing((active) => !active);
-                                            }}
-                                        />
+                                        <>
+                                            {inspectorCamera && (
+                                                <div className="pv-camera-assignment">
+                                                    <div>
+                                                        {inspectorCamera.id === activeShot.cameraId ? "成片机位" : "正在编辑"} · {inspectorCamera.name}
+                                                    </div>
+                                                    {inspectorCamera.id !== activeShot.cameraId && (
+                                                        <>
+                                                            <span>当前输出使用 {activeCamera?.name}</span>
+                                                            <Button size="small" onClick={() => bindInspectorCamera(false)}>
+                                                                绑定到当前镜头
+                                                            </Button>
+                                                        </>
+                                                    )}
+                                                    {draft.shots.filter((shot) => shot.cameraId === inspectorCamera.id).length > 1 && <span>多镜头共用，调整会同步生效</span>}
+                                                    <Button size="small" onClick={() => bindInspectorCamera(true)}>
+                                                        复制为独立机位
+                                                    </Button>
+                                                </div>
+                                            )}
+                                            <ShotInspector
+                                                shot={activeShot}
+                                                camera={inspectorCamera}
+                                                cameras={draft.cameras}
+                                                scene={draft}
+                                                playhead={snappedPlayhead}
+                                                capabilities={capabilities}
+                                                pathDrawing={trajectoryDrawing}
+                                                onUpdateShot={(patch) => updateShot(activeShot.id, patch)}
+                                                onUpdateCamera={(patch) => inspectorCamera && commit((current) => ({ ...current, cameras: current.cameras.map((item) => (item.id === inspectorCamera.id ? { ...item, ...patch } : item)) }))}
+                                                onAddCameraKeyframe={addCameraKeyframe}
+                                                onAlignCameraToView={alignCameraToView}
+                                                onSeek={(time) => {
+                                                    setPlaying(false);
+                                                    setPlayhead(time);
+                                                }}
+                                                onTransferCameraPath={(input) => inspectorCamera && transferPathToActor({ kind: "camera", id: inspectorCamera.id }, { ...input, cameraId: inspectorCamera.id })}
+                                                onDeleteSketchPath={deleteSketchPath}
+                                                onToggleDrawPath={() => {
+                                                    // 手绘轨迹写入当前检查器内的摄影机。
+                                                    if (inspectorCamera) setSelectedCameraId(inspectorCamera.id);
+                                                    setTrajectoryDrawing((active) => !active);
+                                                }}
+                                            />
+                                        </>
                                     )}
                                 </>
                             )}
@@ -2536,9 +2772,10 @@ export function CanvasPrevisWorkbench({
                 {capabilities.timeline ? (
                     <section className={`pv-inline-timeline ${sequencerVisible ? "" : "is-collapsed"}`} style={{ "--pv-sequencer-height": `${sequencerHeight}px` } as CSSProperties}>
                         <PrevisSequencer
+                            onEditScene={commit}
                             scene={draft}
                             shot={activeShot}
-                            camera={activeCamera}
+                            camera={inspectorCamera}
                             objects={draft.objects}
                             selectedObjectId={selectedObjectId}
                             selectedBone={selectedBone}
@@ -2654,6 +2891,19 @@ export function CanvasPrevisWorkbench({
                     />
                 ) : null}
                 <PrevisAddDialog
+                    libraryContext={{
+                        objects: draft.objects,
+                        selectedId: selectedObjectId,
+                        onReplace: (apply) => {
+                            const current = draftRef.current;
+                            if (!current) return false;
+                            const next = apply(current.objects);
+                            if (!next) return false;
+                            commit((scene) => ({ ...scene, objects: next }));
+                            closeAddDialog();
+                            return true;
+                        },
+                    }}
                     open={addDialog.open}
                     initialKind={addDialog.kind}
                     initialPropCategory={addDialog.category}
@@ -2693,6 +2943,8 @@ export function CanvasPrevisWorkbench({
                 <ModelGenerationModal open={modelGenerationOpen} onClose={() => setModelGenerationOpen(false)} onUse={addModelAsset} />
                 {contactOpen && (
                     <PrevisContactSheet
+                        acquireOutputLock={acquireOutputLock}
+                        releaseOutputLock={releaseOutputLock}
                         scene={draft}
                         dramaRef={dramaRef}
                         viewport={viewportRef}

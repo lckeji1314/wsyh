@@ -1,5 +1,4 @@
 export const CANVAS_MAX_RENDERED_NODES = 720;
-export const CANVAS_MAX_RENDERED_CONNECTIONS = 5000;
 
 export function canvasNodeRenderPadding(previouslyRendered: boolean) {
     return previouslyRendered ? 384 : 192;

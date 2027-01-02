@@ -1,0 +1,105 @@
+.ecs-quality-batch {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    max-height: calc(100dvh - 144px);
+    overflow-y: auto;
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+}
+
+.ecs-quality-batch > header,
+.ecs-quality-batch > footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.ecs-quality-batch > footer > span {
+    flex: 1 0 180px;
+    font-variant-numeric: tabular-nums;
+}
+
+.ecs-quality-batch > header > span,
+.ecs-quality-batch > p,
+.ecs-quality-batch > ol small {
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    margin: 0;
+}
+
+.ecs-quality-batch > ol {
+    min-height: 90px;
+    overflow-y: auto;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    border-block: 1px solid var(--user-border);
+}
+
+.ecs-quality-batch > ol > li {
+    display: grid;
+    align-items: center;
+    grid-template-columns: 44px minmax(0, 1fr) minmax(108px, 38%);
+    gap: var(--space-3);
+    padding-block: var(--space-2);
+    overflow-wrap: anywhere;
+}
+
+.ecs-quality-batch > ol > li + li {
+    border-top: 1px solid var(--user-border);
+}
+
+.ecs-quality-batch > ol > li > div {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-1);
+}
+
+.ecs-quality-batch > ol > li > div:last-child {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+}
+
+.ecs-quality-batch > ol > li strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ecs-quality-batch-thumb,
+.ecs-quality-batch-thumb img {
+    width: 44px;
+    height: 44px;
+    object-fit: contain;
+    overflow: hidden;
+    background: var(--user-surface-muted);
+    border-radius: var(--r-md);
+}
+
+.ecs-quality-batch [data-error="true"],
+.ecs-quality-batch [role="alert"] {
+    color: color-mix(in srgb, var(--status-warning) 72%, var(--user-ink));
+}
+
+.ecs-quality-queue-history > summary {
+    cursor: pointer;
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+}
+
+.ecs-quality-queue-history > summary:focus-visible {
+    outline: 2px solid var(--user-ink);
+    outline-offset: var(--space-1);
+}
+
+@media (max-width: 520px) {
+    .ecs-quality-batch > ol > li {
+        gap: var(--space-2);
+    }
+    .ecs-quality-batch > footer > span {
+        flex-basis: 100%;
+    }
+}

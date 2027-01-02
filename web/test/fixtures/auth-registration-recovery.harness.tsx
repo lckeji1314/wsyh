@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
+import type { AuthView } from "../../src/lib/auth-entry";
 import type { AuthLoginResult, AuthSessionPayload, AuthSettings, LocalUser } from "../../src/services/api/auth";
 
 const dom = new Window({ url: "http://localhost/", settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
@@ -36,6 +37,7 @@ mock.module("antd", () => ({ ...antd, App: { ...antd.App, useApp: () => ({ messa
 const applied: AuthSessionPayload[] = [];
 mock.module("@/lib/user-session", () => ({ applyUserSession: async (payload: AuthSessionPayload) => applied.push(payload) }));
 const { AuthLoginForm } = await import("../../src/components/auth/auth-login-form");
+const { AuthRegisterForm } = await import("../../src/components/auth/auth-register-form");
 const { AuthTOTPForm } = await import("../../src/components/auth/auth-totp-form");
 const { AuthRecoveryForm } = await import("../../src/components/auth/auth-recovery-form");
 const { ProfilePhone } = await import("../../src/pages/settings/profile-phone");
@@ -54,7 +56,6 @@ const settings: AuthSettings = {
     emailVerificationRequired: false,
     smsBindingAvailable: false,
     emailBindingAvailable: false,
-    loginMode: "modal",
     captcha: { provider: "none" },
     smsLogin: false,
     emailLogin: false,
@@ -76,6 +77,7 @@ let sessionResponse: () => Promise<AuthSessionPayload>;
 let challenges: Array<Record<string, unknown>> = [];
 
 beforeEach(async () => {
+    window.sessionStorage.clear();
     useAuthSettingsStore.setState({ settings: null, status: "idle", loadedAt: 0 });
     delete window.initGeetest4;
     registrations = logins = sessions = authenticated = 0;
@@ -97,7 +99,7 @@ beforeEach(async () => {
         if (path === "/auth/login") {
             logins++;
             if (loginExisting) return { user };
-            throw new ApiError("尚未注册", { status: 404, reason: "account_not_registered", details: { accountKind: "username" } });
+            throw new ApiError("账号或密码不正确", { status: 401 });
         }
         if (path === "/auth/register") {
             registrations++;
@@ -139,20 +141,52 @@ async function submit() {
 function agreementCheckbox() {
     return document.querySelector<HTMLInputElement>('.auth-agreement-row input[type="checkbox"]')!;
 }
-function loginTab(method: "password" | "email" | "sms") {
-    const tab = document.querySelector<HTMLButtonElement>(`[role="tab"][id$="-tab-${method}"]`)!;
-    expect(tab).toBeTruthy();
-    return tab;
+type LoginMethod = "password" | "email" | "sms";
+
+function expectLoginMethod(method: LoginMethod) {
+    expect(document.querySelector("form.auth-login")?.getAttribute("data-method")).toBe(method);
+    expect(document.querySelector(`.auth-providers [data-login-method="${method}"]`)).toBeNull();
 }
-async function chooseLoginMethod(method: "email" | "sms") {
-    await act(async () => loginTab(method).click());
-    expect(loginTab(method).getAttribute("aria-selected")).toBe("true");
+
+function loginAlternative(method: LoginMethod) {
+    const button = document.querySelector<HTMLButtonElement>(`.auth-providers button[data-login-method="${method}"]`)!;
+    expect(button).toBeTruthy();
+    expect(button.type).toBe("button");
+    expect(button.getAttribute("aria-label")).toBe(i18n.t(method === "password" ? "auth.login.password" : method === "email" ? "auth.login.emailTab" : "auth.login.smsTab"));
+    return button;
 }
+
+async function chooseLoginMethod(method: LoginMethod) {
+    await act(async () => loginAlternative(method).click());
+    expectLoginMethod(method);
+}
+
+function expectFieldError(label: string) {
+    const field = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    expect(field?.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(field);
+    const error = document.querySelector(".auth-field-error");
+    expect(error?.textContent?.trim()).toBeTruthy();
+    expect(field?.getAttribute("aria-describedby")).toBe(error?.id);
+}
+
 function LoginSteps({ overrides, next = "/" }: { overrides: Partial<AuthSettings> | null; next?: string }) {
+    const [view, setView] = useState<AuthView>("login");
     const [pending, setPending] = useState(false);
-    if (pending) return <AuthTOTPForm onAuthenticated={() => authenticated++} onCancel={() => setPending(false)} />;
+    if (pending)
+        return (
+            <AuthTOTPForm
+                onAuthenticated={() => authenticated++}
+                onCancel={() => {
+                    setPending(false);
+                    setView("login");
+                }}
+            />
+        );
     const currentSettings = overrides === null ? null : { ...settings, ...overrides };
-    return <AuthLoginForm settings={currentSettings} settingsFailed={false} onReloadSettings={() => {}} next={next} onAuthenticated={() => authenticated++} onTOTP={() => setPending(true)} onViewChange={() => {}} />;
+    if (view === "recovery") return <AuthRecoveryForm settings={currentSettings} onViewChange={setView} />;
+    const Form = view === "register" ? AuthRegisterForm : AuthLoginForm;
+    return <Form settings={currentSettings} settingsFailed={false} onReloadSettings={() => {}} next={next} onAuthenticated={() => authenticated++} onTOTP={() => setPending(true)} onViewChange={setView} />;
 }
 async function acceptAgreement() {
     const checkbox = agreementCheckbox();
@@ -185,6 +219,21 @@ function buttonByText(label: string) {
     const button = Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.trim() === label);
     if (!button) throw new Error("Missing button: " + label);
     return button;
+}
+
+async function openRegistration() {
+    await act(async () => buttonByText(i18n.t("auth.login.toRegister")).click());
+    expect(document.querySelector('input[autocomplete="current-password"]')).toBeNull();
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="用户名"]')!.value).toBe("");
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="密码"]')!.value).toBe("");
+    expect(document.querySelector('input[aria-label="确认密码"]')).toBeTruthy();
+    expect(agreementCheckbox().checked).toBe(false);
+}
+
+async function enterRegistrationCredentials(username = "new-user") {
+    await input("用户名", username);
+    await input("密码", "local-test-only-password");
+    await input("确认密码", "local-test-only-password");
 }
 
 test("后台可在同一页查看三种登录入口并独立保存短信找回开关", async () => {
@@ -242,24 +291,20 @@ test("短信、邮箱和微信可同时登录，手机号注册使用独立票�
     document.body.innerHTML = "<main></main>";
     root = createRoot(document.querySelector("main")!);
     await act(async () => root!.render(<LoginSteps overrides={{ smsLogin: true, emailLogin: true, wechatEnabled: true, smsRegistration: true }} />));
-    expect(loginTab("password").getAttribute("aria-selected")).toBe("true");
+    expectLoginMethod("password");
     await chooseLoginMethod("sms");
     expect(document.querySelector('input[aria-label="手机号"]')).toBeTruthy();
     expect(document.querySelector('a[href*="/auth/wechat/start"]')).toBeNull();
     await acceptAgreement();
     expect(document.querySelector('a[href*="/auth/wechat/start"]')).toBeTruthy();
-    const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="tab"]'));
-    const emailTab = tabs.find((button) => button.textContent?.includes("邮箱"));
-    expect(emailTab).toBeTruthy();
-    await act(async () => emailTab!.click());
+    await chooseLoginMethod("email");
     expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
     expect(document.querySelector('input[type="email"]')).toBeTruthy();
+    await openRegistration();
     await act(async () => buttonByText("手机号注册").click());
     expect(document.body.textContent).not.toContain("忘记密码？");
     expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
-    await input("用户名 / 邮箱", "phone-user");
-    await input("密码", "local-test-password");
-    await input("确认密码", "local-test-password");
+    await enterRegistrationCredentials("phone-user");
     await input("手机号", "13800138000");
     await act(async () => buttonByText("获取验证码").click());
     await input("短信验证码", "123456");
@@ -278,6 +323,7 @@ test("关闭注册时，密码、短信和邮箱登录均可直接找回密码�
     await act(async () => root!.render(<AuthLoginForm settings={loginSettings} settingsFailed={false} onReloadSettings={() => {}} next="/" onAuthenticated={() => {}} onTOTP={() => {}} onViewChange={(view) => views.push(view)} />));
     for (const method of ["password", "sms", "email"] as const) {
         if (method !== "password") await chooseLoginMethod(method);
+        expect(document.body.textContent).not.toContain(i18n.t("auth.login.toRegister"));
         const links = Array.from(document.querySelectorAll("button")).filter((button) => button.textContent?.trim() === "忘记密码？");
         expect(links).toHaveLength(1);
         await act(async () => links[0]!.click());
@@ -349,11 +395,9 @@ test("个人中心换绑先使用当前密码申请绑定票据，再确认新�
 });
 async function beginRegistration(overrides: Partial<AuthSettings> = {}) {
     await showLogin(overrides);
-    if (overrides.captcha?.provider === "turnstile") await completeChallenge("test-login-token");
-    await submit();
-    expect(document.body.textContent).toContain("该账号尚未注册");
-    expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
-    await input("确认密码", "local-test-only-password");
+    await openRegistration();
+    expect(post).not.toHaveBeenCalled();
+    await enterRegistrationCredentials();
     await acceptAgreement();
 }
 
@@ -363,14 +407,52 @@ test("异步加载短信和邮箱登录配置后，仍选中密码登录并保�
     await act(async () => root!.render(<LoginSteps overrides={null} />));
     await input("用户名 / 邮箱", "new-user");
     await act(async () => root!.render(<LoginSteps overrides={{ emailLogin: true, smsLogin: true }} />));
-    expect(loginTab("password").getAttribute("aria-selected")).toBe("true");
-    expect(loginTab("sms").getAttribute("aria-selected")).toBe("false");
-    expect(loginTab("email").getAttribute("aria-selected")).toBe("false");
+    expectLoginMethod("password");
+    expect(document.querySelector('form.auth-login [role="tablist"]')).toBeNull();
+    expect(document.querySelector('form.auth-login button[type="submit"] ~ .auth-form-divider')?.textContent).toContain(i18n.t("auth.login.otherMethods"));
+    expect(document.querySelector("form.auth-login .auth-form-divider ~ .auth-providers")).toBeTruthy();
+    expect(document.querySelector(".auth-providers")?.getAttribute("data-count")).toBe("2");
+    expect(loginAlternative("sms").querySelector(".auth-provider-label")?.textContent).toBe("手机验证码");
+    expect(loginAlternative("email").querySelector(".auth-provider-label")?.textContent).toBe("邮箱验证码");
+    await chooseLoginMethod("email");
+    expect(loginAlternative("password").querySelector(".auth-provider-label")?.textContent).toBe("密码登录");
+    await chooseLoginMethod("password");
     expect(document.querySelector<HTMLInputElement>('input[aria-label="用户名 / 邮箱"]')!.value).toBe("new-user");
     expect(document.querySelector('input[autocomplete="current-password"]')).toBeTruthy();
 });
 
-test("补充注册时手动取消同意后，提交只提示并保留未勾选状态", async () => {
+test("登录未填写时聚焦第一个无效字段，输入后清除行内提示，未启用其他方式时隐藏分隔线", async () => {
+    document.body.innerHTML = "<main></main>";
+    root = createRoot(document.querySelector("main")!);
+    await act(async () => root!.render(<LoginSteps overrides={{}} />));
+    expect(document.querySelector("form.auth-login")?.hasAttribute("novalidate")).toBe(true);
+    expect(document.querySelector(".auth-form-divider")).toBeNull();
+    expect(document.querySelector(".auth-providers")).toBeNull();
+    await submit();
+    expectFieldError("用户名 / 邮箱");
+    await input("用户名 / 邮箱", "new-user");
+    expect(document.querySelector('[aria-label="用户名 / 邮箱"]')?.getAttribute("aria-invalid")).not.toBe("true");
+    await submit();
+    expectFieldError("密码");
+    expect(post).not.toHaveBeenCalled();
+});
+
+test("注册校验密码长度和确认密码，校验错误时不创建账号", async () => {
+    await showLogin();
+    await openRegistration();
+    await input("用户名", "new-user");
+    await input("密码", "short");
+    await input("确认密码", "other-password");
+    await acceptAgreement();
+    await submit();
+    expectFieldError("密码");
+    await input("密码", "correct-length-password");
+    await submit();
+    expectFieldError("确认密码");
+    expect(post).not.toHaveBeenCalled();
+});
+
+test("独立注册时手动取消同意后，提交只提示并保留未勾选状态", async () => {
     await beginRegistration();
     expect(agreementCheckbox().checked).toBe(true);
     await act(async () => agreementCheckbox().click());
@@ -379,6 +461,17 @@ test("补充注册时手动取消同意后，提交只提示并保留未勾选�
     expect(registrations).toBe(0);
     expect(notifications.some((notice) => notice.kind === "warning" && notice.message.includes("测试服务协议"))).toBe(true);
 });
+
+function expectTOTPInput() {
+    const form = document.querySelector(".auth-totp-form")!;
+    expect(form.querySelectorAll("input")).toHaveLength(1);
+    const field = form.querySelector<HTMLInputElement>('input[aria-label="6 位动态码"]')!;
+    expect(field.getAttribute("autocomplete")).toBe("one-time-code");
+    expect(field.getAttribute("inputmode")).toBe("numeric");
+    const cells = Array.from(form.querySelectorAll(".ui-otpc__box, .ui-otpc__sep"));
+    expect(cells.map((cell) => (cell.classList.contains("ui-otpc__sep") ? "-" : "0")).join("")).toBe("000-000");
+    return field;
+}
 
 test("密码登录待验证时不恢复会话，错误码可重试，恢复码成功后不重复提交", async () => {
     const writes: unknown[] = [];
@@ -398,13 +491,25 @@ test("密码登录待验证时不恢复会话，错误码可重试，恢复码�
     await showLogin();
     await submit();
     expect(sessions).toBe(0);
-    await input("6 位动态码", "010203");
+    const field = expectTOTPInput();
+    await input("6 位动态码", "88");
+    const clipboardData = new dom.DataTransfer();
+    clipboardData.setData("text/plain", " 010-203 ");
+    await act(async () => {
+        field.dispatchEvent(new dom.ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }) as unknown as Event);
+    });
+    expect(field.value).toBe("010203");
+    expect(writes).toHaveLength(0);
     await submit();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("动态码错误");
     expect(sessions).toBe(0);
+    await input("6 位动态码", "42");
     const toggle = [...document.querySelectorAll("button")].find((button) => button.textContent === "使用恢复码")!;
     await act(async () => toggle.click());
+    expect(document.querySelector(".ui-otpc__box")).toBeNull();
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="一次性恢复码"]')?.value).toBe("");
     await input("一次性恢复码", "abcd ef01 2345 6789");
+    expect(writes).toHaveLength(1);
     await submit();
     expect(sessions).toBe(1);
     expect(applied).toEqual([]);
@@ -434,7 +539,9 @@ test("强制绑定时先确认动态码，保存恢复码后才进入，不重�
         expect(body).toEqual({ code: "100001" });
         return { user, recoveryCodes: codes };
     });
+    expectTOTPInput();
     await input("6 位动态码", "100001");
+    expect(document.body.textContent).not.toContain(codes[0]);
     await submit();
     expect(document.body.textContent).toContain(codes[0]);
     expect(document.querySelector("details")).toBeNull();
@@ -475,7 +582,7 @@ test("注册成功后多次会话失败只重试读取，最后正常进入", as
     expect(authenticated).toBe(0);
     await submit();
     expect(registrations).toBe(1);
-    expect(logins).toBe(1);
+    expect(logins).toBe(0);
     expect(sessions).toBe(3);
     expect(applied).toEqual([{ user }]);
     expect(authenticated).toBe(1);
@@ -500,7 +607,7 @@ for (const scenario of ["guest", "401", "wrong-account", "disabled"] as const) {
     });
 }
 
-test("恢复失败可以回到密码登录，保留账号并清除注册步骤", async () => {
+test("恢复失败可以回到密码登录，账号、密码和协议勾选均重置", async () => {
     sessionResponse = async () => {
         throw new Error("会话读取失败");
     };
@@ -508,17 +615,20 @@ test("恢复失败可以回到密码登录，保留账号并清除注册步骤",
     await submit();
     const back = [...document.querySelectorAll("button")].find((button) => button.textContent?.replace(/\s/g, "") === "去登录")!;
     await act(async () => back.click());
-    expect(document.querySelector<HTMLInputElement>('input[aria-label="用户名 / 邮箱"]')!.value).toBe("new-user");
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="用户名 / 邮箱"]')!.value).toBe("");
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="密码"]')!.value).toBe("");
     expect(document.querySelector('input[aria-label="确认密码"]')).toBeNull();
     expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
     loginExisting = true;
     sessionResponse = async () => ({ user });
+    await input("用户名 / 邮箱", "new-user");
+    await input("密码", "local-test-only-password");
     await submit();
-    expect(logins).toBe(1);
+    expect(logins).toBe(0);
     expect(notifications.some((notice) => notice.kind === "warning" && notice.message.includes("测试服务协议"))).toBe(true);
     await acceptAgreement();
     await submit();
-    expect(logins).toBe(2);
+    expect(logins).toBe(1);
     expect(registrations).toBe(1);
     expect(authenticated).toBe(1);
 });
@@ -559,7 +669,7 @@ test("同一轮快速提交和恢复中重复提交不会重复发请求", async
     expect(authenticated).toBe(1);
 });
 
-test("Turnstile 登录转注册重新验证，注册失败可重试，已创建后仅恢复会话", async () => {
+test("Turnstile 手动切到注册需重新验证，注册失败可重试，已创建后仅恢复会话", async () => {
     const tokens: unknown[] = [];
     post.mockImplementation(async (path, body) => {
         tokens.push((body as { turnstileToken?: string }).turnstileToken);
@@ -576,7 +686,14 @@ test("Turnstile 登录转注册重新验证，注册失败可重试，已创建�
         if (sessions === 1) throw new Error("会话暂时离线");
         return { user };
     };
-    await beginRegistration({ captcha: { provider: "turnstile", siteKey: "test-site" } });
+    await showLogin({ captcha: { provider: "turnstile", siteKey: "test-site" } });
+    await completeChallenge("test-login-token");
+    await submit();
+    expect(logins).toBe(1);
+    expect(document.querySelector('input[autocomplete="current-password"]')).toBeTruthy();
+    await openRegistration();
+    await enterRegistrationCredentials();
+    await acceptAgreement();
     await submit();
     expect(registrations).toBe(0);
     await completeChallenge("registration-token-1");
@@ -635,7 +752,7 @@ function installGeetest() {
     return instances;
 }
 
-test("极验登录转注册分别携带证明，创建后恢复会话不重新挑战", async () => {
+test("极验登录与独立注册分别携带证明，创建后恢复会话不重新挑战", async () => {
     const instances = installGeetest();
     const bodies: Array<{ geetest?: { lot_number: string } }> = [];
     post.mockImplementation(async (path, body) => {
@@ -660,8 +777,9 @@ test("极验登录转注册分别携带证明，创建后恢复会话不重新�
     expect(instances[0].shown).toBe(1);
     await act(async () => instances[0].callbacks.success!());
     expect(logins).toBe(1);
-    expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
-    await input("确认密码", "local-test-only-password");
+    expect(document.querySelector('input[autocomplete="current-password"]')).toBeTruthy();
+    await openRegistration();
+    await enterRegistrationCredentials();
     await acceptAgreement();
     const registration = instances.at(-1)!;
     await act(async () => registration.callbacks.ready!());
@@ -691,7 +809,7 @@ test("关闭注册后已有账号仍可验证码登录，发码与提交各自�
     document.body.innerHTML = "<main></main>";
     root = createRoot(document.querySelector("main")!);
     await act(async () => root!.render(<LoginSteps overrides={{ registrationEnabled: false, emailLogin: true, emailRegistration: true, captcha: { provider: "geetest", captchaId: "captcha" } }} />));
-    expect(loginTab("password").getAttribute("aria-selected")).toBe("true");
+    expectLoginMethod("password");
     await chooseLoginMethod("email");
     await input("邮箱", "login@example.com");
     const firstSend = instances.at(-1)!;
@@ -729,17 +847,15 @@ test("关闭注册后已有账号仍可验证码登录，发码与提交各自�
 
 async function beginCodeRegistration(method: "email" | "sms", dual: boolean) {
     const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
-    const registration = {
-        registrationTicket: "verified-contact",
-        verifiedMethod: method,
-        ...(method === "email" ? { email: "new@example.com" } : { phone: "+8613800138000" }),
-        ...(dual ? { remainingMethod: method === "email" ? "sms" : "email" } : {}),
-    };
     post.mockImplementation(async (path, body) => {
         const request = body as Record<string, unknown>;
         writes.push({ path: String(path), body: request });
-        if (path === "/auth/verification") return { ticket: request.purpose === "login" ? "login-ticket" : "second-ticket", retryAfter: 60, expiresIn: 600 };
-        if (path === "/auth/verification/login") return { registration };
+        if (path === "/auth/verification") return { ticket: request.purpose === "login" ? "login-ticket" : "registration-ticket", retryAfter: 60, expiresIn: 600 };
+        if (path === "/auth/verification/login") {
+            // 即使服务端返回旧的补注册结果，登录表单也不能自行切换视图或恢复会话。
+            if (method === "email") return { registration: { registrationTicket: "unexpected-ticket", verifiedMethod: "email", email: "new@example.com" } };
+            throw new ApiError("验证码无效", { status: 400 });
+        }
         if (path === "/auth/register") return { user };
         throw new Error(`Unexpected write: ${String(path)}`);
     });
@@ -748,63 +864,102 @@ async function beginCodeRegistration(method: "email" | "sms", dual: boolean) {
     if (method === "email") await input("邮箱", "New@example.com");
     else await input("手机号", "13800138000");
     await act(async () => buttonByText("获取验证码").click());
-    expect(notifications).toContainEqual({ kind: "success", message: i18n.t("auth.verification.sentLoginOrRegister") });
+    expect(notifications).toContainEqual({ kind: "success", message: i18n.t("auth.verification.sentLogin") });
     await input(method === "email" ? "邮件验证码" : "短信验证码", "123456");
     await acceptAgreement();
     await submit();
     expect(writes).toMatchObject([
-        { path: "/auth/verification", body: { purpose: "login", method, autoRegister: true } },
+        { path: "/auth/verification", body: { purpose: "login", method } },
         { path: "/auth/verification/login", body: { ticket: "login-ticket", acceptedTerms: true, [method === "email" ? "emailCode" : "smsCode"]: "123456" } },
     ]);
+    for (const { body } of writes) expect(body).not.toHaveProperty("autoRegister");
     expect(sessions).toBe(0);
     expect(authenticated).toBe(0);
-    expect(agreementCheckbox().checked).toBe(false);
-    expect(document.querySelector<HTMLInputElement>('input[aria-label="密码"]')!.value).toBe("");
-    await input("密码", "new-test-password");
-    await input("确认密码", "new-test-password");
+    expectLoginMethod(method);
+    expect(document.querySelector('input[aria-label="确认密码"]')).toBeNull();
+    await openRegistration();
+    expect(document.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!.value).toBe("");
+    await enterRegistrationCredentials();
     return writes;
 }
 
-test("邮箱验证码登录的新用户只需补齐注册信息并重新同意协议，无需再次发码", async () => {
+test("邮箱验证码登录不转注册，手动注册须单独发码和同意协议", async () => {
     const writes = await beginCodeRegistration("email", false);
     const account = document.querySelector<HTMLInputElement>('input[aria-label="邮箱"]')!;
-    expect(account.readOnly).toBe(true);
-    expect(account.value).toBe("new@example.com");
-    expect(document.querySelector('input[autocomplete="one-time-code"]')).toBeNull();
-    await submit();
-    expect(writes).toHaveLength(2);
-    await acceptAgreement();
+    expect(account.readOnly).toBe(false);
+    expect(account.value).toBe("");
+    await input("邮箱", "new@example.com");
+    await act(async () => buttonByText("获取验证码").click());
+    expect(writes[2]).toMatchObject({ path: "/auth/verification", body: { purpose: "register", method: "email", email: "new@example.com" } });
+    expect(writes[2].body).not.toHaveProperty("registrationTicket");
+    await input("邮件验证码", "654321");
     await submit();
     expect(writes).toHaveLength(3);
-    expect(writes[2]).toMatchObject({ path: "/auth/register", body: { email: "new@example.com", username: "", registrationTicket: "verified-contact", password: "new-test-password", acceptedTerms: true } });
-    expect(writes[2].body.ticket).toBeFalsy();
-    expect(writes[2].body.emailCode).toBeFalsy();
+    await acceptAgreement();
+    await submit();
+    expect(writes).toHaveLength(4);
+    expect(writes[3]).toMatchObject({ path: "/auth/register", body: { email: "new@example.com", username: "new-user", ticket: "registration-ticket", emailCode: "654321", acceptedTerms: true } });
+    expect(writes[3].body).not.toHaveProperty("registrationTicket");
     expect(authenticated).toBe(1);
 });
 
-test("双验注册已通过手机登录验证，只向待验证邮箱发码并提交补验凭据", async () => {
+test("手机验证码登录失败后，独立双验注册使用新的短信和邮箱联合票据", async () => {
     const writes = await beginCodeRegistration("sms", true);
-    expect(document.querySelector('input[aria-label="短信验证码"]')).toBeNull();
-    await input("用户名", "phone-member");
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="手机号"]')!.value).toBe("");
+    await input("手机号", "13800138000");
     await input("邮箱", "second@example.com");
     await acceptAgreement();
     await submit();
     expect(writes).toHaveLength(2);
     await act(async () => buttonByText("获取验证码").click());
-    expect(writes[2]).toMatchObject({ path: "/auth/verification", body: { purpose: "register", method: "email", email: "second@example.com", registrationTicket: "verified-contact" } });
-    expect(writes[2].body.phone).toBeFalsy();
+    expect(writes[2]).toMatchObject({ path: "/auth/verification", body: { purpose: "register", method: "sms_email", email: "second@example.com", phone: "13800138000" } });
+    expect(writes[2].body).not.toHaveProperty("registrationTicket");
+    await input("短信验证码", "789012");
     await input("邮件验证码", "654321");
     await submit();
     expect(writes).toHaveLength(4);
     expect(writes[3]).toMatchObject({
         path: "/auth/register",
-        body: { username: "phone-member", phone: "+8613800138000", email: "second@example.com", registrationTicket: "verified-contact", ticket: "second-ticket", emailCode: "654321", acceptedTerms: true },
+        body: { username: "new-user", phone: "13800138000", email: "second@example.com", ticket: "registration-ticket", emailCode: "654321", smsCode: "789012", acceptedTerms: true },
     });
-    expect(writes[3].body.smsCode).toBeFalsy();
+    expect(writes[3].body).not.toHaveProperty("registrationTicket");
     expect(authenticated).toBe(1);
 });
 
-test("找回密码发码由极验保护，取消不发邮件，通过后才进入重置步骤", async () => {
+test("邮箱找回在同一表单校验邮箱、发送验证码、校验六位验证码并提交新密码", async () => {
+    const views: string[] = [];
+    post.mockImplementation(async (path) => (path === "/auth/password-reset-code" ? { sent: true } : { reset: true }));
+    document.body.innerHTML = "<main></main>";
+    root = createRoot(document.querySelector("main")!);
+    await act(async () => root!.render(<AuthRecoveryForm settings={{ ...settings, emailEnabled: true }} onViewChange={(view) => views.push(view)} />));
+    const form = document.querySelector("form")!;
+    expect(form.hasAttribute("novalidate")).toBe(true);
+    expect(form.querySelector(".auth-recovery-steps")).toBeNull();
+    expect(form.querySelector('input[autocomplete="one-time-code"]')).toBeTruthy();
+    expect(form.querySelectorAll('input[autocomplete="new-password"]')).toHaveLength(2);
+    const send = buttonByText(i18n.t("auth.recovery.send"));
+    expect(send.type).toBe("button");
+    await input("账号邮箱", "bad-address");
+    await act(async () => send.click());
+    expectFieldError("账号邮箱");
+    expect(post).not.toHaveBeenCalled();
+    await input("账号邮箱", "reset@example.com");
+    await act(async () => send.click());
+    expect(post.mock.calls[0].slice(0, 2)).toEqual(["/auth/password-reset-code", { email: "reset@example.com" }]);
+    expect(document.querySelector("form")).toBe(form);
+    await input("邮箱验证码", "12345");
+    await input("新密码", "changed-password");
+    await input("确认密码", "changed-password");
+    await submit();
+    expectFieldError("邮箱验证码");
+    expect(post).toHaveBeenCalledTimes(1);
+    await input("邮箱验证码", "123456");
+    await submit();
+    expect(post.mock.calls[1].slice(0, 2)).toEqual(["/auth/password-reset", { email: "reset@example.com", emailCode: "123456", password: "changed-password" }]);
+    expect(views).toEqual(["login"]);
+});
+
+test("邮箱找回发码由极验保护，取消不发邮件，通过后在原表单继续重置", async () => {
     const instances = installGeetest();
     const bodies: unknown[] = [];
     post.mockImplementation(async (path, body) => {
@@ -817,12 +972,12 @@ test("找回密码发码由极验保护，取消不发邮件，通过后才进�
     await act(async () => root!.render(<AuthRecoveryForm settings={{ ...settings, emailEnabled: true, captcha: { provider: "geetest", captchaId: "captcha" } }} onViewChange={() => {}} />));
     await input("账号邮箱", "recover@example.com");
     await act(async () => instances[0].callbacks.ready!());
-    await submit();
+    await act(async () => buttonByText(i18n.t("auth.recovery.send")).click());
     await act(async () => instances[0].callbacks.close!());
     expect(bodies).toEqual([]);
     const next = instances.at(-1)!;
     await act(async () => next.callbacks.ready!());
-    await submit();
+    await act(async () => buttonByText(i18n.t("auth.recovery.send")).click());
     await act(async () => next.callbacks.success!());
     expect(bodies).toMatchObject([{ email: "recover@example.com", geetest: { pass_token: "pass" } }]);
     expect(notifications).toContainEqual({ kind: "success", message: "如果该邮箱已注册，验证码将发送至邮箱。尚未注册？请先注册。" });
@@ -849,10 +1004,11 @@ test("切换登录方式后，旧发码响应不能覆盖当前验证码票据",
     const send = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("获取验证码"))!;
     await act(async () => send.click());
     await renderLogin(false);
-    expect(loginTab("password").getAttribute("aria-selected")).toBe("true");
+    expectLoginMethod("password");
     await chooseLoginMethod("sms");
     await act(async () => finishSend({ ticket: "stale-email-ticket", retryAfter: 60, expiresIn: 600 }));
     await input("手机号", "13800138000");
+    await input("短信验证码", "654321");
     await acceptAgreement();
     await submit();
     expect(writes).toEqual(["/auth/verification"]);
@@ -881,6 +1037,9 @@ test("登录不显示邀请码也不发送 referralCode；注册支持预填、�
     expect(writes[0].path).toBe("/auth/login");
     expect(writes[0].body.referralCode).toBeUndefined();
 
+    expect(document.querySelector('input[aria-label="推广码（选填）"]')).toBeNull();
+    await openRegistration();
+    await enterRegistrationCredentials();
     // 进入注册步骤后，应从 sessionStorage 预填并允许编辑
     const referralInput = document.querySelector<HTMLInputElement>('input[aria-label="推广码（选填）"]');
     expect(referralInput).toBeTruthy();
@@ -902,7 +1061,6 @@ test("登录不显示邀请码也不发送 referralCode；注册支持预填、�
         );
     });
     expect(document.querySelector<HTMLInputElement>('input[aria-label="推广码（选填）"]')!.value).toBe("");
-    await input("确认密码", "local-test-only-password");
     await acceptAgreement();
     await submit();
     expect(writes[1].path).toBe("/auth/register");
@@ -911,26 +1069,13 @@ test("登录不显示邀请码也不发送 referralCode；注册支持预填、�
 });
 
 test("注册手填有效小写推广码时自动转大写并随注册提交", async () => {
-    const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
-    post.mockImplementation(async (path, body) => {
-        writes.push({ path: String(path), body: body as Record<string, unknown> });
-        if (path === "/auth/login") {
-            logins++;
-            throw new ApiError("尚未注册", { status: 404, reason: "account_not_registered", details: { accountKind: "username" } });
-        }
-        if (path === "/auth/register") {
-            registrations++;
-            return { user };
-        }
-        throw new Error(`Unexpected write: ${String(path)}`);
-    });
-    window.sessionStorage.removeItem("yingce:referral-code");
     await beginRegistration();
     await input("推广码（选填）", "ab23cd45");
     expect(document.querySelector<HTMLInputElement>('input[aria-label="推广码（选填）"]')!.value).toBe("AB23CD45");
     await submit();
-    expect(writes[1].path).toBe("/auth/register");
-    expect(writes[1].body.referralCode).toBe("AB23CD45");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][0]).toBe("/auth/register");
+    expect(post.mock.calls[0][1]).toMatchObject({ referralCode: "AB23CD45" });
     expect(window.sessionStorage.getItem("yingce:referral-code")).toBeNull();
     expect(authenticated).toBe(1);
 });
@@ -939,9 +1084,15 @@ test("未勾选协议时三种 OAuth 入口无 href 且点击提示，勾选后�
     document.body.innerHTML = "<main></main>";
     root = createRoot(document.querySelector("main")!);
     await act(async () => root!.render(<LoginSteps overrides={{ linuxdoEnabled: true, oidcEnabled: true, wechatEnabled: true }} next="/projects?tab=mine" />));
-    const labels = ["使用 Linux.do 登录", "使用 OIDC 登录", "使用微信登录"];
-    for (const label of labels) {
-        const button = buttonByText(label);
+    const labels = [
+        ["使用 Linux.do 登录", "Linux.do"],
+        ["使用 OIDC 登录", "OIDC"],
+        ["使用微信登录", "微信"],
+    ];
+    expect(document.querySelector(".auth-providers")?.getAttribute("data-count")).toBe("3");
+    for (const [label, shortLabel] of labels) {
+        const button = document.querySelector<HTMLButtonElement>(`.auth-providers button[aria-label="${label}"]`)!;
+        expect(button.querySelector(".auth-provider-label")?.textContent).toBe(shortLabel);
         expect(button.getAttribute("href")).toBeNull();
         expect(button.tagName).toBe("BUTTON");
         await act(async () => button.click());
@@ -957,6 +1108,14 @@ test("未勾选协议时三种 OAuth 入口无 href 且点击提示，勾选后�
     expect(linuxdo?.getAttribute("href")).toContain("acceptedTerms=true");
     expect(oidc?.getAttribute("href")).toContain("acceptedTerms=true");
     expect(wechat?.getAttribute("href")).toContain("acceptedTerms=true");
+
+    await act(async () => root!.render(<LoginSteps overrides={{ emailLogin: true, linuxdoEnabled: true, oidcEnabled: true, wechatEnabled: true }} next="/projects?tab=mine" />));
+    expect(document.querySelector(".auth-providers")?.getAttribute("data-count")).toBe("4");
+    expect(document.querySelector(".auth-provider-label")).toBeNull();
+    expect(loginAlternative("email").textContent).toBe("");
+    for (const [label] of labels) {
+        expect(document.querySelector(`.auth-providers a[aria-label="${label}"]`)?.getAttribute("href")).toContain("acceptedTerms=true");
+    }
 });
 
 test("未勾选协议提交密码登录无请求并提示，切换步骤与进入注册均重置为未勾选", async () => {
@@ -982,7 +1141,7 @@ test("未勾选协议提交密码登录无请求并提示，切换步骤与进�
             </antd.ConfigProvider>,
         ),
     );
-    expect(loginTab("password").getAttribute("aria-selected")).toBe("true");
+    expectLoginMethod("password");
     await input("用户名 / 邮箱", "new-user");
     await input("密码", "local-test-only-password");
     await submit();
@@ -992,15 +1151,17 @@ test("未勾选协议提交密码登录无请求并提示，切换步骤与进�
     await chooseLoginMethod("email");
     expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
     await acceptAgreement();
-    await act(async () => loginTab("password").click());
+    await chooseLoginMethod("password");
     expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
     await acceptAgreement();
     await submit();
     expect(writes).toHaveLength(1);
-    expect(writes[0]).toMatchObject({ path: "/auth/login", body: { acceptedTerms: true, autoRegister: true } });
-    expect(document.body.textContent).toContain("该账号尚未注册");
-    expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
-    await input("确认密码", "local-test-only-password");
+    expect(writes[0]).toMatchObject({ path: "/auth/login", body: { acceptedTerms: true } });
+    expect(writes[0].body).not.toHaveProperty("autoRegister");
+    expect(document.querySelector('input[autocomplete="current-password"]')).toBeTruthy();
+    expect(document.querySelector('input[aria-label="确认密码"]')).toBeNull();
+    await openRegistration();
+    await enterRegistrationCredentials();
     await submit();
     expect(writes).toHaveLength(1);
     await acceptAgreement();

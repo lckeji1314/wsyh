@@ -241,3 +241,140 @@ func TestCloudAgentPiToolBridgeFlushesMixedBatch(t *testing.T) {
 		assertPiBatchImages(t, &saved, 2)
 	}
 }
+
+// 包含 SDK 拒绝、审批或插话时必须退回串行，不能先把后项记入历史。
+func TestCloudAgentPiParallelReadEligibility(t *testing.T) {
+	req := agentTestRequest()
+	run := &model.CloudAgentExecution{ID: "parallel", UserID: "user", CanvasID: req.CanvasID, Status: "running"}
+	input := func(first, second string) cloudAgentRuntime {
+		calls := []cloudAgentCall{
+			cloudAgentStoryboardCall(t, first, "a", map[string]any{}),
+			cloudAgentStoryboardCall(t, second, "b", map[string]any{}),
+		}
+		return cloudAgentRuntime{RuntimeRunID: run.ID, Request: req, Calls: calls, PiModelTaskID: "step", TaskIDs: []string{run.ID, "step"},
+			Canonical: canonicalAgentRequest{Tools: cloudAgentTools(req), Messages: []map[string]any{{"role": "assistant", "tool_calls": calls}}}}
+	}
+	const snapshot, types = "canvas_get_state", "canvas_list_node_types"
+	for _, order := range [][2]string{{snapshot, types}, {types, snapshot}} {
+		state := input(order[0], order[1])
+		if !cloudAgentParallelReadPair(run, &state, state.Calls[0]) {
+			t.Fatalf("eligible pair rejected: %v", order)
+		}
+	}
+	for _, name := range []string{snapshot, "plan_update", "ask_user", "memory_update", "memory_search", "mcp_list_tools", "mcp_call_tool", "canvas_apply_ops", "generate_media", "generate_media_batch", "skill_read_file", "task_get", "unknown"} {
+		state := input(snapshot, name)
+		if cloudAgentParallelReadPair(run, &state, state.Calls[0]) {
+			t.Errorf("unsafe pair with %s", name)
+		}
+	}
+	for name, mutate := range map[string]func(*cloudAgentRuntime){
+		"no permission": func(s *cloudAgentRuntime) { s.Request.ContextScope = nil },
+		"unadvertised":  func(s *cloudAgentRuntime) { s.Canonical.Tools = nil },
+		"changed sdk schema": func(s *cloudAgentRuntime) {
+			for _, entry := range s.Canonical.Tools {
+				fn := entry["function"].(map[string]any)
+				if fn["name"] == types {
+					fn["parameters"].(map[string]any)["required"] = []any{"nodeId"}
+				}
+			}
+		},
+		"non-empty args": func(s *cloudAgentRuntime) { s.Calls[1].Function.Arguments = `{"other":true}` },
+		"duplicate id":   func(s *cloudAgentRuntime) { s.Calls[1].ID = "a" },
+		"plan bound":     func(s *cloudAgentRuntime) { s.Plan = []cloudAgentPlanItem{{ToolName: types}} },
+		"stale plan":     func(s *cloudAgentRuntime) { s.PlanReplanRequired = true },
+		"approval":       func(s *cloudAgentRuntime) { s.Approval = &cloudAgentApproval{} },
+		"interjection":   func(s *cloudAgentRuntime) { s.PendingInterjections = []cloudAgentInterjection{{ID: "edit"}} },
+		"read limit":     func(s *cloudAgentRuntime) { s.ReadToolCalls = cloudAgentMaxReadToolCallsPerRun - 1 },
+		"legacy":         func(s *cloudAgentRuntime) { s.PiModelTaskID = "" },
+		"already answered": func(s *cloudAgentRuntime) {
+			s.Canonical.Messages = append(s.Canonical.Messages, map[string]any{"role": "tool", "tool_call_id": "b", "content": "{}"})
+		},
+		"different declaration": func(s *cloudAgentRuntime) {
+			s.Canonical.Messages[0]["tool_calls"] = []cloudAgentCall{s.Calls[1], s.Calls[0]}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := input(snapshot, types)
+			mutate(&state)
+			if cloudAgentParallelReadPair(run, &state, state.Calls[0]) {
+				t.Fatal("ineligible pair accepted")
+			}
+		})
+	}
+}
+
+func TestCloudAgentPiParallelReadCheckpointAndReplay(t *testing.T) {
+	s, db, root := interjectionPiRoot(t)
+	run, state := agentInterjectionState(t, s, root.ID)
+	state.Calls = []cloudAgentCall{
+		cloudAgentStoryboardCall(t, "canvas_get_state", "a", map[string]any{}),
+		cloudAgentStoryboardCall(t, "canvas_list_node_types", "b", map[string]any{}),
+		cloudAgentStoryboardCall(t, "canvas_get_state", "c", map[string]any{}),
+		cloudAgentStoryboardCall(t, "canvas_list_node_types", "d", map[string]any{}),
+	}
+	state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "assistant", "tool_calls": state.Calls})
+	state.PiModelTaskID = "read-step"
+	state.TaskIDs = append(state.TaskIDs, state.PiModelTaskID)
+	run.Status = "running"
+	interjectionSaveState(t, s, db, run, &state)
+	run, state = agentInterjectionState(t, s, root.ID)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if handled, err := s.tryCloudAgentParallelReads(ctx, run, &state, state.Calls[0]); handled || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled read: %v %v", handled, err)
+	}
+	stale := *run
+	stale.Revision--
+	if handled, err := s.tryCloudAgentParallelReads(t.Context(), &stale, &state, state.Calls[0]); handled || !errors.Is(err, repository.ErrCreationConflict) {
+		t.Fatalf("stale read: %v %v", handled, err)
+	}
+	if state.CallIndex != 0 || state.ReadToolCalls != 0 {
+		t.Fatal("uncommitted read mutated state")
+	}
+	read := func(i int) map[string]any {
+		t.Helper()
+		result, err := s.executeCloudAgentRuntimeTool(t.Context(), run.UserID, run.ID, state.Calls[i], state.PiModelTaskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := result.(map[string]any)
+		if body["isError"] != false || body["content"] == "" {
+			t.Fatalf("bad read result: %v", body)
+		}
+		return body
+	}
+	read(0)
+	first, saved := agentInterjectionState(t, s, root.ID)
+	if first.Revision != run.Revision+1 || saved.CallIndex != 2 || saved.ReadToolCalls != 2 || len(saved.ToolReadResults) != 1 {
+		t.Fatalf("pair not committed atomically: rev=%d index=%d reads=%d cache=%d", first.Revision, saved.CallIndex, saved.ReadToolCalls, len(saved.ToolReadResults))
+	}
+	tail := saved.Canonical.Messages[len(saved.Canonical.Messages)-2:]
+	if tail[0]["tool_call_id"] != "a" || tail[1]["tool_call_id"] != "b" {
+		t.Fatal("wrong receipt order")
+	}
+	if read(1)["content"] != tail[1]["content"] {
+		t.Fatal("second tool did not replay its committed receipt")
+	}
+	second, _ := agentInterjectionState(t, s, root.ID)
+	if second.Revision != first.Revision {
+		t.Fatal("replayed call wrote another checkpoint")
+	}
+	var repeated map[string]any
+	if err := json.Unmarshal([]byte(read(2)["content"].(string)), &repeated); err != nil || repeated["cacheReplay"] != true {
+		t.Fatal("same-revision snapshot was not reused")
+	}
+	read(3)
+	last, final := agentInterjectionState(t, s, root.ID)
+	if last.Revision != first.Revision+1 || final.CallIndex != 4 || final.ReadToolCalls != 3 || len(final.TaskIDs) != len(state.TaskIDs) {
+		t.Fatalf("wrong read budget or cursor: index=%d reads=%d", final.CallIndex, final.ReadToolCalls)
+	}
+	var groups []string
+	for _, event := range final.Events {
+		if event.Type == "parallel_read_started" || event.Type == "parallel_read_completed" {
+			groups = append(groups, stringField(event.Payload, "groupId"))
+		}
+	}
+	if len(groups) != 4 || groups[0] == "" || groups[0] != groups[1] || groups[2] != groups[3] || groups[0] == groups[2] {
+		t.Fatalf("wrong group identities %v", groups)
+	}
+}

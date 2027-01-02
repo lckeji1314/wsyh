@@ -302,114 +302,116 @@ export default function AgentMemoryPane({ compact = false }: { compact?: boolean
     if (loadError && !doc) return <WorkspaceErrorState compact title={t("account.settings.memory.loadFailed")} description={loadError} onRetry={() => void load()} />;
 
     return (
-        <div className={compact ? "flex min-h-0 flex-1 flex-col gap-3 overflow-hidden" : "flex flex-col gap-5"}>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <SegmentedControl
-                    size="sm"
-                    ariaLabel={t("account.settings.memory.mode")}
-                    value={doc?.mode || "auto"}
-                    options={AGENT_MEMORY_MODES.map(({ value, label }) => ({ value, label }))}
-                    onChange={(value) => void changeMode(value as AgentMemoryMode)}
-                    disabled={savingMode || !doc}
-                />
-                <div className="ml-auto flex items-center gap-1">
-                    <IconButton variant="ghost" size="sm" icon={History} aria-label={t("account.settings.memory.historyTitle")} onClick={() => setHistoryOpen(true)} />
-                    <Button icon={<Pencil className="size-4" />} onClick={() => setEditorOpen(true)} disabled={!doc}>
-                        {t("account.settings.channels.edit")}
-                    </Button>
-                </div>
-            </div>
-            {modeOption ? <p className="-mt-1 shrink-0 text-caption text-muted-foreground">{t("account.settings.memory.modeHint", { description: modeOption.description })}</p> : null}
-            {doc ? (
-                <div className="shrink-0" aria-label={t("account.settings.memory.usageLabel", { used: doc.charCount, capacity: doc.capacity })}>
-                    <div className="flex items-center justify-between text-[var(--fs-label)] text-muted-foreground">
-                        <span>{t("account.settings.memory.usage")}</span>
-                        <span>{t("account.settings.memory.usageValue", { used: doc.charCount.toLocaleString(currentLocale()), capacity: doc.capacity.toLocaleString(currentLocale()) })}</span>
-                    </div>
-                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-secondary" role="progressbar" aria-valuenow={usagePercent} aria-valuemin={0} aria-valuemax={100}>
-                        <div className={`h-full rounded-full ${usagePercent >= 80 ? "bg-status-warning" : "bg-primary"}`} style={{ width: `${usagePercent}%` }} />
-                    </div>
-                </div>
-            ) : null}
-            {pending.length ? (
-                <Callout tone="warning" title={t("account.settings.memory.pendingTitle", { count: pending.length })}>
-                    <div className="space-y-2">
-                        {pending.map((revision) => (
-                            <div key={revision.id} className="flex items-start gap-2">
-                                <div className="min-w-0 flex-1">
-                                    {revision.summary ? <p className="text-caption text-foreground/80">{revision.summary}</p> : null}
-                                    <RevisionChanges revision={revision} />
-                                </div>
-                                <Button size="small" type="primary" icon={<Check className="size-3.5" />} loading={busyId === revision.id} onClick={() => void decide(revision, "approve")}>
-                                    {t("account.settings.memory.approve")}
-                                </Button>
-                                <Button size="small" icon={<X className="size-3.5" />} loading={busyId === revision.id} onClick={() => void decide(revision, "reject")}>
-                                    {t("account.settings.memory.reject")}
-                                </Button>
-                            </div>
-                        ))}
-                    </div>
-                </Callout>
-            ) : null}
-
-            <div className={compact ? "thin-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto" : "flex flex-col gap-4"}>
-                {loading && !doc ? (
-                    <div className="space-y-2" aria-busy="true" aria-live="polite">
-                        {[0, 1].map((index) => (
-                            <div key={index} className="h-[72px] animate-pulse rounded-2xl bg-surface-secondary" />
-                        ))}
-                    </div>
-                ) : null}
-                {doc && !doc.entries.length ? (
-                    <WorkspaceState
-                        compact
-                        icon="empty"
-                        className={compact ? "min-h-0 flex-1 py-8" : "min-h-[200px] py-10"}
-                        title={t("account.settings.memory.emptyTitle")}
-                        description={t("account.settings.memory.emptyDescription")}
-                        action={
-                            <Button type="primary" icon={<Plus className="size-4" />} onClick={() => setEditorOpen(true)}>
-                                {t("account.settings.memory.add")}
-                            </Button>
-                        }
+        <div className={compact ? "flex min-h-0 flex-1 flex-col gap-3 overflow-hidden" : "flex flex-col gap-4 pb-8"}>
+            <div className={compact ? "flex min-h-0 flex-1 flex-col gap-3 overflow-hidden" : "settings-surface-card settings-memory-card flex flex-col gap-5"}>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <SegmentedControl
+                        size="sm"
+                        ariaLabel={t("account.settings.memory.mode")}
+                        value={doc?.mode || "auto"}
+                        options={AGENT_MEMORY_MODES.map(({ value, label }) => ({ value, label }))}
+                        onChange={(value) => void changeMode(value as AgentMemoryMode)}
+                        disabled={savingMode || !doc}
                     />
+                    <div className="ml-auto flex items-center gap-1.5">
+                        <IconButton variant="ghost" size="sm" icon={History} aria-label={t("account.settings.memory.historyTitle")} onClick={() => setHistoryOpen(true)} />
+                        <Button icon={<Pencil className="size-4" />} onClick={() => setEditorOpen(true)} disabled={!doc}>
+                            {t("account.settings.channels.edit")}
+                        </Button>
+                    </div>
+                </div>
+                {modeOption ? <p className="-mt-2 shrink-0 text-caption text-muted-foreground">{t("account.settings.memory.modeHint", { description: modeOption.description })}</p> : null}
+                {doc ? (
+                    <div className="shrink-0" aria-label={t("account.settings.memory.usageLabel", { used: doc.charCount, capacity: doc.capacity })}>
+                        <div className="flex items-center justify-between text-[var(--fs-label)] text-muted-foreground">
+                            <span>{t("account.settings.memory.usage")}</span>
+                            <span className="tabular-nums">{t("account.settings.memory.usageValue", { used: doc.charCount.toLocaleString(currentLocale()), capacity: doc.capacity.toLocaleString(currentLocale()) })}</span>
+                        </div>
+                        <div className="settings-memory-usage-track mt-1.5" role="progressbar" aria-valuenow={usagePercent} aria-valuemin={0} aria-valuemax={100}>
+                            <div className={`h-full rounded-full ${usagePercent >= 80 ? "bg-status-warning" : "bg-primary"}`} style={{ width: `${usagePercent}%` }} />
+                        </div>
+                    </div>
                 ) : null}
-                {doc?.entries.length
-                    ? AGENT_MEMORY_SECTIONS.map((section) => {
-                          const entries = doc.entries.filter((entry) => entry.section === section.key);
-                          return (
-                              <section key={section.key} aria-label={section.label}>
-                                  <h3 className="text-sm font-medium text-foreground">
-                                      {section.label}
-                                      <span className="ml-2 text-[var(--fs-label)] font-normal text-muted-foreground">{section.hint}</span>
-                                  </h3>
-                                  {entries.length ? (
-                                      <ul className="mt-2 space-y-1.5">
-                                          {entries.map((entry) => (
-                                              <li key={entry.id} className="group flex items-start gap-2 rounded-xl bg-surface-secondary/80 px-3 py-2">
-                                                  <p className="min-w-0 flex-1 text-caption leading-5 text-foreground/85">{entry.text}</p>
-                                                  <span className="shrink-0 pt-0.5 text-[var(--fs-label)] text-muted-foreground">
-                                                      {entry.source === "agent" ? t("account.settings.memory.actors.agent") : entry.source === "lesson_import" ? t("account.settings.memory.actors.seed") : t("account.settings.memory.actors.user")}
-                                                  </span>
-                                                  <IconButton variant="danger" size="sm" icon={Trash2} aria-label={t("account.settings.memory.deleteEntry")} onClick={() => removeEntry(entry.id, entry.text)} />
-                                              </li>
-                                          ))}
-                                      </ul>
-                                  ) : (
-                                      <p className="mt-1 text-caption text-muted-foreground">{t("account.settings.memory.none")}</p>
-                                  )}
-                              </section>
-                          );
-                      })
-                    : null}
+                {pending.length ? (
+                    <Callout tone="warning" title={t("account.settings.memory.pendingTitle", { count: pending.length })}>
+                        <div className="space-y-2">
+                            {pending.map((revision) => (
+                                <div key={revision.id} className="flex items-start gap-2">
+                                    <div className="min-w-0 flex-1">
+                                        {revision.summary ? <p className="text-caption text-foreground/80">{revision.summary}</p> : null}
+                                        <RevisionChanges revision={revision} />
+                                    </div>
+                                    <Button size="small" type="primary" icon={<Check className="size-3.5" />} loading={busyId === revision.id} onClick={() => void decide(revision, "approve")}>
+                                        {t("account.settings.memory.approve")}
+                                    </Button>
+                                    <Button size="small" icon={<X className="size-3.5" />} loading={busyId === revision.id} onClick={() => void decide(revision, "reject")}>
+                                        {t("account.settings.memory.reject")}
+                                    </Button>
+                                </div>
+                            ))}
+                        </div>
+                    </Callout>
+                ) : null}
+
+                <div className={compact ? "thin-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto" : "flex flex-col gap-4"}>
+                    {loading && !doc ? (
+                        <div className="space-y-2" aria-busy="true" aria-live="polite">
+                            {[0, 1].map((index) => (
+                                <div key={index} className="h-[72px] animate-pulse rounded-2xl bg-surface-secondary" />
+                            ))}
+                        </div>
+                    ) : null}
+                    {doc && !doc.entries.length ? (
+                        <WorkspaceState
+                            compact
+                            icon="empty"
+                            className={compact ? "min-h-0 flex-1 py-8" : "min-h-[200px] py-10"}
+                            title={t("account.settings.memory.emptyTitle")}
+                            description={t("account.settings.memory.emptyDescription")}
+                            action={
+                                <Button type="primary" icon={<Plus className="size-4" />} onClick={() => setEditorOpen(true)}>
+                                    {t("account.settings.memory.add")}
+                                </Button>
+                            }
+                        />
+                    ) : null}
+                    {doc?.entries.length
+                        ? AGENT_MEMORY_SECTIONS.map((section) => {
+                              const entries = doc.entries.filter((entry) => entry.section === section.key);
+                              return (
+                                  <section key={section.key} aria-label={section.label}>
+                                      <h3 className="text-sm font-medium text-foreground">
+                                          {section.label}
+                                          <span className="ml-2 text-[var(--fs-label)] font-normal text-muted-foreground">{section.hint}</span>
+                                      </h3>
+                                      {entries.length ? (
+                                          <ul className="mt-2 space-y-1.5">
+                                              {entries.map((entry) => (
+                                                  <li key={entry.id} className="group flex items-start gap-2 rounded-xl bg-surface-secondary/80 px-3 py-2">
+                                                      <p className="min-w-0 flex-1 text-caption leading-5 text-foreground/85">{entry.text}</p>
+                                                      <span className="shrink-0 pt-0.5 text-[var(--fs-label)] text-muted-foreground">
+                                                          {entry.source === "agent" ? t("account.settings.memory.actors.agent") : entry.source === "lesson_import" ? t("account.settings.memory.actors.seed") : t("account.settings.memory.actors.user")}
+                                                      </span>
+                                                      <IconButton variant="danger" size="sm" icon={Trash2} aria-label={t("account.settings.memory.deleteEntry")} onClick={() => removeEntry(entry.id, entry.text)} />
+                                                  </li>
+                                              ))}
+                                          </ul>
+                                      ) : (
+                                          <p className="mt-1 text-caption text-muted-foreground">{t("account.settings.memory.none")}</p>
+                                      )}
+                                  </section>
+                              );
+                          })
+                        : null}
+                </div>
             </div>
             {compact ? null : (
-                <p className="shrink-0 text-caption text-muted-foreground">
-                    {t("account.settings.memory.legacyHint")}
-                    <Button type="link" size="small" icon={<Download className="size-3.5" />} onClick={() => void exportLegacy()}>
+                <div className="settings-memory-legacy-bar shrink-0">
+                    <span>{t("account.settings.memory.legacyHint")}</span>
+                    <Button size="small" icon={<Download className="size-3.5" />} onClick={() => void exportLegacy()}>
                         {t("account.settings.memory.legacyExport")}
                     </Button>
-                </p>
+                </div>
             )}
             <MemoryEditor open={editorOpen} doc={doc} onClose={() => setEditorOpen(false)} onSaved={(next) => void applyDoc(next)} />
             <MemoryHistory open={historyOpen} onClose={() => setHistoryOpen(false)} onChanged={(next) => void applyDoc(next)} />

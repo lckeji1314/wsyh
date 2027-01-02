@@ -14,7 +14,11 @@ func runtimeProcessAlive(pid int) bool {
 	return syscall.Kill(pid, 0) != syscall.ESRCH
 }
 
-func directoryOwnedByCurrentUser(info os.FileInfo) bool {
+const defaultRunRoot = "yingce-agent-runs"
+
+func ensureRunRoot(path string) error { return os.MkdirAll(path, 0o700) }
+
+func privateRunPath(_ string, info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && stat.Uid == uint32(os.Getuid())
+	return ok && stat.Uid == uint32(os.Getuid()) && info.Mode().Perm()&0o077 == 0
 }

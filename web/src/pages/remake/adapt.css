@@ -2,141 +2,209 @@
     container-type: inline-size;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
-    color: var(--user-ink);
+    border: 1px solid var(--rm-border, var(--user-border));
+    border-radius: var(--rm-radius-card, 14px);
+    background: var(--rm-sheet, var(--user-surface));
+    overflow: hidden;
+    color: var(--rm-ink, var(--user-ink));
     font-size: var(--fs-ui);
-    line-height: var(--lh-body);
+    line-height: 1.55;
     overflow-wrap: anywhere;
     min-width: 0;
 }
+
 .rm-adapt-heading,
-.rm-adapt-heading h3,
+.rm-adapt-title,
 .rm-adapt-time,
 .rm-adapt-action {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: 8px;
     flex-wrap: wrap;
 }
+
+.rm-adapt-top {
+    justify-content: space-between;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--rm-border, var(--user-border));
+}
+
+.rm-adapt-title {
+    align-items: baseline;
+    gap: 6px 10px;
+}
+
 .rm-adapt-heading h3 {
     margin: 0;
-    font-size: var(--fs-heading);
-    line-height: var(--lh-heading);
+    font-size: 15.5px;
+    line-height: 1.35;
     font-weight: 600;
 }
-.rm-adapt-heading h3 svg {
-    color: var(--user-studio-accent);
-}
+
 .rm-adapt-panel p,
+.rm-adapt-title > span,
 .rm-adapt-heading > span,
 .rm-adapt-time > span:last-child,
 .rm-adapt-action > span {
     margin: 0;
     font-size: var(--fs-caption);
-    color: var(--user-ink-muted);
+    color: var(--rm-muted, var(--user-ink-muted));
 }
-.rm-adapt-heading > button:last-child {
+
+.rm-adapt-preview .rm-adapt-heading > button:last-child {
     margin-inline-start: auto;
 }
-.rm-adapt-columns,
+
+.rm-adapt-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
+}
+
 .rm-adapt-pair {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-4);
+    gap: 10px;
 }
-.rm-adapt-pair {
-    gap: var(--space-2);
-}
+
 .rm-adapt-controls,
 .rm-adapt-fields,
 .rm-adapt-control {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
-    gap: var(--space-3);
+    gap: 14px;
 }
+
+.rm-adapt-controls {
+    padding: 18px 20px;
+}
+
 .rm-adapt-fields {
-    gap: var(--space-2);
+    gap: 8px;
 }
+
 .rm-adapt-control {
-    gap: var(--space-1);
+    gap: 5px;
 }
+
+.rm-adapt-control > span,
+.rm-adapt-time > span:first-child {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--rm-ink, var(--user-ink));
+}
+
+/* 六维切换条：紧凑底轨胶囊，不用 6 张独立卡片按钮 */
 .rm-adapt-tabs {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: var(--space-1);
+    gap: 3px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--rm-well, var(--user-surface-muted));
 }
+
 .rm-adapt-tabs button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: var(--space-1);
-    background: var(--user-surface);
-    color: var(--user-ink-muted);
-    border: 1px solid var(--user-border);
-    border-radius: var(--user-radius-button);
-    min-height: var(--user-control-height);
-    padding: 0;
+    gap: 4px;
+    background: transparent;
+    color: var(--rm-muted, var(--user-ink-muted));
+    border: 0;
+    border-radius: 7px;
+    min-height: 30px;
+    padding: 0 4px;
+    font-size: 12.5px;
+    font-weight: 500;
     cursor: pointer;
+    transition:
+        background-color var(--rm-motion, 160ms ease),
+        color var(--rm-motion, 160ms ease);
 }
+
 .rm-adapt-tabs button:hover:not(:disabled) {
-    background: var(--user-surface-hover);
+    color: var(--rm-ink, var(--user-ink));
 }
+
 .rm-adapt-tabs button[aria-pressed="true"] {
-    background: var(--control-selected-bg);
-    color: var(--control-selected-fg);
-    border-color: var(--control-selected-border);
+    background: var(--rm-sheet, #ffffff);
+    color: var(--rm-ink, var(--user-ink));
     font-weight: 600;
+    box-shadow: 0 1px 2px rgba(24, 24, 27, 0.07);
 }
+
+html.dark .rm-adapt-tabs button[aria-pressed="true"] {
+    background: #22252d;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.rm-adapt-tabs button svg {
+    color: currentColor;
+}
+
 .rm-adapt-tabs button:focus-visible,
 .rm-adapt-preview pre:focus-visible {
     outline: 2px solid var(--control-focus-ring);
     outline-offset: 2px;
 }
+
 .rm-adapt-tabs button:disabled {
     opacity: 0.55;
     cursor: not-allowed;
 }
+
+/* 右侧提示词实时预览栏（细线分栏，不套圆角灰盒） */
 .rm-adapt-preview {
     display: flex;
     flex-direction: column;
     min-width: 0;
-    padding: var(--space-3);
-    gap: var(--space-2);
-    border-radius: var(--user-radius-card);
-    background: var(--user-surface-muted);
+    padding: 18px 20px;
+    gap: 10px;
+    border-left: 1px solid var(--rm-border, var(--user-border));
+    background: color-mix(in srgb, var(--rm-ink, #18181b) 1.6%, var(--rm-sheet, #ffffff));
 }
+
 .rm-adapt-preview pre,
 .rm-adapt-preview .rm-adapt-issue {
     flex: 1;
-    height: min(30dvh, 18rem);
+    height: min(32dvh, 19rem);
     max-height: 46dvh;
-    min-height: 9rem;
+    min-height: 10rem;
     overflow: auto;
-    padding: var(--space-2) var(--space-1);
+    padding: 10px 0;
     margin: 0;
     font: inherit;
-    color: var(--user-ink);
+    line-height: 1.65;
+    color: var(--rm-ink, var(--user-ink));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+
 .rm-adapt-preview .rm-adapt-issue {
-    color: var(--user-ink-muted);
+    color: var(--rm-muted, var(--user-ink-muted));
 }
+
 .rm-adapt-action {
     justify-content: space-between;
-    border-top: 1px solid var(--user-border);
-    padding-block-start: var(--space-3);
+    border-top: 1px solid var(--rm-border, var(--user-border));
+    padding-block-start: 14px;
 }
+
 @container (max-width: 48rem) {
     .rm-adapt-columns {
         grid-template-columns: minmax(0, 1fr);
+    }
+    .rm-adapt-preview {
+        border-left: 0;
+        border-top: 1px solid var(--rm-border, var(--user-border));
     }
     .rm-adapt-preview pre {
         flex: auto;
     }
 }
-@container (max-width: 23rem) {
+
+@container (max-width: 25rem) {
     .rm-adapt-tabs {
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }

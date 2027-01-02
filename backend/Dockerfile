@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
+ARG YINGCE_AGENT_BUILD_SDK_BUNDLE=0
+ARG CANVAS_OCR_DEPS=0
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS payment-package-build
 
 ARG GOPROXY=https://proxy.golang.org,direct
@@ -31,12 +33,15 @@ COPY --from=payment-package-build /src/plugin-packages/*.yingce-plugin /src/plug
 RUN PAYMENT_PLUGIN_SMOKE_TEST=1 \
     sh /app/plugin-packages/verify-payment-packages.sh "$TARGETOS" "$TARGETARCH"
 
-FROM golang:1.25-alpine AS backend-build
+FROM golang:1.25-alpine AS go-base-0
+RUN apk add --no-cache build-base
+
+# The optional CPU OCR wheels require glibc. Build CGO and Node dependencies for the same libc.
+FROM golang:1.25-trixie AS go-base-1
+FROM go-base-${CANVAS_OCR_DEPS} AS backend-build
 
 ARG GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=$GOPROXY
-
-RUN apk add --no-cache build-base
 
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
@@ -59,18 +64,61 @@ RUN --mount=type=cache,target=/root/.cache/go-build set -eu; \
     CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/migrate-schema ./cmd/migrate-schema; \
     CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/migrate-sqlite-postgres ./cmd/migrate-sqlite-postgres
 
-FROM node:22.19-alpine AS pi-runtime-deps
+FROM node:22.24.0-alpine AS node-base-0
+FROM node:22.24.0-trixie-slim AS node-base-1
+FROM node-base-${CANVAS_OCR_DEPS} AS pi-runtime-deps
 
 WORKDIR /app/backend/agent-runtime/pi
 COPY backend/agent-runtime/pi/package.json backend/agent-runtime/pi/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 
-FROM node:22.19-alpine
+# BuildKit skips the Bun stage entirely for a standard image.
+FROM pi-runtime-deps AS pi-bundle-0
+RUN mkdir -p /out/pi
 
-# FFmpeg/FFprobe 处理媒体；Python 标准库运行后端内嵌的复刻镜头检测程序。
+FROM --platform=$BUILDPLATFORM oven/bun:1.3.9 AS pi-bundle-1
+WORKDIR /src/pi
+COPY --from=pi-runtime-deps /app/backend/agent-runtime/pi/ ./
+COPY backend/agent-runtime/pi/agent-bootstrap.mjs backend/agent-runtime/pi/agent-runtime.mjs ./
+RUN --network=none mkdir -p /out/pi && \
+    BUN_FEATURE_FLAG_DISABLE_AUTO_INSTALL=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 \
+    bun ./agent-bootstrap.mjs --build-sdk-bundle /out/pi
+
+FROM pi-bundle-${YINGCE_AGENT_BUILD_SDK_BUNDLE} AS pi-sdk
+
+FROM node-base-0 AS runtime-0
+
+# Standard analysis uses only the Python standard library and FFmpeg.
+ARG CANVAS_REMAKE_DEPS=1
 RUN apk add --no-cache ca-certificates tzdata wget ffmpeg python3 postgresql17-client \
+    && if [ "$CANVAS_REMAKE_DEPS" = 1 ]; then apk add --no-cache py3-numpy py3-opencv; fi \
     && addgroup -S app \
     && adduser -S app -G app
+ENV CANVAS_REMAKE_PYTHON=/usr/bin/python3
+
+# Only the approved Linux/amd64 Python dependencies are included. Models and fonts stay on the host.
+FROM python:3.12-slim-trixie AS runtime-1
+ARG TARGETARCH
+# Match the existing data volume owner, including when the Alpine migration service creates it.
+RUN --mount=type=bind,from=runtime-0,source=/etc/passwd,target=/tmp/alpine-passwd \
+    set -eu; test "$TARGETARCH" = amd64; \
+    uid="$(awk -F: '$1 == "app" { print $3 }' /tmp/alpine-passwd)"; \
+    gid="$(awk -F: '$1 == "app" { print $4 }' /tmp/alpine-passwd)"; \
+    test "$uid" -gt 0; test "$gid" -gt 0; \
+    groupadd --system --gid "$gid" app; \
+    useradd --system --uid "$uid" --gid app --no-create-home --shell /usr/sbin/nologin app; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates tzdata wget ffmpeg postgresql-client-17 libstdc++6 libatomic1 libgomp1; \
+    rm -rf /var/lib/apt/lists/*
+COPY --from=node-base-1 /usr/local/bin/node /usr/local/bin/node
+RUN --mount=type=bind,source=backend/remake-runtime/product_ocr/requirements-linux.txt,target=/tmp/ocr-requirements.txt \
+    python3 -I -m pip install --no-cache-dir --require-hashes --only-binary=:all: --no-deps -r /tmp/ocr-requirements.txt \
+    && python3 -I -B -c 'import cv2, numpy, onnxruntime, PIL.ImageFont; assert "CPUExecutionProvider" in onnxruntime.get_available_providers()' \
+    && node --version
+ENV CANVAS_REMAKE_PYTHON=/usr/local/bin/python3 CANVAS_OCR_PYTHON=/usr/local/bin/python3
+
+FROM runtime-${CANVAS_OCR_DEPS}
 
 WORKDIR /app
 ENV GIN_MODE=release
@@ -84,9 +132,22 @@ COPY --from=backend-build /out/migrate-sqlite-postgres /usr/local/bin/migrate-sq
 COPY --from=payment-package-smoke /app/plugin-packages/*.yingce-plugin /app/plugin-packages/
 COPY --from=pi-runtime-deps /app/backend/agent-runtime/pi/node_modules /app/backend/agent-runtime/pi/node_modules
 COPY backend/agent-runtime/pi/package.json backend/agent-runtime/pi/package-lock.json /app/backend/agent-runtime/pi/
-COPY backend/agent-runtime/pi/agent-runtime.mjs /app/backend/agent-runtime/pi/agent-runtime.mjs
+COPY backend/agent-runtime/pi/agent-runtime.mjs backend/agent-runtime/pi/agent-bootstrap.mjs /app/backend/agent-runtime/pi/
+COPY --from=pi-sdk /out/pi/ /app/backend/agent-runtime/pi/
 
 USER app
+ARG YINGCE_AGENT_BUILD_SDK_BUNDLE
+# Assert the final tree as the production user, before the image can be pushed.
+# No network, mounted user data or model credentials are available.
+RUN --network=none --mount=type=tmpfs,target=/tmp set -eu; \
+    if [ "$YINGCE_AGENT_BUILD_SDK_BUNDLE" = 1 ]; then \
+      export PI_OFFLINE=1 YINGCE_AGENT_SDK_BUNDLE=1; \
+      timeout 45 node /app/backend/agent-runtime/pi/agent-bootstrap.mjs --verify-sdk-bundle; \
+      run_dir="$(mktemp -d /tmp/agent-verify.XXXXXX)"; \
+      ready="$(YINGCE_AGENT_RUN_DIR="$run_dir" YINGCE_AGENT_PREWARM=1 timeout 30 node /app/backend/agent-runtime/pi/agent-bootstrap.mjs </dev/null)"; \
+      node -e 'const r=JSON.parse(process.argv[1]); if (r.event!=="ready" || r.version!==1 || r.sdkBundleState!=="ready" || !r.metrics?.bundled) process.exit(1)' "$ready"; \
+    fi
+LABEL io.wsyh.agent.sdk-verified-v1="$YINGCE_AGENT_BUILD_SDK_BUNDLE"
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 CMD wget -qO- http://127.0.0.1:8080/api/health/ready >/dev/null || exit 1
 CMD ["yingce-backend"]

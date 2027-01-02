@@ -103,13 +103,14 @@ const streamingComponents = buildComponents(true);
 
 export const AIMessageMarkdown = memo(function AIMessageMarkdown({ children, isStreaming = false, streamingAnimation = "word", className = "", components }: AIMessageMarkdownProps) {
     if (!children.trim()) return null;
+    const effectiveSep = streamingAnimation === "word" && /[\u3400-\u9fff]/.test(children.slice(-32)) ? "char" : streamingAnimation;
     return (
         <Streamdown
             className={`ai-message-markdown ${isStreaming ? "ai-message-markdown-streaming" : ""} ${className}`.trim()}
             mode="streaming"
             dir="auto"
             isAnimating={isStreaming}
-            animated={isStreaming && streamingAnimation !== "none" ? { animation: "fadeIn", duration: streamingAnimation === "char" ? 120 : 140, sep: streamingAnimation, stagger: streamingAnimation === "char" ? 16 : 8 } : false}
+            animated={isStreaming && effectiveSep !== "none" ? { animation: "fadeIn", duration: effectiveSep === "char" ? 135 : 150, sep: effectiveSep, stagger: effectiveSep === "char" ? 10 : 8 } : false}
             parseIncompleteMarkdown
             skipHtml
             lineNumbers={false}

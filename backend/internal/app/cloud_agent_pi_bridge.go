@@ -13,8 +13,8 @@ import (
 	"log"
 	"strings"
 	"time"
+	"unicode/utf8"
 
-	"gorm.io/gorm"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -325,6 +325,12 @@ func (s *Service) cloudAgentPiTool(ctx context.Context, userID, runID string, pa
 	if callID == "" {
 		return nil, errors.New("Pi 工具调用缺少 call id")
 	}
+	var modelTaskID string
+	if raw, ok := payload["modelTaskId"]; ok {
+		if err := json.Unmarshal(raw, &modelTaskID); err != nil || modelTaskID == "" {
+			return nil, errors.New("Pi 工具调用的模型任务标识无效")
+		}
+	}
 	name, err := decodePiStringAliases(payload, "Pi 工具名称", "name", "toolName")
 	if err != nil {
 		return nil, err
@@ -351,12 +357,12 @@ func (s *Service) cloudAgentPiTool(ctx context.Context, userID, runID string, pa
 		// 那会让 Pi 会话与服务端 canonical 各记一份不同的结果，下一轮模型请求
 		// 按历史长度二选一，看到哪份不稳定。优先回放已保存回执，两边保持一致。
 		if run, loadErr := s.repo.CloudAgent(userID, runID); loadErr == nil {
-			if state, decodeErr := cloudAgentDecode(run); decodeErr == nil {
+			if state, decodeErr := cloudAgentDecode(run); decodeErr == nil && state.PiModelTaskID == modelTaskID {
 				if authErr := s.RequireSkillAccess(userID); authErr != nil {
 					return nil, authErr
 				}
-				if content, ok := cloudAgentToolMessage(&state, call.ID); ok {
-					return cloudAgentPiToolResult(call, content), nil
+				if result := cloudAgentPiRecordedToolResult(&state, call); result != nil {
+					return result, nil
 				}
 			}
 		}
@@ -391,12 +397,19 @@ func (s *Service) cloudAgentPiTool(ctx context.Context, userID, runID string, pa
 		return nil, fmt.Errorf("未声明的工具: %s", call.Function.Name)
 	}
 
-	return s.executeCloudAgentRuntimeTool(ctx, userID, runID, call)
+	return s.executeCloudAgentRuntimeTool(ctx, userID, runID, call, modelTaskID)
 }
 
-func (s *Service) executeCloudAgentRuntimeTool(ctx context.Context, userID, runID string, call cloudAgentCall) (any, error) {
+func (s *Service) executeCloudAgentRuntimeTool(ctx context.Context, userID, runID string, call cloudAgentCall, modelTaskIDs ...string) (any, error) {
+	var modelTaskID string
+	if len(modelTaskIDs) > 0 {
+		modelTaskID = modelTaskIDs[0]
+	}
 	executed := false
 	for attempt := 0; attempt < 8 && !executed; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		run, err := s.repo.CloudAgent(userID, runID)
 		if err != nil {
 			return nil, err
@@ -411,17 +424,25 @@ func (s *Service) executeCloudAgentRuntimeTool(ctx context.Context, userID, runI
 		if err := s.RequireSkillAccess(userID); err != nil {
 			return nil, err
 		}
+		// 旧步骤没有批次标识。新步骤按模型任务绑定，CAS 重读后也不能用迟到的
+		// 同名、同参、同 ID 调用推进下一批。
+		if state.PiModelTaskID != modelTaskID {
+			return nil, errors.New("Pi 工具调用不属于当前模型步骤")
+		}
 		// A runtime may retry the same /tool request after the bridge response was
 		// lost. Replay the committed result before inspecting CallIndex: the
 		// executor may already have advanced to the next call or completed the run.
-		if content, ok := cloudAgentToolMessage(&state, call.ID); ok {
-			return cloudAgentPiToolResult(call, content), nil
+		if result := cloudAgentPiRecordedToolResult(&state, call); result != nil {
+			return result, nil
 		}
 		if cloudAgentRunTerminal(run.Status) {
 			return nil, fmt.Errorf("run already terminated")
 		}
-		if state.StepLimits, err = s.cloudAgentStepLimits(); err != nil {
-			return nil, err
+		if pause := s.pauseCloudAgentPiTool(ctx, run, &state, call); pause != nil {
+			return pause, nil
+		}
+		if !cloudAgentPiCanStartTool(run, &state) {
+			return nil, fmt.Errorf("工具调用 %q 当前不能执行", call.ID)
 		}
 		if state.CallIndex < 0 || state.CallIndex >= len(state.Calls) {
 			return nil, fmt.Errorf("工具调用 %q 没有对应的模型工具调用", call.ID)
@@ -430,8 +451,25 @@ func (s *Service) executeCloudAgentRuntimeTool(ctx context.Context, userID, runI
 		if !cloudAgentToolCallsEquivalent(expected, call) {
 			return nil, fmt.Errorf("工具调用 %q 与模型声明的工具调用不一致", call.ID)
 		}
-		state.Approval = nil
-		err = s.advanceCloudAgentTool(run, &state)
+		if err := s.blockProductionDispatch(ctx, userID, runID, &state); err != nil {
+			var paused cloudAgentPiPause
+			if errors.As(err, &paused) {
+				return map[string]any{"pause": true, "reason": string(paused), "content": cloudAgentPiProductionPauseText}, nil
+			}
+			return nil, err
+		}
+		if err := cloudAgentPiCheckPolicy(&state); err != nil {
+			return nil, err
+		}
+		if state.StepLimits, err = s.cloudAgentStepLimits(); err != nil {
+			return nil, err
+		}
+		state.runnerCtx = ctx
+		var handled bool
+		handled, err = s.tryCloudAgentParallelReads(ctx, run, &state, call)
+		if !handled && err == nil {
+			err = s.advanceCloudAgentTool(run, &state)
+		}
 		if errors.Is(err, repository.ErrCreationConflict) {
 			time.Sleep(time.Duration(attempt+1) * 20 * time.Millisecond)
 			continue
@@ -457,32 +495,133 @@ func (s *Service) executeCloudAgentRuntimeTool(ctx context.Context, userID, runI
 		if err := s.RequireSkillAccess(userID); err != nil {
 			return nil, err
 		}
-		if run.Status == "waiting_approval" && state.Approval != nil {
-			return map[string]any{"pause": true, "approvalId": state.Approval.ID, "content": cloudAgentPiApprovalPauseText}, nil
-		}
-		if run.Status == "waiting_user" && state.PendingPageObservation != nil {
-			return map[string]any{"pause": true, "reason": "awaiting_browser", "content": "等待浏览器页面回执"}, nil
+		if state.PiModelTaskID != modelTaskID {
+			return nil, errors.New("Pi 工具调用不属于当前模型步骤")
 		}
 		if cloudAgentRunTerminal(run.Status) && run.Status != "completed" {
 			return nil, fmt.Errorf("%s", firstNonEmpty(run.FailureMessage, "Agent 工具执行失败"))
 		}
-		if content, ok := cloudAgentToolMessage(&state, call.ID); ok {
-			return cloudAgentPiToolResult(call, content), nil
+		if result := cloudAgentPiRecordedToolResult(&state, call); result != nil {
+			return result, nil
 		}
-		if batch := state.MediaBatch; batch.active() && batch.CallID == call.ID {
-			// 批次在后台执行：像审批一样暂停 Pi 会话，结束后由执行器写入回执并续跑。
-			return map[string]any{"pause": true, "approvalId": batch.ID, "content": cloudAgentPiMediaBatchPauseText}, nil
+		if pause := s.pauseCloudAgentPiTool(ctx, run, &state, call); pause != nil {
+			return pause, nil
 		}
-		if state.MediaTaskID == "" {
+		if state.MediaTaskID == "" || state.CallIndex < 0 || state.CallIndex >= len(state.Calls) || state.Calls[state.CallIndex].ID != call.ID {
 			return nil, fmt.Errorf("tool %s produced no result", call.Function.Name)
 		}
 		if _, err := s.waitCloudAgentTask(ctx, state.MediaTaskID); err != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if err := s.settleCloudAgentMedia(userID, runID); err != nil {
+		if err := s.settleCloudAgentMediaContext(ctx, userID, runID); err != nil {
 			return nil, err
 		}
 	}
+}
+
+// 只认最近一次声明之后的真实回执。模型可跨步复用 ID，审批还可能修改
+// Calls 中的规格，故回放时按原始模型声明核对名称和参数。
+func cloudAgentPiLatestCall(state *cloudAgentRuntime, id string) (cloudAgentCall, string) {
+	var content string
+	for i := len(state.Canonical.Messages) - 1; i >= 0; i-- {
+		message := state.Canonical.Messages[i]
+		switch stringField(message, "role") {
+		case "tool":
+			if stringField(message, "tool_call_id") == id {
+				text := stringField(message, "content")
+				if text != "" && !cloudAgentToolResultIsPlaceholder(text) {
+					content = text
+				}
+			}
+		case "assistant":
+			for _, raw := range canonicalAgentToolCalls(message["tool_calls"]) {
+				callID, err := canonicalAgentToolCallID(raw, "Pi 工具调用")
+				if err != nil {
+					return cloudAgentCall{}, ""
+				}
+				if callID == id {
+					fn, _ := raw["function"].(map[string]any)
+					call := cloudAgentCall{ID: id}
+					call.Function.Name = stringField(fn, "name")
+					call.Function.Arguments = stringField(fn, "arguments")
+					return call, content
+				}
+			}
+			if state.PiModelTaskID != "" {
+				// 新协议只允许本批次的声明，不能拿当前步骤 ID 回放旧批次。
+				return cloudAgentCall{}, ""
+			}
+		}
+	}
+	return cloudAgentCall{}, ""
+}
+
+func cloudAgentPiRecordedToolResult(state *cloudAgentRuntime, call cloudAgentCall) map[string]any {
+	declared, content := cloudAgentPiLatestCall(state, call.ID)
+	if content == "" || !cloudAgentToolCallsEquivalent(declared, call) {
+		return nil
+	}
+	// 页面请求已登记，但实际操作结果尚未由浏览器确认。
+	if pending := state.PendingPageObservation; pending != nil && pending.CallID == call.ID {
+		return map[string]any{"pause": true, "reason": "awaiting_browser", "content": "等待浏览器页面回执"}
+	}
+	return cloudAgentPiToolResult(call, content)
+}
+
+// /tool 与 SDK 参数拒绝回调都不能替审批收尾、媒体等待器或页面确认推进游标。
+func cloudAgentPiCanStartTool(run *model.CloudAgentExecution, state *cloudAgentRuntime) bool {
+	// 旧执行记录的根任务兼作第一步，独立的活动模型任务则不允许上一步回调。
+	return !state.hasRunningSubagents() && (run.Status == "running" || run.Status == "queued") &&
+		state.Approval == nil && state.AutoScriptClaim == nil && (state.ActiveTaskID == "" || state.ActiveTaskID == run.ID) && state.MediaTaskID == "" &&
+		state.PendingPageObservation == nil && !cloudAgentMediaBatchActive(state)
+}
+
+const cloudAgentPiMediaPauseText = "等待已提交的媒体任务回执"
+
+// The runner can yield its Node seat even when the original media call
+// used an automatic policy. Keep the synchronous path for legacy callers.
+func (s *Service) pauseCloudAgentPiTool(ctx context.Context, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) map[string]any {
+	pause := cloudAgentPiToolPause(run, state, call)
+	if state.MediaTaskID == "" || state.CallIndex < 0 || state.CallIndex >= len(state.Calls) {
+		return pause
+	}
+	id, _, bound := repository.CloudAgentRunnerFromContext(ctx)
+	if !bound || id != run.ID {
+		return pause
+	}
+	if pause == nil && state.Approval == nil && cloudAgentToolCallsEquivalent(state.Calls[state.CallIndex], call) {
+		pause = map[string]any{"pause": true, "reason": "awaiting_media", "content": cloudAgentPiMediaPauseText}
+	}
+	if pause != nil && pause["reason"] == "awaiting_media" {
+		s.startApprovedCloudAgentMediaWaiter(run.UserID, run.ID, state.MediaTaskID)
+	}
+	return pause
+}
+
+func cloudAgentPiToolPause(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) map[string]any {
+	if state.CallIndex < 0 || state.CallIndex >= len(state.Calls) {
+		return nil
+	}
+	current := state.Calls[state.CallIndex]
+	if current.ID != call.ID || current.Function.Name != call.Function.Name {
+		return nil
+	}
+	if !cloudAgentToolCallsEquivalent(current, call) {
+		declared, _ := cloudAgentPiLatestCall(state, call.ID)
+		if !cloudAgentToolCallsEquivalent(declared, call) {
+			return nil
+		}
+	}
+	if batch := state.MediaBatch; batch.active() && batch.CallID == call.ID {
+		return map[string]any{"pause": true, "reason": "awaiting_media_batch", "approvalId": batch.ID, "content": cloudAgentPiMediaBatchPauseText}
+	}
+	if state.MediaTaskID != "" && state.Approval != nil {
+		return map[string]any{"pause": true, "reason": "awaiting_media", "approvalId": state.Approval.ID, "content": cloudAgentPiMediaPauseText}
+	}
+	if state.Approval != nil && (run.Status == "waiting_approval" || cloudAgentApprovedCallPending(run, state, "")) {
+		return map[string]any{"pause": true, "reason": "awaiting_approval", "approvalId": state.Approval.ID, "content": cloudAgentPiApprovalPauseText}
+	}
+	return nil
 }
 
 func cloudAgentToolCallsEquivalent(expected, received cloudAgentCall) bool {
@@ -521,6 +660,9 @@ func cloudAgentPiToolResult(call cloudAgentCall, content string) map[string]any 
 // settleCloudAgentMedia 在媒体任务结束后用唯一的业务执行器回写画布、记录工具结果并释放
 // MediaTaskID。任务仍在生成时直接返回；并发写冲突时重读重试。
 func (s *Service) settleCloudAgentMedia(userID, runID string) error {
+	return s.settleCloudAgentMediaContext(context.Background(), userID, runID)
+}
+func (s *Service) settleCloudAgentMediaContext(ctx context.Context, userID, runID string) error {
 	for attempt := 0; attempt < 8; attempt++ {
 		latest, err := s.repo.CloudAgent(userID, runID)
 		if err != nil {
@@ -533,6 +675,7 @@ func (s *Service) settleCloudAgentMedia(userID, runID string) error {
 		if fresh.MediaTaskID == "" || fresh.CallIndex >= len(fresh.Calls) {
 			return nil
 		}
+		fresh.runnerCtx = ctx
 		err = s.advanceCloudAgentMedia(latest, &fresh, fresh.Calls[fresh.CallIndex])
 		if !errors.Is(err, repository.ErrCreationConflict) {
 			return err
@@ -540,16 +683,6 @@ func (s *Service) settleCloudAgentMedia(userID, runID string) error {
 		time.Sleep(time.Duration(attempt+1) * 20 * time.Millisecond)
 	}
 	return repository.ErrCreationConflict
-}
-
-func cloudAgentToolMessage(state *cloudAgentRuntime, callID string) (string, bool) {
-	for index := len(state.Canonical.Messages) - 1; index >= 0; index-- {
-		message := state.Canonical.Messages[index]
-		if stringField(message, "role") == "tool" && stringField(message, "tool_call_id") == callID {
-			return stringField(message, "content"), true
-		}
-	}
-	return "", false
 }
 
 func cloudAgentToolContentIsError(content string) bool {
@@ -564,6 +697,9 @@ func cloudAgentToolContentIsError(content string) bool {
 // cloudAgentPiEvent 事件桥接。Node 端事件是平铺字段（{type, message, ...}），
 // 不是 {type, data}；这里把整个 payload 作为事件数据交给处理器。
 func (s *Service) cloudAgentPiEvent(ctx context.Context, userID, runID string, payload map[string]json.RawMessage) (any, error) {
+	if string(payload["type"]) == `"session_snapshot_delta"` {
+		return s.appendPiSessionDelta(ctx, userID, runID, payload)
+	}
 	data := map[string]any{}
 	for key, raw := range payload {
 		var value any
@@ -588,26 +724,34 @@ func (s *Service) cloudAgentPiEvent(ctx context.Context, userID, runID string, p
 
 	switch eventType {
 	case "message_start":
-		return s.handleMessageStart(userID, runID, data)
+		return s.handleMessageStart(ctx, userID, runID)
 	case "message_delta":
-		return s.handleMessageDelta(userID, runID, data)
+		return s.handleMessageDelta(ctx, userID, runID, data)
 	case "message_end":
-		return s.handleMessageEnd(userID, runID, data)
+		return s.handleMessageEnd(ctx, userID, runID, data)
 	case "session_snapshot":
-		return s.handlePiSessionSnapshot(userID, runID, data)
+		// encoding/json silently substitutes U+FFFD for invalid UTF-8. A
+		// repaired prefix must never become the next delta's base.
+		if !utf8.Valid(payload["sessionJSONL"]) || !utf8.Valid(payload["data"]) {
+			return nil, errors.New("invalid Pi snapshot encoding")
+		}
+		content, _ := data["sessionJSONL"].(string)
+		return s.savePiFullSnapshot(ctx, userID, runID, content)
+	case "session_snapshot_delta":
+		return nil, errors.New("invalid Pi snapshot delta envelope")
 	case "tool_validation_failed":
-		return s.handlePiToolValidationFailure(userID, runID, data)
+		return s.handlePiToolValidationFailureContext(ctx, userID, runID, data)
 	case "compaction_start", "compaction_end":
 		kind, eventPayload, ok := cloudAgentPiCompactionEvent(eventType, data)
 		if !ok {
 			return map[string]any{"ok": true}, nil
 		}
-		if err := s.broadcastAgentEvent(userID, runID, kind, eventPayload); err != nil {
+		if err := s.broadcastAgentEventContext(ctx, userID, runID, kind, eventPayload); err != nil {
 			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
 	case "error":
-		return s.handleError(userID, runID, data)
+		return s.handleError(ctx, userID, runID, data)
 	default:
 		return map[string]any{"ok": true}, nil
 	}
@@ -665,28 +809,46 @@ func cloudAgentPiCompactionEvent(eventType string, data map[string]any) (string,
 }
 
 // handlePiSessionSnapshot 持久化 Pi 原生会话 JSONL，用于审批恢复和续轮。
+// A CAS retry can encounter a snapshot from a newer runner. Pi v3 appends
+// complete lines; never overwrite its tail with an older or divergent branch.
+// The SDK rewrites the header and entry IDs only when migrating v1/v2 to v3.
+func piSnapshotProgress(previous, next string) (bool, error) {
+	previous = strings.TrimRight(previous, "\r\n")
+	next = strings.TrimRight(next, "\r\n")
+	if previous == next || (next != "" && strings.HasPrefix(previous, next) && previous[len(next)] == '\n') {
+		return false, nil
+	}
+	added := next
+	if previous != "" {
+		if strings.HasPrefix(next, previous) && next[len(previous)] == '\n' {
+			added = next[len(previous)+1:]
+		} else {
+			type header struct {
+				Type    string
+				ID      string
+				Version int
+			}
+			var old, current header
+			first, _, _ := strings.Cut(previous, "\n")
+			second, _, _ := strings.Cut(next, "\n")
+			if json.Unmarshal([]byte(first), &old) != nil || json.Unmarshal([]byte(second), &current) != nil ||
+				old.Type != "session" || current.Type != "session" || old.ID == "" || current.ID != old.ID ||
+				old.Version >= 3 || current.Version != 3 || strings.Count(next, "\n") < strings.Count(previous, "\n") {
+				return false, repository.ErrCreationConflict
+			}
+		}
+	}
+	for line := range strings.SplitSeq(added, "\n") {
+		if !json.Valid([]byte(line)) {
+			return false, errors.New("invalid Pi snapshot entry")
+		}
+	}
+	return true, nil
+}
+
 func (s *Service) handlePiSessionSnapshot(userID, runID string, data map[string]any) (any, error) {
 	sessionJSONL, _ := data["sessionJSONL"].(string)
-	if sessionJSONL == "" {
-		return map[string]any{"ok": true}, nil
-	}
-	for attempt := 0; attempt < 4; attempt++ {
-		var expected int64
-		existing, err := s.repo.CloudAgentPiSession(userID, runID)
-		if err == nil {
-			expected = existing.Revision
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, err
-		}
-		err = s.repo.SaveCloudAgentPiSession(&model.CloudAgentPiSession{RunID: runID, UserID: userID, SessionJSONL: sessionJSONL, UpdatedAt: time.Now()}, expected)
-		if err == nil {
-			return map[string]any{"ok": true}, nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, err
-		}
-	}
-	return nil, fmt.Errorf("save Agent session: %w", repository.ErrCreationConflict)
+	return s.savePiFullSnapshot(s.repo.RequestContext(), userID, runID, sessionJSONL)
 }
 
 func stateCanonicalFromInput(input map[string]any) canonicalAgentRequest {

@@ -271,7 +271,107 @@ func (r *Repository) prepareUnsentDirectTaskAttempt(task *model.Task) error {
 	})
 }
 
-func (r *Repository) SaveRouteAttempt(item *model.RouteAttempt) error { return r.db.Save(item).Error }
+func (r *Repository) SaveRouteAttempt(item *model.RouteAttempt) error {
+	if item == nil || item.ID == "" || item.TaskID == "" {
+		return gorm.ErrInvalidData
+	}
+	// Save() upserts missing rows and can overwrite a newer receipt. Keep
+	// immutable route identity and never regress accepted or succeeded work.
+	q := r.db.Model(&model.RouteAttempt{}).
+		Where("id = ? AND task_id = ? AND route_run = ? AND attempt_number = ? AND COALESCE(route_id, '') = ?",
+			item.ID, item.TaskID, item.RouteRun, item.AttemptNumber, item.RouteID).
+		Where("COALESCE(provider_request_id, '') IN ?", []string{"", item.ProviderRequestID})
+	if item.DispatchState != "accepted" {
+		q = q.Where("dispatch_state <> 'accepted'")
+	}
+	if item.Status != "succeeded" {
+		q = q.Where("status <> 'succeeded'")
+	}
+	result := q.Updates(map[string]any{
+		"dispatch_state": item.DispatchState, "status": item.Status, "provider_request_id": item.ProviderRequestID,
+		"completed_at": item.CompletedAt, "failure_code": item.FailureCode, "failure_message": item.FailureMessage,
+	})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrTaskStateConflict
+	}
+	return nil
+}
+
+// The claim and submission transition use the same task -> attempt lock
+// order as receipt recording. Re-reading the task in Go before the UPDATE
+// leaves a gap in which a different worker can take over.
+func lockTaskRoute(tx *gorm.DB, task *model.Task, item *model.RouteAttempt) error {
+	if item == nil || task == nil || task.ID == "" || task.UserID == "" || item.ID == "" ||
+		item.TaskID != task.ID || item.RouteRun != task.RouteRun || item.RouteID != task.RouteID {
+		return ErrTaskStateConflict
+	}
+	q := taskRouteWriter(tx, task)
+	if item.DispatchState == "not_sent" {
+		q = q.Where("COALESCE(provider_request_id, '') = '' AND COALESCE(poll_stage, '') NOT IN ('accepted','poll')")
+	}
+	result := q.UpdateColumn("route_run", gorm.Expr("route_run"))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrTaskLeaseLost
+	}
+	return nil
+}
+
+func (r *Repository) DispatchTaskRoute(task *model.Task, item *model.RouteAttempt) error {
+	if task == nil || task.LeaseOwner == "" {
+		return ErrTaskLeaseLost
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockTaskRoute(tx, task, item); err != nil {
+			return err
+		}
+		q := tx.Model(&model.RouteAttempt{}).
+			Where("id = ? AND task_id = ? AND route_run = ? AND attempt_number = ? AND COALESCE(route_id, '') = ?",
+				item.ID, task.ID, task.RouteRun, item.AttemptNumber, task.RouteID).
+			Where("NOT EXISTS (SELECT 1 FROM route_attempts newer WHERE newer.task_id = ? AND newer.route_run = ? AND newer.attempt_number > ?)", task.ID, task.RouteRun, item.AttemptNumber)
+		if item.DispatchState == "accepted" && task.ProviderRequestID != "" {
+			var count int64
+			err := q.Where("dispatch_state = 'accepted' AND COALESCE(provider_request_id, '') IN ?", []string{"", task.ProviderRequestID}).Count(&count).Error
+			if err != nil {
+				return err
+			}
+			if count == 1 {
+				return nil
+			}
+			return ErrTaskStateConflict
+		}
+		if item.DispatchState != "not_sent" || task.ProviderRequestID != "" {
+			return ErrTaskStateConflict
+		}
+		updates := map[string]any{"status": "dispatching", "dispatch_state": "submission_unknown"}
+		if item.LogicalModelID == "" && item.ProtocolBindingJSON != "" {
+			// A direct route resolves its bound channel only after the claim.
+			updates["channel_id"], updates["channel_model_id"] = item.ChannelID, item.ChannelModelID
+		}
+		result := q.Where("dispatch_state = 'not_sent' AND COALESCE(provider_request_id, '') = ''").Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrCreationConflict
+		}
+		return nil
+	})
+}
+
+func (r *Repository) FinishTaskRoute(task *model.Task, item *model.RouteAttempt) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockTaskRoute(tx, task, item); err != nil {
+			return err
+		}
+		return New(tx).SaveRouteAttempt(item)
+	})
+}
 
 func (r *Repository) MarkRouteAttemptDispatching(id string) error {
 	result := r.db.Model(&model.RouteAttempt{}).Where("id = ? AND dispatch_state = ?", id, "not_sent").
@@ -301,9 +401,18 @@ func (r *Repository) RouteAttempts(taskID string, routeRun int) ([]model.RouteAt
 
 // SwitchTaskLogicalRoute 同时更新任务执行目标和账单。跟随供应价格时会原子调整预留积分，
 // 保证明确未创建上游任务后的故障切线不会沿用上一条线路的价格快照。
-func (r *Repository) SwitchTaskLogicalRoute(taskID string, expectedRouteID string, routeID string, inputJSON string, billingOrderID string, channelID string, channelModelID string, replacement *model.BillingOrder, cost model.BillingCostSnapshot, binding string) error {
+func (r *Repository) SwitchTaskLogicalRoute(taskID string, expectedRouteID string, routeID string, inputJSON string, billingOrderID string, channelID string, channelModelID string, replacement *model.BillingOrder, cost model.BillingCostSnapshot, binding string, claimed ...*model.Task) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		updated := tx.Model(&model.Task{}).
+		q := tx.Model(&model.Task{})
+		if len(claimed) > 0 {
+			task := claimed[0]
+			if task == nil || task.ID != taskID || task.RouteID != expectedRouteID || task.BillingOrderID != billingOrderID {
+				return ErrTaskStateConflict
+			}
+			q = taskRouteWriter(tx, task).Where("COALESCE(provider_request_id, '') = ''").
+				Where("NOT EXISTS (SELECT 1 FROM route_attempts a WHERE a.task_id = ? AND a.route_run = ? AND a.dispatch_state <> 'rejected_no_job')", taskID, task.RouteRun)
+		}
+		updated := q.
 			Where("id = ? AND status = ? AND route_id = ?", taskID, model.TaskStatusRunning, expectedRouteID).
 			Updates(map[string]any{"route_id": routeID, "channel_model_id": channelModelID, "input_json": inputJSON, "protocol_binding_json": binding, "updated_at": time.Now()})
 		if updated.Error != nil {
@@ -312,11 +421,8 @@ func (r *Repository) SwitchTaskLogicalRoute(taskID string, expectedRouteID strin
 		if updated.RowsAffected != 1 {
 			return ErrTaskStateConflict
 		}
-		if err := New(tx).resyncTaskResourceReferences(taskID); err != nil {
-			return err
-		}
 		if billingOrderID == "" {
-			return nil
+			return New(tx).resyncTaskResourceReferences(taskID)
 		}
 		var order model.BillingOrder
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&order, "id = ? AND task_id = ? AND status IN ?", billingOrderID, taskID, []model.BillingStatus{model.BillingStatusReserved, model.BillingStatusRunning}).Error; err != nil {
@@ -418,7 +524,8 @@ func (r *Repository) SwitchTaskLogicalRoute(taskID string, expectedRouteID strin
 		if billingUpdated.RowsAffected != 1 {
 			return ErrBillingStateConflict
 		}
-		return nil
+		// 与新建、重试一致，先锁预扣账户再锁引用资源，避免共用素材时相互等待。
+		return New(tx).resyncTaskResourceReferences(taskID)
 	})
 }
 

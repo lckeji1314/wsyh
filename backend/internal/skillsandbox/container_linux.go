@@ -238,6 +238,9 @@ func (d rootlessEngine) verifyStarted(parent context.Context, id, image string) 
 // RunContainer 在一次性容器中执行已经过审批和内容校验的请求。
 // 无任何宿主解释器或其他运行时回退路径。
 func RunContainer(parent context.Context, image string, payload []byte) ([]byte, error) {
+	if !Enabled() {
+		return nil, ErrUnavailable
+	}
 	if parent.Err() != nil || os.Geteuid() == 0 || os.Getuid() != os.Geteuid() ||
 		!localImageID.MatchString(image) || len(payload) == 0 || len(payload) > maxWire || !json.Valid(payload) {
 		return nil, errExecution
@@ -275,7 +278,7 @@ func RunContainer(parent context.Context, image string, payload []byte) ([]byte,
 	}
 
 	cmd := d.command(ctx, "container", "start", "--attach", "--interactive", id)
-	out := cappedOutput{limit: maxWire, cancel: cancel}
+	out := cappedOutput{limit: maxOutput, cancel: cancel}
 	cmd.Stdout = &out
 	cmd.Stderr = &cappedOutput{limit: 16 << 10, cancel: cancel}
 	stdin, err := cmd.StdinPipe()

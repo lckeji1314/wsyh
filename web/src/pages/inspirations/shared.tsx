@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "antd";
 import { useNavigate, useParams } from "react-router";
+import { useTranslation } from "react-i18next";
 
 import { WorkspaceState } from "@/components/layout/workspace-state";
 import { FullScreenLoader } from "@/components/ui/aceternity/full-screen-loader";
@@ -14,6 +15,7 @@ import { useInspirationActions } from "./use-inspiration-actions";
 import "./inspirations.css";
 
 export default function SharedInspirationPage() {
+    const { t } = useTranslation();
     const { inspirationId = "" } = useParams();
     const userId = useUserStore((state) => state.user?.id);
     const sessionReady = useUserStore((state) => state.hydrated);
@@ -29,7 +31,7 @@ export default function SharedInspirationPage() {
         gcTime: 0,
     });
 
-    if (!sessionReady || query.isPending) return <FullScreenLoader label="正在打开灵感作品" />;
+    if (!sessionReady || query.isPending) return <FullScreenLoader label={t("create.hall.shared.opening")} />;
     if (query.isError) {
         const unavailable = query.error instanceof ApiError && (query.error.status === 404 || query.error.code === 404);
         return (
@@ -37,10 +39,10 @@ export default function SharedInspirationPage() {
                 <WorkspaceState
                     kind="error"
                     icon="error"
-                    title={unavailable ? "这条灵感已不可见" : "灵感加载失败"}
-                    description={unavailable ? "作品可能尚未公开或已下架。" : query.error.message}
-                    action={unavailable ? undefined : <Button onClick={() => void query.refetch()}>重新加载</Button>}
-                    secondaryAction={<Button onClick={() => navigate("/")}>返回创作台</Button>}
+                    title={unavailable ? t("create.hall.shared.unavailable") : t("create.hall.shared.loadFailed")}
+                    description={unavailable ? t("create.hall.shared.unavailableHint") : query.error.message}
+                    action={unavailable ? undefined : <Button onClick={() => void query.refetch()}>{t("account.layout.state.reload")}</Button>}
+                    secondaryAction={<Button onClick={() => navigate("/")}>{t("create.hall.shared.backHome")}</Button>}
                 />
             </main>
         );

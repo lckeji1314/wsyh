@@ -1,3 +1,4 @@
+import { staticCanvasNodeAt } from "@/lib/canvas/canvas-scene-hit-test";
 import { translate } from "@/i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type Dispatch, type DragEvent, type SetStateAction } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -317,6 +318,9 @@ export function useCanvasUpload({
                         ...(replaceId
                             ? {
                                   assetId: undefined,
+                                  officialAssetId: undefined,
+                                  videoRemakePlaceholder: undefined,
+                                  imageRemake: undefined,
                                   taskId: undefined,
                                   freeResize: false,
                                   isBatchRoot: undefined,
@@ -753,7 +757,7 @@ export function useCanvasUpload({
             const hit = event.currentTarget.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>(".node-element[data-node-id]");
             const rect = hit?.getBoundingClientRect();
             const onNode = hit && rect && event.currentTarget.contains(hit) && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
-            const target = onNode ? nodesRef.current.find((node) => node.id === hit.dataset.nodeId) : undefined;
+            const target = onNode ? nodesRef.current.find((node) => node.id === hit.dataset.nodeId) : staticCanvasNodeAt(event.currentTarget, event.clientX, event.clientY);
             if (target && !target.metadata?.locked && target.type === uploadNodeType(file)) {
                 void replaceNodeMedia(target.id, file).then((replaced) => {
                     if (replaced) message.success(translate("canvasPage.upload.mediaReplaced"));

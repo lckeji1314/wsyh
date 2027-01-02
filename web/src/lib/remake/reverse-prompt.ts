@@ -14,6 +14,7 @@ export type ReversePromptInput = {
     batchIndex: number;
     batchCount: number;
     previous?: RemakeShot;
+    measurements?: string;
 };
 
 const roles = { first: "首", middle: "中", last: "尾", sample: "补充" };
@@ -56,7 +57,11 @@ function sentEvidence(input: ReversePromptInput) {
         const single = !video && (new Set(selected.map((f) => f.timeMs)).size < 2 || new Set(selected.map((f) => f.resourceId)).size < 2);
         const first = video || selected.some((f) => f.role === "first");
         const last = video || selected.some((f) => f.role === "last");
-        const adjacent = video || (first && frames.some((f) => f.shotIndex === shot.index - 1 && f.role === "last")) || (last && frames.some((f) => f.shotIndex === shot.index + 1 && f.role === "first"));
+        // 只重分析部分镜头时，连续的列表编号未必对应原片中相接的时间区间。
+        const adjacent =
+            video ||
+            (first && shots[i - 1]?.endMs === shot.startMs && frames.some((f) => f.shotIndex === shots[i - 1].index && f.role === "last")) ||
+            (last && shots[i + 1]?.startMs === shot.endMs && frames.some((f) => f.shotIndex === shots[i + 1].index && f.role === "first"));
         const silent = video && hasAudio && !!input.silences?.some((s) => s.startMs <= shot.startMs && s.endMs >= shot.endMs);
         const range = `[${shot.startMs},${shot.endMs})`;
         const images = selected.map((f) => `图${f.number} ${roles[f.role]}帧@${f.timeMs}ms`).join("、");
@@ -90,6 +95,8 @@ function evidenceInstructions(input: ReversePromptInput, evidence: ReturnType<ty
         input.video
             ? "附件是完整原片。逐镜核实起始、经过与结束，批外画面仅供检查衔接。静音区间不补声音。"
             : "本批只送图帧，未送音频。单帧只写姿态、视角与构图，不判断运动、静止或转场。多帧仅比较实见差异，不断言帧间轨迹、速度或转场类型。跨镜只比较同批前尾后首，缺首尾帧则相应提示词写无。",
+        input.measurements,
+        input.measurements && "将与实见画面相符的运镜、动作和节奏落实到对应核心参数及所选提示词。测量不能替代缺少的附件，单帧不补动作或运镜。",
         input.previous && "前镜衔接线索仅供比较 " + JSON.stringify([input.previous.subject, input.previous.scene, input.previous.action]),
     ];
 }

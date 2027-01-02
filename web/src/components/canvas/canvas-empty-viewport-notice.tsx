@@ -8,8 +8,8 @@ export function CanvasArrangementNotice({ onKeep, onRestore }: { onKeep: () => v
     return (
         <CanvasOverlayLayerContainer
             overlayId="arrangement"
-            fallbackZIndex="var(--z-panel)"
-            className="canvas-arrangement-notice canvas-region-notice absolute left-1/2 top-[var(--canvas-inset-y)] -translate-x-1/2"
+            fallbackZIndex="var(--z-panel-floating)"
+            className="canvas-arrangement-notice canvas-region-notice absolute left-1/2 top-[var(--canvas-top-notice-offset,var(--canvas-topbar-offset))] -translate-x-1/2"
             onPointerDown={(event) => event.stopPropagation()}
             onWheel={(event) => event.stopPropagation()}
         >
@@ -31,8 +31,8 @@ export function CanvasRegionNotice({ fit, onNavigate, onDismiss }: { fit: Canvas
     return (
         <CanvasOverlayLayerContainer
             overlayId="fit-regions"
-            fallbackZIndex="var(--z-panel)"
-            className="canvas-region-notice absolute left-1/2 top-[var(--canvas-inset-y)] -translate-x-1/2"
+            fallbackZIndex="var(--z-panel-floating)"
+            className="canvas-region-notice absolute left-1/2 top-[var(--canvas-top-notice-offset,var(--canvas-topbar-offset))] -translate-x-1/2"
             onPointerDown={(event) => event.stopPropagation()}
             onWheel={(event) => event.stopPropagation()}
         >
@@ -59,8 +59,8 @@ export function CanvasEmptyViewportNotice({ onReturnToNearestNode, onDismiss }: 
     return (
         <CanvasOverlayLayerContainer
             overlayId="empty-viewport-notice"
-            fallbackZIndex="var(--z-panel)"
-            className="canvas-empty-viewport-notice absolute left-1/2 top-[var(--canvas-inset-y)] -translate-x-1/2"
+            fallbackZIndex="var(--z-panel-floating)"
+            className="canvas-empty-viewport-notice absolute left-1/2 top-[var(--canvas-top-notice-offset,var(--canvas-topbar-offset))] -translate-x-1/2"
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
             onWheel={(event) => event.stopPropagation()}

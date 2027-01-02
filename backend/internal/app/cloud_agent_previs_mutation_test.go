@@ -835,6 +835,117 @@ func TestCloudAgentPrevisAgentControlFixes(t *testing.T) {
 	}
 }
 
+func TestCloudAgentPrevisAttachmentAndCameraTargets(t *testing.T) {
+	scene, err := cloudAgentPrevisSceneCreateTemplate(cloudAgentPrevisSceneCreateArgs{SceneID: "crew", Title: "挂点和追焦", TemplateID: "dialogue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(op cloudAgentPrevisPatchOperation) (cloudAgentApprovalPreviewItem, error) {
+		return cloudAgentPrevisApplyPatchOperation(scene, op, 0)
+	}
+	if _, err := apply(cloudAgentPrevisPatchOperation{Type: "object_add", Kind: "primitive", ID: "phone"}); err != nil {
+		t.Fatal(err)
+	}
+	hero := cloudAgentPrevisFindByID(creationMaps(scene["objects"]), "crew-actor-1")
+	prop := cloudAgentPrevisFindByID(creationMaps(scene["objects"]), "phone")
+	camera := creationMaps(scene["cameras"])[0]
+	anchor := []any{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -2, 1, 3, 1}
+	prop["binding"] = map[string]any{"parentId": "crew-actor-1", "reference": anchor, "bone": "rightHand"}
+	prop["visibleRange"] = map[string]any{"start": 0.25, "end": 2}
+	camera["focusSubjectId"] = "crew-actor-1"
+	camera["subjectHeightRatio"] = 0.6
+	camera["moves"] = []any{
+		map[string]any{"id": "m1", "technique": "follow", "start": 0, "duration": 1, "subjectId": "crew-actor-1"},
+		map[string]any{"id": "m2", "technique": "follow", "start": 1, "duration": 1, "subjectId": "crew-actor-2"},
+	}
+	if err := cloudAgentPrevisValidateScene(scene); err != nil {
+		t.Fatalf("valid attachment rejected: %v", err)
+	}
+	hero["parentId"] = "phone"
+	if err := cloudAgentPrevisValidateScene(scene); err == nil {
+		t.Fatal("mixed parentId/binding cycle accepted")
+	}
+	delete(hero, "parentId")
+	anchor[0] = 0
+	if err := cloudAgentPrevisValidateScene(scene); err == nil {
+		t.Fatal("singular attachment matrix accepted")
+	}
+	anchor[0] = 1
+	remove := cloudAgentPrevisPatchOperation{Type: "object_remove", ID: "crew-actor-1"}
+	if _, err := apply(remove); err == nil || !strings.Contains(err.Error(), "解除绑定") {
+		t.Fatalf("expected an instruction to detach first, got %v", err)
+	}
+	if camera["focusSubjectId"] != "crew-actor-1" || len(creationMaps(camera["moves"])) != 2 {
+		t.Fatal("a rejected removal changed the camera")
+	}
+	delete(prop, "binding")
+	item, err := apply(remove)
+	if err != nil || !strings.Contains(item.Summary, "追焦") {
+		t.Fatalf("missing camera changes in approval preview: %v %v", item, err)
+	}
+	if moves := creationMaps(camera["moves"]); len(moves) != 1 || moves[0]["id"] != "m2" || camera["focusSubjectId"] != nil || camera["subjectHeightRatio"] != nil {
+		t.Fatalf("removing one target must leave the other intact: %v", camera)
+	}
+	if err := cloudAgentPrevisValidateScene(scene); err != nil {
+		t.Fatal(err)
+	}
+	camera["focusSubjectId"] = "crew-actor-1"
+	if err := cloudAgentPrevisValidateScene(scene); err == nil {
+		t.Fatal("dangling focus target accepted")
+	}
+}
+
+func TestCloudAgentPrevisOpticsAndCurves(t *testing.T) {
+	scene, err := cloudAgentPrevisSceneCreateTemplate(cloudAgentPrevisSceneCreateArgs{SceneID: "lens", Title: "光学与曲线", TemplateID: "monologue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	camera := creationMaps(scene["cameras"])[0]
+	sensor := map[string]any{"width": 24, "height": 16}
+	camera["sensor"] = sensor
+	key := map[string]any{"time": 1, "aperture": 4, "focusDistance": 2, "focalLength": 85}
+	camera["lensKeys"] = []any{key}
+	camera["motionPath"] = map[string]any{
+		"points": []any{[]any{0, 1, 2}, []any{3, 1, 2}}, "speed": "walk", "startDelay": 0,
+		"bezierHandles": []any{map[string]any{"out": []any{1, 0, 1}}, map[string]any{}},
+		"timeBezier":    []any{0.2, 0, 0.8, 1},
+	}
+	item, err := cloudAgentPrevisApplyPatchOperation(scene, cloudAgentPrevisPatchOperation{Type: "camera_update", ID: "lens-camera-1", FocalLength: float64Ptr(50)}, 0)
+	if err != nil || !strings.Contains(item.Summary, "光学关键帧") {
+		t.Fatalf("base lens change: %v %v", item, err)
+	}
+	if math.Abs(numberValue(camera["fov"], 0)-2*math.Atan(9.0/100)*180/math.Pi) > 1e-8 || creationMaps(camera["lensKeys"])[0]["focalLength"] != 85 {
+		t.Fatalf("expected 9:16 crop and unchanged optical keyframes: %v", camera)
+	}
+	sensor["fit"] = "horizontal"
+	if math.Abs(cloudAgentPrevisCameraFov(scene, camera, 50)-2*math.Atan(24.0/100)*180/math.Pi) > 1e-8 {
+		t.Fatal("horizontal gate must preserve sensor width")
+	}
+	if err := cloudAgentPrevisValidateScene(scene); err != nil {
+		t.Fatalf("valid optical key and custom path rejected: %v", err)
+	}
+	camera["lensKeys"] = []any{key, key}
+	if err := cloudAgentPrevisValidateScene(scene); err == nil {
+		t.Fatal("duplicate lens times accepted")
+	}
+	camera["lensKeys"] = []any{key}
+	path := camera["motionPath"].(map[string]any)
+	path["timeBezier"] = []any{0.8, 0, 0.2, 1}
+	if err := cloudAgentPrevisValidateScene(scene); err == nil {
+		t.Fatal("non-monotone time curve accepted")
+	}
+	path["timeBezier"] = []any{0.2, 0, 0.8, 1}
+	if _, err := cloudAgentPrevisApplyPatchOperation(scene, cloudAgentPrevisPatchOperation{Type: "object_motion_path_set", ID: "lens-actor-1", PathID: previsStringPtr("lens-camera-1")}, 1); err == nil || !strings.Contains(err.Error(), "贝塞尔") {
+		t.Fatalf("copying the curve as a polyline loses its timing: %v", err)
+	}
+	if _, err := cloudAgentPrevisApplyPatchOperation(scene, cloudAgentPrevisPatchOperation{Type: "object_motion_path_set", ID: "lens-camera-1", PathPoints: [][]float64{{0, 0, 0}, {1, 0, 0}}}, 2); err != nil {
+		t.Fatal(err)
+	}
+	if replaced := camera["motionPath"].(map[string]any); replaced["bezierHandles"] != nil || replaced["timeBezier"] != nil {
+		t.Fatal("explicit replacement retained stale controls")
+	}
+}
+
 func TestCloudAgentPrevisActorMotionOperations(t *testing.T) {
 	scene, err := cloudAgentPrevisSceneCreateTemplate(cloudAgentPrevisSceneCreateArgs{SceneID: "motion", Title: "动作", TemplateID: "monologue"})
 	if err != nil {

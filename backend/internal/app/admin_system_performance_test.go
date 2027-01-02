@@ -37,8 +37,28 @@ func TestAdminAgentStatusExplainsDeploymentHardCap(t *testing.T) {
 	t.Setenv("YINGCE_AGENT_URL", server.URL)
 	svc, _ := newSystemPerformanceTestService(t)
 	agents := svc.collectAgentServices(context.Background())
-	if len(agents) != 1 || agents[0].Limit != 2 || !strings.Contains(agents[0].StatusMessage, "部署硬上限 2") || strings.Contains(agents[0].StatusMessage, "重新保存") {
+	if len(agents) != 1 || agents[0].Limit != 2 || agents[0].SDKBundleState != "" || agents[0].EffectiveLimit != 0 || !strings.Contains(agents[0].StatusMessage, "部署硬上限 2") || strings.Contains(agents[0].StatusMessage, "重新保存") {
 		t.Fatalf("hard cap not explained: %+v", agents)
+	}
+}
+
+func TestAdminAgentPerformanceSeparatesRequestedAndEffectiveLimit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"limit":4,"sessionCap":4,"effectiveLimit":2,"underPressure":true,"sdkBundleState":"missing","warmTarget":1,"warmStarting":1,"adaptiveAdmission":true}`))
+	}))
+	defer server.Close()
+	t.Setenv("YINGCE_AGENT_URL", server.URL)
+	svc, _ := newSystemPerformanceTestService(t)
+	agents := svc.collectAgentServices(context.Background())
+	if len(agents) != 1 {
+		t.Fatalf("expected one service, got %d", len(agents))
+	}
+	got := agents[0]
+	if got.DefaultLimit != platform.DefaultRuntimeAgentSessions || got.ConfiguredLimit != got.DefaultLimit ||
+		got.EffectiveLimit != 2 || got.Limit != 4 || got.SDKBundleState != "missing" ||
+		got.WarmReady != 0 || got.WarmStarting != 1 || got.WarmTarget != 1 || !got.AdaptiveAdmission {
+		t.Fatalf("inconsistent limits or optimizer status: %+v", got)
 	}
 }
 

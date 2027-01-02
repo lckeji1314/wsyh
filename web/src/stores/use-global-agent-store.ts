@@ -30,6 +30,8 @@ export type AgentCanvasContext = {
     domainProjectId?: string;
     nodeCount: number;
     selectedNodeIds: string[];
+    /** World coordinates, only while the final box selection is still current. */
+    selectedRect?: { x: number; y: number; width: number; height: number };
     references: CanvasResourceReference[];
     canvasNodes?: readonly CanvasNodeData[];
     runningNodeId?: string | null;

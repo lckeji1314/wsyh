@@ -39,6 +39,25 @@ func (r *Repository) CreateVideoSeries(row *model.VideoSeries) error {
 	return err
 }
 
+// VideoSeriesForUpdate 在派生报价的事务内锁定来源版本。SQLite 由事务串行化写入，
+// PostgreSQL 下撤回操作需要等读取者完成，锁内仍须由调用方复核使用权。
+func (r *Repository) VideoSeriesForUpdate(userID, id string, version int64) (*model.VideoSeries, error) {
+	var source model.VideoSeries
+	err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("user_id = ? AND id = ? AND version = ?", userID, id, version).Take(&source).Error
+	return &source, err
+}
+
+// VideoSeriesAttemptLogs 只读取判定重试需要的回执字段，不加载媒体内容和原始请求。
+// 轮询终态已合并到 create 根记录，存在多个请求或交付记录时交由调用方保守处理。
+func (r *Repository) VideoSeriesAttemptLogs(userID, taskID string) ([]model.ApiCallLog, error) {
+	var logs []model.ApiCallLog
+	err := r.db.Select("billing_order_id, channel_id, request_kind, method, status, status_code, error_code, provider_request_id, provider_status, poll_count").
+		Where("user_id = ? AND task_id = ? AND capability = ? AND source = ?", userID, taskID, "video", "backend-task").
+		Where("request_kind <> ?", "upload").Limit(2).Find(&logs).Error
+	return logs, err
+}
+
 // 重算首份报价时在同一事务换发新的确认号，旧窗口无法继续提交旧报价。
 func (r *Repository) ReplaceVideoSeriesQuote(userID, id string, next *model.VideoSeries) error {
 	if next == nil || next.UserID != userID || next.Status != "quoted" || next.Version != 1 || next.ID == id {
@@ -82,7 +101,7 @@ func (r *Repository) DueVideoSeries(now time.Time, limit int) ([]model.VideoSeri
 		return rows, nil
 	}
 	// 释放租约后仍可指定最早调度时间。实际认领由 ClaimVideoSeries 复查版本和到期时间。
-	err := r.db.Where("status = ? AND (lease_until IS NULL OR lease_until <= ?)", "running", now.UTC()).
+	err := r.db.Where("status IN ? AND (lease_until IS NULL OR lease_until <= ?)", []string{"running", "cancelling"}, now.UTC()).
 		Order("lease_until, updated_at, id").Limit(limit).Find(&rows).Error
 	return rows, err
 }
@@ -127,7 +146,7 @@ func (r *Repository) ClaimVideoSeries(row *model.VideoSeries, leaseID string, no
 		return false, gorm.ErrInvalidData
 	}
 	result := r.db.Model(&model.VideoSeries{}).
-		Where("user_id = ? AND id = ? AND version = ? AND status = ?", row.UserID, row.ID, row.Version, "running").
+		Where("user_id = ? AND id = ? AND version = ? AND status IN ?", row.UserID, row.ID, row.Version, []string{"running", "cancelling"}).
 		Where("(lease_until IS NULL OR lease_until <= ?)", now.UTC()).
 		UpdateColumns(map[string]any{"lease_id": leaseID, "lease_until": until.UTC()})
 	if result.Error != nil || result.RowsAffected == 0 {
@@ -189,7 +208,10 @@ func (r *Repository) UpdateVideoSeries(row *model.VideoSeries, expectedVersion i
 func videoSeriesResourceIDs(row *model.VideoSeries) (map[string]struct{}, error) {
 	var plan struct {
 		BaseResourceID string `json:"baseResourceId"`
-		Parts          []struct {
+		Narration      *struct {
+			ResourceID string `json:"resourceId"`
+		} `json:"narration"`
+		Parts []struct {
 			References []struct {
 				ResourceID string `json:"resourceId"`
 			} `json:"references"`
@@ -219,6 +241,9 @@ func videoSeriesResourceIDs(row *model.VideoSeries) (map[string]struct{}, error)
 		}
 	}
 	add(plan.BaseResourceID)
+	if plan.Narration != nil {
+		add(plan.Narration.ResourceID)
+	}
 	add(state.OutputResourceID)
 	for _, part := range plan.Parts {
 		for _, ref := range part.References {
@@ -272,6 +297,18 @@ func (r *Repository) syncVideoSeriesResources(row *model.VideoSeries) error {
 		refs = append(refs, model.VideoSeriesResource{SeriesID: row.ID, ResourceID: id})
 	}
 	return r.db.CreateInBatches(refs, 200).Error
+}
+
+// DigitalHumanSeriesForTask 为未保留计划号的旧任务缩小查找范围。
+// 文本匹配不是归属凭证，调用方须逐项核实计划中的真实任务 ID。
+func (r *Repository) DigitalHumanSeriesForTask(userID, taskID string) ([]model.VideoSeries, error) {
+	if userID == "" || taskID == "" {
+		return nil, gorm.ErrInvalidData
+	}
+	var rows []model.VideoSeries
+	err := r.db.Where("user_id = ? AND source = ? AND state_json LIKE ?", userID, "digital-human", "%"+taskID+"%").
+		Order("created_at ASC, id ASC").Find(&rows).Error
+	return rows, err
 }
 
 func (r *Repository) videoSeriesResourceReferences(userID string, ids []string) ([]ResourceDirectReference, error) {

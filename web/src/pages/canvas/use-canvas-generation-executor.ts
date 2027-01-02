@@ -6,7 +6,7 @@ import { App } from "antd";
 
 import { buildNodeGenerationContext, hydrateNodeGenerationContext } from "@/components/canvas/canvas-node-generation";
 import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
-import { buildGenerationConfig, buildVideoDraftUpgradeConfig, isGenerationCanceled } from "@/lib/canvas/canvas-project-generation";
+import { buildGenerationConfig, buildVideoDraftUpgradeConfig, isGenerationCanceled, type CanvasGenerationConfig } from "@/lib/canvas/canvas-project-generation";
 import { canvasReferenceImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { canvasGenerationPromptMetadata, canvasGenerationRequestFingerprint, runCanvasGenerationSubmissionOnce } from "@/lib/canvas/canvas-generation-submission";
 import { canvasVideoOperation } from "@/lib/canvas/canvas-video-reference-mode";
@@ -33,7 +33,11 @@ import { executeImageGeneration } from "./canvas-image-generation-executor";
 import { executeAudioGeneration, executeModelGeneration, executeVideoDraftUpgrade, executeVideoGeneration } from "./canvas-media-generation-executors";
 import { executeTextGeneration } from "./canvas-text-generation-executor";
 
+import type { ReferenceImage } from "@/types/image";
+import { verifyVideoRemakeSubmission } from "./use-canvas-remake-analysis";
+
 type UseCanvasGenerationExecutorOptions = {
+    onReverseResult?: (id: string, inputs: ReferenceImage[]) => void;
     projectId: string;
     domainProjectId?: string;
     addedSkills: Skill[];
@@ -84,6 +88,7 @@ export function useCanvasGenerationExecutor({
     finishGenerationRequest,
     bindGenerationTask,
     applyGenerationTaskResult,
+    onReverseResult,
 }: UseCanvasGenerationExecutorOptions) {
     const { message, modal } = App.useApp();
     const effectiveConfig = useEffectiveConfig();
@@ -126,7 +131,8 @@ export function useCanvasGenerationExecutor({
                     }
                     // 与提示词面板同一来源：第一张上游参考图决定未选尺寸时的默认比例。
                     const referenceImageSize = mode === "image" ? canvasReferenceImageDimensions(nodeId, nodesRef.current, connectionsRef.current) : undefined;
-                    let generationConfig = mode === "video" && options?.videoDraftFinalResolution ? buildVideoDraftUpgradeConfig(effectiveConfig, sourceNode) : buildGenerationConfig(effectiveConfig, sourceNode, mode, undefined, false, referenceImageSize);
+                    let generationConfig: CanvasGenerationConfig =
+                        mode === "video" && options?.videoDraftFinalResolution ? buildVideoDraftUpgradeConfig(effectiveConfig, sourceNode) : buildGenerationConfig(effectiveConfig, sourceNode, mode, undefined, false, referenceImageSize);
                     const hasLiveBatchChildren =
                         sourceNode?.type === CanvasNodeType.Image && (sourceNode.metadata?.batchChildIds || []).some((childId) => nodesRef.current.some((node) => node.id === childId && node.metadata?.batchRootId === sourceNode.id));
                     const hasStaleImageBatchState =
@@ -299,7 +305,11 @@ export function useCanvasGenerationExecutor({
                         mode,
                         prompt: effectivePrompt,
                         model: generationConfig.model,
-                        options: { ...modelRequestOptions(generationConfig, mode), ...(generationConfig.videoDraftMode ? { draft: true } : {}) },
+                        options: {
+                            ...modelRequestOptions(generationConfig, mode),
+                            ...(generationConfig.videoDraftMode ? { draft: true } : {}),
+                            ...(mode === "text" && generationConfig.thinkingLevel ? { thinkingLevel: generationConfig.thinkingLevel } : {}),
+                        },
                         workflow:
                             generationConfig.taskWorkflowProvider && generationConfig.taskWorkflowProvider !== "model"
                                 ? {
@@ -335,6 +345,17 @@ export function useCanvasGenerationExecutor({
                         return;
                     }
 
+                    if (mode === "video" && sourceNode?.metadata?.videoRemake) {
+                        try {
+                            await verifyVideoRemakeSubmission(sourceNode, generationContext.referenceVideos, nodesRef, connectionsRef);
+                        } catch (error) {
+                            resetUnsubmittedNode();
+                            finishGenerationRequest(nodeId, preparationController);
+                            setRunningNodeId(null);
+                            message.warning(error instanceof Error ? error.message : "无法核对复刻原片");
+                            return;
+                        }
+                    }
                     const controller = preparationController;
                     if (controller.signal.aborted) {
                         resetUnsubmittedNode();
@@ -434,7 +455,10 @@ export function useCanvasGenerationExecutor({
                         else if (mode === "video") await executeVideoGeneration(execution);
                         else if (mode === "audio") await executeAudioGeneration(execution);
                         else if (mode === "model") await executeModelGeneration(execution);
-                        else await executeTextGeneration(execution);
+                        else {
+                            await executeTextGeneration(execution);
+                            if (sourceNode?.metadata?.imageReverseSourceId && !editingTextNode && !controller.signal.aborted) onReverseResult?.(nodeId, generationContext.referenceImages);
+                        }
                         resetUnsubmittedNode();
                     } catch (error) {
                         if (isGenerationCanceled(error)) {
@@ -475,6 +499,7 @@ export function useCanvasGenerationExecutor({
         [
             addedSkills,
             applyGenerationTaskResult,
+            onReverseResult,
             bindGenerationTask,
             confirmDuplicateSubmission,
             domainProjectId,

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import { isolateCopiedNodeMetadata, nextCopiedNodeTitle } from "@/lib/canvas/canvas-node-copy";
+import { cloneCopiedPrevisScenes, isolateCopiedNodeMetadata, nextCopiedNodeTitle } from "@/lib/canvas/canvas-node-copy";
+import { createPrevisScene } from "@/lib/canvas/previs/previs-scene";
 import { buildNodeGenerationContext } from "@/components/canvas/canvas-node-generation";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
@@ -26,6 +27,30 @@ describe("canvas node copy title", () => {
         const second = nextCopiedNodeTitle("节点", titles);
         expect([first, second]).toEqual(["节点_copy2", "节点_copy3"]);
     });
+});
+
+test("预演副本的剧集同步基线指向新镜头，保留有效的内外部参考和原镜头来源", () => {
+    const source = createPrevisScene();
+    const shot = source.shots[0];
+    shot.sourceDramaShotId = "drama-shot";
+    const baseline = { id: shot.id, name: shot.name, duration: shot.duration, shotSize: shot.shotSize, promptHash: "before" };
+    source.dramaSource = { signature: "script", shots: [baseline, { ...baseline, id: "deleted" }], referenceNodeIds: ["image", "external", "missing"] };
+    const video: CanvasNodeData = {
+        id: "copy",
+        type: CanvasNodeType.Video,
+        title: "镜头",
+        position: { x: 0, y: 0 },
+        width: 400,
+        height: 260,
+        metadata: { previsSceneId: source.id, previsShotId: shot.id },
+    };
+    const image = { ...video, type: CanvasNodeType.Image, id: "new-image", metadata: { copiedFromNodeId: "image" } };
+    const [copy] = cloneCopiedPrevisScenes([video, image], [source], [{ ...image, id: "external" }])!;
+    expect(copy.shots[0].id).not.toBe(shot.id);
+    expect(copy.shots[0].sourceDramaShotId).toBe("drama-shot");
+    expect(copy.dramaSource).toEqual({ signature: "script", shots: [{ ...baseline, id: copy.shots[0].id }], referenceNodeIds: ["new-image", "external"] });
+    expect(source.dramaSource.shots[0].id).toBe(shot.id);
+    expect(source.dramaSource.referenceNodeIds).toEqual(["image", "external", "missing"]);
 });
 
 describe("canvas generation copy metadata", () => {

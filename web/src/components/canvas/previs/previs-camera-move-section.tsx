@@ -3,7 +3,7 @@ import { Clapperboard, Plus, Route, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { addPrevisCameraMoves, buildPrevisCameraRecipeMoves, createPrevisCameraMove } from "@/lib/canvas/previs/previs-camera-moves";
-import { PREVIS_PATH_EASINGS } from "@/lib/canvas/previs/previs-motion-path";
+import { clearPrevisMotionPath, PREVIS_PATH_EASINGS } from "@/lib/canvas/previs/previs-motion-path";
 import {
     describePrevisCameraMove,
     PREVIS_CAMERA_FOLLOW_SHOT_SIZES,
@@ -212,11 +212,6 @@ export function PrevisCameraMoveSection({
     );
 }
 
-/** 删除画出的运镜路径：与右键菜单的「删除整条路径」同一语义，路径展开的关键帧一并清掉。每次返回新数组，避免共享引用。 */
-function clearedCameraPath(): Pick<PrevisCamera, "keyframes" | "motionPath"> {
-    return { keyframes: [], motionPath: undefined };
-}
-
 /**
  * 摄影机已有的运镜：画出的运镜路径与每段运镜各占一行。点一行把播放头移到开始，垃圾桶删除，
  * 多于一项时可一键清空。摆场与动画模式都放在「运镜」分组最上方，删运镜不必翻到添加区下面。
@@ -247,7 +242,7 @@ export function PrevisCameraMotionList({
                                 画出的运镜路径 · {path.points.length} 个点 · {path.startDelay.toFixed(1)}s 起
                             </span>
                         </button>
-                        <button type="button" aria-label="删除运镜路径" title="删除运镜路径" onClick={() => onChange(clearedCameraPath())}>
+                        <button type="button" aria-label="删除运镜路径" title="删除运镜路径" onClick={() => onChange(clearPrevisMotionPath(camera))}>
                             <Trash2 className="size-3.5" />
                         </button>
                     </li>
@@ -273,7 +268,7 @@ export function PrevisCameraMotionList({
                 ))}
             </ul>
             {count > 1 ? (
-                <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => onChange({ moves: undefined, ...(path ? clearedCameraPath() : {}) })}>
+                <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => onChange({ moves: undefined, ...(path ? clearPrevisMotionPath(camera) : {}) })}>
                     清空运镜（{count} 项）
                 </Button>
             ) : null}

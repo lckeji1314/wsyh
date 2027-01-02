@@ -4,34 +4,50 @@ import { Link2 } from "lucide-react";
 import { CANVAS_CONNECTION_STROKE_WIDTH, canvasThemes } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 
-import { canvasConnectionPath, CanvasConnectionBeam, ConnectionPath } from "@/components/canvas/canvas-connections";
+import { canvasConnectionPath, CanvasConnectionBeam, MAX_ANIMATED_CONNECTIONS } from "@/components/canvas/canvas-connections";
 import { CanvasFrameNode } from "@/components/canvas/canvas-frame-node";
 import { CanvasNode } from "@/components/canvas/canvas-node";
+import { useCanvasNodeEvent } from "@/components/canvas/canvas-node-action-context";
 import type { CanvasReferencePickState } from "@/components/canvas/canvas-reference-picker";
 import { useCanvasResizeSelection, useCanvasVisualNode } from "@/components/canvas/canvas-node-resize-motion";
 import type { CanvasConnectionApproach } from "@/lib/canvas/canvas-connection-tilt";
-import { CANVAS_SCREEN_CONTROL_SCALE, canvasScreenStrokeWidth, registerCanvasScreenControl, refreshCanvasNodeDragPreview, observeCanvasGestureActive, subscribeCanvasGraphicsViewportPreview } from "@/lib/canvas/canvas-live-viewport";
+import {
+    CANVAS_SCREEN_CONTROL_SCALE,
+    canvasScreenStrokeWidth,
+    registerCanvasScreenControl,
+    refreshCanvasNodeDragPreview,
+    refreshCanvasSelectionElements,
+    observeCanvasGestureActive,
+    subscribeCanvasGraphicsViewportPreview,
+    subscribeCanvasEdgeSelectionPreview,
+} from "@/lib/canvas/canvas-live-viewport";
 import { CanvasImageDistanceContext } from "@/components/canvas/canvas-node-media-content";
 import { canvasNodeRenderPadding } from "@/lib/canvas/canvas-render-budget";
 import { refreshCanvasImageQueue } from "@/services/canvas-image-loader";
 import type { CanvasBatchConnectionPreview } from "@/lib/canvas/canvas-batch-connection";
 import { batchCellAnchor, BATCH_COLUMN_HEADER_HEIGHT, BATCH_TABLE_HEADER_HEIGHT, parseBatchCellHandle, type BatchScroll } from "@/lib/canvas/canvas-batch-references";
-import { sortCanvasNodesByStackOrder, type CanvasNodeStackOrder } from "@/lib/canvas/canvas-node-stack-order";
+import { inCanvasPaintOrder, sortCanvasNodesByStackOrder, type CanvasNodeStackOrder } from "@/lib/canvas/canvas-node-stack-order";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
-import { isFrameNode } from "@/lib/canvas/canvas-frame";
+import { FRAME_HEADER_HEIGHT, isFrameNode } from "@/lib/canvas/canvas-frame";
 import { canvasDragDimKeepNodeIds } from "@/lib/canvas/canvas-drag-dim";
 import { canvasNodeHasCommittedContent } from "@/lib/canvas/canvas-node-prompt";
 import { getNodeDefinition } from "@/lib/canvas/node-registry/node-registry";
 import { CANVAS_BATCH_PREVIEW_LIMIT, type CanvasNodeRenderLOD } from "@/lib/canvas/canvas-node-lod";
 import type { CanvasSpatialBounds } from "@/lib/canvas/canvas-spatial-index";
-import { useCanvasProgressiveNodeMount } from "./use-canvas-progressive-node-mount";
+import { CanvasEdgeInteractionLayer } from "./canvas-edge-interaction-layer";
+import { CanvasStaticHitLayer } from "./canvas-static-hit-layer";
+import { useCanvasProgressiveDetail, useCanvasProgressiveNodeMount } from "./use-canvas-progressive-node-mount";
 import { CanvasOverviewHit, CanvasOverviewLayer, useCanvasOverview } from "./canvas-overview-layer";
 import { CanvasNodeType, type CanvasDisplayConnection, type CanvasFolderStyle, type CanvasFolderTheme, type CanvasNodeData, type Position, type SelectionBox, type ViewportTransform } from "@/types/canvas";
 
 type DragPreview = { x: number; y: number; nodeIds: Set<string> } | null;
 type NodeBounds = { left: number; top: number; width: number; height: number; count: number } | null;
 
-type CanvasProjectWorldLayersProps = {
+export type CanvasProjectWorldLayersProps = {
+    onboardingOpen?: boolean;
+    agentFocusIds?: ReadonlySet<string>;
+    activeMediaNodeId: string | null;
+    setActiveMediaNodeId: (id: string | null) => void;
     containerRef: RefObject<HTMLDivElement | null>;
     projectId: string;
     hoveredNodeId: string | null;
@@ -54,6 +70,8 @@ type CanvasProjectWorldLayersProps = {
     immediateRenderNodeIds: Set<string>;
     renderViewBounds: CanvasSpatialBounds;
     nodeRenderLODById: Map<string, CanvasNodeRenderLOD>;
+    nodeRank: ReadonlyMap<string, number>;
+    priorityIds: ReadonlySet<string>;
     nodeStackOrder: CanvasNodeStackOrder;
     frameChildrenById: Map<string, CanvasNodeData[]>;
     linkedFolderPreviewNodesById: Map<string, CanvasNodeData[]>;
@@ -111,6 +129,10 @@ type CanvasProjectWorldLayersProps = {
 const EMPTY_RESOURCE_REFERENCES: CanvasResourceReference[] = [];
 const EMPTY_CANVAS_NODES: CanvasNodeData[] = [];
 
+function sameNodes(left: CanvasNodeData[], right: CanvasNodeData[]) {
+    return left === right || (left.length === right.length && left.every((node, index) => node === right[index]));
+}
+
 function useCanvasImageDistance({ containerRef, renderViewBounds, viewportScale, nodeById }: CanvasProjectWorldLayersProps) {
     const camera = useRef({ view: renderViewBounds, scale: viewportScale, interacting: false, nodeById });
     useLayoutEffect(() => {
@@ -158,11 +180,15 @@ function useCanvasImageDistance({ containerRef, renderViewBounds, viewportScale,
 export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(props: CanvasProjectWorldLayersProps) {
     const { viewportScale } = props;
     const imageDistance = useCanvasImageDistance(props);
-    const [activeMediaNodeId, setActiveMediaNodeId] = useState<string | null>(null);
+    const { activeMediaNodeId, setActiveMediaNodeId } = props;
+    const onRetry = useCanvasNodeEvent(props.onRetry);
+    const onReloadResource = useCanvasNodeEvent(props.onReloadResource);
+    const onOpenPrevis = useCanvasNodeEvent(props.onOpenPrevis);
     useEffect(() => {
         if (activeMediaNodeId && !props.nodeById.has(activeMediaNodeId)) setActiveMediaNodeId(null);
-    }, [activeMediaNodeId, props.nodeById]);
+    }, [activeMediaNodeId, props.nodeById, setActiveMediaNodeId]);
     const mountedNodes = useCanvasProgressiveNodeMount(props.candidateNodes, props.immediateRenderNodeIds, props.renderViewBounds, props.containerRef);
+    const detail = useCanvasProgressiveDetail(props.candidateNodes, props.nodeRenderLODById, props.priorityIds, props.renderViewBounds, props.containerRef, Boolean(props.selectionBox));
     const gestureIds = useMemo(() => new Set(props.gestureNodes.map((node) => node.id)), [props.gestureNodes]);
     const { visibleNodes, incomingIds } = useMemo(() => {
         if (!props.gestureNodes.length) return { visibleNodes: mountedNodes, incomingIds: undefined };
@@ -174,18 +200,27 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
     }, [mountedNodes, props.gestureNodes, props.zoomOutViewport]);
     useLayoutEffect(() => {
         refreshCanvasNodeDragPreview(props.containerRef.current);
-    }, [props.containerRef, visibleNodes]);
-    const orderedVisibleNodes = useMemo(
-        () => [
-            ...visibleNodes.filter(isFrameNode),
+        if (props.selectionBox) refreshCanvasSelectionElements(props.containerRef.current);
+    }, [props.containerRef, props.selectionBox, visibleNodes]);
+    // 提交相机时挂载列表可能仅更换数组。复用上次已提交的顺序，避免重新排序、构建概览网格及检查每对重叠。
+    const previousOrder = useRef<{ source: CanvasNodeData[]; rank: ReadonlyMap<string, number>; stack: CanvasNodeStackOrder; ordered: CanvasNodeData[] } | null>(null);
+    const orderedVisibleNodes = useMemo(() => {
+        const previous = previousOrder.current;
+        if (previous && previous.rank === props.nodeRank && previous.stack === props.nodeStackOrder && sameNodes(previous.source, visibleNodes)) return previous.ordered;
+        const ranked = inCanvasPaintOrder(visibleNodes, props.nodeRank, (node) => node.id);
+        const ordered = [
+            ...ranked.filter(isFrameNode),
             ...sortCanvasNodesByStackOrder(
-                visibleNodes.filter((node) => !isFrameNode(node)),
+                ranked.filter((node) => !isFrameNode(node)),
                 props.nodeStackOrder,
             ),
-        ],
-        [props.nodeStackOrder, visibleNodes],
-    );
-    const { eligible, disable } = useCanvasOverview(orderedVisibleNodes, props.nodeById.size, viewportScale, incomingIds);
+        ];
+        return previous && sameNodes(previous.ordered, ordered) ? previous.ordered : ordered;
+    }, [props.nodeRank, props.nodeStackOrder, visibleNodes]);
+    useLayoutEffect(() => {
+        previousOrder.current = { source: visibleNodes, rank: props.nodeRank, stack: props.nodeStackOrder, ordered: orderedVisibleNodes };
+    }, [orderedVisibleNodes, props.nodeRank, props.nodeStackOrder, visibleNodes]);
+    const { eligible, disable, overviewIndex } = useCanvasOverview(orderedVisibleNodes, props.nodeById.size, viewportScale, incomingIds);
     const [editingId, setEditingId] = useState<string | null>(null);
     const onInlineEditingChange = useCallback((id: string, editing: boolean) => {
         setEditingId((current) => (editing ? id : current === id ? null : current));
@@ -268,6 +303,28 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
         }
         return ids;
     }, [orderedVisibleNodes]);
+    // 原命中壳仍负责框选预览、拖动暗化、引用、连线和教学定位。单选、编辑与悬停节点已从 overview 分离。
+    // 背板的标题按钮处于图文下层。这里保留原有遮挡壳，防止首击穿透到下方控件。
+    const overFrameControls = useMemo(() => {
+        const ids = new Set<string>();
+        if (overviewIndex)
+            for (const frame of orderedVisibleNodes) {
+                if (!isFrameNode(frame)) break;
+                const { x, y } = frame.position;
+                for (const id of overviewIndex.query({ left: x, top: y, right: x + frame.width, bottom: y + (frame.metadata?.frame?.collapsed ? frame.height : FRAME_HEADER_HEIGHT) })) {
+                    if (eligible.has(id)) ids.add(id);
+                }
+            }
+        return ids;
+    }, [overviewIndex, orderedVisibleNodes, eligible]);
+    // 排序后背板始终在前。给整组背板一个稳定的父层，缩放时只让合成器移动一次。
+    const [frames, cards] = useMemo(() => {
+        const first = orderedVisibleNodes.findIndex((node) => !isFrameNode(node));
+        if (first < 0) return [orderedVisibleNodes, EMPTY_CANVAS_NODES];
+        if (!first) return [EMPTY_CANVAS_NODES, orderedVisibleNodes];
+        return [orderedVisibleNodes.slice(0, first), orderedVisibleNodes.slice(first)];
+    }, [orderedVisibleNodes]);
+    const staticHits = overview && overview.ids.size > 0 && overviewIndex && !props.onboardingOpen && !props.referencePickStates && !props.isConnecting && !props.batchConnectionPreview && !props.isNodeDragging && !props.dragPreview && !props.selectionBox;
     const framePreviewNodes = (node: CanvasNodeData) => {
         const assetFolderId = node.metadata?.folder?.assetFolderId;
         if (assetFolderId) return props.linkedFolderPreviewNodesById.get(assetFolderId) || EMPTY_CANVAS_NODES;
@@ -277,81 +334,54 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
     };
     return (
         <>
-            <svg
-                ref={registerCanvasScreenControl}
-                className="absolute overflow-visible"
-                viewBox={`${props.connectionLayerBounds.left} ${props.connectionLayerBounds.top} ${props.connectionLayerBounds.width} ${props.connectionLayerBounds.height}`}
-                style={{
-                    left: props.connectionLayerBounds.left,
-                    top: props.connectionLayerBounds.top,
-                    width: props.connectionLayerBounds.width,
-                    height: props.connectionLayerBounds.height,
-                    pointerEvents: "none",
-                    zIndex: 0,
-                    visibility: props.isNodeDragging ? "hidden" : undefined,
-                }}
-            >
-                {!props.referencePickStates &&
-                    props.displayConnections.map(({ connection, from, to }) => (
-                        <ConnectionPath
-                            key={connection.id}
-                            connection={connection}
-                            from={from}
-                            to={to}
-                            fromScrollTop={props.scriptScrollTopById[from.id] || 0}
-                            toScrollTop={props.scriptScrollTopById[to.id] || 0}
-                            fromBatchScroll={props.batchScrollById?.[from.id]}
-                            toBatchScroll={props.batchScrollById?.[to.id]}
-                            active={props.selectedConnectionId === connection.id || props.selectedConnectionIds?.has(connection.id) || props.relatedConnectionIds.has(connection.id)}
-                            selected={props.selectedConnectionId === connection.id || props.selectedConnectionIds?.has(connection.id)}
-                            visualMode="hover-only"
-                            // 静态高亮在 SVG 父层统一隐藏，只有可点击的剪刀需要单独卸载。
-                            hideVisual={props.isNodeDragging && (props.selectedConnectionId === connection.id || !!props.selectedConnectionIds?.has(connection.id))}
-                            onSelect={props.onConnectionSelect}
-                            onDelete={props.onConnectionDelete}
-                            onContextMenu={props.onConnectionContextMenu}
-                        />
-                    ))}
-            </svg>
+            <CanvasEdgeInteractionLayer {...props} />
 
             <CanvasImageDistanceContext.Provider value={imageDistance}>
-                {overview && <CanvasOverviewLayer nodes={overview.nodes} containerRef={props.containerRef} scale={viewportScale} view={props.renderViewBounds} initialViewport={props.zoomOutViewport} fallback={disable} />}
-                {orderedVisibleNodes.map((node) =>
-                    isFrameNode(node) ? (
-                        <CanvasFrameNode
-                            key={node.id}
-                            data={node}
-                            renderLOD={gestureIds.has(node.id) ? "preview" : props.nodeRenderLODById.get(node.id) || "full"}
-                            dragOffset={props.dragPreview?.nodeIds.has(node.id) ? props.dragPreview : undefined}
-                            childNodes={framePreviewNodes(node)}
-                            scale={viewportScale}
-                            isSelected={props.selectedNodeIds.has(node.id)}
-                            isDimmed={Boolean(dragDimKeepNodeIds && !dragDimKeepNodeIds.has(node.id))}
-                            isDropTarget={props.frameDropTargetId === node.id}
-                            onMouseDown={props.onNodeMouseDown}
-                            onResize={props.onNodeResize}
-                            onToggleCollapsed={props.onToggleFrame}
-                            onFolderStyleChange={props.onFolderStyleChange}
-                            onFolderThemeChange={props.onFolderThemeChange}
-                            onTitleChange={props.onNodeTitleChange}
-                            onContextMenu={props.onNodeContextMenu}
-                        />
-                    ) : overview?.ids.has(node.id) ? (
-                        <CanvasOverviewHit
-                            key={node.id}
-                            node={node}
-                            isBlank={blankNodeIds.has(node.id)}
-                            isDimmed={Boolean(dragDimKeepNodeIds && !dragDimKeepNodeIds.has(node.id))}
-                            onHover={props.onNodeHoverStart}
-                            onMouseDown={props.onNodeMouseDown}
-                            onContextMenu={props.onNodeContextMenu}
-                            onViewImage={props.onViewImage}
-                        />
+                {overview && <CanvasOverviewLayer overviewIndex={overviewIndex} nodes={overview.nodes} containerRef={props.containerRef} scale={viewportScale} view={props.renderViewBounds} initialViewport={props.zoomOutViewport} fallback={disable} />}
+                {staticHits && <CanvasStaticHitLayer {...props} ids={overview.ids} index={overviewIndex} />}
+                {frames.length > 0 && (
+                    <div className={frames.length >= 15 && overview ? "absolute left-0 top-0 z-0 [[data-canvas-viewport-interacting=true]_&]:will-change-transform" : "contents"}>
+                        {frames.map((node) => (
+                            <CanvasFrameNode
+                                key={node.id}
+                                data={node}
+                                renderLOD={gestureIds.has(node.id) ? "preview" : detail.get(node.id) || "full"}
+                                dragOffset={props.dragPreview?.nodeIds.has(node.id) ? props.dragPreview : undefined}
+                                childNodes={framePreviewNodes(node)}
+                                scale={viewportScale}
+                                isSelected={props.selectedNodeIds.has(node.id)}
+                                isDimmed={Boolean(dragDimKeepNodeIds && !dragDimKeepNodeIds.has(node.id))}
+                                isDropTarget={props.frameDropTargetId === node.id}
+                                onMouseDown={props.onNodeMouseDown}
+                                onResize={props.onNodeResize}
+                                onToggleCollapsed={props.onToggleFrame}
+                                onFolderStyleChange={props.onFolderStyleChange}
+                                onFolderThemeChange={props.onFolderThemeChange}
+                                onTitleChange={props.onNodeTitleChange}
+                                onContextMenu={props.onNodeContextMenu}
+                            />
+                        ))}
+                    </div>
+                )}
+                {cards.map((node) =>
+                    overview?.ids.has(node.id) ? (
+                        staticHits && !overFrameControls.has(node.id) && !blankNodeIds.has(node.id) && !props.agentFocusIds?.has(node.id) ? null : (
+                            <CanvasOverviewHit
+                                key={node.id}
+                                node={node}
+                                isBlank={blankNodeIds.has(node.id)}
+                                isDimmed={Boolean(dragDimKeepNodeIds && !dragDimKeepNodeIds.has(node.id))}
+                                onHover={props.onNodeHoverStart}
+                                onMouseDown={props.onNodeMouseDown}
+                                onContextMenu={props.onNodeContextMenu}
+                                onViewImage={props.onViewImage}
+                            />
+                        )
                     ) : (
                         <CanvasNode
                             key={node.id}
                             data={node}
-                            renderLOD={gestureIds.has(node.id) ? "preview" : props.nodeRenderLODById.get(node.id) || "full"}
+                            renderLOD={gestureIds.has(node.id) ? "preview" : detail.get(node.id) || "full"}
                             overviewHovered={eligible.has(node.id) && props.hoveredNodeId === node.id}
                             onInlineEditingChange={onInlineEditingChange}
                             dragOffset={props.dragPreview?.nodeIds.has(node.id) ? props.dragPreview : undefined}
@@ -393,13 +423,13 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
                             onContentChange={props.onNodeContentChange}
                             onToggleBatch={props.onToggleBatch}
                             onSetBatchPrimary={props.onSetBatchPrimary}
-                            onRetry={props.onRetry}
-                            onReloadResource={props.onReloadResource}
+                            onRetry={onRetry}
+                            onReloadResource={onReloadResource}
                             onOpenTaskDetails={props.onOpenTaskDetails}
                             onViewImage={props.onViewImage}
                             onReplaceMedia={props.onReplaceMedia}
                             onOpenTextEditor={props.onOpenTextEditor}
-                            onOpenPrevis={props.onOpenPrevis}
+                            onOpenPrevis={onOpenPrevis}
                             onOpenDrawing={props.onOpenDrawing}
                             onContextMenu={props.onNodeContextMenu}
                         />
@@ -457,25 +487,43 @@ function ResizeSelectionAnchor({
 
 /** 表内终段覆盖节点底色，但不接收鼠标，避免细线阻挡格子与提示词。 */
 const BatchConnectionTails = memo(function BatchConnectionTails(props: CanvasProjectWorldLayersProps) {
-    const groups = new Map<string, CanvasDisplayConnection[]>();
-    for (const item of props.displayConnections) {
-        if (!parseBatchCellHandle(item.connection.toHandleId)) continue;
-        const items = groups.get(item.to.id) || [];
-        items.push(item);
-        groups.set(item.to.id, items);
-    }
+    const [preview, setPreview] = useState<ReadonlySet<string> | null>(null);
+    const groups = useMemo(() => {
+        const result = new Map<string, CanvasDisplayConnection[]>();
+        for (const item of props.displayConnections) {
+            if (!parseBatchCellHandle(item.connection.toHandleId)) continue;
+            const items = result.get(item.to.id) || [];
+            items.push(item);
+            result.set(item.to.id, items);
+        }
+        return result;
+    }, [props.displayConnections]);
+    // 批量表格的终段在节点上方，不能被底层描边覆盖。只刷新这些终段。
+    useLayoutEffect(() => {
+        const container = props.containerRef.current;
+        if (!container || !groups.size) return;
+        return subscribeCanvasEdgeSelectionPreview(container, (ids) => {
+            setPreview((previous) => {
+                if (!ids) return null;
+                for (const items of groups.values()) {
+                    if (items.some(({ connection }) => ids.has(connection.id) !== Boolean(previous?.has(connection.id)))) return ids;
+                }
+                return previous;
+            });
+        });
+    }, [props.containerRef, groups]);
     return (
         <>
             {Array.from(groups, ([tableId, items]) => {
                 const node = props.nodeById.get(tableId);
                 if (!node) return null;
-                return <BatchTableTails key={tableId} table={node} items={items} props={props} />;
+                return <BatchTableTails key={tableId} table={node} items={items} props={props} preview={preview} />;
             })}
         </>
     );
 });
 
-function BatchTableTails({ table, items, props }: { table: CanvasNodeData; items: CanvasDisplayConnection[]; props: CanvasProjectWorldLayersProps }) {
+function BatchTableTails({ table, items, props, preview }: { preview: ReadonlySet<string> | null; table: CanvasNodeData; items: CanvasDisplayConnection[]; props: CanvasProjectWorldLayersProps }) {
     const node = useCanvasVisualNode(table);
     const top = node.position.y + BATCH_TABLE_HEADER_HEIGHT + BATCH_COLUMN_HEADER_HEIGHT;
     const height = Math.max(0, node.height - BATCH_TABLE_HEADER_HEIGHT - BATCH_COLUMN_HEADER_HEIGHT);
@@ -496,14 +544,34 @@ function BatchTableTails({ table, items, props }: { table: CanvasNodeData; items
                     scroll={scroll}
                     fromScrollTop={props.scriptScrollTopById[item.from.id] || 0}
                     fromBatchScroll={props.batchScrollById?.[item.from.id]}
-                    active={props.selectedConnectionId === item.connection.id || props.selectedConnectionIds?.has(item.connection.id) || props.relatedConnectionIds.has(item.connection.id)}
+                    active={
+                        props.relatedConnectionIds.has(item.connection.id) ||
+                        (props.selectionBox ? Boolean(preview?.has(item.connection.id)) : props.selectedConnectionId === item.connection.id || Boolean(props.selectedConnectionIds?.has(item.connection.id)))
+                    }
+                    staticHighlight={Boolean(props.selectionBox) || (props.selectedConnectionIds?.size ?? 0) > MAX_ANIMATED_CONNECTIONS}
                 />
             ))}
         </svg>
     );
 }
 
-function BatchConnectionTail({ item, top, scroll, fromScrollTop, fromBatchScroll, active }: { item: CanvasDisplayConnection; top: number; scroll?: BatchScroll; fromScrollTop: number; fromBatchScroll?: BatchScroll; active: boolean }) {
+function BatchConnectionTail({
+    item,
+    top,
+    scroll,
+    fromScrollTop,
+    fromBatchScroll,
+    active,
+    staticHighlight,
+}: {
+    item: CanvasDisplayConnection;
+    top: number;
+    scroll?: BatchScroll;
+    fromScrollTop: number;
+    fromBatchScroll?: BatchScroll;
+    active: boolean;
+    staticHighlight: boolean;
+}) {
     const { t } = useTranslation();
     const theme = canvasThemes[useActiveTheme()];
     const from = useCanvasVisualNode(item.from);
@@ -513,8 +581,8 @@ function BatchConnectionTail({ item, top, scroll, fromScrollTop, fromBatchScroll
     const path = canvasConnectionPath(item.connection, from, to, fromScrollTop, 0, fromBatchScroll, scroll);
     return (
         <g>
-            <path d={path.pathD} fill="none" stroke={theme.connection.stroke} strokeWidth={canvasScreenStrokeWidth(CANVAS_CONNECTION_STROKE_WIDTH)} strokeOpacity={0.8} />
-            {active ? <CanvasConnectionBeam pathD={path.pathD} color={theme.connection.beam} /> : null}
+            <path d={path.pathD} fill="none" stroke={active && staticHighlight ? theme.connection.beam : theme.connection.stroke} strokeWidth={canvasScreenStrokeWidth(CANVAS_CONNECTION_STROKE_WIDTH)} strokeOpacity={0.8} />
+            {active && !staticHighlight ? <CanvasConnectionBeam pathD={path.pathD} color={theme.connection.beam} /> : null}
             <circle cx={cell.x} cy={cell.y} r={3} fill={theme.connection.beam} fillOpacity={active ? 1 : 0.65} />
             {active && cell.clipped ? (
                 <text x={cell.x + 8} y={cell.y <= top + 8 ? cell.y + 15 : cell.y - 8} fill="var(--foreground)" fontSize={12}>

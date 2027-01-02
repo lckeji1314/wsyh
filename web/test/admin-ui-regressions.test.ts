@@ -415,9 +415,10 @@ test("admin console tokens and shell stay isolated from the user workspace", asy
     expect(tokens).toContain("--admin-canvas: #f7f8fa;");
     expect(tokens).toContain("--admin-canvas: #111317;");
     expect(tokens).not.toContain("--admin-layer-0: var(--workspace-");
-    expect(tokens).not.toContain("--admin-layer-0: var(--skin-admin-");
+    expect(tokens).not.toContain("--skin-admin-");
     expect(shell).toContain("data-admin-root");
-    expect(shell).toContain("getIsolatedAdminAntTheme");
+    expect(shell).toContain("getIsolatedAdminAntTheme(dark)");
+    expect(shell).not.toMatch(/activeSkin|皮肤主题/);
     expect(shell).not.toContain("WorkspacePage");
     expect(shell).not.toContain("getAdminAntThemeConfig");
     expect(shell).not.toContain("app-workspace-nav-link");

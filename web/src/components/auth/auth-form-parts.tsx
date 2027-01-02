@@ -1,5 +1,6 @@
 import { motion, useReducedMotion } from "motion/react";
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Checkbox } from "antd";
 import { FileText, LockKeyhole } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -14,7 +15,7 @@ export function LinuxDOIcon() {
             className="size-5 shrink-0 rounded-full"
             style={{
                 background: "linear-gradient(to bottom, #1d1d1f 0 33.333%, #efefef 33.333% 66.666%, #feb005 66.666% 100%)",
-                boxShadow: "0 0 0 1px rgba(255,255,255,.14)",
+                boxShadow: "0 0 0 1px color-mix(in srgb, var(--foreground) 14%, transparent)",
             }}
         />
     );
@@ -79,12 +80,12 @@ export function authTabPanelId(id: string) {
     return `${id}-panel`;
 }
 
-/** 底部的「还没有账号？立即注册」类切换入口。 */
-export function AuthSwitchPrompt({ prompt, action, onClick }: { prompt: string; action: string; onClick: () => void }) {
+/** 登录与注册共用的底部切换入口。 */
+export function AuthSwitchPrompt({ prompt, action, onClick, disabled }: { prompt: string; action: string; onClick: () => void; disabled?: boolean }) {
     return (
         <p className="auth-form-switch">
             {prompt}
-            <button type="button" className="auth-form-link is-strong" onClick={onClick}>
+            <button type="button" className="auth-form-link is-strong" disabled={disabled} onClick={onClick}>
                 {action}
             </button>
         </p>
@@ -101,6 +102,24 @@ export function useAuthAgreement(settings: AuthSettings | null) {
     const title = ((settings?.agreementTitle || "").trim() || t("auth.register.defaultAgreement", { brand: brandName })).replace(/^《|》$/g, "");
     const content = (settings?.agreementContent || "").trim();
     return { title, paragraphs: content ? content.split(/\n\s*\n/) : [] };
+}
+
+/** 勾选与阅读相互独立，切换表单时由各表单重置同意状态。 */
+export function AuthAgreement({ settings, checked, onChange, disabled }: { settings: AuthSettings; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
+    const { t } = useTranslation();
+    const [open, setOpen] = useState(false);
+    const agreement = useAuthAgreement(settings);
+    return (
+        <div className="auth-agreement-row" data-accepted={checked}>
+            <Checkbox checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)}>
+                <span className="auth-agreement-label">{t("auth.register.agree")}</span>
+            </Checkbox>
+            <button type="button" className="auth-agreement-link" onClick={() => setOpen(true)}>
+                《{agreement.title}》
+            </button>
+            <AuthAgreementDialog open={open} title={agreement.title} paragraphs={agreement.paragraphs} onClose={() => setOpen(false)} />
+        </div>
+    );
 }
 
 export function AuthAgreementDialog({ open, title, paragraphs, onClose }: { open: boolean; title: string; paragraphs: string[]; onClose: () => void }) {

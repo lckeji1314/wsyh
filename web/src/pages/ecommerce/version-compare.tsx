@@ -4,6 +4,7 @@ import { AppModal } from "@/components/ui/product/app-modal";
 import type { EcommercePlanImage } from "@/services/api/ecommerce";
 import type { EcommerceExportItem } from "./export";
 import type { commerceImageStatus } from "./flow";
+import type { CommerceQualityLookup } from "./use-commerce-quality";
 import "./version-compare.css";
 
 export type ComparisonItem = {
@@ -16,6 +17,7 @@ export type ComparisonItem = {
     status: ReturnType<typeof commerceImageStatus>;
     statusText: string;
     delivery?: EcommerceExportItem;
+    fileCheck?: ReturnType<CommerceQualityLookup>;
 };
 
 export function VersionCompare({
@@ -85,22 +87,32 @@ export function VersionCompare({
                         )}
                         <div className="ecs-version-art">{item.src ? <img src={item.src} alt={`${item.label}效果`} /> : <span>{item.statusText}</span>}</div>
                         <p>{item.request || (item === versions[0] ? "原始版本" : "重新生成")}</p>
-                        {item.image.copy && (
+                        {(item.delivery?.deliveryCopy ?? item.image.copy) && (
                             <details>
                                 <summary>作品配文</summary>
-                                <p>{item.image.copy}</p>
+                                <p>{item.delivery?.deliveryCopy ?? item.image.copy}</p>
                             </details>
                         )}
                         <small>
                             {item.image.imageModel} · {item.image.ratio} · {item.image.resolution}
                         </small>
+                        {item.fileCheck && (
+                            <small>
+                                {item.fileCheck.status === "checking" ? "检查文件中…" : item.fileCheck.issues.join("；") || "文件检查通过"}{" "}
+                                {item.fileCheck.retry && (
+                                    <Button size="small" type="link" onClick={item.fileCheck.retry}>
+                                        重试检查
+                                    </Button>
+                                )}
+                            </small>
+                        )}
                         <div className="ecs-version-actions">
                             {item.delivery && (
                                 <Button size="small" disabled={disabled} onClick={() => onDownload(item.delivery!)}>
                                     下载该版本
                                 </Button>
                             )}
-                            {item.delivery?.resourceId && onVideo && (
+                            {item.delivery?.resourceId && (item.image.layoutMode !== "precise" || item.delivery.deliverableId) && onVideo && (
                                 <Button
                                     size="small"
                                     disabled={disabled}

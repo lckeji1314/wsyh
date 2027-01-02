@@ -64,7 +64,7 @@ install_docker() {
 }
 
 sync_source() {
-    step "下载影策源码"
+    step "下载项目源码"
     if [[ -d "$INSTALL_DIR/.git" ]]; then
         cd "$INSTALL_DIR"
         [[ -z "$(git status --porcelain --untracked-files=no)" ]] || fail "$INSTALL_DIR 存在本地代码改动，请先处理后再更新"
@@ -95,6 +95,11 @@ prepare_environment() {
     fi
 
     step "生成 PostgreSQL 随机密码和部署配置"
+    # 从实际检出的构建编排读取镜像名，兼容官方源码与万世映画的不同前缀。
+    local backend_image web_image agent_image
+    backend_image="$(docker compose -f "$BUILD_COMPOSE_FILE" config --images backend)"
+    web_image="$(docker compose -f "$BUILD_COMPOSE_FILE" config --images web)"
+    agent_image="$(docker compose -f "$BUILD_COMPOSE_FILE" config --images yingce-agent)"
     local database_password
     database_password="$(openssl rand -hex 32)"
     umask 077
@@ -105,9 +110,9 @@ POSTGRES_PASSWORD=${database_password}
 DATABASE_URL=postgresql://open_ai_canvas:${database_password}@postgres:5432/open_ai_canvas?sslmode=disable
 CANVAS_HTTP_PORT=${CANVAS_HTTP_PORT}
 CANVAS_IMAGE_TAG=source
-CANVAS_BACKEND_IMAGE=open-ai-canvas-backend:server
-CANVAS_WEB_IMAGE=open-ai-canvas-web:server
-CANVAS_YINGCE_AGENT_IMAGE=open-ai-canvas-yingce-agent:server
+CANVAS_BACKEND_IMAGE=$backend_image
+CANVAS_WEB_IMAGE=$web_image
+CANVAS_YINGCE_AGENT_IMAGE=$agent_image
 YINGCE_AGENT_TOKEN=$(openssl rand -hex 32)
 CANVAS_REGISTRATION_ENABLED=false
 CANVAS_ALLOW_PRIVATE_UPSTREAMS=false

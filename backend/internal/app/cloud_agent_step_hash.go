@@ -61,6 +61,11 @@ func (s *Service) cloudAgentRefreshStepSnapshotHash(run *model.CloudAgentExecuti
 	if err != nil {
 		return call
 	}
+	// A caller-supplied baseline is never advanced past a changed selection,
+	// even if the latest whole-canvas mutation belongs to this run.
+	if err := checkAgentTarget(state.Request.TargetScope, canvas, doc); err != nil {
+		return call
+	}
 	if current.SnapshotHash == "" {
 		if call.Function.Name != "generate_media" {
 			return call

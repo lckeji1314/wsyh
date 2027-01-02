@@ -18,12 +18,16 @@ func TestRegisterCanvasAPIExposesOpenAPIAndProjects(t *testing.T) {
 	RegisterCanvasAPI(router.Group("/api"), &service.Service{})
 
 	wanted := map[string]bool{
+		"POST /api/digital-human/audio/analyze":                             false,
+		"POST /api/digital-human/narrations/quote":                          false,
 		"GET /api/creative-library":                                         false,
 		"POST /api/creative-library":                                        false,
 		"PUT /api/creative-library/:id":                                     false,
 		"DELETE /api/creative-library/:id":                                  false,
 		"GET /api/creative-library/:id/versions":                            false,
 		"POST /api/remake/media":                                            false,
+		"POST /api/remake/media/frames":                                     false,
+		"GET /api/tasks/remake-analysis/:operationId":                       false,
 		"GET /api/remake/media/:id":                                         false,
 		"DELETE /api/remake/media/:id":                                      false,
 		"GET /api/video-series":                                             false,

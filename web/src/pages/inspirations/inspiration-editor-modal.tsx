@@ -1,12 +1,14 @@
 import { Alert, App, Button, Form, Input, Slider } from "antd";
+import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
-import { Check, Film, Image as ImageIcon, LibraryBig, Link2, LoaderCircle, Music2, Plus, Scissors, Sparkles, Trash2, Upload, Video, Workflow, X } from "lucide-react";
+import { Check, Film, Image as ImageIcon, LibraryBig, Link2, LoaderCircle, Music2, Plus, Scissors, Trash2, Upload, Video, Workflow, X } from "lucide-react";
 
 import type { AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
 import { Select } from "@/components/ui/base/select";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { currentLocale } from "@/i18n";
 import { assetCategoryLabel } from "@/lib/asset-category";
 import type { CreationInspiration } from "@/lib/inspirations/catalog";
 import { MAX_INSPIRATION_REFERENCES, inspirationReferenceLabels, normalizeInspirationReferences, normalizeInspirationReferenceUrl } from "@/lib/inspirations/references";
@@ -33,10 +35,10 @@ type InitialCanvas = { id: string; title: string };
 
 const EMPTY_MEDIA: MediaValue = { url: "" };
 
-const ENTRY_MODES: { value: EntryMode; label: string; summary: string; icon: typeof ImageIcon }[] = [
-    { value: "image", label: "图片作品", summary: "高清剧照、角色设定与提示词", icon: ImageIcon },
-    { value: "video", label: "视频短片", summary: "动态镜头成片、封面截帧与提示词", icon: Film },
-    { value: "canvas", label: "画布模板", summary: "冻结完整节点工作流供他人一键同款", icon: Workflow },
+const ENTRY_MODES: { value: EntryMode; labelKey: string; icon: typeof ImageIcon }[] = [
+    { value: "image", labelKey: "create.publish.image", icon: ImageIcon },
+    { value: "video", labelKey: "create.publish.video", icon: Film },
+    { value: "canvas", labelKey: "create.publish.canvas", icon: Workflow },
 ];
 
 function mediaPreview(value: MediaValue) {
@@ -124,6 +126,9 @@ function MediaField({
     label,
     emptyHint,
     compact = false,
+    variant,
+    leadingControl,
+    trailingAction,
     disabled,
     frameAction,
     onChange,
@@ -135,12 +140,16 @@ function MediaField({
     label: string;
     emptyHint?: string;
     compact?: boolean;
+    variant?: "stage" | "cover" | "reference";
+    leadingControl?: React.ReactNode;
+    trailingAction?: React.ReactNode;
     disabled: boolean;
     frameAction?: { onClick: () => void; disabled?: boolean };
     onChange: (value: MediaValue) => void;
     onPickLibrary: () => void;
     onBusyChange: (delta: number) => void;
 }) {
+    const { t } = useTranslation();
     const { message } = App.useApp();
     const runtimeUploadMB = useUserStore((state) => state.runtimeLimits.resourceUploadMB);
     const effectiveMaxMB = Math.min(INSPIRATION_MAX_UPLOAD_MB, runtimeUploadMB > 0 ? runtimeUploadMB : INSPIRATION_MAX_UPLOAD_MB);
@@ -157,8 +166,8 @@ function MediaField({
     const upload = async (file: File) => {
         if (disabled || uploadingRef.current) return;
         if (file.size > effectiveMaxMB * 1024 * 1024) {
-            const actualMB = (file.size / (1024 * 1024)).toFixed(1);
-            message.error(`所选文件大小为 ${actualMB} MB，灵感上传限制不能超过 ${effectiveMaxMB} MB`);
+            const actualMB = (file.size / (1024 * 1024)).toLocaleString(currentLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+            message.error(t("create.publish.fileTooLarge", { size: actualMB, limit: effectiveMaxMB.toLocaleString(currentLocale()) }));
             return;
         }
         uploadingRef.current = true;
@@ -170,7 +179,7 @@ function MediaField({
             onChange({ resourceId: resource.id, url: "", previewUrl: access.url, kind, label: file.name });
             setLinkMode(false);
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "素材上传失败，请稍后重试");
+            message.error(error instanceof Error ? error.message : t("library.picker.uploadFailed"));
         } finally {
             uploadingRef.current = false;
             setUploading(false);
@@ -178,14 +187,17 @@ function MediaField({
         }
     };
 
+    const resolvedVariant = variant ?? (compact ? "cover" : "stage");
+    const isCompact = resolvedVariant !== "stage";
+
     return (
         <>
-            <div className={`inspiration-media-field${compact ? " is-compact" : ""}${hasMedia ? " has-media" : ""}`}>
+            <div className={`inspiration-media-field is-${resolvedVariant}${isCompact ? " is-compact" : ""}${hasMedia ? " has-media" : ""}`}>
                 <button
                     type="button"
                     className="inspiration-media-preview"
                     disabled={disabled}
-                    aria-label={preview ? `预览${label}` : `上传${label}`}
+                    aria-label={preview ? t("canvasB.mention.previewLabel", { label }) : t("create.publish.uploadLabel", { label })}
                     onClick={() => {
                         if (preview) setPreviewOpen(true);
                         else inputRef.current?.click();
@@ -198,20 +210,21 @@ function MediaField({
                     ) : (
                         <span className="inspiration-media-placeholder">
                             <Icon aria-hidden="true" />
-                            {!compact ? <small>点击上传</small> : null}
+                            {!isCompact ? <small>{t("create.publish.clickUpload")}</small> : null}
                         </span>
                     )}
                 </button>
                 <div className="inspiration-media-body">
                     <div className="inspiration-media-source">
+                        {leadingControl}
                         <span className={hasMedia ? "is-filled" : undefined} title={value.label || value.url}>
-                            {value.label || (value.resourceId ? "已选择云端素材" : value.url || emptyHint || `未选择${inspirationReferenceLabels[kind]}`)}
+                            {value.label || (value.resourceId ? t("create.publish.cloudSelected") : value.url || emptyHint || t("create.publish.notSelected", { label: inspirationReferenceLabels[kind] }))}
                         </span>
                         {hasMedia ? (
                             <button
                                 type="button"
                                 className="inspiration-media-clear"
-                                aria-label={`清除${label}`}
+                                aria-label={t("create.publish.clearLabel", { label })}
                                 disabled={disabled || uploading}
                                 onClick={() => {
                                     setLinkMode(false);
@@ -221,10 +234,11 @@ function MediaField({
                                 <X aria-hidden="true" />
                             </button>
                         ) : null}
+                        {trailingAction}
                     </div>
-                    <div className="inspiration-media-actions">
+                    <div className={`inspiration-media-actions${frameAction ? " has-four" : ""}`}>
                         <Button size="small" icon={<Upload className="size-3.5" />} loading={uploading} disabled={disabled} onClick={() => inputRef.current?.click()}>
-                            本地上传
+                            {t("create.publish.uploadLocal")}
                         </Button>
                         <input
                             ref={inputRef}
@@ -238,14 +252,14 @@ function MediaField({
                             }}
                         />
                         <Button size="small" icon={<LibraryBig className="size-3.5" />} disabled={disabled} onClick={onPickLibrary}>
-                            素材库
+                            {t("library.picker.title")}
                         </Button>
                         <Button size="small" icon={<Link2 className="size-3.5" />} disabled={disabled} aria-pressed={linkMode || Boolean(value.url && !value.resourceId)} onClick={() => setLinkMode((current) => !current)}>
-                            公开链接
+                            {t("create.publish.publicLink")}
                         </Button>
                         {frameAction ? (
                             <Button size="small" icon={<Scissors className="size-3.5" />} disabled={disabled || frameAction.disabled} onClick={frameAction.onClick}>
-                                从视频选帧
+                                {t("create.publish.selectFrame")}
                             </Button>
                         ) : null}
                     </div>
@@ -255,15 +269,15 @@ function MediaField({
                             value={value.url}
                             maxLength={2000}
                             disabled={disabled}
-                            aria-label={`${label}公开链接`}
-                            placeholder="https://… 公开可访问的素材地址"
+                            aria-label={t("create.publish.publicLinkLabel", { label })}
+                            placeholder={t("create.publish.publicLinkHint")}
                             onChange={(event) => onChange({ url: event.target.value, kind })}
                         />
                     ) : null}
                     {uploading ? (
                         <span className="inspiration-media-status" role="status">
                             <LoaderCircle className="size-3.5 motion-safe:animate-spin" />
-                            正在上传…
+                            {t("library.assets.form.uploading")}
                         </span>
                     ) : null}
                 </div>
@@ -279,6 +293,7 @@ function MediaField({
 
 /** 分类输入框：原生高对比度 Input + 快捷已有分类胶囊点选，避免 AntD combobox 在明暗主题下搜索词变透明。 */
 function CategoryFieldInput({ value = "", disabled, options, onChange }: { value?: string; disabled?: boolean; options: InspirationCategoryChoice[]; onChange?: (next: string) => void }) {
+    const { t } = useTranslation();
     const trimmed = value.trim();
     const quickChoices = useMemo(() => {
         if (!options.length) return [];
@@ -290,9 +305,9 @@ function CategoryFieldInput({ value = "", disabled, options, onChange }: { value
 
     return (
         <div className="inspiration-category-field">
-            <Input allowClear disabled={disabled} maxLength={40} value={value} placeholder="输入分类（如：短剧分镜、古风、科幻）或点选下方标签" onChange={(event) => onChange?.(event.target.value)} />
+            <Input allowClear disabled={disabled} maxLength={40} value={value} placeholder={t("create.publish.categoryHint")} onChange={(event) => onChange?.(event.target.value)} />
             {quickChoices.length ? (
-                <div className="inspiration-category-chips" role="group" aria-label="快捷选择已有分类">
+                <div className="inspiration-category-chips" role="group" aria-label={t("create.publish.chooseCategory")}>
                     {quickChoices.map((choice) => {
                         const active = trimmed === choice.label || trimmed === choice.value;
                         return (
@@ -323,6 +338,7 @@ export function InspirationEditorModal({
     onClose: () => void;
     onSubmit: (draft: UserInspirationInput) => Promise<void>;
 }) {
+    const { t } = useTranslation();
     const { message } = App.useApp();
     const userId = useUserStore((state) => state.user?.id);
     const assets = useAssetStore((state) => state.assets);
@@ -361,13 +377,13 @@ export function InspirationEditorModal({
         retry: false,
     });
     const canvasOptions = useMemo(() => {
-        const options = (canvasQuery.data?.projects ?? []).map((project) => ({ value: project.id, label: project.title || "未命名画布" }));
+        const options = (canvasQuery.data?.projects ?? []).map((project) => ({ value: project.id, label: project.title || t("create.recent.untitledCanvas") }));
         const selected = item?.canvas ?? (!item ? initialCanvas : undefined);
         if (selected && !options.some((option) => option.value === selected.id)) options.unshift({ value: selected.id, label: selected.title });
         return options;
-    }, [canvasQuery.data, item, initialCanvas]);
+    }, [canvasQuery.data, item, initialCanvas, t]);
 
-    const categoryLabels = useMemo(() => Object.fromEntries([...new Set(assets.map((asset) => asset.category || "other"))].map((category) => [category, assetCategoryLabel(category)])), [assets]);
+    const categoryLabels = useMemo(() => Object.fromEntries([...new Set(assets.map((asset) => asset.category || "other"))].map((category) => [category, assetCategoryLabel(category)])), [assets, t]);
     const libraryItems = useMemo<AssetLibraryPickerItem[]>(
         () =>
             assets.flatMap((asset) => {
@@ -381,11 +397,11 @@ export function InspirationEditorModal({
                         mediaKind: asset.kind,
                         asset,
                         searchText: (asset.tags || []).join(" "),
-                        disabledReason: asset.status === "archived" ? "已归档素材不可使用" : undefined,
+                        disabledReason: asset.status === "archived" ? t("create.publish.assetArchived") : undefined,
                     },
                 ];
             }),
-        [assets],
+        [assets, t],
     );
 
     const resetMedia = (source: CreationInspiration | null) => {
@@ -426,17 +442,17 @@ export function InspirationEditorModal({
                 await loadAssetsForUse([selectedId], { refresh: true });
                 asset = useAssetStore.getState().assets.find((entry) => entry.id === selectedId);
             }
-            if (!asset) throw new Error("未能读取这个素材，请重新选择");
-            if (asset.status === "archived" || asset.kind !== slot.kind) throw new Error("素材已归档或与所选类型不符");
+            if (!asset) throw new Error(t("create.publish.assetUnavailable"));
+            if (asset.status === "archived" || asset.kind !== slot.kind) throw new Error(t("create.publish.assetMismatch"));
             const resourceId = assetResourceId(asset, picked);
-            if (!resourceId) throw new Error("这个素材还没有同步到云端，请重新上传后再选择");
+            if (!resourceId) throw new Error(t("create.publish.assetNotSynced"));
             const access = await getResourceAccess(resourceStorageKey(resourceId));
             const value: MediaValue = { resourceId, url: "", previewUrl: access.url, kind: slot.kind, label: asset.title };
             if (slot.type === "reference") setReferences((current) => current.map((reference, index) => (index === slot.index ? { ...reference, value } : reference)));
             else if (slot.type === "cover") setCover(value);
             else setWork(value);
         } catch (pickError) {
-            message.error(pickError instanceof Error ? pickError.message : "读取素材失败，请重新选择");
+            message.error(pickError instanceof Error ? pickError.message : t("create.publish.assetUnavailable"));
         } finally {
             setPickerSlot(null);
             onMediaBusy(-1);
@@ -450,7 +466,7 @@ export function InspirationEditorModal({
     const handleFrameCapture = async () => {
         const video = frameVideoRef.current;
         if (pendingMedia.current || submitting.current || !video?.videoWidth) {
-            setFrameError("视频还没有准备好，请稍后再试");
+            setFrameError(t("create.publish.videoNotReady"));
             return;
         }
         onMediaBusy(1);
@@ -461,15 +477,15 @@ export function InspirationEditorModal({
             canvas.width = video.videoWidth;
             canvas.height = video.videoHeight;
             const context = canvas.getContext("2d");
-            if (!context) throw new Error("当前浏览器无法截取视频画面");
+            if (!context) throw new Error(t("create.publish.captureUnsupported"));
             context.drawImage(video, 0, 0, canvas.width, canvas.height);
-            const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("截取失败，请换一帧"))), "image/jpeg", 0.92));
+            const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => (value ? resolve(value) : reject(new Error(t("create.publish.chooseDifferentFrame")))), "image/jpeg", 0.92));
             const resource = await uploadResourceFile(blob, "image", { fileName: `inspiration-cover-${Date.now()}.jpg` });
             const access = await getResourceAccess(resourceStorageKey(resource.id));
-            setCover({ resourceId: resource.id, url: "", previewUrl: access.url, kind: "image", label: "视频截帧封面" });
+            setCover({ resourceId: resource.id, url: "", previewUrl: access.url, kind: "image", label: t("create.publish.frameCover") });
             setFrameOpen(false);
         } catch (captureError) {
-            setFrameError(captureError instanceof Error && captureError.name === "SecurityError" ? "该视频不允许跨域读取画面，请上传封面或填写封面链接。" : captureError instanceof Error ? captureError.message : "截取失败，请稍后重试");
+            setFrameError(captureError instanceof Error && captureError.name === "SecurityError" ? t("create.publish.captureDenied") : captureError instanceof Error ? captureError.message : t("create.publish.captureFailed"));
         } finally {
             setUploadingFrame(false);
             onMediaBusy(-1);
@@ -500,10 +516,10 @@ export function InspirationEditorModal({
             };
             let draft: UserInspirationInput;
             if (entryMode === "canvas") {
-                if (!canvasId) throw new Error("请选择一个要关联分享的画布模板");
+                if (!canvasId) throw new Error(t("create.publish.canvasRequired"));
                 draft = { ...base, mode: "canvas", canvasId };
                 if (canvasWorkKind !== "none" && !mediaIsEmpty(work)) {
-                    if (work.kind && work.kind !== canvasWorkKind) throw new Error("展示成片类型已变更，请重新选择成片");
+                    if (work.kind && work.kind !== canvasWorkKind) throw new Error(t("create.publish.showcaseChanged"));
                     const workValue = mediaInput(work);
                     if (workValue.resourceId) draft.workResourceId = workValue.resourceId;
                     else draft.workUrl = workValue.url;
@@ -514,9 +530,9 @@ export function InspirationEditorModal({
                     else draft.image = coverValue.url;
                 }
             } else {
-                if (entryMode !== "image" && entryMode !== "video") throw new Error("请选择图片作品、视频短片或画布模板");
-                if (mediaIsEmpty(work)) throw new Error(entryMode === "video" ? "请上传或选择视频作品" : "请上传或选择图片作品");
-                if (work.kind && work.kind !== entryMode) throw new Error("作品类型已切换，请重新选择作品");
+                if (entryMode !== "image" && entryMode !== "video") throw new Error(t("create.publish.modeRequired"));
+                if (mediaIsEmpty(work)) throw new Error(entryMode === "video" ? t("create.publish.videoRequired") : t("create.publish.imageRequired"));
+                if (work.kind && work.kind !== entryMode) throw new Error(t("create.publish.modeChanged"));
                 const workValue = mediaInput(work);
                 const normalizedReferences = normalizeInspirationReferences(references.map((reference) => ({ kind: reference.kind, ...mediaInput(reference.value) })));
                 draft = {
@@ -527,7 +543,7 @@ export function InspirationEditorModal({
                     references: normalizedReferences,
                 };
                 if (entryMode === "video") {
-                    if (mediaIsEmpty(cover)) throw new Error("请选择视频封面，或点击“从视频选帧”截取封面");
+                    if (mediaIsEmpty(cover)) throw new Error(t("create.publish.videoCoverRequired"));
                     const coverValue = mediaInput(cover);
                     if (coverValue.resourceId) draft.coverResourceId = coverValue.resourceId;
                     else draft.image = coverValue.url;
@@ -538,7 +554,7 @@ export function InspirationEditorModal({
             resetMedia(null);
             onClose();
         } catch (submitError) {
-            setError(submitError instanceof Error ? submitError.message : "提交失败，请稍后重试");
+            setError(submitError instanceof Error ? submitError.message : t("create.publish.submitFailed"));
         } finally {
             submitting.current = false;
             setSaving(false);
@@ -560,7 +576,7 @@ export function InspirationEditorModal({
                 footer={null}
                 closable={false}
                 flush
-                width="min(760px, calc(100vw - 32px))"
+                width="min(840px, calc(100vw - 32px))"
                 className="workspace-modal inspiration-editor-modal"
                 mask={{ closable: !busy }}
                 keyboard={!busy}
@@ -576,168 +592,148 @@ export function InspirationEditorModal({
                 <div className="inspiration-editor-shell">
                     <header className="inspiration-editor-header">
                         <div className="inspiration-editor-heading">
-                            <span className="inspiration-editor-heading-icon" aria-hidden="true">
-                                <Sparkles className="size-4" />
-                            </span>
-                            <div className="inspiration-editor-heading-copy">
-                                <h2>{item ? "编辑灵感作品" : "发布灵感作品"}</h2>
-                                <p>分享高清成片、提示词或画布工作流，通过审核后将展示在灵感广场。</p>
-                            </div>
+                            <h2>{item ? t("create.publish.editTitle") : t("create.publish.publishTitle")}</h2>
                         </div>
-                        <button type="button" className="inspiration-editor-close" disabled={busy} aria-label="关闭弹窗" onClick={close}>
-                            <X aria-hidden="true" />
-                        </button>
+                        <div className="inspiration-editor-header-controls">
+                            <div className="inspiration-editor-modes" role="group" aria-label={t("create.publish.chooseType")}>
+                                {ENTRY_MODES.map((option) => {
+                                    const Icon = option.icon;
+                                    const active = entryMode === option.value;
+                                    return (
+                                        <button key={option.value} type="button" className="inspiration-editor-mode-tab" disabled={busy} aria-pressed={active} onClick={() => switchEntryMode(option.value)}>
+                                            <Icon className="size-3.5" aria-hidden="true" />
+                                            <span>{t(option.labelKey)}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            <button type="button" className="inspiration-editor-close" disabled={busy} aria-label={t("common.close")} onClick={close}>
+                                <X aria-hidden="true" />
+                            </button>
+                        </div>
                     </header>
 
                     <div className="inspiration-editor-scroll">
                         {error ? <Alert className="inspiration-editor-alert" type="error" showIcon title={error} /> : null}
-                        {item?.reviewNote ? <Alert className="inspiration-editor-alert" type="info" showIcon title="审核反馈" description={item.reviewNote} /> : null}
-                        {item?.mode === "text" && !entryMode ? <Alert className="inspiration-editor-alert" type="info" showIcon title="此条目原为文本灵感" description="请选择图片作品、视频短片或画布模板并补充作品后重新提交。" /> : null}
-
-                        <div className="inspiration-editor-modes" role="group" aria-label="选择灵感作品类型">
-                            {ENTRY_MODES.map((option) => {
-                                const Icon = option.icon;
-                                const active = entryMode === option.value;
-                                return (
-                                    <button key={option.value} type="button" className="inspiration-editor-mode-card" disabled={busy} aria-pressed={active} onClick={() => switchEntryMode(option.value)}>
-                                        <span className="inspiration-editor-mode-icon" aria-hidden="true">
-                                            <Icon className="size-4" />
-                                        </span>
-                                        <span className="inspiration-editor-mode-text">
-                                            <strong>{option.label}</strong>
-                                            <small>{option.summary}</small>
-                                        </span>
-                                    </button>
-                                );
-                            })}
-                        </div>
+                        {item?.reviewNote ? <Alert className="inspiration-editor-alert" type="info" showIcon title={t("create.publish.reviewFeedback")} description={item.reviewNote} /> : null}
+                        {item?.mode === "text" && !entryMode ? <Alert className="inspiration-editor-alert" type="info" showIcon title={t("create.publish.legacyTitle")} description={t("create.publish.legacyDescription")} /> : null}
 
                         <Form className="inspiration-editor-form" form={form} layout="vertical" initialValues={toFormValues(item, categoryOptions, initialCanvas)} disabled={busy}>
-                            <div className="inspiration-editor-section">
-                                <div className="inspiration-editor-basics">
-                                    <Form.Item name="title" label="作品标题" rules={[{ required: true, whitespace: true, message: "请填写作品标题" }]}>
-                                        <Input placeholder="为这条灵感起一个清晰吸引人的名字" maxLength={80} showCount />
-                                    </Form.Item>
-                                    <Form.Item name="category" label="所属分类（可选）">
-                                        <CategoryFieldInput options={categoryOptions} disabled={busy} />
-                                    </Form.Item>
-                                </div>
-                            </div>
+                            <div className={`inspiration-editor-columns${!entryMode ? " is-single" : ""}`}>
+                                {entryMode === "canvas" ? (
+                                    <div className="inspiration-editor-stage-col">
+                                        <Form.Item label={t("create.publish.canvasWorkflow")} required extra={<span className="inspiration-editor-hint">{t("create.publish.canvasWorkflowHelp")}</span>}>
+                                            <Select
+                                                appearance="field"
+                                                allowClear
+                                                showSearch
+                                                filterOption={false}
+                                                onSearch={setCanvasSearch}
+                                                loading={canvasQuery.isFetching}
+                                                value={canvasId || undefined}
+                                                placeholder={t("create.publish.canvasSearch")}
+                                                options={canvasOptions}
+                                                onChange={(value?: string) => {
+                                                    setCanvasId(value ?? "");
+                                                    setPickerSlot(null);
+                                                    setFrameOpen(false);
+                                                }}
+                                            />
+                                            {canvasQuery.isError ? (
+                                                <div className="inspiration-editor-canvas-error" role="alert">
+                                                    {t("create.publish.canvasLoadFailed")}
+                                                    <Button type="link" size="small" onClick={() => void canvasQuery.refetch()}>
+                                                        {t("common.retry")}
+                                                    </Button>
+                                                </div>
+                                            ) : null}
+                                        </Form.Item>
 
-                            {entryMode === "canvas" ? (
-                                <div className="inspiration-editor-section">
-                                    <Form.Item label="关联画布工作流" required extra={<span className="inspiration-editor-hint">提交时将自动保存当前画布的只读安全快照；审核通过后其他创作者可查看完整节点并一键复制同款。</span>}>
-                                        <Select
-                                            appearance="field"
-                                            allowClear
-                                            showSearch
-                                            filterOption={false}
-                                            onSearch={setCanvasSearch}
-                                            loading={canvasQuery.isFetching}
-                                            value={canvasId || undefined}
-                                            placeholder="搜索并选择一个你的画布项目…"
-                                            options={canvasOptions}
-                                            onChange={(value?: string) => {
-                                                setCanvasId(value ?? "");
-                                                setPickerSlot(null);
-                                                setFrameOpen(false);
-                                            }}
-                                        />
-                                        {canvasQuery.isError ? (
-                                            <div className="inspiration-editor-canvas-error" role="alert">
-                                                画布列表暂时无法读取
-                                                <Button type="link" size="small" onClick={() => void canvasQuery.refetch()}>
-                                                    重试
-                                                </Button>
+                                        <div className="inspiration-canvas-showcase-box">
+                                            <div className="inspiration-canvas-showcase-head">
+                                                <div>
+                                                    <strong>{t("create.publish.showcaseTitle")}</strong>
+                                                    <p>{t("create.publish.showcaseHint")}</p>
+                                                </div>
+                                                <div className="inspiration-canvas-work-tabs" role="group" aria-label={t("create.publish.showcaseType")}>
+                                                    {(
+                                                        [
+                                                            { key: "none", label: t("create.publish.autoExtract") },
+                                                            { key: "video", label: t("create.kind.video") },
+                                                            { key: "image", label: t("create.kind.image") },
+                                                        ] as const
+                                                    ).map((tab) => (
+                                                        <button
+                                                            key={tab.key}
+                                                            type="button"
+                                                            disabled={busy}
+                                                            aria-pressed={canvasWorkKind === tab.key}
+                                                            onClick={() => {
+                                                                setCanvasWorkKind(tab.key);
+                                                                if (tab.key === "none") {
+                                                                    setWork(EMPTY_MEDIA);
+                                                                } else if (work.kind && work.kind !== tab.key) {
+                                                                    setWork(EMPTY_MEDIA);
+                                                                }
+                                                            }}
+                                                        >
+                                                            {tab.label}
+                                                        </button>
+                                                    ))}
+                                                </div>
                                             </div>
-                                        ) : null}
-                                    </Form.Item>
 
-                                    <div className="inspiration-canvas-showcase-box">
-                                        <div className="inspiration-canvas-showcase-head">
-                                            <div>
-                                                <strong>展示成片与封面（可选，推荐配置）</strong>
-                                                <p>为画布配置最终渲染出的视频或图片成片，大厅将直接支持视频悬停预览与全屏播放；未上传时系统会自动提取画布内的首个视频或图片节点。</p>
-                                            </div>
-                                            <div className="inspiration-canvas-work-tabs" role="group" aria-label="画布展示成片类型">
-                                                {(
-                                                    [
-                                                        { key: "none", label: "自动提取" },
-                                                        { key: "video", label: "指定视频成片" },
-                                                        { key: "image", label: "指定图片成片" },
-                                                    ] as const
-                                                ).map((tab) => (
-                                                    <button
-                                                        key={tab.key}
-                                                        type="button"
+                                            {canvasWorkKind !== "none" ? (
+                                                <Form.Item label={canvasWorkKind === "video" ? t("create.publish.canvasVideo") : t("create.publish.canvasImage")}>
+                                                    <MediaField
+                                                        key={`canvas-work-${canvasWorkKind}`}
+                                                        value={work}
+                                                        kind={canvasWorkKind}
+                                                        label={canvasWorkKind === "video" ? t("create.publish.canvasVideo") : t("create.publish.canvasImage")}
+                                                        emptyHint={canvasWorkKind === "video" ? t("create.publish.canvasVideoHint", { limit: INSPIRATION_MAX_UPLOAD_MB }) : t("create.publish.canvasImageHint")}
                                                         disabled={busy}
-                                                        aria-pressed={canvasWorkKind === tab.key}
-                                                        onClick={() => {
-                                                            setCanvasWorkKind(tab.key);
-                                                            if (tab.key === "none") {
-                                                                setWork(EMPTY_MEDIA);
-                                                            } else if (work.kind && work.kind !== tab.key) {
-                                                                setWork(EMPTY_MEDIA);
-                                                            }
-                                                        }}
-                                                    >
-                                                        {tab.label}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        </div>
+                                                        onChange={setWork}
+                                                        onPickLibrary={() => setPickerSlot({ type: "work", kind: canvasWorkKind })}
+                                                        onBusyChange={onMediaBusy}
+                                                    />
+                                                </Form.Item>
+                                            ) : null}
 
-                                        {canvasWorkKind !== "none" ? (
-                                            <Form.Item label={canvasWorkKind === "video" ? "画布视频成片" : "画布图片成片"}>
+                                            <Form.Item label={t("create.publish.customCover")} className="mb-0">
                                                 <MediaField
-                                                    key={`canvas-work-${canvasWorkKind}`}
-                                                    value={work}
-                                                    kind={canvasWorkKind}
-                                                    label={canvasWorkKind === "video" ? "画布视频成片" : "画布图片成片"}
-                                                    emptyHint={canvasWorkKind === "video" ? "上传画布导出的成片视频，支持大厅悬停播放与详情全屏预览" : "上传画布导出的代表性高清成片图"}
+                                                    compact={canvasWorkKind !== "none"}
+                                                    value={cover}
+                                                    kind="image"
+                                                    label={t("create.publish.galleryCover")}
+                                                    emptyHint={t("create.publish.coverHint")}
                                                     disabled={busy}
-                                                    onChange={setWork}
-                                                    onPickLibrary={() => setPickerSlot({ type: "work", kind: canvasWorkKind })}
+                                                    onChange={setCover}
+                                                    onPickLibrary={() => setPickerSlot({ type: "cover", kind: "image" })}
                                                     onBusyChange={onMediaBusy}
+                                                    frameAction={
+                                                        canvasWorkKind === "video"
+                                                            ? {
+                                                                  disabled: !canCaptureVideoFrame,
+                                                                  onClick: () => {
+                                                                      setFrameError("");
+                                                                      setFrameOpen(true);
+                                                                  },
+                                                              }
+                                                            : undefined
+                                                    }
                                                 />
                                             </Form.Item>
-                                        ) : null}
-
-                                        <Form.Item label="自定义大厅封面（可选）">
-                                            <MediaField
-                                                value={cover}
-                                                kind="image"
-                                                label="大厅封面"
-                                                emptyHint="不传则自动使用画布内首张图片或视频画面作为封面"
-                                                disabled={busy}
-                                                onChange={setCover}
-                                                onPickLibrary={() => setPickerSlot({ type: "cover", kind: "image" })}
-                                                onBusyChange={onMediaBusy}
-                                                frameAction={
-                                                    canvasWorkKind === "video"
-                                                        ? {
-                                                              disabled: !canCaptureVideoFrame,
-                                                              onClick: () => {
-                                                                  setFrameError("");
-                                                                  setFrameOpen(true);
-                                                              },
-                                                          }
-                                                        : undefined
-                                                }
-                                            />
-                                        </Form.Item>
+                                        </div>
                                     </div>
-                                </div>
-                            ) : entryMode ? (
-                                <div className="inspiration-editor-section">
-                                    <div className={entryMode === "video" ? "inspiration-editor-media-pair" : undefined}>
-                                        <Form.Item label={entryMode === "video" ? "视频成片" : "图片作品"} required>
+                                ) : entryMode ? (
+                                    <div className="inspiration-editor-stage-col">
+                                        <Form.Item label={entryMode === "video" ? t("create.thread.videoResult") : t("create.publish.image")} required className={entryMode === "image" ? "mb-0" : undefined}>
                                             <MediaField
                                                 key={entryMode}
                                                 value={work}
                                                 kind={entryMode}
-                                                label={entryMode === "video" ? "视频成片" : "图片作品"}
-                                                emptyHint={entryMode === "video" ? "支持 MP4 / WebM / MOV 长视频（≤ 200 MB），悬停卡片即可预览" : "支持 JPG / PNG / WebP 高清作品图（≤ 200 MB）"}
+                                                label={entryMode === "video" ? t("create.thread.videoResult") : t("create.publish.image")}
+                                                emptyHint={entryMode === "video" ? t("create.publish.videoFormats", { limit: INSPIRATION_MAX_UPLOAD_MB }) : t("create.publish.imageFormats", { limit: INSPIRATION_MAX_UPLOAD_MB })}
                                                 disabled={busy}
                                                 onChange={setWork}
                                                 onPickLibrary={() => setPickerSlot({ type: "work", kind: entryMode })}
@@ -745,12 +741,13 @@ export function InspirationEditorModal({
                                             />
                                         </Form.Item>
                                         {entryMode === "video" ? (
-                                            <Form.Item label="视频封面" required>
+                                            <Form.Item label={t("create.publish.videoCover")} required className="mb-0">
                                                 <MediaField
+                                                    compact
                                                     value={cover}
                                                     kind="image"
-                                                    label="视频封面"
-                                                    emptyHint="上传高清海报图，或直接从左侧视频截取精彩帧"
+                                                    label={t("create.publish.videoCover")}
+                                                    emptyHint={t("create.publish.videoCoverHint")}
                                                     disabled={busy}
                                                     onChange={setCover}
                                                     onPickLibrary={() => setPickerSlot({ type: "cover", kind: "image" })}
@@ -766,68 +763,98 @@ export function InspirationEditorModal({
                                             </Form.Item>
                                         ) : null}
                                     </div>
+                                ) : null}
 
-                                    <Form.Item name="prompt" label="创作提示词（可选）">
-                                        <Input.TextArea autoSize={{ minRows: 3, maxRows: 6 }} placeholder="写下镜头调度、光影氛围、角色动作，方便其他创作者一键做同款…" />
+                                <div className="inspiration-editor-meta-col">
+                                    <Form.Item name="title" label={t("create.publish.title")} rules={[{ required: true, whitespace: true, message: t("create.publish.titleRequired") }]}>
+                                        <Input placeholder={t("create.publish.titleHint")} maxLength={80} showCount />
+                                    </Form.Item>
+                                    <Form.Item name="category" label={t("create.publish.category")}>
+                                        <CategoryFieldInput options={categoryOptions} disabled={busy} />
                                     </Form.Item>
 
-                                    <Form.Item label="参考素材（可选）" className="mb-0">
-                                        <div className="inspiration-reference-editor">
-                                            {references.map((reference, index) => (
-                                                <div className="inspiration-reference-row" key={index}>
-                                                    <Select
-                                                        appearance="field"
-                                                        ariaLabel={`参考素材 ${index + 1} 类型`}
-                                                        value={reference.kind}
-                                                        options={Object.entries(inspirationReferenceLabels).map(([value, label]) => ({ value, label }))}
-                                                        onChange={(kind: MediaKind) => setReferences((current) => current.map((entry, currentIndex) => (currentIndex === index ? { kind, value: entry.kind === kind ? entry.value : EMPTY_MEDIA } : entry)))}
-                                                    />
-                                                    <MediaField
-                                                        compact
-                                                        value={reference.value}
-                                                        kind={reference.kind}
-                                                        label={`参考素材 ${index + 1}`}
-                                                        disabled={busy}
-                                                        onBusyChange={onMediaBusy}
-                                                        onChange={(value) => setReferences((current) => current.map((entry, currentIndex) => (currentIndex === index ? { ...entry, value } : entry)))}
-                                                        onPickLibrary={() => setPickerSlot({ type: "reference", index, kind: reference.kind })}
-                                                    />
-                                                    <Button
-                                                        type="text"
-                                                        className="inspiration-reference-remove"
-                                                        disabled={busy}
-                                                        aria-label={`移除参考素材 ${index + 1}`}
-                                                        icon={<Trash2 className="size-4" />}
-                                                        onClick={() => setReferences((current) => current.filter((_, currentIndex) => currentIndex !== index))}
-                                                    />
+                                    {entryMode && entryMode !== "canvas" ? (
+                                        <>
+                                            <Form.Item name="prompt" label={t("create.publish.prompt")}>
+                                                <Input.TextArea autoSize={{ minRows: 3, maxRows: 6 }} placeholder={t("create.publish.promptHint")} />
+                                            </Form.Item>
+
+                                            <Form.Item label={t("create.publish.references")} className="mb-0">
+                                                <div className="inspiration-reference-editor">
+                                                    {references.map((reference, index) => (
+                                                        <div className="inspiration-reference-row" key={index}>
+                                                            <MediaField
+                                                                variant="reference"
+                                                                value={reference.value}
+                                                                kind={reference.kind}
+                                                                label={t("create.publish.referenceLabel", { index: index + 1 })}
+                                                                disabled={busy}
+                                                                onBusyChange={onMediaBusy}
+                                                                onChange={(value) => setReferences((current) => current.map((entry, currentIndex) => (currentIndex === index ? { ...entry, value } : entry)))}
+                                                                onPickLibrary={() => setPickerSlot({ type: "reference", index, kind: reference.kind })}
+                                                                leadingControl={
+                                                                    <Select
+                                                                        size="small"
+                                                                        appearance="field"
+                                                                        className="inspiration-reference-type-select"
+                                                                        ariaLabel={t("create.publish.referenceType", { index: index + 1 })}
+                                                                        value={reference.kind}
+                                                                        options={Object.entries(inspirationReferenceLabels).map(([value, label]) => ({ value, label }))}
+                                                                        onChange={(kind: MediaKind) =>
+                                                                            setReferences((current) => current.map((entry, currentIndex) => (currentIndex === index ? { kind, value: entry.kind === kind ? entry.value : EMPTY_MEDIA } : entry)))
+                                                                        }
+                                                                    />
+                                                                }
+                                                                trailingAction={
+                                                                    <Button
+                                                                        type="text"
+                                                                        size="small"
+                                                                        className="inspiration-reference-remove"
+                                                                        disabled={busy}
+                                                                        aria-label={t("create.publish.removeReference", { index: index + 1 })}
+                                                                        icon={<Trash2 className="size-3.5" />}
+                                                                        onClick={() => setReferences((current) => current.filter((_, currentIndex) => currentIndex !== index))}
+                                                                    />
+                                                                }
+                                                            />
+                                                        </div>
+                                                    ))}
+                                                    <div className="inspiration-reference-add">
+                                                        <Button
+                                                            size="small"
+                                                            icon={<Plus className="size-3.5" />}
+                                                            disabled={busy || references.length >= MAX_INSPIRATION_REFERENCES}
+                                                            onClick={() => setReferences((current) => [...current, { kind: "image", value: EMPTY_MEDIA }])}
+                                                        >
+                                                            {t("create.publish.addReference")}
+                                                        </Button>
+                                                        <span>{t("create.publish.referenceHint", { limit: MAX_INSPIRATION_REFERENCES })}</span>
+                                                    </div>
                                                 </div>
-                                            ))}
-                                            <div className="inspiration-reference-add">
-                                                <Button
-                                                    size="small"
-                                                    icon={<Plus className="size-3.5" />}
-                                                    disabled={busy || references.length >= MAX_INSPIRATION_REFERENCES}
-                                                    onClick={() => setReferences((current) => [...current, { kind: "image", value: EMPTY_MEDIA }])}
-                                                >
-                                                    添加参考图 / 音视频
-                                                </Button>
-                                                <span>最多 {MAX_INSPIRATION_REFERENCES} 条，复刻同款时自动带入</span>
-                                            </div>
+                                            </Form.Item>
+                                        </>
+                                    ) : entryMode === "canvas" ? (
+                                        <div className="inspiration-canvas-spec-note">
+                                            <strong>{t("create.publish.templateInfo")}</strong>
+                                            <ul>
+                                                <li>{t("create.publish.snapshotInfo")}</li>
+                                                <li>{t("create.publish.privacyInfo")}</li>
+                                            </ul>
                                         </div>
-                                    </Form.Item>
+                                    ) : null}
                                 </div>
-                            ) : null}
+                            </div>
                         </Form>
                     </div>
 
                     <footer className="inspiration-editor-footer">
-                        <span>提交后进入人工审核，审核通过后公开展示</span>
+                        <span>{t("create.publish.reviewNotice")}</span>
                         <div className="inspiration-editor-footer-actions">
                             <Button disabled={busy} onClick={close}>
-                                取消
+                                {t("common.cancel")}
                             </Button>
                             <Button type="primary" loading={saving} disabled={mediaBusy || uploadingFrame} onClick={() => void handleOk()}>
-                                {item ? "保存并重新送审" : "提交审核"}
+                                {item ? t("create.publish.resubmit") : t("create.publish.submit")}
                             </Button>
                         </div>
                     </footer>
@@ -844,8 +871,8 @@ export function InspirationEditorModal({
                         items={libraryItems}
                         categoryLabels={categoryLabels}
                         initialSelectedIds={[]}
-                        title="从素材库选择"
-                        eyebrow="只展示你自己的图片、视频和音频"
+                        title={t("library.ark.group.fromLibrary")}
+                        eyebrow={t("create.publish.libraryHint")}
                         onClose={() => {
                             if (!pendingMedia.current) setPickerSlot(null);
                         }}
@@ -855,7 +882,7 @@ export function InspirationEditorModal({
             ) : null}
             <AppModal
                 open={frameOpen}
-                title="从视频截取封面"
+                title={t("create.publish.captureTitle")}
                 width={680}
                 closable={!uploadingFrame}
                 keyboard={!uploadingFrame}
@@ -866,10 +893,10 @@ export function InspirationEditorModal({
                 footer={
                     <div className="inspiration-editor-frame-footer">
                         <Button disabled={uploadingFrame} onClick={() => setFrameOpen(false)}>
-                            取消
+                            {t("common.cancel")}
                         </Button>
                         <Button type="primary" loading={uploadingFrame} disabled={!workPreview || !frameDuration} onClick={() => void handleFrameCapture()}>
-                            使用这一帧作为封面
+                            {t("create.publish.useFrame")}
                         </Button>
                     </div>
                 }
@@ -890,10 +917,10 @@ export function InspirationEditorModal({
                                 setFrameError("");
                             }}
                             onTimeUpdate={(event) => setFrameTime(event.currentTarget.currentTime)}
-                            onError={() => setFrameError("视频加载失败；外链视频需要允许跨域读取，或直接上传封面。")}
+                            onError={() => setFrameError(t("create.publish.videoLoadFailed"))}
                         />
                     ) : (
-                        <p className="inspiration-editor-hint">请先选择作品视频。</p>
+                        <p className="inspiration-editor-hint">{t("create.publish.videoFirst")}</p>
                     )}
                     {workPreview ? (
                         <Slider
@@ -902,7 +929,7 @@ export function InspirationEditorModal({
                             step={0.1}
                             value={frameTime}
                             disabled={uploadingFrame}
-                            tooltip={{ formatter: (value) => `${Number(value ?? 0).toFixed(1)}s` }}
+                            tooltip={{ formatter: (value) => t("library.tasks.params.seconds", { seconds: Number(value ?? 0).toLocaleString(currentLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }) }}
                             onChange={(value) => {
                                 const next = Number(value);
                                 setFrameTime(next);

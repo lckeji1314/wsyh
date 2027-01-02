@@ -1,6 +1,7 @@
 import { App, Input } from "antd";
 import { AlertCircle, Check, ClipboardPaste, LayoutGrid, Link2, Loader2, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CreditStar } from "@/components/ui/credit-star";
 import type { RemakeSource } from "@/lib/remake/types";
 import { createParsedMediaImporter } from "@/pages/remake/parsed-media-import";
 import { assertCurrentUserSession, captureUserSession } from "@/lib/user-scope";
@@ -16,18 +17,6 @@ import "./media-parse.css";
 
 const PARSE_STAGES = ["识别平台链接", "提取无水印源文件", "整理媒体与字幕"] as const;
 
-function buildSeamlessHalf<T>(items: T[], minItems = 10): Array<{ item: T; duplicate: boolean; key: string }> {
-    if (!items.length) return [];
-    const repeats = Math.max(1, Math.ceil(minItems / items.length));
-    const list: Array<{ item: T; duplicate: boolean; key: string }> = [];
-    for (let cycle = 0; cycle < repeats; cycle++) {
-        items.forEach((item, index) => {
-            list.push({ item, duplicate: cycle > 0, key: `${cycle}-${index}` });
-        });
-    }
-    return list;
-}
-
 function PlatformPill({ platform, active, duplicate, onSelect }: { platform: PublicPlatform; active: boolean; duplicate: boolean; onSelect: (id: string) => void }) {
     const maintenance = platform.state === "maintenance";
     return (
@@ -41,7 +30,7 @@ function PlatformPill({ platform, active, duplicate, onSelect }: { platform: Pub
             data-maintenance={maintenance}
             onClick={() => onSelect(platform.id)}
         >
-            <img src={platformIcon(platform.id)} alt="" loading="eager" width={24} height={24} />
+            <img src={platformIcon(platform.id)} alt="" loading="eager" width={20} height={20} />
             <span className="mp-pill-name">{platform.name}</span>
             {maintenance && <small className="mp-pill-tag">维护中</small>}
         </button>
@@ -141,15 +130,27 @@ function PlatformDirectoryModal({ open, platforms, selectedId, onClose, onSelect
     );
 }
 
+function buildSeamlessHalf(items: PublicPlatform[], minCount = 14) {
+    if (!items.length) return [];
+    const out: Array<{ key: string; item: PublicPlatform; clone: boolean }> = [];
+    let round = 0;
+    while (out.length < minCount || round === 0) {
+        for (const item of items) {
+            out.push({ key: `${item.id}-${round}`, item, clone: round > 0 });
+        }
+        round += 1;
+    }
+    return out;
+}
+
 function PlatformsShowcase({ platforms }: { platforms: PublicPlatform[] }) {
     const [selectedId, setSelectedId] = useState("");
     const [directoryOpen, setDirectoryOpen] = useState(false);
     const guideRef = useRef<HTMLDivElement>(null);
 
     const [row1, row2] = useMemo(() => splitPlatformTracks(platforms), [platforms]);
-    const useMarquee = platforms.length > 4;
-    const row1Half = useMemo(() => buildSeamlessHalf(row1), [row1]);
-    const row2Half = useMemo(() => buildSeamlessHalf(row2), [row2]);
+    const track1 = useMemo(() => buildSeamlessHalf(row1), [row1]);
+    const track2 = useMemo(() => buildSeamlessHalf(row2), [row2]);
     const current = useMemo(() => platforms.find((p) => p.id === selectedId), [platforms, selectedId]);
 
     useEffect(() => {
@@ -178,39 +179,31 @@ function PlatformsShowcase({ platforms }: { platforms: PublicPlatform[] }) {
                 </button>
             </div>
 
-            {useMarquee ? (
-                <div className="mp-marquee-stack">
+            <div className="mp-marquee-stack">
+                <div className="mp-marquee-row">
+                    <div className="mp-marquee-track">
+                        {track1.map((entry) => (
+                            <PlatformPill key={`a-${entry.key}`} platform={entry.item} active={selectedId === entry.item.id} duplicate={entry.clone} onSelect={toggleSelect} />
+                        ))}
+                        {track1.map((entry) => (
+                            <PlatformPill key={`b-${entry.key}`} platform={entry.item} active={selectedId === entry.item.id} duplicate onSelect={toggleSelect} />
+                        ))}
+                    </div>
+                </div>
+
+                {track2.length > 0 && (
                     <div className="mp-marquee-row">
-                        <div className="mp-marquee-track">
-                            {row1Half.map(({ item, duplicate, key }) => (
-                                <PlatformPill key={`r1a-${item.id}-${key}`} platform={item} active={selectedId === item.id} duplicate={duplicate} onSelect={toggleSelect} />
+                        <div className="mp-marquee-track is-reverse">
+                            {track2.map((entry) => (
+                                <PlatformPill key={`c-${entry.key}`} platform={entry.item} active={selectedId === entry.item.id} duplicate={entry.clone} onSelect={toggleSelect} />
                             ))}
-                            {row1Half.map(({ item, key }) => (
-                                <PlatformPill key={`r1b-${item.id}-${key}`} platform={item} active={selectedId === item.id} duplicate onSelect={toggleSelect} />
+                            {track2.map((entry) => (
+                                <PlatformPill key={`d-${entry.key}`} platform={entry.item} active={selectedId === entry.item.id} duplicate onSelect={toggleSelect} />
                             ))}
                         </div>
                     </div>
-
-                    {row2Half.length > 0 && (
-                        <div className="mp-marquee-row">
-                            <div className="mp-marquee-track is-reverse">
-                                {row2Half.map(({ item, duplicate, key }) => (
-                                    <PlatformPill key={`r2a-${item.id}-${key}`} platform={item} active={selectedId === item.id} duplicate={duplicate} onSelect={toggleSelect} />
-                                ))}
-                                {row2Half.map(({ item, key }) => (
-                                    <PlatformPill key={`r2b-${item.id}-${key}`} platform={item} active={selectedId === item.id} duplicate onSelect={toggleSelect} />
-                                ))}
-                            </div>
-                        </div>
-                    )}
-                </div>
-            ) : (
-                <div className="mp-marquee-static">
-                    {platforms.map((item) => (
-                        <PlatformPill key={item.id} platform={item} active={selectedId === item.id} duplicate={false} onSelect={toggleSelect} />
-                    ))}
-                </div>
-            )}
+                )}
+            </div>
 
             {current && (
                 <div ref={guideRef} className="mp-guide-card" aria-live="polite">
@@ -466,96 +459,104 @@ export default function LinkSource({ config, refresh, userID, visible, onBusyCha
         <div className="mp-wrap" ref={mediaRoot}>
             <div className="mp-flow">
                 {!work && (
-                    <>
-                        <section className="mp-composer" data-state={composerState}>
-                            <textarea
-                                aria-label="作品分享链接或完整分享文案"
-                                ref={box}
-                                rows={3}
-                                maxLength={2048}
-                                value={text}
-                                readOnly={busy}
-                                spellCheck={false}
-                                placeholder="粘贴作品链接或整段分享文案（如抖音口令、小红书笔记、B站视频、即梦AI链接…）"
-                                onChange={(e) => change(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !busy) {
-                                        e.preventDefault();
-                                        void submit();
-                                    }
-                                }}
-                            />
-                            <div className="mp-composer-dock">
-                                <div className="mp-detect" aria-live="polite">
-                                    {!text.trim() ? (
-                                        <span className="mp-help">支持提取：视频 · 图集 · 实况照片 · 音频 · 文案 · 字幕</span>
-                                    ) : invalid ? (
-                                        <span className="mp-warning">
-                                            <AlertCircle size={15} />
-                                            {invalid}
-                                        </span>
-                                    ) : (
-                                        platform && (
-                                            <div className="mp-detected-group">
-                                                <span className="mp-identified">
-                                                    <img width={18} height={18} src={platformIcon(platform.id)} alt="" />
-                                                    <span>已识别 · {platform.name}</span>
-                                                </span>
-                                                <div className="mp-detected-kinds">
-                                                    {platform.kinds.slice(0, 4).map((kind) => (
-                                                        <span key={kind} className="mp-kind-chip">
-                                                            {kind}
-                                                        </span>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        )
-                                    )}
-                                </div>
-
-                                <div className="mp-composer-actions">
-                                    {text ? (
-                                        <button
-                                            className="mp-ghost-btn"
-                                            type="button"
-                                            disabled={busy}
-                                            onClick={() => {
-                                                change("");
-                                                box.current?.focus();
-                                            }}
-                                        >
-                                            <X size={14} />
-                                            <span>清空</span>
-                                        </button>
-                                    ) : (
-                                        <button className="mp-ghost-btn" type="button" onClick={() => void paste()}>
-                                            <ClipboardPaste size={14} />
-                                            <span>一键粘贴</span>
-                                        </button>
-                                    )}
-
-                                    <button type="button" className="mp-primary" aria-busy={busy} disabled={busy || Boolean(text.trim() && invalid)} onClick={() => void submit()}>
-                                        {busy ? (
+                    <section className="mp-composer" data-state={composerState}>
+                        <textarea
+                            aria-label="作品分享链接或完整分享文案"
+                            aria-keyshortcuts="Control+Enter Meta+Enter"
+                            ref={box}
+                            rows={3}
+                            maxLength={2048}
+                            value={text}
+                            readOnly={busy}
+                            spellCheck={false}
+                            placeholder="粘贴作品链接或整段分享文案（抖音、小红书、B站、即梦AI等），按 Ctrl / ⌘ + Enter 解析无水印原片、图集或文案"
+                            onChange={(e) => change(e.target.value)}
+                            onKeyDown={(e) => {
+                                if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.nativeEvent.isComposing && !busy) {
+                                    e.preventDefault();
+                                    void submit();
+                                }
+                            }}
+                        />
+                        <div className="mp-composer-dock">
+                            <div className="mp-detect" aria-live="polite">
+                                {!text.trim() ? (
+                                    <span className="mp-fee-inline">
+                                        {price > 0 ? (
                                             <>
-                                                <Loader2 size={15} className="mp-spin" />
-                                                <span>正在解析…</span>
+                                                <CreditStar className="size-3.5" />
+                                                <span>{parseCredits(price)} 积分 / 次 · 失败不扣费</span>
                                             </>
-                                        ) : insufficient ? (
-                                            "积分不足，去充值"
-                                        ) : price > 0 ? (
-                                            `立即解析 · ${parseCredits(price)} 积分`
                                         ) : (
-                                            "免费解析"
+                                            "当前免费解析"
                                         )}
-                                    </button>
-                                </div>
+                                        <span className="mp-dot" aria-hidden="true">
+                                            ·
+                                        </span>
+                                        <span className="mp-help">视频 / 图集 / 实况 / 音频 / 文案 / 字幕</span>
+                                    </span>
+                                ) : invalid ? (
+                                    <span className="mp-warning">
+                                        <AlertCircle size={15} />
+                                        {invalid}
+                                    </span>
+                                ) : (
+                                    platform && (
+                                        <div className="mp-detected-group">
+                                            <span className="mp-identified">
+                                                <img width={18} height={18} src={platformIcon(platform.id)} alt="" />
+                                                <span>已识别 · {platform.name}</span>
+                                            </span>
+                                            <div className="mp-detected-kinds">
+                                                {platform.kinds.slice(0, 4).map((kind) => (
+                                                    <span key={kind} className="mp-kind-chip">
+                                                        {kind}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )
+                                )}
                             </div>
-                        </section>
 
-                        <div className="mp-subline">
-                            <span className="mp-help">{price > 0 ? "每次解析成功后扣费，失败不扣费" : "当前免费使用"}</span>
+                            <div className="mp-composer-actions">
+                                {text ? (
+                                    <button
+                                        className="mp-ghost-btn"
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => {
+                                            change("");
+                                            box.current?.focus();
+                                        }}
+                                    >
+                                        <X size={14} />
+                                        <span>清空</span>
+                                    </button>
+                                ) : (
+                                    <button className="mp-ghost-btn" type="button" onClick={() => void paste()}>
+                                        <ClipboardPaste size={14} />
+                                        <span>一键粘贴</span>
+                                    </button>
+                                )}
+
+                                <button type="button" className="mp-primary" aria-busy={busy} disabled={busy || Boolean(text.trim() && invalid)} onClick={() => void submit()}>
+                                    {busy ? (
+                                        <>
+                                            <Loader2 size={15} className="mp-spin" />
+                                            <span>正在解析…</span>
+                                        </>
+                                    ) : insufficient ? (
+                                        "积分不足，去充值"
+                                    ) : price > 0 ? (
+                                        `立即解析 · ${parseCredits(price)} 积分`
+                                    ) : (
+                                        "免费解析"
+                                    )}
+                                </button>
+                            </div>
                         </div>
-                    </>
+                    </section>
                 )}
 
                 {problem && (

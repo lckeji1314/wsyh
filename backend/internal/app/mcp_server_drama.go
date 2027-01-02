@@ -378,11 +378,11 @@ func (s *Service) executeDramaWork(ctx context.Context, work *model.MCPWorkActio
 	var result DramaSummary
 	switch work.ToolName {
 	case "drama_create":
-		result, err = s.createApprovedDrama(work.UserID, work.ID, *plan.drama.request, work.CapMicrocredits)
+		result, err = s.createApprovedDrama(work.UserID, work.ID, *plan.drama.request, work.CapMicrocredits, plan.drama.estimate)
 	case "drama_start":
-		result, err = s.startApprovedDrama(work.UserID, work.TargetID, work.ID, work.CapMicrocredits, plan.drama.production.Revision, plan.snapshot)
+		result, err = s.startApprovedDrama(work.UserID, work.TargetID, work.ID, work.CapMicrocredits, plan.drama.production.Revision, plan.snapshot, plan.drama.estimate)
 	case "drama_retry":
-		return s.retryApprovedDrama(work.UserID, work.TargetID, work.ID, plan.scope, work.CapMicrocredits, plan.drama.production.Revision, plan.snapshot)
+		return s.retryApprovedDrama(work.UserID, work.TargetID, work.ID, plan.scope, work.CapMicrocredits, plan.drama.production.Revision, plan.snapshot, plan.drama.estimate)
 	default:
 		return nil, BadAuthRequest("未知短剧操作")
 	}

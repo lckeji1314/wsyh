@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 
 import { createPrevisTransaction } from "../src/lib/canvas/previs/previs-gesture-transaction";
 import { isPrevisOutputSnapshotCurrent, mergePrevisOutputPreview, shouldReinitializePrevisSession, upsertPrevisSceneById } from "../src/lib/canvas/previs/previs-session";
-import { createPrevisScene } from "../src/lib/canvas/previs/previs-scene";
+import { createPrevisModel, createPrevisScene } from "../src/lib/canvas/previs/previs-scene";
+import { appendPrevisVersion, applyPrevisVersion, createPrevisVersion, previsVersionKey, type PrevisVersion, type PrevisVersionSources } from "../src/lib/canvas/previs/previs-scene-versions";
 import type { PrevisScene } from "../src/types/previs";
 
 function scene(id: string, title = id): PrevisScene {
@@ -236,5 +237,60 @@ describe("预览与持久变更的发布边界（A2/A3/A4 回归）", () => {
         expect(session.published.map((item) => item.title)).toEqual(["一次拖动", "一次拖动"]);
         expect(session.history).toHaveLength(1);
         expect(session.flushes).toEqual([1, 2]);
+    });
+});
+
+describe("本机场景版本与机位方案", () => {
+    test("同名场景按画布隔离，限量保存，超限单项不覆盖已有历史", () => {
+        expect(previsVersionKey("a", "b:c")).not.toBe(previsVersionKey("a:b", "c"));
+        expect(() => previsVersionKey(" ", "s")).toThrow();
+        const s = scene("s");
+        const entries = Array.from({ length: 15 }, (_, i) => createPrevisVersion(s, "camera", String(i)));
+        const saved = entries.reduce<PrevisVersion[]>((items, next) => appendPrevisVersion(items, next), []);
+        expect(saved).toHaveLength(12);
+        expect(saved[0].name).toBe("14");
+        const oversized = createPrevisVersion({ ...s, title: "景".repeat(1_500_000) }, "scene", "大场景");
+        expect(() => appendPrevisVersion(saved, oversized)).toThrow(/4 MB/);
+        expect(saved[0].name).toBe("14");
+        expect(() => applyPrevisVersion(scene("other"), saved[0])).toThrow(/当前场景/);
+    });
+
+    test("场景保存不携带签名地址，恢复核对资产并保留当前画布配对", () => {
+        const s = scene("s");
+        s.objects.push(createPrevisModel({ name: "自行车", assetId: "asset", storageKey: "resource:old", url: "https://example.invalid/a?signature=private" }));
+        s.shots[0].composition = { imageNodeId: "oldImage", videoNodeId: "oldVideo" };
+        const saved = createPrevisVersion(s, "scene", "骑行");
+        expect(JSON.stringify(saved)).not.toContain("private");
+        expect(JSON.stringify(saved)).not.toContain("oldVideo");
+        s.shots[0].composition = { imageNodeId: "image", videoNodeId: "video" };
+        s.objects[0].name = "改名";
+        const sources: PrevisVersionSources = { images: new Map(), library: new Set(), models: new Map() };
+        expect(() => applyPrevisVersion(s, saved, sources)).toThrow(/自行车/);
+        sources.models.set("asset", { storageKey: "resource:changed", url: "changed" });
+        expect(() => applyPrevisVersion(s, saved, sources)).toThrow(/更换/);
+        sources.models.set("asset", { storageKey: "resource:old", url: "fresh" });
+        const restored = applyPrevisVersion(s, saved, sources);
+        expect(restored.objects[0].name).toBe("演员 1");
+        expect(restored.objects[1].url).toBe("fresh");
+        expect(restored.shots[0].composition).toEqual(s.shots[0].composition);
+        expect(s.objects[0].name).toBe("改名");
+    });
+
+    test("复用机位保留原镜、运镜和路径归属，主体不存在时拒绝套用", () => {
+        const s = scene("s");
+        const camera = s.cameras[0];
+        camera.focusSubjectId = s.objects[0].id;
+        camera.keyframes = [{ id: camera.id + "-path-1", transform: camera.transform, time: 0 }];
+        camera.moves = [{ id: "move", technique: "push_in", start: 0, duration: 1 }];
+        const saved = createPrevisVersion(s, "camera", "推进");
+        s.shots.push({ ...s.shots[0], id: "second" });
+        s.activeShotId = "second";
+        const next = applyPrevisVersion(s, saved);
+        expect(next.shots[0].cameraId).toBe(camera.id);
+        expect(next.shots[1].cameraId).toBe(next.cameras[1].id);
+        expect(next.cameras[1].keyframes[0].id).toBe(next.cameras[1].id + "-path-1");
+        expect(next.cameras[1].moves?.[0].id).not.toBe("move");
+        expect(s.cameras).toHaveLength(1);
+        expect(() => applyPrevisVersion({ ...s, objects: [] }, saved)).toThrow(/目标/);
     });
 });

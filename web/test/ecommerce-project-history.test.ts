@@ -65,6 +65,18 @@ describe("电商项目恢复", () => {
         expect(projectPlan(project, "restore")?.images.map((image) => image.id)).toEqual(["failed-image", "success-image"]);
     });
 
+    test("Go 空事实列表的旧作品可查看，但不沿用已确认的生成签名", () => {
+        const plan = { images: [{ id: "first", taskId: "saved" }], confirmedFacts: null, uncertainFacts: null, qualityChecks: null, inputSignature: "old-authorized" };
+        const saved = projectPlan({ ...project, planJson: JSON.stringify(plan) }, "restore")!;
+        expect(saved.images[0].taskId).toBe("saved");
+        expect(saved.confirmedFacts).toEqual([]);
+        expect(saved.uncertainFacts).toEqual([]);
+        expect(saved.qualityChecks.join("")).toContain("重新策划");
+        expect(saved.inputSignature).toBe("");
+        const complete = { ...plan, confirmedFacts: [], uncertainFacts: [], qualityChecks: [] };
+        expect(projectPlan({ ...project, planJson: JSON.stringify(complete) }, "restore")?.inputSignature).toBe("old-authorized");
+    });
+
     test("损坏的图片不能进入工作区，历史卡片仍可使用商品封面", () => {
         for (const invalid of [null, false, [], {}, { id: " " }, { id: "slot", versions: [null] }]) {
             for (const plan of [{ images: [invalid] }, { images: [], previousImages: [invalid] }, { images: null, previousImages: [invalid] }]) {

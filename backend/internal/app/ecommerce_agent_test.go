@@ -148,6 +148,110 @@ func TestEcommerceAgentLiveTextUsesAdminChannelWithoutEnvKey(t *testing.T) {
 	}
 }
 
+func TestEcommerceAgentLivePlanSharesSelection(t *testing.T) {
+	svc, _ := mockEcommerceAgentService(t)
+	p, _ := ecommerceagent.PlatformFor("淘宝")
+	const method = "按购买问题选一个主卖点"
+	for _, fail := range []bool{false, true} {
+		t.Run(map[bool]string{true: "unavailable", false: "selected"}[fail], func(t *testing.T) {
+			var choices, plans atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Error(err)
+					return
+				}
+				var text strings.Builder
+				collectStrings(request, &text)
+				prompt := text.String()
+				reply := "{}"
+				if strings.Contains(prompt, "电商技能选择") {
+					choices.Add(1)
+					if !strings.Contains(prompt, "奶瓶") || !strings.Contains(prompt, "突出刻度") || strings.Contains(prompt, method) {
+						t.Error("unexpected selector request")
+					}
+					if fail {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					reply = `{"choices":[1]}`
+				} else {
+					if strings.Contains(prompt, method) == fail {
+						t.Error("unexpected live method")
+					}
+					if plans.Add(1) == 2 {
+						reply = "[]"
+					}
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": reply}}}})
+			}))
+			defer upstream.Close()
+			cfg := ecommerceProviderConfig{Mode: "live", TextBaseURL: upstream.URL, TextTimeout: 5 * time.Second, TextModel: "fixture"}
+			req := ecommerceagent.Request{Platform: "taobao", Query: "突出刻度", GenerateType: 101}
+			if note, err := svc.applyEcommerceAgentLivePlan(t.Context(), cfg, "user", "fixture", req, p, ecommerceagent.Brief{Category: "奶瓶"}, nil, []ecommerceagent.Page{{NeedText: true}}, map[string]any{}); err != nil || note != "" {
+				t.Fatalf("unexpected plan review: %q %v", note, err)
+			}
+			if choices.Load() != 1 || plans.Load() != 2 {
+				t.Fatalf("selector=%d plans=%d", choices.Load(), plans.Load())
+			}
+		})
+	}
+}
+
+func TestEcommerceAgentRevisionPreservesSellerPage(t *testing.T) {
+	req := ecommerceagent.Request{}
+	pages := []ecommerceagent.Page{{Index: 1, Role: "hero", Title: "已核实商品", AspectRatio: "1:1", Headline: "已确认标题"}}
+	proposal := ecommerceagent.Page{Index: 1, Role: "hero", Title: "未经确认", AspectRatio: "3:4", URL: "untrusted", ImagePrompt: "same product as reference image, identical shape/color/logo placement, white background"}
+	revised, err := revisedEcommerceAgentPages(req, pages, []ecommerceagent.Page{proposal})
+	if err != nil || revised[0].ImagePrompt != proposal.ImagePrompt || pages[0].ImagePrompt != "" || revised[0].Title != pages[0].Title || revised[0].URL != "" || revised[0].AspectRatio != pages[0].AspectRatio || revised[0].Headline != pages[0].Headline {
+		t.Fatalf("revision changed protected fields: %+v %v", revised, err)
+	}
+	for _, change := range []func(*ecommerceagent.Page){
+		func(p *ecommerceagent.Page) { p.Index = 2 },
+		func(p *ecommerceagent.Page) { p.Role = "detail" },
+		func(p *ecommerceagent.Page) { p.NegativePrompt = "https://example.test/x" },
+		func(p *ecommerceagent.Page) { p.ImagePrompt += " best seller" },
+	} {
+		unsafe := proposal
+		change(&unsafe)
+		if _, err := revisedEcommerceAgentPages(req, pages, []ecommerceagent.Page{unsafe}); err == nil {
+			t.Fatal("unsafe revision accepted")
+		}
+	}
+}
+
+func TestEcommerceAgentReviewDraftRefundsImageReservation(t *testing.T) {
+	svc, _ := mockEcommerceAgentService(t)
+	id, key := newID(), newID()
+	order, unit, err := svc.ecommerceAgentOrder("owner", id, key, ecommerceagent.Request{}, ecommerceConfig(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectID, project := ecommerceAgentProject("owner", "", "水杯")
+	run := &model.EcommerceAgentRun{ID: id, UserID: "owner", IdempotencyKey: key, ProjectID: projectID, BillingOrderID: order.ID, Status: "running", Mode: "mock", PageCount: 1, UnitMicrocredits: unit}
+	if err := svc.repo.CreateEcommerceAgentRun(run, project, order); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.MarkBillingRunning(order.ID); err != nil {
+		t.Fatal(err)
+	}
+	pages := []ecommerceagent.Page{{Index: 1, Role: "hero", Title: "主图", ImagePrompt: "待核对的商品稿"}}
+	if err := svc.saveEcommercePlanForReview(t.Context(), "other", id, pages, "需要复核"); err == nil {
+		t.Fatal("cross-account draft accepted")
+	}
+	if err := svc.saveEcommercePlanForReview(t.Context(), "owner", id, pages, "需要复核"); err != nil {
+		t.Fatal(err)
+	}
+	view, err := svc.EcommerceAgentTask("owner", id)
+	if err != nil || view.Run.Status != "failed" || view.Run.ErrorCode != "PLAN_REVIEW" || view.Run.SuccessPages != 0 || len(view.Pages) != 1 || view.Pages[0].Prompt != "待核对的商品稿" || view.Pages[0].URL != "" {
+		t.Fatalf("unverified draft not retained: %+v %v", view, err)
+	}
+	account, err := svc.repo.CreditAccount("owner")
+	if err != nil || account.AvailableMicrocredits != 1_000_000 || account.ReservedMicrocredits != 0 {
+		t.Fatalf("image reservation not refunded: %+v %v", account, err)
+	}
+}
+
 func TestEcommerceAgentLiveImageUsesConfiguredChannelModel(t *testing.T) {
 	svc, db := mockEcommerceAgentService(t)
 	t.Setenv("AI_MODE", "live")

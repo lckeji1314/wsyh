@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"sort"
 	"strings"
 	"time"
@@ -70,27 +69,17 @@ func (s *Service) enqueueCloudAgentTask(run *model.CloudAgentExecution, state *c
 	if err != nil {
 		return s.cloudAgentAdmissionError(run, state, media, err)
 	}
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
-	err = s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+	err = s.mutateCloudAgentWithStorageLock(s.runnerRepo(state), run, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 		if err := s.applyCloudAgentTaskAdmission(repo, run, state, req, media, prepared, task, prepare, policy, approvalID); err != nil {
 			return err
 		}
 		return cloudAgentSave(current, state)
 	})
-	return s.handleCloudAgentTaskMutationError(run, media, err)
+	return s.handleCloudAgentTaskMutationError(state.runnerCtx, run, media, err)
 }
 
 func (s *Service) cloudAgentRemainingBudget(run *model.CloudAgentExecution, state *cloudAgentRuntime) (int64, error) {
-	orders, err := s.repo.BillingOrdersByTaskIDs(run.UserID, state.TaskIDs)
-	if err != nil {
-		return 0, err
-	}
-	remaining := int64(math.Floor(state.Request.Budget.MaxCredits * float64(CreditScale)))
-	for _, order := range orders {
-		remaining -= order.AmountMicrocredits
-	}
-	return remaining, nil
+	return cloudAgentBudgetRemaining(s.repo, run.UserID, run.ID, state, "")
 }
 
 func (s *Service) cloudAgentAdmissionError(run *model.CloudAgentExecution, state *cloudAgentRuntime, media *cloudAgentMediaPlan, err error) error {
@@ -191,6 +180,9 @@ func (s *Service) finalizeCloudAgentTaskInput(run *model.CloudAgentExecution, st
 }
 
 func (s *Service) applyCloudAgentTaskAdmission(repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, req CreateTaskRequest, media *cloudAgentMediaPlan, prepared *cloudAgentPreparedMedia, task *model.Task, prepare *creationTaskPreparation, policy RuntimePolicySetting, approvalID string) error {
+	if err := cloudAgentCheckBudgetAdmission(repo, run, state, prepare.Order); err != nil {
+		return err
+	}
 	if media != nil {
 		canvas, err := repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
 		if err != nil {
@@ -203,7 +195,7 @@ func (s *Service) applyCloudAgentTaskAdmission(repo *repository.Repository, run 
 		if err := validateCloudAgentPreparedAdmission(repo, run.UserID, prepared, task, prepare.Order, doc, media.Args); err != nil {
 			return err
 		}
-		if err := createCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, media, task, policy, cloudAgentCanvasEventRecorder(run.ID, state)); err != nil {
+		if err := createCloudAgentMediaNode(repoForAgentTarget(repo, state), run.UserID, state.Request.CanvasID, media, task, policy, cloudAgentCanvasEventRecorder(run.ID, state)); err != nil {
 			return err
 		}
 	}
@@ -257,7 +249,10 @@ func transferCloudAgentPreparedLeases(repo *repository.Repository, run *model.Cl
 	return repo.UpsertCloudAgentResourceLeases(run.UserID, run.ID, "task:"+taskID, ids, prepared.Quote.ExpiresAt)
 }
 
-func (s *Service) handleCloudAgentTaskMutationError(run *model.CloudAgentExecution, media *cloudAgentMediaPlan, err error) error {
+func (s *Service) handleCloudAgentTaskMutationError(ctx context.Context, run *model.CloudAgentExecution, media *cloudAgentMediaPlan, err error) error {
+	if errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+		return err
+	}
 	if err != nil && media != nil {
 		// Rollback may have happened after checkpoint edits. Reload before recording
 		// a tool failure; never turn a stale worker revision into a second result.
@@ -269,6 +264,7 @@ func (s *Service) handleCloudAgentTaskMutationError(run *model.CloudAgentExecuti
 		if decodeErr != nil {
 			return decodeErr
 		}
+		fresh.runnerCtx = ctx
 		return s.cloudAgentMediaError(latest, &fresh, "admission", false, false, err)
 	}
 	return err
@@ -283,7 +279,7 @@ func cloudAgentMediaAdmissionFailureMessage(err error) string {
 }
 
 func (s *Service) cloudAgentMediaError(run *model.CloudAgentExecution, state *cloudAgentRuntime, phase string, submitted, terminal bool, err error) error {
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+	return s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		if state.CallIndex < 0 || state.CallIndex >= len(state.Calls) {
 			current.Status = "failed"
 			state.event(run.ID, "run_failed", map[string]any{"text": "Agent 媒体调用状态无效，本轮已停止"})
@@ -359,14 +355,13 @@ func (s *Service) advanceCloudAgentMedia(run *model.CloudAgentExecution, state *
 		if err := json.Unmarshal([]byte(call.Function.Arguments), &target); err != nil || validateCloudAgentID(target.NodeID, "生成节点ID", 80) != nil {
 			return s.cloudAgentMediaError(run, state, "completion", true, true, BadAuthRequest("已提交媒体任务的目标节点记录无效，未回写画布"))
 		}
-		s.storageMu.Lock()
-		defer s.storageMu.Unlock()
-		return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+		probe := s.probeAgentDelivery(task)
+		return s.mutateCloudAgentWithStorageLock(s.runnerRepo(state), run, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 			before, readErr := repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
-			nodeID, writeErr := completeCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, target.NodeID, task, policy)
+			nodeID, writeErr := completeCloudAgentMediaNode(repoForAgentTarget(repo, state), run.UserID, state.Request.CanvasID, target.NodeID, task, policy)
 			if writeErr != nil {
 				var appErr *AppError
-				if !errors.Is(writeErr, gorm.ErrRecordNotFound) && !(errors.As(writeErr, &appErr) && (appErr.Status == 400 || appErr.Status == 409)) {
+				if !errors.Is(writeErr, gorm.ErrRecordNotFound) && !(errors.As(writeErr, &appErr) && (appErr.Status == 400 || appErr.Status == 409 || appErr.Status == 403)) {
 					return writeErr // Retry persistence, never resubmit the billed generation.
 				}
 			}
@@ -422,10 +417,9 @@ func (s *Service) advanceCloudAgentMedia(run *model.CloudAgentExecution, state *
 			if err := repo.UpdateTaskExecutionDiagnostic(run.UserID, task.ID, task.ExecutionDiagnosticJSON); err != nil {
 				return err
 			}
-			// A billed generation failure is a tool result, not a dead run: the
-			// model must still be able to tell the user what happened. Only a
-			// canvas write that cannot land is terminal for the whole turn.
-			if writeErr != nil {
+			s.recordAgentMediaDelivery(repo, run, state, call, task, target.NodeID, probe, toolErr, result)
+			// A planned item can fail locally. Keep independent steps available.
+			if writeErr != nil && len(state.Plan) == 0 {
 				if current.Status != "cancelled" {
 					current.Status = "failed"
 				}
@@ -438,6 +432,11 @@ func (s *Service) advanceCloudAgentMedia(run *model.CloudAgentExecution, state *
 			}
 			cloudAgentToolResult(run.ID, state, call, result, toolErr)
 			state.MediaTaskID = ""
+			// Persist the handoff with the receipt: a crash before the next
+			// coordinator starts cannot turn this into a fresh purchase.
+			if !cloudAgentRunTerminal(current.Status) && cloudAgentMediaHandoffOwned(state.runnerCtx, run.ID) {
+				state.PiResumePrompt = cloudAgentMediaHandoffPrompt(state, task)
+			}
 			return cloudAgentSave(current, state)
 		})
 	}
@@ -456,10 +455,10 @@ func (s *Service) DecideCloudAgentApproval(userID, id, approvalID, decision, rea
 	if len(mediaSettings) == 1 {
 		settings = mediaSettings[0]
 	}
-	return s.decideCloudAgentApproval(userID, id, approvalID, decision, reason, settings)
+	return s.decideCloudAgentApproval(userID, id, approvalID, decision, reason, settings, false)
 }
 
-func (s *Service) decideCloudAgentApproval(userID, id, approvalID, decision, reason string, settings *CloudAgentMediaSettings) error {
+func (s *Service) decideCloudAgentApproval(userID, id, approvalID, decision, reason string, settings *CloudAgentMediaSettings, script bool) error {
 	// Resource leases are a protection mechanism only. Expiry cleanup is safe to
 	// run on the control-plane path and never changes the approval decision.
 	if err := s.repo.ReleaseExpiredCloudAgentResourceLeases(time.Now().UTC()); err != nil {
@@ -508,6 +507,12 @@ func (s *Service) decideCloudAgentApproval(userID, id, approvalID, decision, rea
 			defer s.releaseCloudAgentApprovalFollowUp(key)
 		}
 	}
+	// 拒绝会清空 state.Approval，先保留脚本卡片用于记录用户拒绝的运行元数据。
+	var rejectedScriptCard *skillScriptCard
+	if decision == "reject" && state.Approval != nil && state.Approval.Call.Function.Name == agenttool.SkillScript && state.Approval.Preview.SkillScript != nil {
+		card := *state.Approval.Preview.SkillScript
+		rejectedScriptCard = &card
+	}
 	// 只在记录审批决定的这次写入期间持锁：随后的工具执行（advanceCloudAgentTool）
 	// 会自己获取 storageMu，持锁到函数返回会造成自锁。旧 Pi 会话退出前仍可能
 	// 写入最后一个事件，因此审批决定采用重读后 CAS 重试。
@@ -534,81 +539,150 @@ func (s *Service) decideCloudAgentApproval(userID, id, approvalID, decision, rea
 				return creationConflict("审批不存在或已过期")
 			}
 		}
-		err = func() error {
-			s.storageMu.Lock()
-			defer s.storageMu.Unlock()
-			return s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-				if settings != nil {
-					if err := s.updateCloudAgentMediaApproval(repo, run, &state, *settings); err != nil {
-						return err
-					}
+		if err := validateSkillScriptDecision(state.Approval, decision, script); err != nil {
+			return err
+		}
+		var edit cloudAgentApprovalEdit
+		if settings != nil {
+			edit, err = s.prepareCloudAgentMediaApprovalEdit(run, &state, *settings)
+			if err != nil {
+				return err
+			}
+		}
+		err = s.mutateCloudAgentWithStorageLock(s.repo, run, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+			if edit != nil {
+				if err := edit(repo); err != nil {
+					return err
 				}
-				state.Approval.Decision = decision
-				state.Approval.Reason = reason
-				state.Decisions[approvalID] = decision
-				if settings != nil {
-					if state.DecisionSettings == nil {
-						state.DecisionSettings = map[string]string{}
-					}
-					state.DecisionSettings[approvalID] = creationHash(settings)
+			}
+			state.Approval.Decision = decision
+			state.Approval.Reason = reason
+			state.Decisions[approvalID] = decision
+			if settings != nil {
+				if state.DecisionSettings == nil {
+					state.DecisionSettings = map[string]string{}
 				}
-				if decision == "approve" && state.Approval.Prepared != nil {
-					if state.DecisionPreparedHashes == nil {
-						state.DecisionPreparedHashes = map[string]string{}
-					}
+				state.DecisionSettings[approvalID] = creationHash(settings)
+			}
+			if card := state.Approval.Preview.SkillScript; decision == "approve" && (state.Approval.Prepared != nil || card != nil) {
+				if state.DecisionPreparedHashes == nil {
+					state.DecisionPreparedHashes = map[string]string{}
+				}
+				if card != nil {
+					state.DecisionPreparedHashes[approvalID] = card.Confirmation
+				} else {
 					state.DecisionPreparedHashes[approvalID] = state.Approval.Prepared.Hash
 				}
-				if decision == "reject" {
-					// Rejection is a user control-plane decision, not a failed tool
-					// invocation. Make it terminal before the scheduler can advance the
-					// pending call; no tool result, canvas mutation, generation task or
-					// follow-up model request may be produced from this decision.
-					rejectionText := "已拒绝本次操作，本次操作未执行。"
-					rejectionEndText := "本轮已结束：已拒绝本次操作"
-					if state.Approval != nil && cloudAgentMediaTool(state.Approval.Call.Function.Name) {
-						rejectionText = "已拒绝本次生成，草稿节点仍保留在画布中；未提交任务、未产生扣费。你可以继续编辑后重新申请。"
-						rejectionEndText = "本轮已结束：已拒绝本次生成"
-					}
-					current.Status = "rejected"
-					current.FailureMessage = ""
-					state.Approval = nil
-					if state.MediaBatch != nil && state.MediaBatch.ID == approvalID {
-						// 被拒绝的批次从未提交任务；草稿节点保留在画布上，批次状态直接丢弃。
-						state.MediaBatch = nil
-					}
-					cloudAgentDropInterjections(id, rejectionEndText, &state)
-					state.event(id, "approval_decided", map[string]any{
-						"approvalId": approvalID,
-						"decision":   decision,
-						"reason":     reason,
-						"text":       rejectionText,
-					})
-					if err := repo.ReleaseCloudAgentResourceLeases(userID, approvalID); err != nil {
-						return err
-					}
-					return cloudAgentSave(current, &state)
+			}
+			if decision == "reject" {
+				// Rejection is a user control-plane decision, not a failed tool
+				// invocation. Make it terminal before the scheduler can advance the
+				// pending call; no tool result, canvas mutation, generation task or
+				// follow-up model request may be produced from this decision.
+				rejectionText := "已拒绝本次操作，本次操作未执行。"
+				rejectionEndText := "本轮已结束：已拒绝本次操作"
+				if state.Approval != nil && cloudAgentMediaTool(state.Approval.Call.Function.Name) {
+					rejectionText = "已拒绝本次生成，草稿节点仍保留在画布中；未提交任务、未产生扣费。你可以继续编辑后重新申请。"
+					rejectionEndText = "本轮已结束：已拒绝本次生成"
 				}
-				current.Status = "running"
-				payload := map[string]any{"approvalId": approvalID, "decision": decision, "arguments": json.RawMessage(state.Approval.Call.Function.Arguments), "preview": state.Approval.Preview, "modelName": state.Approval.ModelName}
-				if state.Approval.Prepared != nil {
-					payload["preparedHash"] = state.Approval.Prepared.Hash
-					payload["generationId"] = state.Approval.Prepared.GenerationID
+				current.Status = "rejected"
+				current.FailureMessage = ""
+				state.Approval = nil
+				if state.MediaBatch != nil && state.MediaBatch.ID == approvalID {
+					// 被拒绝的批次从未提交任务；草稿节点保留在画布上，批次状态直接丢弃。
+					state.MediaBatch = nil
 				}
-				state.event(id, "approval_decided", payload)
+				cloudAgentDropInterjections(id, rejectionEndText, &state)
+				state.event(id, "approval_decided", map[string]any{
+					"recovery":   cloudAgentStopRecovery("approval_rejected"),
+					"approvalId": approvalID,
+					"decision":   decision,
+					"reason":     reason,
+					"text":       rejectionText,
+				})
+				if err := repo.ReleaseCloudAgentResourceLeases(userID, approvalID); err != nil {
+					return err
+				}
 				return cloudAgentSave(current, &state)
-			})
-		}()
+			}
+			current.Status = "running"
+			payload := map[string]any{"approvalId": approvalID, "decision": decision, "arguments": json.RawMessage(state.Approval.Call.Function.Arguments), "preview": state.Approval.Preview, "modelName": state.Approval.ModelName}
+			if state.Approval.Prepared != nil {
+				payload["preparedHash"] = state.Approval.Prepared.Hash
+				payload["generationId"] = state.Approval.Prepared.GenerationID
+			}
+			if state.Approval.Call.Function.Name == agenttool.SkillScript {
+				delete(payload, "arguments")
+				delete(payload, "preview")
+			}
+			state.event(id, "approval_decided", payload)
+			return cloudAgentSave(current, &state)
+		})
 		if !errors.Is(err, repository.ErrCreationConflict) {
 			break
 		}
 	}
-	if err != nil || decision != "approve" || !followUp {
+	if err != nil {
 		return err
+	}
+	if decision == "reject" {
+		if rejectedScriptCard != nil {
+			s.recordSkillScriptRejected(run, approvalID, *rejectedScriptCard)
+		}
+		return nil
+	}
+	if !followUp {
+		return nil
 	}
 	return s.continueApprovedCloudAgentCall(userID, id, approvalID)
 }
 
+// Legacy synchronous /tool calls return directly to their Pi session. Only a
+// background waiter holding the current run may arrange another model turn.
+func cloudAgentMediaHandoffOwned(ctx context.Context, runID string) bool {
+	id, token, bound := repository.CloudAgentRunnerFromContext(ctx)
+	if !bound || id != runID || token == "" {
+		return false
+	}
+	h, _ := ctx.Value(cloudAgentHandoffKey{}).(*cloudAgentHandoff)
+	return h != nil
+}
+
+func cloudAgentMediaHandoffPrompt(state *cloudAgentRuntime, task *model.Task) string {
+	approved := task.ApprovalID != "" && state.Decisions[task.ApprovalID] == "approve"
+	if task.Status != model.TaskStatusSucceeded {
+		if approved {
+			return "用户已批准该操作，但媒体任务未成功完成。请根据工具结果告知用户，不要重复提交该操作。"
+		}
+		return "媒体任务未成功完成。请根据原任务回执告知用户，不要重复提交该操作。"
+	}
+	if approved {
+		return cloudAgentApprovalResumePrompt(state)
+	}
+	prompt := "已提交的媒体任务已结束。请根据原任务回执和交付核验结果继续，不要重复提交该操作。"
+	if receipt, ok := cloudAgentLastToolReceipt(state); ok {
+		prompt += "\n" + receipt
+	}
+	if state.CallIndex < len(state.Calls) {
+		prompt += "\n请核对同批其余调用的真实回执，只继续尚未执行且仍需完成的步骤。"
+	}
+	return prompt
+}
+
 func (s *Service) finishApprovedCloudAgentMedia(ctx context.Context, userID, id, mediaTaskID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Recovery can have selected an older media step just before a different
+	// instance finished it. A stale waiter must not settle a later generation.
+	repo := s.repo.WithContext(ctx)
+	run, err := repo.CloudAgent(userID, id)
+	if err != nil {
+		return err
+	}
+	if run.MediaTaskID != mediaTaskID || mediaTaskID == "" {
+		return nil
+	}
 	mediaTask, err := s.waitCloudAgentTask(ctx, mediaTaskID)
 	if err != nil && ctx.Err() != nil {
 		// 服务停机或等待被取消：不能继续回写和恢复运行时，否则正在排空的进程会重新拉起 Agent。
@@ -617,28 +691,35 @@ func (s *Service) finishApprovedCloudAgentMedia(ctx context.Context, userID, id,
 	}
 	if mediaTask == nil {
 		// 失败的任务也要回写（记录工具失败并释放 MediaTaskID）；只有读不到任务才中止。
-		if mediaTask, err = s.repo.Task(mediaTaskID); err != nil {
+		if mediaTask, err = repo.TaskForUser(userID, mediaTaskID); err != nil {
 			return err
 		}
 	}
-	if err = s.settleCloudAgentMedia(userID, id); err != nil {
-		return err
+	if mediaTask.UserID != userID || mediaTask.ID != mediaTaskID || mediaTask.AgentRunID != id || mediaTask.ProjectID != run.CanvasID {
+		return errors.New("媒体回执与原运行归属不一致")
 	}
-	latest, err := s.repo.CloudAgent(userID, id)
-	if err != nil {
-		return err
-	}
-	if cloudAgentRunTerminal(latest.Status) {
+	if !cloudAgentTaskTerminal(mediaTask.Status) {
+		// A retry may have requeued the same task between status and receipt.
 		return nil
 	}
-	state, err := cloudAgentDecode(latest)
+	run, err = repo.CloudAgent(userID, id)
+	if err != nil || run.MediaTaskID != mediaTaskID {
+		return err
+	}
+	if err = s.settleCloudAgentMediaContext(ctx, userID, id); err != nil {
+		return err
+	}
+	latest, err := repo.CloudAgent(userID, id)
 	if err != nil {
 		return err
 	}
-	if mediaTask.Status != model.TaskStatusSucceeded {
-		state.PiResumePrompt = "用户已批准该操作，但媒体任务未成功完成。请根据工具结果告知用户，不要重复提交该操作。"
+	if cloudAgentRunTerminal(latest.Status) || latest.MediaTaskID != "" || !cloudAgentMediaHandoffOwned(ctx, id) {
+		return nil
 	}
-	return s.resumeCloudAgentAfterApproval(userID, id, &state)
+	// The result and prompt already committed in the same checkpoint. Avoid
+	// another CAS that could overwrite a newer user interjection.
+	afterCloudAgentHandoff(ctx, func() { s.resumeCloudAgentPi(userID, id) })
+	return nil
 }
 
 // cloudAgentApprovalResumePrompt 构造审批恢复后的续跑提示。
@@ -650,6 +731,9 @@ func (s *Service) finishApprovedCloudAgentMedia(ctx context.Context, userID, id,
 // 直接装进恢复提示，模型就有了继续操作所需的最新状态；同批排在审批之后被中止的调用也
 // 一并说明，避免恢复后发出空回合。
 func cloudAgentApprovalResumePrompt(state *cloudAgentRuntime) string {
+	if state != nil && state.CallIndex > 0 && state.CallIndex <= len(state.Calls) && state.Calls[state.CallIndex-1].Function.Name == agenttool.SkillScript {
+		return cloudAgentSkillScriptResumePrompt(state)
+	}
 	if reason, ok := cloudAgentLastAdmissionFailure(state); ok {
 		prompt := "用户已批准刚才等待审批的生成，但提交前校验未通过：" + reason +
 			"\n这次没有提交任务，也没有扣费。需要继续时按原因修正参数或重新读取后再调用一次，新的调用仍会等用户审批；不再需要就向用户说明原因。"
@@ -782,24 +866,35 @@ func cloudAgentReceiptClip(content string) string {
 }
 
 func (s *Service) resumeCloudAgentAfterApproval(userID, id string, state *cloudAgentRuntime) error {
+	ctx := state.runnerCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if state.PiResumePrompt == "" {
 		state.PiResumePrompt = cloudAgentApprovalResumePrompt(state)
 	}
-	if err := s.saveCloudAgentPiResumePrompt(userID, id, state.PiResumePrompt); err != nil {
+	if err := s.saveCloudAgentPiResumePromptContext(ctx, userID, id, state.PiResumePrompt); err != nil {
 		return err
 	}
-	s.resumeCloudAgentPi(userID, id)
+	afterCloudAgentHandoff(ctx, func() { s.resumeCloudAgentPi(userID, id) })
 	return nil
 }
 
 // saveCloudAgentPiResumePrompt 只合并恢复提示词，不覆盖其它并发写入的字段。
 func (s *Service) saveCloudAgentPiResumePrompt(userID, id, prompt string) error {
+	return s.saveCloudAgentPiResumePromptContext(context.Background(), userID, id, prompt)
+}
+
+func (s *Service) saveCloudAgentPiResumePromptContext(ctx context.Context, userID, id, prompt string) error {
 	for attempt := 0; attempt < 8; attempt++ {
 		run, err := s.repo.CloudAgent(userID, id)
 		if err != nil {
 			return err
 		}
-		err = s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		err = s.repo.WithCloudAgentRunnerContext(ctx).MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 			if cloudAgentRunTerminal(current.Status) {
 				return nil
 			}
@@ -860,24 +955,44 @@ func (s *Service) CancelCloudAgent(ctx context.Context, userID, id string) error
 		// Persist intent independently of the transcript. Retrying also repairs
 		// legacy cancelled rows that crashed before cancelling their children.
 		state, decodeErr := cloudAgentDecode(run)
+		if decodeErr != nil {
+			// A corrupted transcript cannot confer authority. Recover only
+			// the immutable request from this exact non-billable carrier.
+			if _, initial, readErr := s.cloudAgentTask(userID, id); readErr == nil {
+				state.Request = initial.Request
+			}
+		}
+		if run.Status == "cancelled" && state.Request.Production != nil {
+			// A repeated click on an old run must not pause a resumed work.
+			return s.finishCloudAgentCleanup(ctx, run)
+		}
 		mediaContinues := false
 		if decodeErr == nil && state.MediaTaskID != "" {
 			if mediaTask, readErr := s.repo.TaskForUser(userID, state.MediaTaskID); readErr == nil {
 				mediaContinues = s.cloudAgentMediaContinuesAfterStop(&model.CloudAgentExecution{Status: "cancelled"}, mediaTask)
 			}
 		}
-		err = s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		err = s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, tx *repository.Repository) error {
 			firstCancellation := current.Status != "cancelled"
+			if firstCancellation {
+				if err := pauseCancelledProduction(tx, current, &state); err != nil {
+					return err
+				}
+			}
 			current.Status = "cancelled"
 			current.CleanupPending = true
 			if decodeErr == nil {
 				current.CanvasID, current.ActiveTaskID, current.MediaTaskID = state.Request.CanvasID, state.ActiveTaskID, state.MediaTaskID
 				if firstCancellation {
 					text := "已停止本轮，正在取消尚未提交的任务"
+					if state.Request.Production != nil {
+						text = "已停止本轮和后续制作，已提交的作业按原订单核对。"
+					}
 					if mediaContinues {
 						text = "已停止本轮，Agent 不再继续操作；已提交的生成任务已开始计费，会继续完成并回写画布"
 					}
-					state.event(id, "run_cancelled", map[string]any{"source": "user_request", "activeTaskId": state.ActiveTaskID, "mediaTaskId": state.MediaTaskID, "mediaContinues": mediaContinues, "text": text})
+					state.cancelSubagents(id)
+					state.event(id, "run_cancelled", map[string]any{"source": "user_request", "activeTaskId": state.ActiveTaskID, "mediaTaskId": state.MediaTaskID, "mediaContinues": mediaContinues, "text": text, "recovery": cloudAgentStopRecovery("user_cancelled")})
 					cloudAgentDropInterjections(id, "本轮已结束：用户已取消本轮", &state)
 					if saveErr := cloudAgentSave(current, &state); saveErr != nil {
 						// Cancellation must still work if the transcript is oversized.
@@ -891,7 +1006,16 @@ func (s *Service) CancelCloudAgent(ctx context.Context, userID, id string) error
 		})
 		if agentStorageCapacityError(err) {
 			// Stopping a run must not require more transcript quota.
-			err = s.repo.MarkCloudAgentCancelled(userID, id, run.Revision)
+			if state.Request.Production == nil {
+				err = s.repo.MarkCloudAgentCancelled(userID, id, run.Revision)
+			} else {
+				err = s.repo.Transaction(func(tx *repository.Repository) error {
+					if e := tx.MarkCloudAgentCancelled(userID, id, run.Revision); e != nil {
+						return e
+					}
+					return pauseCancelledProduction(tx, run, &state)
+				})
+			}
 		}
 		if errors.Is(err, repository.ErrCreationConflict) {
 			continue
@@ -907,9 +1031,20 @@ func (s *Service) CancelCloudAgent(ctx context.Context, userID, id string) error
 	// Publish cancellation before interrupting the process. A dying runner must
 	// observe the durable terminal state rather than mark this user stop failed.
 	s.stopCloudAgentPi(id)
-	latest, err := s.repo.CloudAgent(userID, id)
-	if err != nil {
-		return err
+	// A waiter may checkpoint the terminal media result between the read
+	// and cleanup CAS. Only retry the idempotent cleanup of this same run,
+	// never the tool, charge or original cancellation decision.
+	for attempt := 0; attempt < 8; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		latest, err := s.repo.CloudAgent(userID, id)
+		if err != nil {
+			return err
+		}
+		if err = s.finishCloudAgentCleanup(ctx, latest); !errors.Is(err, repository.ErrCreationConflict) {
+			return err
+		}
 	}
-	return s.finishCloudAgentCleanup(ctx, latest)
+	return repository.ErrCreationConflict
 }

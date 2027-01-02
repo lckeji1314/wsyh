@@ -108,12 +108,12 @@ func TestPaymentRegistryFailsClosedWhenOfficialPackagesAreMissing(t *testing.T) 
 
 func TestTopupProductCreditAmountStaysWithinSafeLimit(t *testing.T) {
 	if _, err := topupProductFromRequest("product", "admin", TopupProductRequest{
-		Name: "过大积分商品", AmountFen: 1, CreditsMicrocredits: maxTopupCreditsMicrocredits + 1,
+		Name: "过大积分商品", Kind: model.TopupProductKindCredits, AmountFen: 1, CreditsMicrocredits: maxTopupCreditsMicrocredits + 1,
 	}); err == nil {
 		t.Fatal("expected oversized top-up credits to be rejected")
 	}
 	if _, err := topupProductFromRequest("product", "admin", TopupProductRequest{
-		Name: "有效积分商品", AmountFen: 1, CreditsMicrocredits: maxTopupCreditsMicrocredits,
+		Name: "有效积分商品", Kind: model.TopupProductKindCredits, AmountFen: 1, CreditsMicrocredits: maxTopupCreditsMicrocredits,
 	}); err != nil {
 		t.Fatalf("maximum safe top-up credits: %v", err)
 	}
@@ -122,15 +122,14 @@ func TestTopupProductCreditAmountStaysWithinSafeLimit(t *testing.T) {
 func TestTopupProductMarketingAndBonusValidation(t *testing.T) {
 	base := TopupProductRequest{
 		Name: "套餐", Kind: model.TopupProductKindCredits, AmountFen: 100, Currency: "CNY",
-		ReferenceAmountFen: 200, PromotionDisplay: model.TopupPromotionDiscount,
-		BadgeText: "推荐", BadgeColor: "#a17fc3", Featured: true,
-		CardTheme: "VIP", Subtitle: "约可生成 150 条高清短剧镜头",
-		Perks:       []string{"全模型通用", "赠金立即到账", "支持开票"},
-		UrgencyText: "限时加赠", ShowUnitValue: true,
+		ReferenceAmountFen: 200, BadgeText: "推荐", CardTheme: model.TopupCardThemePopular, Featured: true,
+		Subtitle: "高频创作者", UsageEstimate: "约可生成 150 条高清短剧镜头",
+		UrgencyText: "跨年特惠仅限 66 份", ShowUnitValue: true,
+		Perks:               []string{"全模型通用", "赠金立即到账", "支持开票"},
 		CreditsMicrocredits: 120_000_000, BonusCreditsMicrocredits: 20_000_000,
 	}
 	product, err := topupProductFromRequest("id", "admin", base)
-	if err != nil || product.Revision != 1 || product.BadgeColor != "#A17FC3" || product.CreditsMicrocredits != 120_000_000 || product.CardTheme != model.TopupCardThemeVIP || len(product.Perks) != 3 || !product.ShowUnitValue {
+	if err != nil || product.Revision != 1 || product.BadgeText != base.BadgeText || product.CardTheme != model.TopupCardThemePopular || !product.Featured || product.CreditsMicrocredits != 120_000_000 || product.Subtitle != base.Subtitle || product.UsageEstimate != base.UsageEstimate || product.UrgencyText != base.UrgencyText || !product.ShowUnitValue || len(product.Perks) != 3 {
 		t.Fatalf("product=%+v err=%v", product, err)
 	}
 	for _, tc := range []struct {
@@ -141,18 +140,19 @@ func TestTopupProductMarketingAndBonusValidation(t *testing.T) {
 		{"negative_bonus", func(r *TopupProductRequest) { r.BonusCreditsMicrocredits = -1 }},
 		{"wrong_bonus_kind", func(r *TopupProductRequest) { r.BonusStorageBytes = 1 << 30 }},
 		{"low_reference", func(r *TopupProductRequest) { r.ReferenceAmountFen = 99 }},
-		{"no_discount", func(r *TopupProductRequest) { r.ReferenceAmountFen = r.AmountFen }},
-		{"unknown_display", func(r *TopupProductRequest) { r.PromotionDisplay = "other" }},
+		{"missing_kind", func(r *TopupProductRequest) { r.Kind = "" }},
+		{"unknown_kind", func(r *TopupProductRequest) { r.Kind = "unknown" }},
+		{"invalid_card_theme", func(r *TopupProductRequest) { r.CardTheme = "neon" }},
 		{"long_badge", func(r *TopupProductRequest) { r.BadgeText = strings.Repeat("字", 13) }},
-		{"invalid_color", func(r *TopupProductRequest) { r.BadgeColor = "#FFF" }},
-		{"alpha_color", func(r *TopupProductRequest) { r.BadgeColor = "#12345678" }},
-		{"missing_color", func(r *TopupProductRequest) { r.BadgeColor = "" }},
-		{"invalid_theme", func(r *TopupProductRequest) { r.CardTheme = "diamond" }},
-		{"long_subtitle", func(r *TopupProductRequest) { r.Subtitle = strings.Repeat("字", 61) }},
+		{"newline_badge", func(r *TopupProductRequest) { r.BadgeText = "第一行\n第二行" }},
+		{"long_subtitle", func(r *TopupProductRequest) { r.Subtitle = strings.Repeat("字", 49) }},
 		{"newline_subtitle", func(r *TopupProductRequest) { r.Subtitle = "第一行\n第二行" }},
 		{"too_many_perks", func(r *TopupProductRequest) { r.Perks = []string{"1", "2", "3", "4", "5"} }},
 		{"long_perk", func(r *TopupProductRequest) { r.Perks = []string{strings.Repeat("益", 25)} }},
-		{"long_urgency", func(r *TopupProductRequest) { r.UrgencyText = strings.Repeat("促", 25) }},
+		{"long_usage_estimate", func(r *TopupProductRequest) { r.UsageEstimate = strings.Repeat("镜", 29) }},
+		{"newline_usage_estimate", func(r *TopupProductRequest) { r.UsageEstimate = "第一行\n第二行" }},
+		{"long_urgency_text", func(r *TopupProductRequest) { r.UrgencyText = strings.Repeat("限", 29) }},
+		{"newline_urgency_text", func(r *TopupProductRequest) { r.UrgencyText = "第一行\n第二行" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input := base
@@ -162,8 +162,18 @@ func TestTopupProductMarketingAndBonusValidation(t *testing.T) {
 			}
 		})
 	}
+	boundary := base
+	boundary.ReferenceAmountFen = base.AmountFen
+	boundary.CardTheme = ""
+	boundary.ShowUnitValue = false
+	boundary.Subtitle = strings.Repeat("字", 48)
+	boundary.UsageEstimate = strings.Repeat("镜", 28)
+	boundary.UrgencyText = strings.Repeat("限", 28)
+	if built, err := topupProductFromRequest("id", "admin", boundary); err != nil || built.CardTheme != model.TopupCardThemeStandard || built.ShowUnitValue {
+		t.Fatalf("valid display limits rejected: product=%+v err=%v", built, err)
+	}
 	storage := TopupProductRequest{Name: "存储", Kind: model.TopupProductKindStorage, AmountFen: 100, Currency: "CNY", StorageBytes: 12 << 30, BonusStorageBytes: 2 << 30, StorageDurationDays: 31}
-	if product, err := topupProductFromRequest("storage", "admin", storage); err != nil || product.StorageBytes != 12<<30 || product.BonusStorageBytes != 2<<30 || product.PromotionDisplay != model.TopupPromotionNone {
+	if product, err := topupProductFromRequest("storage", "admin", storage); err != nil || product.StorageBytes != 12<<30 || product.BonusStorageBytes != 2<<30 || product.ReferenceAmountFen != 0 || product.CardTheme != model.TopupCardThemeStandard || product.ShowUnitValue {
 		t.Fatalf("storage=%+v err=%v", product, err)
 	}
 	storage.BonusStorageBytes = storage.StorageBytes

@@ -29,6 +29,7 @@ const (
 	FeatureEcommerce             = "ecommerce"
 	FeatureEcommerceVideo        = "ecommerceVideo"
 	FeatureLocalBridge           = "localBridge"
+	FeatureSkillScript           = "skillScript"
 )
 
 type FeatureAvailability struct {
@@ -46,6 +47,7 @@ type FeatureAvailability struct {
 	EcommerceEnabled             bool `json:"ecommerceEnabled"`
 	EcommerceVideoEnabled        bool `json:"ecommerceVideoEnabled"`
 	LocalBridgeEnabled           bool `json:"localBridgeEnabled"`
+	SkillScriptEnabled           bool `json:"skillScriptEnabled"`
 }
 
 type PublicFeatureAvailability struct {
@@ -72,6 +74,8 @@ func DefaultFeatureAvailability() FeatureAvailability {
 		EcommerceEnabled:             false,
 		EcommerceVideoEnabled:        false,
 		LocalBridgeEnabled:           false,
+		// 旧配置中可能存有 true。读写和权限判断都按暂停处理。
+		SkillScriptEnabled: false,
 	}
 }
 
@@ -94,6 +98,7 @@ func (s *Service) UpdateFeatureAvailability(actor *model.User, value FeatureAvai
 	if err := s.requireAdmin(actor); err != nil {
 		return nil, err
 	}
+	value.SkillScriptEnabled = false
 	current, before, err := s.readFeatureAvailability()
 	if err != nil {
 		return nil, err
@@ -153,6 +158,8 @@ func (value FeatureAvailability) Enabled(feature string) (bool, error) {
 		return value.EcommerceVideoEnabled, nil
 	case FeatureLocalBridge:
 		return value.LocalBridgeEnabled, nil
+	case FeatureSkillScript:
+		return false, nil
 	default:
 		return false, errors.New("未知功能开放配置")
 	}
@@ -199,6 +206,8 @@ func (s *Service) RequireFeature(feature string) error {
 		err := kernel.Forbidden("本地连接功能暂未开放")
 		err.Reason = "bridge_feature_disabled"
 		return err
+	case FeatureSkillScript:
+		return kernel.Forbidden("技能脚本暂未开放")
 	default:
 		return kernel.Forbidden("该功能暂未开放")
 	}
@@ -217,10 +226,12 @@ func (s *Service) readFeatureAvailability() (*model.SystemSetting, FeatureAvaila
 	if strings.TrimSpace(setting.ValueJSON) == "" || json.Unmarshal([]byte(setting.ValueJSON), &value) != nil {
 		return nil, FeatureAvailability{}, errors.New("功能开放配置格式无效")
 	}
+	value.SkillScriptEnabled = false
 	return setting, value, nil
 }
 
 func publicFeatureAvailability(setting *model.SystemSetting, value FeatureAvailability) *PublicFeatureAvailability {
+	value.SkillScriptEnabled = false
 	result := &PublicFeatureAvailability{FeatureAvailability: value, Configured: setting != nil}
 	if setting != nil {
 		result.UpdatedBy = setting.UpdatedBy

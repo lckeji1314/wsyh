@@ -1,0 +1,44 @@
+{
+ "api": {
+  "02": {
+   "call": "transitions.analyze_windowed",
+   "conditions": "01 0.1.3 / 01.15. Each of core_size, overlap >=4; core_size+2*overlap <=192; overlap is per side. Bind original result_digest, index_digest, pixel_digest.",
+   "entry": "analyze_windowed(result, refs, pixels, *, binding=None, core_size=96, overlap=48, candidates=(), discover=False, cancel=None)",
+   "input": "full 01 result + global display refs + immutable (source_frame,BGR) stream",
+   "masks": "transitions.may_link(report, before, after)",
+   "output": "draft-02.1 plus windowing.windows, merged_mix, unresolved",
+   "path": "transitions/__init__.py",
+   "short": "transitions.analyze, <=192 frames",
+   "source": "transitions/windows.py"
+  }
+ },
+ "artifacts": [],
+ "branch": "A",
+ "derived_from": {
+  "exchange_v3_sha256": "85b17c43834a697cd14cfa4f025122b3263d1a08bbd8a23cb29bc4f8168a92a5",
+  "exchange_v4_sha256": "2c692ad51353a29452a789b3d645568395d9ae14c753794aee8287fe1da03db3",
+  "original_source_count": 34
+ },
+ "limitations": [
+  "Runtime subset only. Parent exchange artifacts and test results not included."
+ ],
+ "modules": [
+  "02"
+ ],
+ "schema_version": "wsyh.exchange.v4",
+ "scope": "R4.1 package-local subset. Fresh per-file and caller receipts required.",
+ "sources": {
+  "transitions/__init__.py": "6b9377522a47ae805fca6da078de201abab98f3534cdf2dd065446ed38e01bec",
+  "transitions/analysis.py": "7649bfa1c7b22eb2876ac991b31a2d041eb1a5837860bc52b64408d95f223ba5",
+  "transitions/continuity.py": "c0666fd92a0a76b6d358dcbeee2152301c2ece471170e170f199dee95ebaa1a5",
+  "transitions/contracts.py": "389d5a7446267349e3ed993e41aee8f05eca4d2c2f00d2431e9d65ade85cb5e2",
+  "transitions/effects.py": "5fdbfa132f43a9d3c3f6665d71ce09765ec627cd614a9eeaa5accdbe6c7ea707",
+  "transitions/masks.py": "6f0ee75bfbd195056a8f87f0310042f327faeefa524ba02eb27a43e8b62d218e",
+  "transitions/ramp.py": "93b5075d7b64839fdfe02cd71508d47143357bbec0d18290c2324a5580cba63b",
+  "transitions/rea_math.py": "209b2e50a16b14a598dacfba65fa99825cebd5fd3a6281830d1187625b78dabf",
+  "transitions/validate.py": "bae410e1c76a8e2c5208dd0f76c0a6cf4811f2cbdf257fce94122ad6da4b88c1",
+  "transitions/windows.py": "f1f511bf9eb83b6212f9df7af1d343354528d9b38df98236acf0e99418ad01ca"
+ },
+ "status": "ready",
+ "tests": []
+}

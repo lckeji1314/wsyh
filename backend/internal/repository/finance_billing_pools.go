@@ -204,13 +204,13 @@ func generalAvailableColumn(source creditSource) string {
 	}
 }
 
-// creditSourceForLedgerType 把入账类型映射到来源：实付充值为充值，可确认的会员赠送、
-// 注册/签到奖励和邀请返佣为赠送；兑换码、管理员调整和团队划转无法证明来源，记入 legacy。
+// creditSourceForLedgerType 将注册奖励、签到奖励和邀请返佣归入赠送。
+// 兑换码、管理员调整和团队划转无法证明来源，记入 legacy。
 func creditSourceForLedgerType(entryType model.CreditLedgerType) creditSource {
 	switch entryType {
 	case model.CreditLedgerPaymentTopup:
 		return sourceTopup
-	case model.CreditLedgerMembershipBonus, model.CreditLedgerSignupBonus, model.CreditLedgerCheckinBonus, model.CreditLedgerReferral:
+	case model.CreditLedgerSignupBonus, model.CreditLedgerCheckinBonus, model.CreditLedgerReferral:
 		return sourceGift
 	default:
 		return sourceLegacy

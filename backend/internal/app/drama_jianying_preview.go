@@ -206,7 +206,10 @@ func (s *Service) planDramaJianyingDraft(userID, projectID, episodeID string, re
 }
 
 func (s *Service) dramaDraftResourceReadable(userID string, resource *model.Resource) bool {
-	stream, err := s.OpenResourceRange(userID, resource.ID, "bytes=0-0")
+	if resource.UserID != userID || userID == "" {
+		return false
+	}
+	stream, err := s.openResourceRange(userID, resource, "bytes=0-0")
 	if err != nil {
 		return false
 	}

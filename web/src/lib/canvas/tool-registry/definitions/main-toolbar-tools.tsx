@@ -9,7 +9,17 @@ const canvasModeOptions = [
 ];
 
 export const mainToolbarTools: ToolDefinition[] = [
-    { id: "tool-workspace", toolbar: "main", category: "navigation", label: "工作区", icon: <PanelsTopLeft />, defaultVisible: true, defaultOrder: 65, run: (ctx) => ctx.handlers.onOpenWorkspace?.() },
+    {
+        id: "tool-workspace",
+        toolbar: "main",
+        category: "navigation",
+        label: "工作区",
+        icon: <PanelsTopLeft />,
+        defaultVisible: true,
+        defaultOrder: 65,
+        applicable: (ctx) => Boolean(ctx.handlers.onOpenWorkspace),
+        run: (ctx) => ctx.handlers.onOpenWorkspace?.(),
+    },
     {
         id: "tool-canvas-mode",
         toolbar: "main",

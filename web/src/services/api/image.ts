@@ -14,7 +14,7 @@ const IMAGE_OUTPUT_FORMAT = "png";
 import type { AiTextMessage, GeminiInteractionPayload, ImageApiResponse, RequestOptions, ResponseApiPayload, ResponseFunctionTool, ResponseInputMessage, ToolChoice, ToolResponseResult } from "@/services/api/image-contracts";
 import { normalizeGrokImageResolution, normalizeQuality, normalizeVolcengineArkImageSize, resolveImageRequestSize, validateImageCapability } from "@/services/api/image-validation";
 import { parseGeminiImagePayload, parseGeminiInteractionImages, parseImagePayload, readAxiosError } from "@/services/api/image-response";
-import { toChatCompletionMessages, toChatCompletionToolChoice, toClaudeBody, toGeminiBody, toGeminiToolOptions, toResponseInput, toResponseTool, withSystemMessage } from "@/services/api/image-protocols";
+import { toChatCompletionMessages, toChatCompletionToolChoice, toClaudeBody, toGeminiBody, toGeminiToolOptions, toResponseInput, toResponseTool, withSystemMessage, withToolThinking } from "@/services/api/image-protocols";
 import { requestGeminiStreamingResponse, requestStreamingChatCompletion, requestStreamingClaude, requestStreamingResponse } from "@/services/api/image-streaming";
 import { resolveTextWire } from "@/services/api/text-wire";
 export { buildBackendToolRequests } from "@/services/api/image-protocols";
@@ -313,53 +313,57 @@ export async function requestImageQuestion(config: AiConfig, messages: AiTextMes
 }
 
 export async function requestToolResponse(config: AiConfig, messages: ResponseInputMessage[], tools: ResponseFunctionTool[], toolChoice: ToolChoice = "auto", onDelta?: (text: string) => void, options?: RequestOptions): Promise<ToolResponseResult> {
-    const requestConfig = resolveModelRequestConfig(config, config.model || config.textModel);
+    const selectedModel = config.model || config.textModel;
+    const requestConfig = resolveModelRequestConfig(config, selectedModel);
+    const capability = modelCapabilityConfigFor(config, selectedModel).text;
+    const requestOptions = { ...options, stream: capability?.streaming !== false };
     try {
-        if (requestConfig.apiFormat === "gemini") {
-            return await requestGeminiStreamingResponse(requestConfig, toGeminiBody(requestConfig, messages, toGeminiToolOptions(tools, toolChoice)), onDelta, options);
+        const route = requestConfig.apiFormat === "gemini" ? "gemini" : await textRequestRoute(requestConfig);
+        const prepare = (body: Record<string, unknown>) => withToolThinking(body, route, capability, options?.thinkingLevel);
+        if (route === "gemini") {
+            return await requestGeminiStreamingResponse(requestConfig, prepare(toGeminiBody(requestConfig, messages, toGeminiToolOptions(tools, toolChoice))), onDelta, requestOptions);
         }
-        const route = await textRequestRoute(requestConfig);
-        if (route === "claude") return await requestStreamingClaude(requestConfig, toClaudeBody(requestConfig, messages, tools), onDelta, options);
+        if (route === "claude") return await requestStreamingClaude(requestConfig, prepare(toClaudeBody(requestConfig, messages, tools)), onDelta, requestOptions);
         if (route === "chat") {
-            const chatPayload: Record<string, unknown> = {
+            const chatPayload = prepare({
                 model: requestConfig.model,
                 messages: toChatCompletionMessages(withSystemMessage(requestConfig, messages)),
                 tools,
                 tool_choice: toChatCompletionToolChoice(toolChoice),
                 parallel_tool_calls: false,
-            };
+            });
             try {
-                return await requestStreamingChatCompletion(requestConfig, chatPayload, onDelta, options);
+                return await requestStreamingChatCompletion(requestConfig, chatPayload, onDelta, requestOptions);
             } catch (error) {
-                if (!isToolChoiceCompatibilityError(error)) throw error;
+                if (!chatPayload.tool_choice || !isToolChoiceCompatibilityError(error)) throw error;
 
                 // 部分 OpenAI 兼容上游仅支持 auto，思考模式则可能要求完全省略该字段。
                 if (toolChoice !== "auto") {
                     try {
-                        return await requestStreamingChatCompletion(requestConfig, { ...chatPayload, tool_choice: toChatCompletionToolChoice("auto") }, onDelta, options);
+                        return await requestStreamingChatCompletion(requestConfig, { ...chatPayload, tool_choice: toChatCompletionToolChoice("auto") }, onDelta, requestOptions);
                     } catch (autoError) {
                         if (!isToolChoiceCompatibilityError(autoError)) throw autoError;
                     }
                 }
                 const { tool_choice: _ignored, ...withoutToolChoice } = chatPayload;
                 void _ignored;
-                return await requestStreamingChatCompletion(requestConfig, withoutToolChoice, onDelta, options);
+                return await requestStreamingChatCompletion(requestConfig, withoutToolChoice, onDelta, requestOptions);
             }
         }
         return await requestStreamingResponse(
             requestConfig,
             withOpenAIPromptCacheKey(
-                {
+                prepare({
                     model: requestConfig.model,
                     input: toResponseInput(withSystemMessage(requestConfig, messages)),
                     tools: tools.map(toResponseTool),
                     tool_choice: toolChoice,
                     parallel_tool_calls: false,
-                },
+                }),
                 options?.promptCacheKey,
             ),
             onDelta,
-            options,
+            requestOptions,
         );
     } catch (error) {
         throw new Error(readAxiosError(error, "请求失败"));

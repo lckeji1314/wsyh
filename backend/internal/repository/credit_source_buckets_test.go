@@ -283,15 +283,12 @@ func TestCreditSourcePartialSettlementAndSupplement(t *testing.T) {
 	})
 }
 
-func TestCreditSourcePaymentAndMembershipBucketsWithDuplicateCallback(t *testing.T) {
+func TestCreditSourcePaymentBucketsWithDuplicateCallback(t *testing.T) {
 	db := newBillingTerminalDB(t, "sqlite")
-	if err := db.AutoMigrate(&model.User{}, &model.PaymentOrder{}); err != nil {
+	if err := db.AutoMigrate(&model.PaymentOrder{}); err != nil {
 		t.Fatal(err)
 	}
 	repo := New(db)
-	if err := db.Create(&model.User{ID: "buyer", Username: "buyer"}).Error; err != nil {
-		t.Fatal(err)
-	}
 	topupOrder := model.PaymentOrder{
 		ID: "payment-source-topup", UserID: "buyer", IdempotencyKey: "payment-source-topup", MerchantOrderNo: "payment-source-topup",
 		ProductID: "product-topup", ProductName: "100 积分", ProviderID: "wechat-native", PluginID: "plugin-topup",
@@ -312,32 +309,6 @@ func TestCreditSourcePaymentAndMembershipBucketsWithDuplicateCallback(t *testing
 		}
 	}
 	assertCreditSourceAccount(t, repo, "buyer", model.CreditAccount{AvailableMicrocredits: 100, TopupAvailableMicrocredits: 100})
-
-	membershipOrder := model.PaymentOrder{
-		ID: "payment-source-vip", UserID: "buyer", IdempotencyKey: "payment-source-vip", MerchantOrderNo: "payment-source-vip",
-		ProductID: "product-vip", ProductName: "会员赠送", ProductKind: model.TopupProductKindMembership,
-		ProviderID: "wechat-native", PluginID: "plugin-vip",
-		AmountFen: 100, Currency: "CNY", ChargeAmountFen: 100, ChargeCurrency: "CNY", CreditsMicrocredits: 30,
-		Status: model.PaymentOrderPending, MembershipTerms: model.MembershipTerms{MembershipGroup: "vip", MembershipDays: 7},
-	}
-	if err := db.Create(&membershipOrder).Error; err != nil {
-		t.Fatal(err)
-	}
-	membershipEvidence := PaymentEvidence{ProviderTradeNo: "trade-vip-1", ProviderStatus: "SUCCESS", AmountFen: 100, Currency: "CNY", PaidAt: time.Now()}
-	for attempt := range 2 {
-		_, granted, err := repo.CompletePaymentOrder(membershipOrder.ProviderID, membershipOrder.MerchantOrderNo, membershipEvidence)
-		if err != nil {
-			t.Fatalf("CompletePaymentOrder(membership attempt %d): %v", attempt, err)
-		}
-		if granted != (attempt == 0) {
-			t.Fatalf("membership attempt %d granted = %v", attempt, granted)
-		}
-	}
-	assertCreditSourceAccount(t, repo, "buyer", model.CreditAccount{
-		AvailableMicrocredits:      130,
-		GiftAvailableMicrocredits:  30,
-		TopupAvailableMicrocredits: 100,
-	})
 }
 
 func TestCreditSourceRewardsRedeemAndAdminAdjustmentBuckets(t *testing.T) {

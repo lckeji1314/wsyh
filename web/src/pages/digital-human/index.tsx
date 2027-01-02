@@ -2,25 +2,27 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router";
 import { App, Button, ConfigProvider, Select, Spin } from "antd";
-import { ChevronRight, CircleUserRound, Copy, History, Pause, Plus, Save, Trash2, UserRound } from "lucide-react";
+import { Film, Plus, Trash2 } from "lucide-react";
 import { AppDrawer } from "@/components/ui/product/app-drawer";
-import { AppModal } from "@/components/ui/product/app-modal";
+import { EmptyState } from "@/components/ui/product/empty-state";
 import { usePersonas } from "@/components/digital-human/picker";
 import { VideoSeriesEntry } from "@/components/video-series";
 import { manualSyncRows, useCreativeRecord } from "@/hooks/use-creative-record";
 import { type DigitalHumanProfile, type PersonaData, emptyPersona, personaFromRecord, personaIssue } from "@/lib/digital-human/profile";
 import { captureUserSession, getActiveUserScope } from "@/lib/user-scope";
-import { deleteCreativeRecord, listCreativeRecords, saveCreativeRecord, type CreativeRecord } from "@/services/api/creative-library";
-import { modelSelectionLabel, useEffectiveConfig } from "@/stores/use-config-store";
+import { deleteCreativeRecord, getCreativeRecord, listCreativeRecords, saveCreativeRecord, type CreativeRecord } from "@/services/api/creative-library";
+import { useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { Composer, draftFromPerformance, draftFromVoice, freshDraft, type Draft } from "./composer";
 import { addOutfit, ProfileEditor } from "./profile-editor";
-import { checkPrice, formats, medium, models, prepareBatch, runBatch, type PerformanceData, type Production } from "./production";
+import { checkPrice, formats, medium, models, prepareBatch, runBatch, type PerformanceData, type Production, type Submission } from "./production";
 import { Results } from "./results";
+import type { ShotReview } from "./revision";
+import type { PriceDisplay } from "./use-batch-price";
 import "./studio.css";
 
-type Offer = Awaited<ReturnType<typeof prepareBatch>> & { data: PerformanceData; current?: Production; createdAt: number };
-type Activity = "保存档案" | "删除档案" | "删除作品" | "核对素材和报价" | "生成中" | "同步任务";
+type Activity = "保存档案" | "删除档案" | "删除作品" | "生成中" | "同步任务" | "保存复核";
+
 function newPerson(): DigitalHumanProfile {
     return { ...emptyPersona(), id: "", version: 0, name: "" };
 }
@@ -41,13 +43,19 @@ function isProduction(record: StudioRecord): record is Production & { kind: "per
         data.person.outfits.every((o) => typeof o?.name === "string" && typeof o.imageResourceId === "string") &&
         Array.isArray(data.segments) &&
         data.segments.length > 0 &&
-        data.segments.every((segment) => typeof segment?.text === "string" && ["ready", "pending", "done", "failed"].includes(segment.state))
+        data.segments.every(
+            (segment) =>
+                typeof segment?.text === "string" &&
+                ["ready", "pending", "done", "failed"].includes(segment.state) &&
+                (!segment.person || (typeof segment.person.name === "string" && Array.isArray(segment.person.outfits) && segment.person.outfits.every((o) => typeof o?.name === "string" && typeof o.imageResourceId === "string"))),
+        )
     );
 }
 
 function clearVoiceContext(draft: Draft): Draft {
     if (!draft.videoSetup && !draft.tracks && !draft.audioId) return draft;
-    return { ...freshDraft(draft.format), text: draft.text };
+    // 编排的角色按段固定。切换左侧档案时不把既有台词全部改派给新角色。
+    return { ...freshDraft(draft.format), text: draft.text, rows: draft.rows };
 }
 
 function waitingForResult(row: StudioRecord) {
@@ -70,12 +78,12 @@ function Studio() {
     const [draft, setDraft] = useState<Draft>(() => freshDraft());
     const [historyOpen, setHistoryOpen] = useState(false);
     const [record, setRecord] = useState<Production>();
-    const [offer, setOffer] = useState<Offer>();
     const [activity, setActivity] = useState<Activity>();
     const [pause, setPause] = useState(false);
     const operation = useRef<AbortController | null>(null);
     const pauseNext = useRef(false);
     const top = useRef<HTMLDivElement>(null);
+
     const history = useQuery({
         queryKey: ["creative-library", getActiveUserScope(), "performance"],
         queryFn: ({ signal }) => listCreativeRecords<PerformanceData>("performance", signal),
@@ -88,7 +96,7 @@ function Studio() {
     const person = edited ?? people.data?.[0] ?? empty;
     const newer = people.data?.find((row) => row.id === person.id && row.version > person.version);
     const busy = !!activity;
-    const blocked = busy || !!offer || !!requested;
+    const blocked = busy || !!requested;
     const running = activity === "生成中" || activity === "同步任务";
 
     useEffect(() => () => operation.current?.abort(), []);
@@ -99,6 +107,7 @@ function Studio() {
         window.addEventListener("focus", refresh);
         return () => window.removeEventListener("focus", refresh);
     }, [refreshPeople]);
+
     useEffect(() => {
         const row = latest.data;
         if (requested) {
@@ -120,7 +129,11 @@ function Studio() {
             setDraft(clearVoiceContext);
         } else if (!edited && people.data?.length) setEdited(people.data.find((p) => p.id === record?.data.person.id) ?? people.data[0]);
     }, [requested, latest.data, latest.isPending, latest.error, blocked, record, people.data, changed, newer, edited, message]);
+
     function edit(next: DigitalHumanProfile) {
+        if (draft.consent && (person.imageResourceId !== next.imageResourceId || person.motionResourceId !== next.motionResourceId || person.consent !== next.consent || person.outfits !== next.outfits)) {
+            setDraft((prev) => ({ ...prev, consent: false }));
+        }
         setEdited(next);
         setChanged(true);
     }
@@ -139,7 +152,7 @@ function Studio() {
         setRecord(next);
         top.current?.scrollTo({ top: 0 });
     }
-    async function work(label: Activity, run: (signal: AbortSignal) => Promise<void>) {
+    async function work<T>(label: Activity, run: (signal: AbortSignal) => Promise<T>) {
         if (operation.current) return;
         const controller = new AbortController();
         const signal = AbortSignal.any([captureUserSession().signal, controller.signal]);
@@ -149,7 +162,7 @@ function Studio() {
         setActivity(label);
         try {
             signal.throwIfAborted();
-            await run(signal);
+            return await run(signal);
         } catch (error) {
             if (!signal.aborted) message.error(error instanceof Error ? error.message : label + "失败，请稍后重试");
         } finally {
@@ -193,15 +206,7 @@ function Studio() {
                 }),
         });
     }
-    function quote(data: PerformanceData, indices: number[], current?: Production) {
-        if (offer) return;
-        void work("核对素材和报价", async (signal) => {
-            const estimate = await prepareBatch(config, data, indices, signal);
-            signal.throwIfAborted();
-            setOffer({ ...estimate, data, current, createdAt: Date.now() });
-        });
-    }
-    async function submit(target: Production, items: Offer["items"], signal: AbortSignal) {
+    async function submit(target: Production, items: Submission[], signal: AbortSignal) {
         start(target);
         let latest = target;
         const update = (next: Production) => {
@@ -239,37 +244,67 @@ function Studio() {
         }
         await submit({ ...target, data: { ...target.data, segments } }, [], signal);
     }
-    function generate() {
-        if (!offer || operation.current) return;
-        const { data, current, items } = offer;
-        setOffer(undefined);
-        if (!models(config, medium(data.format)).includes(data.model)) {
-            message.warning("原模型在网页中不可用，请重新选择并核价");
+    function saveReview(target: Production, index: number, review?: ShotReview) {
+        return work("保存复核", async (signal) => {
+            const shot = target.data.segments[index];
+            if (!shot?.resourceId || shot.state !== "done" || (review && review.videoResourceId !== shot.resourceId) || target.data.segments.some((s) => s.state === "pending")) {
+                throw new Error("镜头状态已变化，请同步后重新复核");
+            }
+            const segments = target.data.segments.map((item, i) => (i === index ? { ...item, review } : item));
+            const updated = await saveCreativeRecord({ ...target, data: { ...target.data, segments } });
+            signal.throwIfAborted();
+            setRecord(updated);
+            message.success(review ? "已保存本镜复核" : "已清除本镜复核");
+            return updated.version;
+        });
+    }
+    function generate(data: PerformanceData, indices: number[], displayed: PriceDisplay, current?: Production) {
+        if (operation.current) return;
+        const issue = personaIssue(data.person);
+        if (issue) {
+            message.warning(issue);
+            return;
+        }
+        if (data.format === "drive" && !data.audioConsent) {
+            message.warning("请先勾选确认有权使用所选参考音频");
+            return;
+        }
+        const available = models(config, medium(data.format));
+        if (
+            indices.some((index) => {
+                const role = data.segments[index]?.person;
+                const model = data.format === "audio" && role ? role.voiceModel : data.model;
+                return !model || !available.includes(model);
+            })
+        ) {
+            message.warning("所选片段使用的模型不可用，请重新选择系统模型");
             return;
         }
         if (current && latest.data?.id === current.id && latest.data.version > current.version) {
-            message.warning("制作进度已更新，请重新核价");
-            return;
-        }
-        if (Date.now() - offer.createdAt > 60_000) {
-            message.info("报价已过期，已重新核价，请再次确认");
-            void work("核对素材和报价", async (signal) => {
-                const updated = await prepareBatch(
-                    config,
-                    data,
-                    items.map((item) => item.index),
-                    signal,
-                );
-                signal.throwIfAborted();
-                setOffer({ ...updated, data, current, createdAt: Date.now() });
-            });
+            message.warning("制作进度已更新，请先确认最新状态");
             return;
         }
         void work("生成中", async (signal) => {
-            const name = data.person.name.trim() + " · " + formats[data.format] + " · " + new Date().toLocaleString();
-            const target = current ?? (await saveCreativeRecord({ kind: "performance", name, data }));
-            signal.throwIfAborted();
-            await submit(target, items, signal);
+            try {
+                const prepared = await prepareBatch(config, data, indices, signal, displayed.price);
+                signal.throwIfAborted();
+                const revision = !current && data.revision;
+                if (revision) {
+                    const source = await getCreativeRecord<PerformanceData>(revision.sourceId, signal);
+                    signal.throwIfAborted();
+                    if (source.kind !== "performance" || source.version !== revision.sourceVersion || source.data.segments[revision.index]?.resourceId !== revision.previousResourceId || indices.length !== 1 || indices[0] !== revision.index) {
+                        throw new Error("原作品或片段已变化，请重新打开后核对。");
+                    }
+                }
+                const label = revision ? (revision.mode === "voice" ? "重配第" : "返工第") + (revision.index + 1) + "段" : formats[data.format];
+                const name = data.person.name.trim() + " · " + label + " · " + new Date().toLocaleString();
+                const target = current ?? (await saveCreativeRecord({ kind: "performance", name, data }));
+                signal.throwIfAborted();
+                await submit(target, prepared.items, signal);
+            } catch (error) {
+                if (!signal.aborted) displayed.refresh();
+                throw error;
+            }
         });
     }
     function reuse(target: Production, next: Draft) {
@@ -285,67 +320,114 @@ function Studio() {
         if (edited === person || JSON.stringify(person) === JSON.stringify(edited)) replace();
         else ifClean(replace);
     }
+
     const activate = (selection: DigitalHumanProfile) => ifClean(() => select(selection));
-    const options = (people.data ?? []).map((row) => {
+    const roster = people.data ?? [];
+    const options = roster.map((row) => {
         const shown = row.id === person.id ? person : row;
-        return { value: row.id, label: shown.name + " · v" + shown.version };
+        return { value: row.id, label: (shown.name || "未命名角色") + " · v" + shown.version };
     });
-    if (person.id && !options.some((v) => v.value === person.id)) options.unshift({ value: person.id, label: person.name + " · v" + person.version });
+    if (person.id && !options.some((v) => v.value === person.id)) {
+        options.unshift({ value: person.id, label: (person.name || "未命名角色") + " · v" + person.version });
+    }
+    const statusTone = changed ? "is-dirty" : person.id ? "is-saved" : "is-new";
+
     return (
         <main className="app-workspace-page dh-page">
             <div className="app-workspace-scroll dh-scroll" ref={top}>
                 <div className="dh-studio">
                     <header className="dh-header">
-                        <h1>数字人</h1>
-                        <div className="dh-line">
-                            <Button icon={<History size={16} />} onClick={() => setHistoryOpen(true)} disabled={blocked}>
-                                制作记录
-                            </Button>
-                            <Button icon={<Plus size={16} />} onClick={() => activate(newPerson())} disabled={blocked}>
+                        <h1 className="sr-only">数字人</h1>
+                        <div className="dh-header-left">
+                            {options.length > 0 ? (
+                                <Select<string>
+                                    className="dh-persona-select"
+                                    aria-label="选择已保存档案"
+                                    value={person.id || undefined}
+                                    loading={people.isFetching}
+                                    placeholder={`切换已存角色 (${roster.length})`}
+                                    disabled={blocked}
+                                    showSearch={{ optionFilterProp: "label" }}
+                                    options={options}
+                                    onOpenChange={(open) => {
+                                        if (open) void people.refetch();
+                                    }}
+                                    onChange={(id) => {
+                                        const selected = people.data?.find((row) => row.id === id);
+                                        if (selected) activate(selected);
+                                    }}
+                                />
+                            ) : (
+                                <span className="dh-header-note">新角色选角档案</span>
+                            )}
+                            <span className={`dh-state-tag ${statusTone}`}>
+                                <i aria-hidden="true" />
+                                {changed ? "未保存修改" : person.id ? `已保存 · v${person.version}` : "未保存新档案"}
+                            </span>
+                            <Button size="small" icon={<Plus size={14} />} onClick={() => activate(newPerson())} disabled={blocked || (!person.id && !changed)}>
                                 新建档案
                             </Button>
                         </div>
+                        <div className="dh-header-right">
+                            <VideoSeriesEntry source="digital-human" historyOnly label="长视频记录" disabled={blocked} />
+                            <Button onClick={() => setHistoryOpen(true)} disabled={blocked}>
+                                制作记录
+                            </Button>
+                        </div>
                     </header>
-                    <div className="dh-grid">
-                        <section className="dh-panel dh-identity" aria-label="人物档案">
-                            <div className="dh-line">
-                                <CircleUserRound size={19} />
-                                <h2 className="dh-grow">人物档案</h2>
-                                <span className="dh-subtle">{changed ? "本次修改" : person.id ? "已保存" : "新档案"}</span>
+
+                    {activity && (
+                        <div className="dh-activity-banner" role="status">
+                            <Spin size="small" />
+                            <span className="dh-grow">
+                                <strong>{activity}</strong>
+                                {running && (pause ? " · 当前片段完成后暂停后续提交" : " · 关闭页面不影响已提交任务，稍后可在制作记录继续")}
+                            </span>
+                            {running && activity === "生成中" && (
+                                <Button
+                                    size="small"
+                                    disabled={pause}
+                                    onClick={() => {
+                                        pauseNext.current = true;
+                                        setPause(true);
+                                    }}
+                                >
+                                    暂停后续
+                                </Button>
+                            )}
+                            {activity === "同步任务" && (
+                                <Button size="small" onClick={() => operation.current?.abort()}>
+                                    停止等待
+                                </Button>
+                            )}
+                        </div>
+                    )}
+
+                    <div className="dh-workspace">
+                        <section className="dh-sheet dh-dossier" aria-label="人物档案">
+                            <div className="dh-sheet-head">
+                                <h2>选角档案</h2>
+                                <span className="dh-hint">{person.source === "authorized" ? "真人授权" : "原创 / 虚拟"}</span>
                             </div>
+
                             {people.isError && (
-                                <div className="dh-line">
-                                    <span className="dh-error">档案读取失败</span>
+                                <div className="dh-inline-alert" role="alert">
+                                    <span className="dh-error">档案列表读取失败</span>
                                     <Button size="small" onClick={() => void people.refetch()}>
                                         重试
                                     </Button>
                                 </div>
                             )}
                             {newer && changed && (
-                                <div className="dh-line">
-                                    <span className="dh-subtle dh-grow">档案已更新到 v{newer.version}，可另存本次修改。</span>
+                                <div className="dh-inline-alert is-warning">
+                                    <span className="dh-grow">远端档案已更新至 v{newer.version}，可载入新版或另存副本。</span>
                                     <Button size="small" disabled={blocked} onClick={() => activate(newer)}>
                                         载入新版
                                     </Button>
                                 </div>
                             )}
-                            <Select<string>
-                                aria-label="选择已保存档案"
-                                value={person.id || undefined}
-                                loading={people.isFetching}
-                                placeholder={options.length ? "选择已保存档案" : "还没有档案，可直接填写"}
-                                disabled={blocked || !options.length}
-                                showSearch={{ optionFilterProp: "label" }}
-                                options={options}
-                                onOpenChange={(open) => {
-                                    if (open) void people.refetch();
-                                }}
-                                onChange={(id) => {
-                                    const selected = people.data?.find((row) => row.id === id);
-                                    if (selected) activate(selected);
-                                }}
-                            />
-                            <div inert={blocked}>
+
+                            <div className="dh-dossier-body" inert={blocked}>
                                 <ConfigProvider componentDisabled={blocked}>
                                     <ProfileEditor
                                         key={person.id || "new"}
@@ -360,58 +442,38 @@ function Studio() {
                                     />
                                 </ConfigProvider>
                             </div>
-                            <div className="dh-stack dh-person-save">
-                                <p>直接创作时，修改只对本次生效。保存后可在其他创作中选用。</p>
-                                <div className="dh-line">
-                                    <Button icon={<Save size={15} />} disabled={blocked || !!newer || (!changed && !!person.id)} onClick={() => save()}>
+
+                            <footer className="dh-dossier-foot">
+                                <p>临时改动仅作用于当次生成；保存后可在画布、复刻与电商影棚调用。</p>
+                                <div className="dh-save-row">
+                                    <Button type={changed || !person.id ? "primary" : "default"} className="dh-grow" disabled={blocked || !!newer || (!changed && !!person.id)} onClick={() => save()}>
                                         保存档案
                                     </Button>
                                     {person.id && (
                                         <>
-                                            <Button icon={<Copy size={14} />} disabled={blocked} onClick={() => save(true)}>
-                                                另存
+                                            <Button disabled={blocked} onClick={() => save(true)}>
+                                                另存副本
                                             </Button>
-                                            <Button type="text" aria-label="删除数字人档案" icon={<Trash2 size={15} />} disabled={blocked || !!newer} onClick={() => remove(person)} />
+                                            <Button type="text" danger aria-label="删除数字人档案" icon={<Trash2 size={15} />} disabled={blocked || !!newer} onClick={() => remove(person)} />
                                         </>
                                     )}
                                 </div>
-                            </div>
+                            </footer>
                         </section>
-                        <section className="dh-panel dh-main" aria-label="创作与作品">
-                            {requested && <Spin />}
+
+                        <section className="dh-sheet dh-desk" aria-label="创作与作品">
+                            {requested && (
+                                <div className="dh-loading-box">
+                                    <Spin size="small" />
+                                    <span>正在读取数字人记录…</span>
+                                </div>
+                            )}
                             {record && latest.isError && (
-                                <div className="dh-line">
-                                    <span className="dh-error">暂时无法读取最新进度，已保留当前记录。</span>
+                                <div className="dh-inline-alert" role="alert">
+                                    <span className="dh-error">暂时无法读取最新进度，已保留本地记录。</span>
                                     <Button size="small" onClick={() => void latest.refetch()}>
                                         重试
                                     </Button>
-                                </div>
-                            )}
-                            {activity && (
-                                <div className="dh-summary" role="status">
-                                    <Spin size="small" />
-                                    <span className="dh-grow">
-                                        {activity}
-                                        {pause ? " · 当前片段结束后暂停" : ""}
-                                    </span>
-                                    {running && activity === "生成中" && (
-                                        <Button
-                                            size="small"
-                                            disabled={pause}
-                                            icon={<Pause size={13} />}
-                                            onClick={() => {
-                                                pauseNext.current = true;
-                                                setPause(true);
-                                            }}
-                                        >
-                                            暂停后续
-                                        </Button>
-                                    )}
-                                    {(activity === "核对素材和报价" || activity === "同步任务") && (
-                                        <Button size="small" onClick={() => operation.current?.abort()}>
-                                            停止等待
-                                        </Button>
-                                    )}
                                 </div>
                             )}
                             {record ? (
@@ -419,7 +481,8 @@ function Studio() {
                                     key={record.id}
                                     record={record}
                                     busy={blocked}
-                                    onQuote={quote}
+                                    onGenerate={generate}
+                                    onSaveReview={(index, review) => saveReview(record, index, review)}
                                     onClose={() => start()}
                                     onReuse={() => reuse(record, draftFromPerformance(record.data))}
                                     onSync={() => void work("同步任务", (signal) => sync(record, signal))}
@@ -427,88 +490,88 @@ function Studio() {
                                         edit(addOutfit(person, id));
                                         start();
                                         setDraft(freshDraft());
-                                        message.success("已选为本次造型，可保存至档案");
+                                        message.success(person.identityLocked ? "已收入造型列表，已锁定的主图保持不变" : "已收入当前造型，可保存至档案");
                                     }}
                                     onVoice={(indices) => reuse(record, draftFromVoice(record.data, indices))}
                                 />
                             ) : (
-                                <>
-                                    <div className="dh-line">
-                                        <h2 className="dh-grow">开始创作</h2>
-                                        {person.name && (
-                                            <span className="dh-subtle dh-line">
-                                                <UserRound size={14} />
-                                                {person.name}
-                                            </span>
-                                        )}
-                                    </div>
-                                    <Composer
-                                        person={person}
-                                        draft={draft}
-                                        onChange={setDraft}
-                                        disabled={blocked}
-                                        onKeep={(next) => {
-                                            edit(next);
-                                            message.info("已填入当前档案，保存后下次生效");
-                                        }}
-                                        onQuote={quote}
-                                    />
-                                </>
+                                <Composer
+                                    person={person}
+                                    draft={draft}
+                                    onChange={setDraft}
+                                    disabled={blocked}
+                                    onKeep={(next) => {
+                                        edit(next);
+                                        message.info("已写入当前档案草稿，保存后长期生效");
+                                    }}
+                                    onGenerate={generate}
+                                />
                             )}
                         </section>
                     </div>
                 </div>
             </div>
-            <AppDrawer open={historyOpen} title="制作记录" size="min(460px, 100vw)" onClose={() => setHistoryOpen(false)}>
-                <div className="dh-stack">
-                    <VideoSeriesEntry source="digital-human" historyOnly label="长视频记录" disabled={blocked} />
-                    {history.isFetching && <Spin />}
-                    {history.isError && <Button onClick={() => void history.refetch()}>加载失败，重新读取</Button>}
-                    {history.data?.length === 0 && <p>确认生成后，可以在这里查看结果或继续制作。</p>}
-                    {history.data?.map((row) =>
-                        isProduction(row) ? (
-                            <div className="dh-line dh-log" key={row.id}>
-                                <button className="dh-grow" type="button" disabled={blocked} onClick={() => start(row)}>
-                                    <strong>{row.name}</strong>
-                                    <p>
-                                        完成 {row.data.segments.filter((s) => s.state === "done").length} / {row.data.segments.length} 段 · {new Date(row.updatedAt).toLocaleString()}
-                                    </p>
-                                    <ChevronRight size={16} />
-                                </button>
-                                <Button aria-label={"删除" + row.name} icon={<Trash2 size={15} />} type="text" disabled={blocked || row.data.segments.some((s) => s.state === "pending")} onClick={() => remove(row)} />
-                            </div>
-                        ) : (
-                            <p className="dh-error" key={row.id}>
-                                「{row.name}」记录格式异常，请刷新后再试。
-                            </p>
-                        ),
+
+            <AppDrawer open={historyOpen} title="制作记录" size="min(480px, 100vw)" onClose={() => setHistoryOpen(false)}>
+                <div className="dh-drawer-body">
+                    <div className="dh-drawer-toolbar">
+                        <span className="dh-hint">按最近更新时间排列</span>
+                        <VideoSeriesEntry source="digital-human" historyOnly label="长视频记录" disabled={blocked} />
+                    </div>
+                    {history.isFetching && (
+                        <div className="dh-loading-box">
+                            <Spin size="small" />
+                            <span>正在同步记录…</span>
+                        </div>
                     )}
+                    {history.isError && (
+                        <div className="dh-inline-alert" role="alert">
+                            <span className="dh-error">制作记录读取失败</span>
+                            <Button size="small" onClick={() => void history.refetch()}>
+                                重试
+                            </Button>
+                        </div>
+                    )}
+                    {!history.isFetching && history.data?.length === 0 && <EmptyState icon={Film} size="compact" title="暂无制作记录" description="提交生成后，可在此查看分段成片、同步回执或继续续拍。" />}
+                    <div className="dh-log-list">
+                        {history.data?.map((row) => {
+                            if (!isProduction(row)) {
+                                return (
+                                    <p className="dh-error" key={row.id}>
+                                        「{row.name}」记录格式异常，请刷新后再试。
+                                    </p>
+                                );
+                            }
+                            const doneCount = row.data.segments.filter((s) => s.state === "done").length;
+                            const totalCount = row.data.segments.length;
+                            const hasPending = row.data.segments.some((s) => s.state === "pending");
+                            const hasFailed = row.data.segments.some((s) => s.state === "failed");
+                            const progressPct = totalCount ? Math.round((doneCount / totalCount) * 100) : 0;
+                            return (
+                                <div className="dh-log-card" key={row.id}>
+                                    <button className="dh-log-open" type="button" disabled={blocked} onClick={() => start(row)}>
+                                        <div className="dh-log-top">
+                                            <span className="dh-meta-tag">{formats[row.data.format]}</span>
+                                            <span className={`dh-state-tag ${hasPending ? "is-dirty" : hasFailed ? "is-failed" : doneCount === totalCount ? "is-saved" : "is-new"}`}>
+                                                <i aria-hidden="true" />
+                                                {hasPending ? "进行中" : hasFailed ? "部分失败" : `${doneCount}/${totalCount} 已完成`}
+                                            </span>
+                                        </div>
+                                        <strong>{row.name}</strong>
+                                        <div className="dh-meter" aria-hidden="true">
+                                            <span style={{ width: `${progressPct}%` }} />
+                                        </div>
+                                        <p>
+                                            完成 {doneCount} / {totalCount} 段 · {new Date(row.updatedAt).toLocaleString()}
+                                        </p>
+                                    </button>
+                                    <Button className="dh-log-delete" aria-label={"删除" + row.name} icon={<Trash2 size={15} />} type="text" danger disabled={blocked || hasPending} onClick={() => remove(row)} />
+                                </div>
+                            );
+                        })}
+                    </div>
                 </div>
             </AppDrawer>
-            <AppModal open={!!offer} centered title="确认生成" okText="确认并生成" cancelText="返回修改" onCancel={() => setOffer(undefined)} onOk={generate} confirmLoading={busy}>
-                {offer && (
-                    <div className="dh-stack dh-quote">
-                        <strong>
-                            {offer.data.person.name} · {formats[offer.data.format]} · {modelSelectionLabel(config, offer.data.model)}
-                        </strong>
-                        <div className="dh-track-list">
-                            {offer.items.map(({ index, task, price, durationLabel }) => (
-                                <details key={index}>
-                                    <summary>
-                                        第 {index + 1} 段 · {durationLabel ? durationLabel + " · " : ""}
-                                        {price} · 查看内容
-                                    </summary>
-                                    <div className="dh-text">{task.prompt}</div>
-                                </details>
-                            ))}
-                        </div>
-                        <strong>
-                            {offer.items.length} 段 · {offer.price}
-                        </strong>
-                        <p>确认后逐段提交，遇到失败暂停。页面关闭后已提交的任务继续执行，其他片段可在制作记录中接着做。</p>
-                    </div>
-                )}
-            </AppModal>
         </main>
     );
 }

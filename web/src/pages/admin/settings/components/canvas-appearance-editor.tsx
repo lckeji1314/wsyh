@@ -3,7 +3,6 @@ import { Alert, App, Button, Form, Input, InputNumber, Radio, Select } from "ant
 import { ExternalLink, Upload } from "lucide-react";
 import { useReducedMotion } from "motion/react";
 import { Live2DAvatar } from "@/components/canvas/live2d-avatar";
-import { AgentOrb } from "@/components/ui/agent-orb";
 import {
     AGENT_AVATAR_STATES,
     DEFAULT_AGENT_AVATAR_CLIP_STATES,
@@ -71,7 +70,7 @@ export function CanvasAppearanceEditor({ value, onChange, disabled, onUploading 
         try {
             const model = await uploadLive2D(file);
             setReadyURL("");
-            change({ live2dResourceId: model.resourceId, live2dEntry: model.entry, avatarType: "orb" });
+            change({ live2dResourceId: model.resourceId, live2dEntry: model.entry, avatarType: "bundle" });
             message.success("导入成功，请预览后选择 Live2D，并点击页面顶部保存");
         } catch (cause) {
             message.error(cause instanceof Error ? cause.message : "模型导入失败");
@@ -134,9 +133,8 @@ export function CanvasAppearanceEditor({ value, onChange, disabled, onUploading 
                     value={value.avatarType}
                     disabled={disabled || uploading}
                     options={[
-                        { label: "默认动态球", value: "orb" },
-                        { label: "Live2D", value: "live2d", disabled: !url || readyURL !== url },
                         { label: "状态动画包", value: "bundle" },
+                        { label: "Live2D", value: "live2d", disabled: !url || readyURL !== url },
                     ]}
                     onChange={(event) => {
                         const type = event.target.value;
@@ -259,7 +257,7 @@ export function CanvasAppearanceEditor({ value, onChange, disabled, onUploading 
                         <Button
                             disabled={disabled || uploading}
                             onClick={() => {
-                                change({ avatarType: "orb", live2dResourceId: "", live2dEntry: "" });
+                                change({ avatarType: "bundle", live2dResourceId: "", live2dEntry: "" });
                                 setError("");
                             }}
                         >
@@ -280,8 +278,8 @@ export function CanvasAppearanceEditor({ value, onChange, disabled, onUploading 
                             width={Math.round(value.avatarHeight * 0.75)}
                             height={value.avatarHeight}
                             reducedMotion={reducedMotion}
-                            fallback={<AgentOrb size={60} color="#7164f6" />}
-                            // 预览期间由预览框独占 Live2D 渲染，悬浮入口临时显示默认球。
+                            fallback={<img src="/doll/mascot-idle.webp" alt="" className="h-36 w-auto object-contain" draggable={false} />}
+                            // 预览期间由预览框独占 Live2D 渲染。
                             renderPriority={1}
                             onReady={() => {
                                 setReadyURL(url);
@@ -303,7 +301,7 @@ export function CanvasAppearanceEditor({ value, onChange, disabled, onUploading 
                             <AgentAvatarVideo src={previewBundleURL} loop={!["completed", "failed"].includes(selectedAvatarState)} />
                         </div>
                     ) : (
-                        <AgentOrb size={60} color="#7164f6" />
+                        <img src="/doll/mascot-idle.webp" alt="" className="h-36 w-auto object-contain" draggable={false} />
                     )}
                     <strong>{agentCopy(value.welcomeTitle, value.agentName)}</strong>
                     <p className="text-sm text-foreground/60">{agentCopy(value.welcomeDescription, value.agentName)}</p>

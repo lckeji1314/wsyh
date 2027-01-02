@@ -449,7 +449,8 @@ func assertRetireDiscoverUpgrade(t *testing.T, db *gorm.DB) {
 
 func createUnrelatedUpgradeTables(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	if err := db.AutoMigrate(&model.DramaCast{}, &model.DramaEpisode{}, &model.DramaShot{}, &model.DramaJob{}, &model.DramaSegment{}, &model.DramaTake{}, &model.ApiCallLog{}, &model.EcommerceProject{}); err != nil {
+	if err := db.AutoMigrate(&model.DramaCast{}, &model.DramaEpisode{}, &model.DramaShot{}, &model.DramaJob{}, &model.DramaSegment{}, &model.DramaTake{}, &model.ApiCallLog{}, &model.EcommerceProject{},
+		&model.User{}, &model.TopupProduct{}, &model.PaymentOrder{}, &model.CloudAgentExecution{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -679,8 +680,8 @@ func TestWalletProductOffersMigrationPreservesExistingAmounts(t *testing.T) {
 		table   string
 		columns []string
 	}{
-		{"topup_products", []string{"revision", "reference_amount_fen", "promotion_display", "badge_text", "badge_color", "featured", "selling_points", "bonus_credits_microcredits", "bonus_storage_bytes"}},
-		{"payment_orders", []string{"product_revision", "reference_amount_fen", "promotion_display", "bonus_credits_microcredits", "bonus_storage_bytes"}},
+		{"topup_products", []string{"revision", "reference_amount_fen", "badge_text", "featured", "selling_points", "bonus_credits_microcredits", "bonus_storage_bytes"}},
+		{"payment_orders", []string{"product_revision", "reference_amount_fen", "bonus_credits_microcredits", "bonus_storage_bytes"}},
 	} {
 		for _, column := range target.columns {
 			if !db.Migrator().HasColumn(target.table, column) {
@@ -701,7 +702,7 @@ func TestWalletProductOffersMigrationPreservesExistingAmounts(t *testing.T) {
 		t.Fatalf("products=%+v err=%v", products, err)
 	}
 	for _, product := range products {
-		if product.Revision != 1 || product.ReferenceAmountFen != 0 || product.PromotionDisplay != model.TopupPromotionNone || product.BadgeText != "" || product.BadgeColor != "" || product.Featured || product.BonusCreditsMicrocredits != 0 || product.BonusStorageBytes != 0 {
+		if product.Revision != 1 || product.ReferenceAmountFen != 0 || product.BadgeText != "" || product.Featured || product.BonusCreditsMicrocredits != 0 || product.BonusStorageBytes != 0 {
 			t.Fatalf("unexpected marketing defaults: %+v", product)
 		}
 	}
@@ -709,12 +710,44 @@ func TestWalletProductOffersMigrationPreservesExistingAmounts(t *testing.T) {
 		t.Fatal(products)
 	}
 	var order model.PaymentOrder
-	if err := db.First(&order, "id = ?", "old").Error; err != nil || order.AmountFen != 9900 || order.ChargeAmountFen != 1390 || order.ChargeCurrency != "USD" || order.CreditsMicrocredits != 100_000_000 || order.ProductRevision != 0 || order.ReferenceAmountFen != 0 || order.BonusCreditsMicrocredits != 0 || order.PromotionDisplay != model.TopupPromotionNone {
+	if err := db.First(&order, "id = ?", "old").Error; err != nil || order.AmountFen != 9900 || order.ChargeAmountFen != 1390 || order.ChargeCurrency != "USD" || order.CreditsMicrocredits != 100_000_000 || order.ProductRevision != 0 || order.ReferenceAmountFen != 0 || order.BonusCreditsMicrocredits != 0 {
 		t.Fatalf("historical payment changed: %+v err=%v", order, err)
 	}
 	var oldPoints []string
 	if err := db.Table("topup_products").Order("id").Pluck("selling_points", &oldPoints).Error; err != nil || !reflect.DeepEqual(oldPoints, []string{"[]", "[]"}) {
 		t.Fatalf("migration 134 no longer preserves its original column contract: %v %v", oldPoints, err)
+	}
+
+	// Reuse the two offers to check the upgrade from catalogs without an exclusive featured slot.
+	for _, sql := range []string{
+		"ALTER TABLE topup_products DROP COLUMN usage_estimate",
+		"ALTER TABLE payment_orders ADD COLUMN membership_ends_at DATETIME",
+		"CREATE INDEX idx_payment_orders_membership_ends_at ON payment_orders(membership_ends_at)",
+		"UPDATE topup_products SET featured = TRUE, kind = 'credits'",
+	} {
+		if err := db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !db.Migrator().HasColumn("topup_products", "card_theme") {
+		if err := db.Exec("ALTER TABLE topup_products ADD COLUMN card_theme TEXT").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Transaction(migrateWalletPricingCards); err != nil {
+		t.Fatal(err)
+	}
+	if db.Migrator().HasColumn("payment_orders", "membership_ends_at") || db.Migrator().HasColumn("topup_products", "card_theme") || !db.Migrator().HasColumn("topup_products", "usage_estimate") {
+		t.Fatal("pricing card upgrade did not replace the old columns")
+	}
+	if err := db.Order("id").Find(&products).Error; err != nil || len(products) != 2 || !products[0].Featured || products[1].Featured || products[1].Revision != 2 {
+		t.Fatalf("expected the enabled offer to remain featured: %+v %v", products, err)
+	}
+	if err := db.Exec("UPDATE topup_products SET featured = TRUE WHERE id = 'storage'").Error; err == nil {
+		t.Fatal("duplicate featured offer accepted")
+	}
+	if err := db.Exec("UPDATE topup_products SET kind = 'storage', featured = TRUE WHERE id = 'storage'").Error; err != nil {
+		t.Fatalf("different product kinds must allow independent featured offers: %v", err)
 	}
 }
 
@@ -737,7 +770,7 @@ func TestRetireWalletProductCopyPreservesProductsAndFinancialData(t *testing.T) 
 				t.Fatal(err)
 			}
 			for _, row := range []any{
-				&model.TopupProduct{ID: "credits", Revision: 7, Name: "Credits", AmountFen: 9900, Currency: "CNY", CreditsMicrocredits: 120_000_000, BonusCreditsMicrocredits: 20_000_000, ReferenceAmountFen: 12000, PromotionDisplay: model.TopupPromotionAmount, BadgeText: "推荐", BadgeColor: "#A17FC3", Featured: true, Enabled: true, SaleStrategy: model.TopupSaleStrategyInventory, StockTotal: 5, StockRemaining: 3, SortOrder: 8},
+				&model.TopupProduct{ID: "credits", Revision: 7, Name: "Credits", AmountFen: 9900, Currency: "CNY", CreditsMicrocredits: 120_000_000, BonusCreditsMicrocredits: 20_000_000, ReferenceAmountFen: 12000, BadgeText: "推荐", Featured: true, Enabled: true, SaleStrategy: model.TopupSaleStrategyInventory, StockTotal: 5, StockRemaining: 3, SortOrder: 8},
 				&model.TopupProduct{ID: "storage", Revision: 4, Name: "Storage", Kind: model.TopupProductKindStorage, AmountFen: 500, Currency: "USD", StorageBytes: 12 << 30, BonusStorageBytes: 2 << 30, StorageDurationDays: 31},
 				&model.PaymentOrder{ID: "order", UserID: "user", IdempotencyKey: "order", MerchantOrderNo: "order", ProductID: "credits", ProductRevision: 6, AmountFen: 9900, Currency: "CNY", ChargeAmountFen: 1390, ChargeCurrency: "USD", CreditsMicrocredits: 120_000_000, BonusCreditsMicrocredits: 20_000_000, Status: model.PaymentOrderCredited},
 				&model.CreditAccount{UserID: "user", AvailableMicrocredits: 123456, ReservedMicrocredits: 60, ImageAvailableMicrocredits: 70, VideoAvailableMicrocredits: 80},
@@ -1114,10 +1147,26 @@ func TestRetiredMigrationsPreserveExistingLedgerAndSkipNewInstallations(t *testi
 		}
 	}
 	var retiredCount int64
-	for _, column := range []string{"description", "selling_points"} {
-		if db.Migrator().HasColumn("topup_products", column) {
-			t.Fatalf("new installation retained retired product copy %s", column)
+	for table, columns := range map[string][]string{
+		"topup_products": {"description", "selling_points", "membership_group", "membership_days", "badge_color", "promotion_display"},
+		"payment_orders": {"membership_group", "membership_days", "membership_starts_at", "membership_ends_at", "promotion_display"},
+		"users":          {"membership_until"},
+	} {
+		for _, column := range columns {
+			if db.Migrator().HasColumn(table, column) {
+				t.Fatalf("new installation retained retired column %s.%s", table, column)
+			}
 		}
+	}
+	if !db.Migrator().HasColumn("topup_products", "usage_estimate") ||
+		!db.Migrator().HasColumn("topup_products", "card_theme") ||
+		!db.Migrator().HasColumn("topup_products", "urgency_text") ||
+		!db.Migrator().HasColumn("topup_products", "show_unit_value") ||
+		!db.Migrator().HasIndex("topup_products", "idx_topup_products_featured_kind") {
+		t.Fatal("missing pricing card schema")
+	}
+	if err := db.Model(&yingceSchemaMigration{}).Where("version = ?", 5).Count(&retiredCount).Error; err != nil || retiredCount != 0 {
+		t.Fatalf("new installation fabricated retired extension records: %d, %v", retiredCount, err)
 	}
 	if err := db.Model(&customSchemaMigration{}).Where("version BETWEEN ? AND ?", 105, 120).Count(&retiredCount).Error; err != nil || retiredCount != 0 {
 		t.Fatalf("new installation fabricated retired migration records: %d, %v", retiredCount, err)
@@ -1135,6 +1184,12 @@ func TestRetiredMigrationsPreserveExistingLedgerAndSkipNewInstallations(t *testi
 		}
 	}
 	appliedAt := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
+	for _, item := range retiredYingceSchemaMigrations {
+		record := yingceSchemaMigration{Version: item.version, Name: item.name, Checksum: item.checksum, AppliedAt: appliedAt}
+		if err := db.Create(&record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, item := range retiredCustomSchemaMigrations {
 		record := customSchemaMigration{Version: item.version, Name: item.name, Checksum: item.checksum, AppliedAt: appliedAt}
 		if err := db.Create(&record).Error; err != nil {
@@ -1178,6 +1233,131 @@ func TestRetiredMigrationsPreserveExistingLedgerAndSkipNewInstallations(t *testi
 		if err := db.Model(&customSchemaMigration{}).Where("version = ?", original.version).Updates(map[string]any{"name": original.name, "checksum": original.checksum}).Error; err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestSkillEntitlementMigrationPreservesFreeSkills(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			db := canvasNodeMigrationDB(t, driver)
+			if err := db.Exec("CREATE TABLE skills (id text PRIMARY KEY, name text)").Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Exec("INSERT INTO skills (id, name) VALUES ('existing', '旧技能')").Error; err != nil {
+				t.Fatal(err)
+			}
+			for _, migration := range customSchemaMigrations {
+				if migration.name == "skill_entitlements" {
+					for range 2 {
+						if err := db.Transaction(migration.apply); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}
+			var existing model.Skill
+			if err := db.Select("name", "is_paid", "price_microcredits").First(&existing, "id = ?", "existing").Error; err != nil || existing.Name != "旧技能" || existing.IsPaid || existing.PriceMicrocredits != 0 {
+				t.Fatalf("migration changed existing skill: %+v err=%v", existing, err)
+			}
+			unlock := model.SkillEntitlement{ID: "grant", SkillID: "existing", UserID: "member", Source: model.SkillEntitlementAdminGrant, GrantedByUserID: "admin"}
+			if err := db.Create(&unlock).Error; err != nil {
+				t.Fatal(err)
+			}
+			unlock.ID = "duplicate"
+			if err := db.Create(&unlock).Error; err == nil {
+				t.Fatal("duplicate entitlement accepted")
+			}
+		})
+	}
+}
+
+func TestSkillGovernanceAndQualityUpgrade(t *testing.T) {
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: ":memory:"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := db.AutoMigrate(&customSchemaMigration{}, &model.Skill{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Skill{ID: "existing", CurrentVersionID: "v1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error { return migrateCustomSchema(tx, 167, 168) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{&model.SkillUpdateCandidate{}, &model.AdminNotification{}, &model.SkillScriptApproval{}, &model.SkillScriptRun{}} {
+		var count int64
+		if err := db.Model(row).Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("expected empty %T after upgrade, rows=%d err=%v", row, count, err)
+		}
+	}
+	if err := db.Create(&model.SkillScriptApproval{ID: "review", SkillID: "existing", VersionID: "v1", Status: model.SkillScriptApprovalRejected}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.Transaction(func(tx *gorm.DB) error { return migrateCustomSchema(tx, 167, 169) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var review model.SkillScriptApproval
+	if err := db.Take(&review, "id = ?", "review").Error; err != nil || review.Status != model.SkillScriptApprovalRejected {
+		t.Fatalf("review lost on repeated upgrade: %+v err=%v", review, err)
+	}
+	if !db.Migrator().HasTable(&model.QualityIssue{}) {
+		t.Fatal("missing quality issues table")
+	}
+	var versions []int64
+	if err := db.Model(&customSchemaMigration{}).Order("version").Pluck("version", &versions).Error; err != nil || !reflect.DeepEqual(versions, []int64{168, 169}) {
+		t.Fatalf("unexpected ledger after repeated upgrade: %v err=%v", versions, err)
+	}
+}
+
+func TestSkillDisplaySettingsMigrationPreservesExistingSkills(t *testing.T) {
+	var apply func(*gorm.DB) error
+	for _, migration := range customSchemaMigrations {
+		if migration.version == 167 {
+			apply = migration.apply
+		}
+	}
+	if apply == nil {
+		t.Fatal("missing skill display settings migration")
+	}
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			db := canvasNodeMigrationDB(t, driver)
+			if err := db.Transaction(apply); err != nil || db.Migrator().HasTable(&model.Skill{}) {
+				t.Fatalf("migration must skip absent skills table: %v", err)
+			}
+			if err := db.Exec("CREATE TABLE skills (id text PRIMARY KEY, author_name text, initial_added_count bigint, initial_like_count bigint, is_private boolean)").Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Exec("INSERT INTO skills VALUES ('existing', '原作者', 8, 3, TRUE)").Error; err != nil {
+				t.Fatal(err)
+			}
+			check := func(author string, purchases int64) {
+				t.Helper()
+				if err := db.Transaction(apply); err != nil {
+					t.Fatal(err)
+				}
+				var count int64
+				err := db.Table("skills").Where("id = ? AND author_name = ? AND initial_added_count = 8 AND initial_like_count = 3 AND is_private = TRUE", "existing", "原作者").
+					Where("custom_author_name = ? AND initial_purchase_count = ?", author, purchases).Count(&count).Error
+				if err != nil || count != 1 {
+					t.Fatalf("skill display settings after migration: matches=%d err=%v", count, err)
+				}
+			}
+			check("", 0)
+			if err := db.Exec("UPDATE skills SET custom_author_name = ?, initial_purchase_count = ? WHERE id = ?", "自定义作者", 12, "existing").Error; err != nil {
+				t.Fatal(err)
+			}
+			check("自定义作者", 12)
+		})
 	}
 }
 

@@ -1,13 +1,12 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useSearchParams } from "react-router";
 
+import { BrandLogoFrame } from "@/components/brand/brand-logo";
 import { useAuthSettings } from "@/hooks/use-auth-entry";
-import { authPageURL, type AuthView } from "@/lib/auth-entry";
-import { cn } from "@/lib/utils";
+import type { AuthCallback, AuthView } from "@/lib/auth-entry";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
-import { useThemePack } from "@/themes/use-theme-pack";
 import { AuthLoginForm } from "./auth-login-form";
+import { AuthRegisterForm } from "./auth-register-form";
 import { AuthRecoveryForm } from "./auth-recovery-form";
 import { AuthTOTPForm } from "./auth-totp-form";
 import { WechatRegistrationForm } from "./wechat-registration-form";
@@ -15,53 +14,58 @@ import "./auth-panel.css";
 
 export type AuthPanelProps = {
     view: AuthView;
+    callback: AuthCallback | null;
     onViewChange: (view: AuthView) => void;
     next: string;
     onAuthenticated: () => void;
-    onTOTPLock?: (locked: boolean) => void;
-    /** page：独立登录页里的表单；dialog：登录弹窗右侧，由弹窗提供外壳。 */
-    variant: "page" | "dialog";
+    onTOTPLock: (locked: boolean) => void;
 };
 
-/** 登录注册一体表单与找回密码的共用面板。导航方式由外层决定：独立页面改路由，弹窗只切换视图。 */
-export function AuthPanel({ view, onViewChange, next, onAuthenticated, onTOTPLock, variant }: AuthPanelProps) {
+export function AuthPanel({ view, callback, onViewChange, next, onAuthenticated, onTOTPLock }: AuthPanelProps) {
     const { t } = useTranslation();
     const titleId = useId();
+    const headerRef = useRef<HTMLElement>(null);
     const brand = useAppearanceStore((state) => state.appearance.brandName) || t("auth.register.platform");
     const { settings, failed, reload } = useAuthSettings();
-    const [params] = useSearchParams();
-    const navigate = useNavigate();
     const [awaitingTOTP, setAwaitingTOTP] = useState(false);
-    const totpCallback = variant === "page" && params.get("totp") === "1";
-    const showTOTP = awaitingTOTP || totpCallback;
+    const step = awaitingTOTP ? "totp" : (callback ?? view);
+    // 提示读屏用户当前步骤，避免打开弹窗时直接聚焦关闭按钮或唤起手机键盘。
+    useEffect(() => {
+        const header = headerRef.current;
+        if (!header) return;
+        header.closest(".ant-modal-container")?.scrollTo?.(0, 0);
+        if (!header.parentElement?.contains(document.activeElement)) header.focus({ preventScroll: true });
+    }, [step]);
+
+    const titles = {
+        login: t("auth.panel.loginTitle", { brand }),
+        register: t("auth.panel.registerTitle", { brand }),
+        recovery: t("auth.panel.recoveryTitle"),
+        totp: t("auth.totp.title"),
+        wechat: t("auth.wechat.completeTitle"),
+    };
     const cancelTOTP = () => {
         setAwaitingTOTP(false);
-        if (totpCallback) navigate(authPageURL("login", next), { replace: true });
+        onViewChange("login");
     };
-    const wechatRegistration = params.get("wechat_register") === "1";
-    // 登录与注册是同一个表单；/register 仍保留给推广链接，打开的也是一体表单。
-    const themeLoginTitle = useThemePack()?.copy?.loginTitle;
-    const title = wechatRegistration ? t("auth.wechat.completeTitle", { defaultValue: "完成微信注册" }) : view === "recovery" ? t("auth.panel.recoveryTitle") : themeLoginTitle || t("auth.panel.loginTitle", { brand });
-    const formProps = { settings, next, onAuthenticated, onViewChange, onTOTP: () => setAwaitingTOTP(true) };
+    const formProps = { settings, settingsFailed: failed, onReloadSettings: () => void reload(), next, onAuthenticated, onViewChange, onTOTP: () => setAwaitingTOTP(true) };
 
     return (
-        <section className={cn("auth-panel", variant === "page" ? "is-page" : "is-dialog")} aria-labelledby={titleId}>
-            <header className="auth-panel-header">
+        <section className="auth-panel" data-step={step} aria-labelledby={titleId}>
+            <header ref={headerRef} tabIndex={-1} className="auth-panel-header" aria-labelledby={titleId}>
+                <BrandLogoFrame className="auth-panel-logo" logoClassName="auth-panel-logo-image" alt="" />
                 <h2 id={titleId} className="auth-panel-title">
-                    {showTOTP ? t("auth.totp.title") : title}
+                    {titles[step]}
                 </h2>
-                {!showTOTP && view === "recovery" ? <p className="auth-panel-description">{t("auth.panel.recoveryDescription")}</p> : null}
+                {step === "login" && <p className="auth-panel-description">{t("auth.panel.tagline", { brand })}</p>}
+                {step === "recovery" && <p className="auth-panel-description">{t("auth.panel.recoveryDescription")}</p>}
             </header>
-            <div key={showTOTP ? "totp" : view} className="auth-panel-body">
-                {showTOTP ? (
-                    <AuthTOTPForm onAuthenticated={onAuthenticated} onCancel={cancelTOTP} onLock={onTOTPLock} />
-                ) : wechatRegistration ? (
-                    <WechatRegistrationForm settings={settings} settingsFailed={failed} onReloadSettings={() => void reload()} next={next} />
-                ) : view !== "recovery" ? (
-                    <AuthLoginForm {...formProps} settingsFailed={failed} onReloadSettings={() => void reload()} />
-                ) : (
-                    <AuthRecoveryForm settings={settings} onViewChange={onViewChange} />
-                )}
+            <div key={step} className="auth-panel-body">
+                {step === "totp" && <AuthTOTPForm onAuthenticated={onAuthenticated} onCancel={cancelTOTP} onLock={onTOTPLock} />}
+                {step === "wechat" && <WechatRegistrationForm settings={settings} settingsFailed={failed} onReloadSettings={formProps.onReloadSettings} next={next} />}
+                {step === "recovery" && <AuthRecoveryForm settings={settings} settingsFailed={failed} onReloadSettings={formProps.onReloadSettings} onViewChange={onViewChange} />}
+                {step === "register" && <AuthRegisterForm {...formProps} />}
+                {step === "login" && <AuthLoginForm {...formProps} />}
             </div>
         </section>
     );

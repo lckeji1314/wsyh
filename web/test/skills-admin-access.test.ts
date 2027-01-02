@@ -229,24 +229,27 @@ describe("skill usage and administration access", () => {
         const request = spyOn(apiClient, "request").mockImplementation((async (config) => {
             if (config.url === "/ecommerce/skills/prompt") return envelope({ prompt: "策划工作法" });
             if (config.method !== "post" || config.url !== "/skills/context") throw new Error(`未知技能请求：${config.method} ${config.url}`);
-            expect(config.data).toEqual({ profile: "creation", prompt: "继续我的创作", roots: [{ skillId: "old-private", versionId: "v1", path: "SKILL.md" }] });
+            expect(config.data).toEqual({ profile: "creation", prompt: "继续我的创作", roots: [{ skillId: "old-private", readRef: "frozen-reference", path: "SKILL.md" }] });
             const files = [
-                { path: "SKILL.md", content: "# 创作工作法", sha256: "hash", truncated: false },
-                { path: "references/camera.md", content: "优先使用固定机位。", sha256: "camera-hash", truncated: false },
+                { path: "SKILL.md", content: "# 创作工作法", truncated: false },
+                { path: "references/camera.md", content: "优先使用固定机位。", truncated: false },
             ];
-            return envelope({ entries: [{ skillId: "old-private", name: "Private", versionId: "v1", version: "1", files }], warnings: [] });
+            return envelope({ entries: [{ skillId: "old-private", name: "Private", readRef: "frozen-reference", files }], warnings: [] });
         }) as typeof apiClient.request);
         try {
             const result = await skillRuntime.prepare({
                 profile: "creation",
                 prompt: "继续我的创作",
-                skills: [{ skillId: "old-private", skillName: "Private", versionId: "v1", version: "1", isAdded: true, instruction: "secret instructions" } as never],
+                skills: [{ skillId: "old-private", skillName: "Private", readRef: "frozen-reference", isAdded: true, instruction: "secret instructions" } as never],
                 selectedSkillIds: ["old-private"],
             });
             expect(result.prompt).toContain("# 创作工作法");
             expect(result.prompt).toContain("优先使用固定机位。");
             expect(result.prompt).not.toContain("secret instructions");
-            expect(result.metadata.skillFiles?.map((file) => file.path)).toEqual(["SKILL.md", "references/camera.md"]);
+            expect(result.prompt).not.toContain("frozen-reference");
+            expect(result.prompt).not.toContain("references/camera.md");
+            expect(result.metadata.skillVersions).toBeUndefined();
+            expect(result.metadata.skillFiles).toEqual([{ skillId: "old-private", skillName: "Private" }]);
             expect(result.selectedSkills.map((skill) => skill.skillId)).toEqual(["old-private"]);
             expect(result.metadata.skillIds).toEqual(["old-private"]);
             expect(await getEcommerceSkillPrompt(["old-private"])).toBe("策划工作法");

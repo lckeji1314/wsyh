@@ -8,6 +8,63 @@ import (
 	"yingce/backend/internal/model"
 )
 
+func TestAdminClearAgentHistoryPreservesProjectAndReceipts(t *testing.T) {
+	svc, db, _ := agentMediaFixture(t)
+	svc.legacyCloudAgentRootTask = false
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+	req := agentTestRequest()
+	root := finishProjectMemoryRun(t, svc, req)
+	req.BranchFrom = &CloudAgentBranchFrom{RunID: root.ID, Revision: root.Revision}
+	req.IdempotencyKey = "cleanup-branch"
+	branch := finishProjectMemoryRun(t, svc, req)
+	adopt := func(runID string) *AgentMemoryItem {
+		t.Helper()
+		candidate := changeProjectMemory(t, svc, AgentMemoryChange{
+			RunID: runID, Level: "canvas", Action: "propose", IdempotencyKey: "reference-" + runID,
+			SubjectKind: "character", SubjectID: "hero", Facet: "reference",
+			Source: AgentMemorySource{Type: "canvas", ID: "hero"},
+		})
+		return changeProjectMemory(t, svc, AgentMemoryChange{
+			RunID: runID, Level: "canvas", Action: "confirm", IdempotencyKey: "adopt-" + runID,
+			ID: candidate.ID, ExpectedRevision: candidate.Revision, TargetRevisionID: candidate.Latest.ID,
+		})
+	}
+	formal, private := adopt(root.ID), adopt(branch.ID)
+	for _, row := range []any{
+		&model.Project{ID: "second-project", Name: "另一部作品", UserID: "user", Status: model.ProjectStatusActive},
+		&model.CanvasProject{ID: "linked-canvas", ProjectID: "second-project", UserID: "user", PayloadJSON: `{"nodes":[{"id":"other","type":"image","metadata":{"storageKey":"resource:ref-two"}}]}`},
+		&model.BillingOrder{ID: "receipt", TaskID: branch.ID, UserID: "user", IdempotencyKey: "paid", Status: model.BillingStatusSettled, ActualAmountMicrocredits: 40},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Exec("CREATE TRIGGER refuse_branch_audit BEFORE INSERT ON admin_audit_events BEGIN SELECT RAISE(ABORT, 'audit rejected'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AdminClearAgentHistory(admin, "user"); err == nil {
+		t.Fatal("cleanup committed without its audit")
+	}
+	assertModelCount(t, db, &model.AgentProjectMemory{}, "id = ? AND confirmed_revision_id = ?", 1, private.ID, private.ConfirmedRevisionID)
+	assertModelCount(t, db, &model.AgentProjectMemoryRevision{}, "memory_id = ? AND resource_id = ? AND evidence_json <> ''", 1, private.ID, "ref-two")
+	assertModelCount(t, db, &model.CloudAgentExecution{}, "user_id = ?", 2, "user")
+	if err := db.Exec("DROP TRIGGER refuse_branch_audit").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AdminClearAgentHistory(admin, "user"); err != nil {
+		t.Fatal(err)
+	}
+	assertModelCount(t, db, &model.AgentProjectMemory{}, "id = ?", 0, private.ID)
+	assertModelCount(t, db, &model.AgentProjectMemoryRevision{}, "memory_id = ?", 0, private.ID)
+	assertModelCount(t, db, &model.AgentProjectMemory{}, "id = ? AND confirmed_revision_id = ?", 1, formal.ID, formal.ConfirmedRevisionID)
+	assertModelCount(t, db, &model.AgentProjectMemoryRevision{}, "memory_id = ?", 2, formal.ID)
+	assertModelCount(t, db, &model.Resource{}, "id = ? AND status = ?", 1, "ref-two", model.ResourceStatusReady)
+	assertModelCount(t, db, &model.CanvasProject{}, "id = ? AND project_id = ?", 1, "linked-canvas", "second-project")
+	assertModelCount(t, db, &model.BillingOrder{}, "task_id = ? AND actual_amount_microcredits = ?", 1, branch.ID, 40)
+	assertModelCount(t, db, &model.Task{}, "id = ?", 1, branch.ID)
+	assertModelCount(t, db, &model.AdminAuditEvent{}, "action = ? AND target_id = ?", 1, "user.agent_history.clear", "user")
+}
+
 func TestAdminClearAgentHistoryIsAtomicAndScoped(t *testing.T) {
 	svc, db, _, _ := creationTestService(t)
 	svc.legacyCloudAgentRootTask = false

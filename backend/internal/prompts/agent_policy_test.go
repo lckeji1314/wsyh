@@ -10,7 +10,7 @@ func TestLoadAgentPoliciesUsesSingleVersionedContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if system.ID != "cloud-agent-system" || system.Version != 29 || media.ID != "cloud-agent-media" || media.Version != system.Version {
+	if system.ID != "cloud-agent-system" || system.Version != 32 || media.ID != "cloud-agent-media" || media.Version != system.Version {
 		t.Fatalf("unexpected policy metadata: system=%+v media=%+v", system, media)
 	}
 	if strings.Contains(system.Text, "id: cloud-agent-system") || !strings.HasPrefix(system.Text, "# Cloud Agent") {
@@ -55,7 +55,16 @@ func TestAgentPolicyCreativeAndDeliveryBoundaries(t *testing.T) {
 	}{
 		{"创作判断", []string{"不只换形容词", "镜头时长", "角色所知和观众所见", "不编造结构", "默认保留原对白", "最小修法"}},
 		{"场景与交付", []string{"`requested` 仅表示已发请求", "`applied` 和作品 ID", "drama_episode_create", "drama_adopt_canvas_media", "previs_scene_read"}},
+		{"场景与交付", []string{"正式采用版本", "SKU、实际输出序号、成品版本和资源", "不以首图代替"}},
+		{"调用、写入与恢复", []string{"分支共享原画布", "只改冻结目标", "保留视口", "不扩大写入范围", "先预览差异", "写后回读", "不重放旧写入"}},
+		{"确认与计划", []string{"production_read", "production_prepare", "production_control", "只传原 operationKey 待审批", "样片未确认不放量"}},
+		{"确认与计划", []string{"子助手分析不代表交付", "真实回读核验", "暂停依赖步骤", "返工只改用户确认的失败项"}},
+		{"视觉与参考", []string{"已查帧、未查区间和推断", "额外视觉核验须授权并计入预算"}},
+		{"媒体与费用", []string{"受理或扣费不明只查原任务、订单和回执", "实际文件及视频时长", "用量不明标未知", "追加需求先复核剩余预算"}},
+		{"技能与记忆", []string{"固定技能按相关性读", "项目记忆只认有效采用版", "候选不能覆盖"}},
+		{"回复与安全", []string{"未核实项", "只读声明不豁免", "结果不确定禁止自动重放"}},
 		{"技能与记忆", []string{"按路径读命中卡片", "不假装执行", "待审核只报已提议"}},
+		{"技能与记忆", []string{"技能只供阅读", "禁止执行技能脚本、生成的代码或本机命令", "可用内置业务工具"}},
 		{"确认与计划", []string{"仅原可写画布获准留档", "recordDecision", "回答不能替代审批"}},
 		{"视觉与参考", []string{"canvas_inspect_image", "不凭静帧推断全片", "多参考分别说明用途", "videoStartFrameNodeId", "videoEndFrameNodeId"}},
 		{"媒体与费用", []string{"canvas_preflight", "generate_media_batch", "首条成功回写", "`retry` 仅恢复原任务保存或回写", "重做需用户重新授权并独立审批"}},

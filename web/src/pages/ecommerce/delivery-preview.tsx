@@ -5,13 +5,18 @@ import { AppModal } from "@/components/ui/product/app-modal";
 import type { EcommerceDraft, EcommercePlanImage } from "@/services/api/ecommerce";
 import type { EcommerceExportItem } from "./export";
 import { commerceGroupLabels } from "./production-groups";
+import { CommerceSpecExport } from "./spec-export";
 
 export function DeliveryPreview({
     items,
     draft,
+    projectId,
+    activeRoundId,
+    verify,
     source,
     missing,
     disabled,
+    blocked = false,
     onChange,
     onExport,
     onLong,
@@ -19,21 +24,26 @@ export function DeliveryPreview({
 }: {
     items: EcommerceExportItem[];
     draft: EcommerceDraft;
+    projectId?: string;
+    activeRoundId?: string;
+    verify?: () => Promise<void>;
     source: (image: EcommercePlanImage, variant: "original" | "thumbnail") => string | undefined;
     missing: number[];
     disabled: boolean;
+    blocked?: boolean;
     onChange: (ids: string[]) => void;
     onExport?: () => void;
     onLong?: () => void;
     onClose: () => void;
 }) {
+    const pendingLayouts = items.filter((item) => item.image.layoutMode === "precise" && !item.deliverableId).length;
     const [phone, setPhone] = useState(true);
     const [current, setCurrent] = useState<string>();
     const stage = useRef<HTMLDivElement>(null);
     const covers = items.filter((item) => item.groupId === "main" || item.groupId === "set");
-    const cover = covers.find((item) => item.image.taskId === current) ?? covers[0];
+    const cover = covers.find((item) => item.selectionKey === current) ?? covers[0];
     const pages = items.filter((item) => item.groupId !== "main" && item.groupId !== "set");
-    const ids = items.map((item) => item.image.taskId!);
+    const ids = items.map((item) => item.selectionKey!);
     const move = (i: number, delta: number) => {
         const [id] = ids.splice(i, 1);
         if (delta) ids.splice(i + delta, 0, id);
@@ -43,7 +53,7 @@ export function DeliveryPreview({
         const container = stage.current;
         if (!container) return;
         if (covers.includes(item)) {
-            setCurrent(item.image.taskId);
+            setCurrent(item.selectionKey);
             container.scrollTop = 0;
         } else {
             const row = container.querySelectorAll<HTMLElement>("[data-delivery-page]")[pages.indexOf(item)];
@@ -75,7 +85,7 @@ export function DeliveryPreview({
                                     {covers.length > 1 && (
                                         <nav aria-label="切换主图和套图">
                                             {covers.map((item, i) => (
-                                                <button type="button" key={item.image.taskId} aria-label={`查看第 ${i + 1} 张`} aria-pressed={item === cover} onClick={() => focus(item)}>
+                                                <button type="button" key={item.selectionKey} aria-label={`查看第 ${i + 1} 张`} aria-pressed={item === cover} onClick={() => focus(item)}>
                                                     {picture(item, true)}
                                                 </button>
                                             ))}
@@ -90,7 +100,7 @@ export function DeliveryPreview({
                                 </div>
                             )}
                             {pages.map((item) => (
-                                <div data-delivery-page key={item.image.taskId}>
+                                <div data-delivery-page key={item.selectionKey}>
                                     {picture(item)}
                                 </div>
                             ))}
@@ -104,7 +114,7 @@ export function DeliveryPreview({
                             const version = (image.versions?.findIndex((v) => v.taskId === image.taskId) ?? -1) + 1;
                             const name = image.goal || image.theme || commerceGroupLabels[groupId];
                             return (
-                                <div key={image.taskId}>
+                                <div key={items[i].selectionKey}>
                                     {first && (
                                         <h4>
                                             {commerceGroupLabels[groupId]} · {items.filter((it) => it.groupId === groupId).length}
@@ -117,6 +127,7 @@ export function DeliveryPreview({
                                                 <strong>{name}</strong>
                                                 <small>
                                                     {image.roundId ? "历史" : image.reused ? "已复用" : "本轮"} · 版本 {version || 1} · {image.ratio}
+                                                    {image.layoutMode === "precise" && !item.deliverableId && " · 待排版"}
                                                 </small>
                                             </span>
                                         </button>
@@ -131,17 +142,25 @@ export function DeliveryPreview({
                 </div>
                 <footer>
                     <span>
-                        共 {items.length} 张{missing.length > 0 && ` · 第 ${missing.join("、")} 屏未完成，导出时跳过`}
+                        共 {items.length} 张{pendingLayouts > 0 && ` · ${pendingLayouts} 张待排版，请先排版或移出清单`}
+                        {missing.length > 0 && ` · 第 ${missing.join("、")} 屏未完成，导出时跳过`}
                     </span>
                     {onLong && items.length > 1 && (
-                        <Button disabled={disabled} onClick={onLong}>
+                        <Button disabled={disabled || blocked} onClick={onLong}>
                             按顺序拼成长图
                         </Button>
                     )}
                     {onExport && (
-                        <Button type="primary" disabled={disabled} onClick={onExport}>
-                            导出 {items.length} 张
-                        </Button>
+                        <CommerceSpecExport
+                            projectId={projectId}
+                            activeRoundId={activeRoundId}
+                            verify={verify}
+                            items={items}
+                            draft={draft}
+                            disabled={disabled || blocked || pendingLayouts > 0}
+                            onOriginal={onExport}
+                            originalLabel={`导出 ${items.length} 张`}
+                        />
                     )}
                 </footer>
             </section>

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { emptyEcommerceDraft, normalizeEcommerceReferenceGroups, projectDraft, type EcommerceProject, type EcommerceDraft, type EcommercePlanImage, type EcommercePlan } from "../src/services/api/ecommerce";
 import { commercePlanningReferenceCount, commerceProductReferenceIssue } from "../src/pages/ecommerce/model-context";
-import { commerceEditReferences, commerceImageReferences, commerceMinimumImageReferenceCount, commerceRequiredImageReferenceCount, commerceSampleInput } from "../src/pages/ecommerce/workflow";
+import { commerceEditReferences, commerceImageReferences, commerceMinimumImageReferenceCount, commerceRequiredImageReferenceCount, commerceSampleInput, commerceScopedSample, allowCommerceReuseLanguage } from "../src/pages/ecommerce/workflow";
 import { commerceInputSignature, plannerPrompt } from "../src/pages/ecommerce/planner";
 import { commerceQuoteSignature } from "../src/pages/ecommerce/conversation-context";
 import { commerceVersionImage, versionedCommerceImage } from "../src/pages/ecommerce/image-versions";
@@ -9,6 +9,63 @@ import { commerceVersionImage, versionedCommerceImage } from "../src/pages/ecomm
 const restore = (draft: Partial<EcommerceDraft>) => projectDraft({ draftJson: JSON.stringify(draft) } as EcommerceProject);
 
 describe("商品素材和借鉴图片的持久化分组", () => {
+    test("普通与批量同一图位只引用同一轮、同语种、同款和已选组的样稿；文字降级仍标明来源", () => {
+        const draft = restore({
+            imageType: "sku",
+            language: "zh-CN",
+            references: [
+                { role: "primary", resourceId: "front" },
+                { role: "sku", resourceId: "red" },
+                { role: "sku", resourceId: "blue" },
+            ],
+            skus: [
+                { id: "r", resourceId: "red" },
+                { id: "b", resourceId: "blue" },
+            ] as EcommerceDraft["skus"],
+        });
+        const source = { id: "first", taskId: "v3", imageType: "sku", skuId: "r", language: "zh-CN", groupId: "set", versions: [{ id: "v2", taskId: "v2" }] } as EcommercePlanImage;
+        const target = { ...source, id: "next", taskId: undefined, versions: undefined };
+        const sample = { imageId: "first", taskId: "v2", resourceId: "sample", groupId: "set", description: "暖色柔光" };
+        const scoped = (image: EcommercePlanImage) => commerceScopedSample([source, target], image, sample);
+        expect(scoped(source)).toBeUndefined();
+        expect(scoped(target)).toEqual(sample);
+        const use = (image: EcommercePlanImage, capacity: number, quoting = false) => commerceSampleInput(draft, image, 1, scoped(image), capacity, quoting);
+        expect(use(target, 3).refs.map((r) => r.resourceId)).toEqual(["front", "red", "sample"]);
+        expect(use(target, 3, true).count).toBe(use(target, 3).refs.length);
+        expect(use(target, 2)).toMatchObject({ textOnly: true, sampleDescriptionTaskId: "v2" });
+        expect(use(target, 2).sampleTaskId).toBeUndefined();
+        expect(use(target, 2).prompt).toContain("暖色柔光");
+        for (const image of [
+            { ...target, skuId: "b" },
+            { ...target, skuId: undefined },
+            { ...target, language: "en" },
+            { ...target, groupId: "detail" as const },
+            { ...target, roundId: "old" },
+        ]) {
+            for (const capacity of [2, 3]) {
+                const input = use(image, capacity);
+                expect(input.prompt).toBe("");
+                expect(input.sampleDescriptionTaskId).toBeUndefined();
+                expect(input.sampleTaskId).toBeUndefined();
+                expect(input.refs.some((r) => r.resourceId === "sample")).toBe(false);
+                expect(use(image, capacity, true).count).toBe(input.refs.length);
+            }
+        }
+        expect(use({ ...target, skuId: "b" }, 3).refs.map((ref) => ref.resourceId)).toEqual(["front", "blue"]);
+        expect(commerceScopedSample([source], target, { ...sample, taskId: "stale" })).toBeUndefined();
+        expect(commerceScopedSample([source], target, { ...sample, imageId: "other" })).toBeUndefined();
+    });
+    test("跨语言带字作品与指定 SKU 作品不可复用到普通图位", () => {
+        const draft = restore({ language: "en" });
+        const image = { language: "zh-CN", copy: "", sourceDraft: restore({ noText: true }) } as EcommercePlanImage;
+        expect(allowCommerceReuseLanguage(draft, image)).toBe(true);
+        expect(allowCommerceReuseLanguage(draft, { ...image, copy: "活动价" })).toBe(false);
+        expect(allowCommerceReuseLanguage(draft, { ...image, sourceDraft: restore({ noText: false }) })).toBe(false);
+        expect(allowCommerceReuseLanguage(draft, { ...image, language: "" })).toBe(false);
+        expect(allowCommerceReuseLanguage(draft, { ...image, language: "en", copy: "New" })).toBe(true);
+        expect(allowCommerceReuseLanguage(draft, { ...image, language: "en", skuId: "blue" })).toBe(false);
+    });
+
     test("套图试做、续做和历史微调使用对应案例和本轮商品素材", () => {
         const draft = restore({
             imageType: "set",

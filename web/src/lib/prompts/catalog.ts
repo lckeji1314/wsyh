@@ -8,10 +8,42 @@ export type CanvasPromptPreset = {
     description: string;
     prompt: string;
     modes: CanvasGenerationMode[];
-    source: "builtin" | "skill";
+    source: "builtin" | "skill" | "personal";
 };
 
 export const CANVAS_BUILTIN_PRESETS: CanvasPromptPreset[] = [
+    {
+        id: "digital-human-speech",
+        name: "数字人口播",
+        description: "填写台词、语气和镜头前的表演",
+        prompt: "【人物】面向镜头，用【语气】说出这句台词：“【台词】”。\n【景别与机位】。口型跟随发音，在【停顿处】自然换气，配合【表情或手势】。",
+        modes: ["text", "video"],
+        source: "builtin",
+    },
+    {
+        id: "motion-transfer",
+        name: "动作迁移",
+        description: "用参考视频的动作驱动指定角色",
+        prompt: "让【角色形象】在【场景】中完成【参考视频】里的动作。沿用起势、重心转移和收势的节拍，保留角色自己的五官、服装和体态。\n重点动作是【动作细节】，镜头【跟拍方式】。",
+        modes: ["text", "video"],
+        source: "builtin",
+    },
+    {
+        id: "camera-motion-remake",
+        name: "运镜复刻",
+        description: "只借用镜头走向、速度与构图",
+        prompt: "在【新场景】拍摄【新主体】。只参考【原视频】的机位、景别变化和运镜节奏。\n从【起幅】开始，镜头沿【运动路径】移动，最后停在【落幅】。",
+        modes: ["text", "video"],
+        source: "builtin",
+    },
+    {
+        id: "subject-replacement",
+        name: "主体替换",
+        description: "更换画面主体，沿用原片光影与节奏",
+        prompt: "将【参考视频】中的【原主体】替换为【新主体】。保留原片的场景、镜头运动和动作节奏。\n每个镜头都保留【新主体的关键特征】，按现场光向调整反光、接触阴影和遮挡。",
+        modes: ["text", "video"],
+        source: "builtin",
+    },
     {
         id: "character-sheet",
         name: "角色设定图",

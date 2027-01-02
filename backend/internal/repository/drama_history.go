@@ -234,16 +234,20 @@ func (r *Repository) HasDramaHistoryReferences(resourceIDs []string) (bool, erro
 	if len(resourceIDs) == 0 {
 		return false, nil
 	}
-	var count int64
-	err := r.db.Model(&model.DramaRevisionResource{}).Where("resource_id IN ?", resourceIDs).Count(&count).Error
-	return count > 0, err
+	if hit, err := dramaReferenceExists(r.db.Model(&model.DramaRevisionResource{}).Where("resource_id IN ?", resourceIDs)); hit || err != nil {
+		return hit, err
+	}
+	return dramaReferenceExists(dramaWorkResourceRefs(r.db).Where("resource_id IN ?", resourceIDs))
 }
 
 func (r *Repository) DramaHistoryReferencesObject(resource *model.Resource) (bool, error) {
-	var count int64
 	aliases := r.db.Model(&model.Resource{}).Select("id").Where("endpoint = ? AND bucket = ? AND object_key = ?", resource.Endpoint, resource.Bucket, resource.ObjectKey)
-	err := r.db.Model(&model.DramaRevisionResource{}).Where("resource_id = ? OR resource_id IN (?)", resource.ID, aliases).Count(&count).Error
-	return count > 0, err
+	for _, query := range []*gorm.DB{r.db.Model(&model.DramaRevisionResource{}), dramaWorkResourceRefs(r.db)} {
+		if hit, err := dramaReferenceExists(query.Where("resource_id = ? OR resource_id IN (?)", resource.ID, aliases)); hit || err != nil {
+			return hit, err
+		}
+	}
+	return false, nil
 }
 
 func deleteDramaRevisions(tx *gorm.DB, projectID, episodeID string) error {

@@ -182,6 +182,33 @@ test("文件与生成图片拖到编辑区均追加；标签替换只消费一�
         expect(menu).not.toBeNull();
         expect(menu?.querySelector("h4")?.textContent).toContain("当前参考内容");
         expect(menu?.querySelector(".canvas-resource-mention-item strong")?.textContent).toBe("old.png");
+        const tail = { ...attachment, id: "tail", name: "tail.png" };
+        const frameDrops: unknown[] = [];
+        let swap: string[] = [];
+        await act(async () =>
+            root.render(
+                <CreationComposer
+                    {...props}
+                    mode="video"
+                    prompt="测试"
+                    attachments={[attachment, tail]}
+                    onOpenFrameLibrary={noop}
+                    onReferenceDrop={(drop, id) => frameDrops.push([drop, id])}
+                    onReorderAttachments={(items) => {
+                        swap = items.map((item) => item.id);
+                    }}
+                    referenceCompatibilityError="参考图尺寸不符合要求"
+                />,
+            ),
+        );
+        const frames = host.querySelectorAll<HTMLButtonElement>(".creation-frame-label");
+        expect(Array.from(frames, (button) => button.textContent)).toEqual(["首帧", "尾帧"]);
+        expect(await fire(frames[1], "drop", transfer)).toBe(true);
+        expect(frameDrops).toEqual([[{ kind: "files", files: [file] }, "tail"]]);
+        await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="交换首尾帧"]')!.click());
+        expect(swap).toEqual(["tail", "image"]);
+        expect(host.querySelector<HTMLButtonElement>(".creation-submit")?.disabled).toBe(true);
+        expect(host.querySelector(".creation-reference-issue")?.textContent).toBe("参考图尺寸不符合要求");
         await act(async () => root.render(<CreationComposer {...props} referenceDropBusy />));
         await fire(host.querySelector(".creation-chat-composer")!, "drop", transfer);
         expect(drops).toHaveLength(2);

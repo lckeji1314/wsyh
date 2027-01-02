@@ -1,4 +1,6 @@
+import { emptyAgentContextUsage, reduceAgentContextUsage, type AgentContextUsage } from "@/lib/canvas/agent-context-usage";
 import { applyAgentEvent } from "@/lib/canvas/cloud-agent-events";
+import { newestProduction } from "@/lib/canvas/agent-production";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -13,6 +15,24 @@ import { ApiError } from "@/services/api/request";
 import { getAgentConversation, getAgentRun, listAgentConversations, listAgentConversationRuns, type AgentEvent, type AgentRun, type AgentConversationSummary } from "@/services/api/agent";
 import { cloudAgentConversationServerId, cloudAgentConversationTitle, reconcileAgentSubmissionErrors, type CloudAgentConversation } from "@/services/cloud-agent-conversations";
 
+/** 只缓存当前轮的上下文读数。实时消息可能已推进恢复游标，尚未合入历史事件列表。 */
+export type CloudAgentHistorySnapshot = CloudAgentConversation & { contextUsage?: AgentContextUsage };
+
+export function restoreCloudAgentContextUsage({ run, runs, lastEventSeq, contextUsage }: CloudAgentHistorySnapshot): AgentContextUsage {
+    if (!run) return emptyAgentContextUsage("");
+    const cursor = lastEventSeq ?? Number.MAX_SAFE_INTEGER;
+    const savedSeq = contextUsage ? Math.max(contextUsage.readingSeq, contextUsage.compactionSeq) : 0;
+    const saved = contextUsage?.runId === run.id && Number.isSafeInteger(savedSeq) && savedSeq <= cursor ? contextUsage : undefined;
+    if (saved && savedSeq === cursor) return saved;
+    const history = runs?.find((item) => item.id === run.id && item.conversationId === run.conversationId);
+    // 历史只归约压力和压缩事件，不回放工具或页面操作。运行快照可能只含尾部窗口。
+    const relevant = (event: AgentEvent) => event.runId === run.id && event.type?.startsWith("context_") && Number.isSafeInteger(event.seq) && event.seq > (saved ? savedSeq : 0) && event.seq <= cursor;
+    const events = history !== run ? history?.events?.filter(relevant) || [] : [];
+    events.push(...(run.events?.filter(relevant) || []));
+    events.sort((a, b) => a.seq - b.seq);
+    return events.reduce<AgentContextUsage>(reduceAgentContextUsage, saved || emptyAgentContextUsage(run.id));
+}
+
 export type CloudAgentHistoryClient = {
     listConversations: typeof listAgentConversations;
     getConversation: typeof getAgentConversation;
@@ -22,6 +42,7 @@ export type CloudAgentHistoryClient = {
 const defaultClient: CloudAgentHistoryClient = { listConversations: listAgentConversations, getConversation: getAgentConversation, listRuns: listAgentConversationRuns, getRun: getAgentRun };
 const terminal = new Set<AgentRun["status"]>(["completed", "failed", "cancelled", "rejected"]);
 type HistoryOptions = { signal?: AbortSignal; scope?: string; client?: CloudAgentHistoryClient };
+type RefreshHistoryOptions = HistoryOptions & { canvasId?: string; existing?: CloudAgentConversation[]; observedConversationIds?: string[] };
 
 function checkRequest(options: HistoryOptions, scope: string) {
     options.signal?.throwIfAborted();
@@ -64,8 +85,10 @@ export function projectCloudAgentConversation(conversationId: string, sourceRuns
     assertConversation(conversationId, sourceRuns);
     const runs = orderRuns(sourceRuns);
     let messages: CloudAgentChatMessage[] = [];
-    for (const source of runs) {
-        let run: AgentRun | null = source;
+    for (const [runIndex, source] of runs.entries()) {
+        // Replay the local prefix from zero, keeping an explicit server
+        // delivery authoritative even when an old event is replayed later.
+        let run: AgentRun | null = { ...source, latestSeq: 0 };
         if (source.userPrompt) messages.push({ id: `user-${source.id}`, role: "user", text: source.userPrompt });
         const seen = new Set<number>();
         for (const event of [...(source.events || [])].sort((a, b) => a.seq - b.seq)) {
@@ -82,6 +105,7 @@ export function projectCloudAgentConversation(conversationId: string, sourceRuns
                 () => {},
             );
         }
+        if (!source.delivery && run?.delivery) runs[runIndex] = { ...source, delivery: run.delivery };
         if (source.activeMessage?.text)
             applyAgentEvent(
                 { eventId: `${source.id}:history-message`, runId: source.id, seq: 0, type: "assistant_snapshot", payload: source.activeMessage, createdAt: source.updatedAt },
@@ -108,7 +132,7 @@ export function projectCloudAgentConversation(conversationId: string, sourceRuns
         serverConversationId: conversationId,
         runs,
         lastEventSeq,
-        title: cloudAgentConversationTitle(messages),
+        title: cloudAgentConversationTitle(messages, Boolean(run?.branchId || run?.branchFrom)),
         messages,
         run,
         model: run?.model,
@@ -211,6 +235,8 @@ export function mergeCloudAgentConversation(local: CloudAgentConversation, remot
         const remoteDetail = recordValue(message.detail);
         if (message.role === "tool" && cached.title === message.title && typeof localDetail.navigation === "string" && remoteDetail.callId && remoteDetail.callId === localDetail.callId)
             return { ...message, detail: { ...remoteDetail, navigation: localDetail.navigation } };
+        // 分支入口仅属于云端当前确认的正式答复，不能从旧缓存复活已失败或待清理轮次。
+        if (message.role === "assistant") return { ...cached, ...message, answerRunId: message.answerRunId, branchFrom: message.branchFrom };
         return message.role === "user" ? { ...message, ...cached, id: message.id } : { ...cached, ...message };
     });
     messages.push(...local.messages.filter((message) => !consumed.has(message.id) && !remote.messages.some((entry) => entry.id === message.id)));
@@ -223,8 +249,13 @@ export function mergeCloudAgentConversation(local: CloudAgentConversation, remot
         id: local.id,
         messages: reconcileAgentSubmissionErrors(newerLocalRun ? local.messages : messages, local.id, remote.runs || []),
         ...(newerLocalRun ? { run: local.run, lastEventSeq: Math.max(local.lastEventSeq || 0, remote.lastEventSeq || 0) } : {}),
+        ...(local.run?.production && remote.run?.id === local.run.id && remote.run.production?.id === local.run.production.id
+            ? { run: { ...(newerLocalRun ? local.run : remote.run), production: newestProduction(local.run.production, remote.run.production) } }
+            : {}),
         draft: local.draft,
+        draftTarget: local.draftTarget,
         draftPrefill: local.draftPrefill,
+        branchDraft: undefined,
         localNewCanvasId: local.localNewCanvasId,
         localSelectedCanvasId: local.localSelectedCanvasId,
         permissionMode: local.permissionMode,
@@ -250,7 +281,25 @@ function unchanged(summary: AgentConversationSummary, cached: CloudAgentConversa
     return run?.id === summary.latestRunId && (run.revision || 0) === summary.revision && run.status === summary.status && Boolean(run.cleanupPending) === Boolean(summary.cleanupPending);
 }
 
-export async function refreshCloudAgentConversations(options: HistoryOptions & { canvasId?: string; existing?: CloudAgentConversation[]; observedConversationIds?: string[] } = {}): Promise<CloudAgentConversation[]> {
+// Visual checks and settlement can finish after SSE closes, without changing
+// the parent revision. Refresh only the observed turn, keeping its full event
+// prefix and its resume cursor intact.
+async function refreshTerminalBudget(cached: CloudAgentConversation, id: string, options: RefreshHistoryOptions, client: CloudAgentHistoryClient, scope: string) {
+    const run = cached.run;
+    if ((!run?.budgetSummary && !run?.production) || !terminal.has(run.status) || run.cleanupPending || !options.observedConversationIds?.includes(id)) return cached;
+    checkRequest(options, scope);
+    const { run: next } = await client.getRun(run.id, options.signal, { sinceSeq: cached.lastEventSeq ?? run.latestSeq ?? 0, eventLimit: 1 });
+    checkRequest(options, scope);
+    if (next.id !== run.id || next.conversationId !== id || run.canvasId !== next.canvasId || run.branchId !== next.branchId) throw new Error("助手费用记录归属不一致，已停止恢复");
+    if ((next.revision ?? 0) < (run.revision ?? 0)) return cached;
+    if (next.revision !== run.revision || next.status !== run.status || next.cleanupPending || (next.eventCount ?? 0) > (cached.lastEventSeq ?? run.latestSeq ?? 0)) {
+        return loadCloudAgentConversation(id, { ...options, scope, client, existing: cached });
+    }
+    const fields = { production: newestProduction(run.production, next.production), budgetSummary: next.budgetSummary, spentCredits: next.spentCredits, recoveryOptions: next.recoveryOptions, delivery: next.delivery ?? run.delivery };
+    return { ...cached, run: { ...run, ...fields }, runs: cached.runs?.map((entry) => (entry.id === run.id ? { ...entry, ...fields } : entry)) };
+}
+
+export async function refreshCloudAgentConversations(options: RefreshHistoryOptions = {}): Promise<CloudAgentConversation[]> {
     const scope = options.scope || getActiveUserScope();
     const client = options.client || defaultClient;
     const summaries: AgentConversationSummary[] = [];
@@ -300,7 +349,8 @@ export async function refreshCloudAgentConversations(options: HistoryOptions & {
                     if (observed.id !== id) throw new Error("Agent 对话归属不一致，已停止恢复");
                     summary = observed;
                 }
-                conversations[current] = summary && !cached?.cloudMissing && unchanged(summary, cached) ? cached! : await loadCloudAgentConversation(id, { ...options, scope, client, existing: cached });
+                conversations[current] =
+                    summary && cached && !cached.cloudMissing && unchanged(summary, cached) ? await refreshTerminalBudget(cached, id, options, client, scope) : await loadCloudAgentConversation(id, { ...options, scope, client, existing: cached });
             }
         }),
     );

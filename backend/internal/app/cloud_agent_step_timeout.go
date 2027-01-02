@@ -40,7 +40,7 @@ func cloudAgentStepTimedOut(task *model.Task) bool {
 // correctCloudAgentStepTimeout 是单步超时的兜底：关掉上游思考并重发同一步。
 // 超时不改输出预算——墙钟是这一档的约束，放大预算只会让重试更容易再次撞上墙钟。
 func (s *Service) correctCloudAgentStepTimeout(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+	return s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		state.StepTimeoutEscalated++
 		state.ForceThinkingOff = true
 		state.BoostStepOutputBudget = false

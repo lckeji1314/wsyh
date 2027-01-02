@@ -6,34 +6,47 @@ import { modelCompatibilityError } from "@/lib/model-selection";
 import { buildVideoRemakePrompt } from "@/lib/prompts/video-remake";
 import { resolveModelChannel, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type Position } from "@/types/canvas";
-import { storyboardRowsFromBatchTable } from "./canvas-batch-storyboard";
+import { writeCanvasNodePrompt } from "./canvas-node-prompt";
 import { findAvailableGenerationGroupPosition } from "./canvas-generation-layout";
 import { declaredCanvasNodeAssetCategory } from "./canvas-node-asset";
 import { createCanvasNode } from "./canvas-project-domain";
 import { nodeReferenceImage } from "./canvas-project-generation";
-import { buildOrderedCanvasResourceReferences, canvasPromptSummaryText, getContextResourceNodes } from "./canvas-resource-references";
+import { buildOrderedCanvasResourceReferences, getContextResourceNodes } from "./canvas-resource-references";
 import { canRemakeCanvasVideo } from "./canvas-video-regeneration";
 
-function sourceShotNotes(source: CanvasNodeData, nodeById: Map<string, CanvasNodeData>, connections: CanvasConnection[]) {
-    const destinations = new Set(connections.filter((edge) => edge.fromNodeId === source.id).map((edge) => edge.toNodeId));
-    const tables = Array.from(destinations).flatMap((id) => {
-        const table = nodeById.get(id)?.metadata?.batchTable;
-        const sources = table?.storyboardSourceNodeIds;
-        return table?.contentKind === "storyboard" && sources?.includes(source.id) && sources.every((input) => input === source.id || nodeById.get(input)?.type === CanvasNodeType.Image) ? [table] : [];
-    });
-    if (tables.length !== 1) return [];
-    const duration = source.metadata?.durationMs;
-    return storyboardRowsFromBatchTable(tables[0])
-        .flatMap(({ sourceStartMs: start, sourceEndMs: end, shotSize, camera, motion, performanceBlocking, plotDescription, timeBeats, continuityOut }) => {
-            if (start === undefined || end === undefined || !(start >= 0 && end > start) || (duration && end > duration)) return [];
-            const details = [shotSize, camera, motion, performanceBlocking || plotDescription, timeBeats, continuityOut].map((value) => canvasPromptSummaryText(value).replaceAll("@", "")).filter(Boolean);
-            return details.length ? [{ start, line: `${start / 1000}–${end / 1000} 秒｜${[...new Set(details)].join("，")}` }] : [];
-        })
-        .sort((left, right) => left.start - right.start)
-        .map((note) => note.line);
+export type AdoptedVideoAnalysis = { resourceId: string; prompt: string; inlineIdentity?: string };
+
+// 草稿可以重新连线，分析和生成时只认当前唯一的上游视频，不从标题、历史提示词或图片猜来源。
+export function videoRemakeSource(target: CanvasNodeData, nodes: ReadonlyMap<string, CanvasNodeData>, connections: CanvasConnection[]) {
+    if (!target.metadata?.videoRemake || target.metadata.videoEditOperation !== "reference_to_video") return;
+    const videos = connections
+        .filter((edge) => edge.toNodeId === target.id)
+        .map((edge) => nodes.get(edge.fromNodeId))
+        .filter((node) => node?.type === CanvasNodeType.Video);
+    return videos.length === 1 && canRemakeCanvasVideo(videos[0]) ? videos[0] : undefined;
 }
 
-export function buildVideoRemakeDraft(sourceId: string, nodes: CanvasNodeData[], connections: CanvasConnection[], config: AiConfig) {
+export function applyVideoRemakeAnalysis(target: CanvasNodeData, source: CanvasNodeData, references: CanvasNodeData[], analysis: AdoptedVideoAnalysis) {
+    if (!analysis?.resourceId || !analysis.prompt.trim()) throw new Error("请先分析原片并确认采用");
+    const inputs = new Map(references.map((node) => [node.id, node]));
+    const images = buildOrderedCanvasResourceReferences([...inputs.values()]).filter((ref) => ref.kind === "image" || ref.kind === "character");
+    const prompt = buildVideoRemakePrompt(
+        images.map((ref) => {
+            const node = inputs.get(ref.nodeId)!;
+            const category = declaredCanvasNodeAssetCategory(node);
+            return { label: `@${ref.label}`, role: ref.kind === "character" ? "character" : node.metadata?.workflowKind === "styleboard" ? "style" : category === "character" || category === "environment" || category === "prop" ? category : undefined };
+        }),
+        analysis.prompt,
+    );
+    return writeCanvasNodePrompt(target, prompt, {
+        metadata: {
+            ...target.metadata,
+            videoRemakeSource: { nodeId: source.id, resourceId: analysis.resourceId, mediaKey: source.metadata?.storageKey, versionId: source.metadata?.currentMediaVersionId, inlineIdentity: analysis.inlineIdentity },
+        },
+    });
+}
+
+export function buildVideoRemakeDraft(sourceId: string, nodes: CanvasNodeData[], connections: CanvasConnection[], config: AiConfig, analysis: AdoptedVideoAnalysis) {
     const source = nodes.find((node) => node.id === sourceId);
     if (!canRemakeCanvasVideo(source)) {
         throw new Error("原视频尚不可用，无法创建复刻草稿");
@@ -47,7 +60,8 @@ export function buildVideoRemakeDraft(sourceId: string, nodes: CanvasNodeData[],
         if (!parent) continue;
         const inputs = parent.type === CanvasNodeType.Config ? getContextResourceNodes(parent.id, nodes, connections) : [parent];
         for (const input of inputs) {
-            if (input.type === CanvasNodeType.Image && !input.metadata?.fileUpload && nodeReferenceImage(input)) images.set(input.id, input);
+            const character = input.metadata?.workflowKind === "character" && (input.metadata.characterAssetId || input.metadata.officialAssetId);
+            if (character || (input.type === CanvasNodeType.Image && !input.metadata?.fileUpload && nodeReferenceImage(input))) images.set(input.id, input);
         }
     }
     const additions: CanvasNodeData[] = [];
@@ -61,23 +75,15 @@ export function buildVideoRemakeDraft(sourceId: string, nodes: CanvasNodeData[],
     if (!images.size) {
         const slot = placeNode(CanvasNodeType.Image, { x: source.position.x, y: source.position.y + source.height + 96 });
         slot.title = "复刻参考图";
+        slot.metadata = { ...slot.metadata, videoRemakePlaceholder: true };
         images.set(slot.id, slot);
     }
 
     const target = placeNode(CanvasNodeType.Video, { x: source.position.x + source.width + 96, y: source.position.y });
     target.title = `视频复刻 · ${source.title || "视频"}`;
-    const references = buildOrderedCanvasResourceReferences([...images.values()]);
-    const prompt = buildVideoRemakePrompt(
-        references.length
-            ? references.map((ref) => {
-                  const node = images.get(ref.nodeId)!;
-                  const category = declaredCanvasNodeAssetCategory(node);
-                  return { label: `@${ref.label}`, role: node.metadata?.workflowKind === "styleboard" ? "style" : category === "character" || category === "environment" || category === "prop" ? category : undefined };
-              })
-            : [{ label: "@图片1" }],
-        sourceShotNotes(source, nodeById, connections),
-    );
-    const input = { textCount: 1, imageCount: images.size, videoCount: 1, audioCount: 0, characterCount: 0 };
+    const references = [...images.values()];
+    const characterCount = references.filter((node) => node.metadata?.workflowKind === "character").length;
+    const input = { textCount: 1, imageCount: images.size - characterCount, videoCount: 1, audioCount: 0, characterCount };
     const models = selectableModelsByCapability(config, "video").filter((model) => resolveModelChannel(config, model).enabled !== false && !modelCompatibilityError(config, model, { capability: "video", input, videoOperation: "reference_to_video" }));
     const model = models.includes(config.videoModel) ? config.videoModel : models[0];
     const profile = model ? modelCapabilityConfigFor(config, model).video : undefined;
@@ -89,12 +95,11 @@ export function buildVideoRemakeDraft(sourceId: string, nodes: CanvasNodeData[],
         videoReferenceMode: "all",
         videoEditOperation: "reference_to_video",
         videoRemake: true,
-        composerContent: prompt,
-        prompt,
         model,
         seconds: seconds && profile && videoDurationAllowed(profile, seconds) ? String(seconds) : undefined,
         size: profile?.ratios.includes(ratio) ? ratio : undefined,
     };
     const links = [source.id, ...images.keys()].map((fromNodeId) => ({ id: nanoid(), fromNodeId, toNodeId: target.id }));
-    return { nodes: [...nodes, ...additions], connections: [...connections, ...links], target };
+    const adopted = applyVideoRemakeAnalysis(target, source, references, analysis);
+    return { nodes: [...nodes, ...additions.map((node) => (node === target ? adopted : node))], connections: [...connections, ...links], target: adopted };
 }

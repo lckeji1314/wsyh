@@ -107,7 +107,7 @@ func TestDramaHistoryIndependentSourceAndBoard(t *testing.T) {
 	}
 	source := history(chapterID)
 	update := "新版原文，一切从这里开始。"
-	if _, err := s.UpdateDramaChapter(rewriteTestOwner, f.project, chapterID, UpdateDramaChapterRequest{Text: &update}); err != nil {
+	if _, err := s.UpdateDramaChapter(rewriteTestOwner, f.project, chapterID, UpdateDramaChapterRequest{ExpectedUpdatedAt: testDramaChapterStamp(t, s, f.project, chapterID), Text: &update}); err != nil {
 		t.Fatal(err)
 	}
 	changed := history(chapterID)
@@ -377,7 +377,7 @@ func TestDramaEpisodeRewriteUsesSelectedModelsAndSkills(t *testing.T) {
 				t.Fatalf("auto production did not stop at episode review: %+v", after.Episode)
 			}
 			videoCalls := fixture.backend.byKind["video"]
-			if _, err := service.ApproveDramaEpisode(rewriteTestOwner, projectID, episodeID, ApproveDramaEpisodeRequest{}); err != nil {
+			if _, err := service.ApproveDramaEpisode(rewriteTestOwner, projectID, episodeID, testDramaReviewInput(t, service, rewriteTestOwner, projectID, episodeID)); err != nil {
 				t.Fatal(err)
 			}
 			runDramaTicks(t, service, projectID, 10)
@@ -425,14 +425,14 @@ func TestDramaEpisodeRewriteRejectsInvalidScopesAndConcurrentChanges(t *testing.
 	}
 	action := "她把桌上的信折好。"
 	shotID := fixture.episode.Shots[0].ID
-	_, err = service.UpdateDramaShot(rewriteTestOwner, projectID, shotID, UpdateDramaShotRequest{Action: &action})
+	_, err = service.UpdateDramaShot(rewriteTestOwner, projectID, shotID, UpdateDramaShotRequest{ExpectedUpdatedAt: testDramaShotStamp(t, service, projectID, shotID), Action: &action})
 	assertSkillRuntimeStatus(t, err, 409)
 	runDramaTicks(t, service, projectID, 8)
 	after := fixture.detail(t, episodeID)
 	if after.StoryboardCandidate == nil || !reflect.DeepEqual(after.Shots, fixture.episode.Shots) || len(fixture.backend.requests) != start+1 {
 		t.Fatal("competing edit lost the candidate, altered the original or dispatched dependent work")
 	}
-	_, err = service.UpdateDramaShot(rewriteTestOwner, projectID, shotID, UpdateDramaShotRequest{Action: &action})
+	_, err = service.UpdateDramaShot(rewriteTestOwner, projectID, shotID, UpdateDramaShotRequest{ExpectedUpdatedAt: testDramaShotStamp(t, service, projectID, shotID), Action: &action})
 	assertSkillRuntimeStatus(t, err, 409)
 	err = service.UpdateDramaSegment(rewriteTestOwner, projectID, episodeID, 0, UpdateDramaSegmentRequest{VideoPromptOverride: &action})
 	assertSkillRuntimeStatus(t, err, 409)
@@ -443,7 +443,7 @@ func TestDramaEpisodeRewriteRejectsInvalidScopesAndConcurrentChanges(t *testing.
 	if _, err = service.ApproveDramaEpisode(rewriteTestOwner, projectID, episodeID, ApproveDramaEpisodeRequest{StoryboardDecision: "discard", Revision: &after.Episode.Revision}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = service.UpdateDramaShot(rewriteTestOwner, projectID, shotID, UpdateDramaShotRequest{Action: &action}); err != nil || fixture.detail(t, episodeID).Shots[0].Action != action {
+	if _, err = service.UpdateDramaShot(rewriteTestOwner, projectID, shotID, UpdateDramaShotRequest{ExpectedUpdatedAt: testDramaShotStamp(t, service, projectID, shotID), Action: &action}); err != nil || fixture.detail(t, episodeID).Shots[0].Action != action {
 		t.Fatalf("discarding candidate did not restore editing: %v", err)
 	}
 }
@@ -650,7 +650,7 @@ func TestDramaEpisodeRescriptPassthrough(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := `[{"scene":"纸伞铺","action":"她抬手","durationSeconds":3,"videoPrompt":"镜头推进"}]`
-	if _, err := service.UpdateDramaChapter(rewriteTestOwner, projectID, chapter, UpdateDramaChapterRequest{Text: &text}); err != nil {
+	if _, err := service.UpdateDramaChapter(rewriteTestOwner, projectID, chapter, UpdateDramaChapterRequest{ExpectedUpdatedAt: testDramaChapterStamp(t, service, projectID, chapter), Text: &text}); err != nil {
 		t.Fatal(err)
 	}
 	before := fixture.detail(t, id)
@@ -944,7 +944,7 @@ func TestDramaEpisodeRewriteOnInactiveProductionOnlySchedulesRequestedText(t *te
 			if !reflect.DeepEqual(actual, expected) {
 				t.Fatalf("submitted %v, expected %v", actual, expected)
 			}
-			approved, err := service.ApproveDramaEpisode(rewriteTestOwner, projectID, original.ID, ApproveDramaEpisodeRequest{})
+			approved, err := service.ApproveDramaEpisode(rewriteTestOwner, projectID, original.ID, testDramaReviewInput(t, service, rewriteTestOwner, projectID, original.ID))
 			if err != nil || !approved.Episode.Approved || approved.Episode.RewriteReviewRequired {
 				t.Fatalf("could not approve the rewrite independently: %v", err)
 			}

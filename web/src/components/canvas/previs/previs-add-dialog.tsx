@@ -13,6 +13,7 @@ import { expandPrevisArray, previsArrayDefaultSpacing, PREVIS_ARRAY_PATTERNS, ty
 import { PrevisPropParamFields } from "./previs-world-panel";
 import { PrevisActorSilhouette } from "./previs-actor-silhouette";
 import { defaultPrevisPropColor } from "@/lib/canvas/previs/previs-prop-geometry";
+import { normalizePrevisHexColor } from "@/lib/canvas/previs/previs-color";
 import { createPrevisCatalogProp, createPrevisLayoutObject } from "@/lib/canvas/previs/previs-scene";
 import {
     buildPrevisActorFromTemplate,
@@ -29,7 +30,8 @@ import { buildPrevisMannequin, loadPrevisMannequinTemplate, resolvePrevisMannequ
 import { evaluatePrevisActorPose } from "@/lib/canvas/previs/previs-motion";
 import { previsVerticalFov } from "@/lib/canvas/previs/previs-optics";
 import type { PrevisCamera, PrevisLight, PrevisObject, PrevisPose, PrevisPropParams, PrevisTransform } from "@/types/previs";
-import { poseOptions } from "./previs-inspectors";
+import { HexColorInput, poseOptions } from "./previs-inspectors";
+import type { PrevisLibraryContext } from "./previs-model-library";
 
 const PrevisModelLibrary = lazy(() => import("./previs-model-library"));
 
@@ -65,6 +67,7 @@ export function PrevisAddDialog({
     open,
     initialKind,
     initialPropCategory,
+    libraryContext,
     counts,
     readCurrentView,
     onClose,
@@ -77,6 +80,7 @@ export function PrevisAddDialog({
     initialKind: PrevisAddKind;
     /** 从左侧工具条进入时直达某个道具分类（建筑 / 花木 / 组件）。 */
     initialPropCategory?: PrevisPropCategoryId;
+    libraryContext?: PrevisLibraryContext;
     /** 已有数量，用于命名（演员 3、机位 2…）。 */
     counts: { actors: number; props: number; lights: number; cameras: number };
     readCurrentView: () => PrevisTransform | null;
@@ -187,7 +191,7 @@ export function PrevisAddDialog({
                     ))}
                 </div>
                 {kind === "library" ? (
-                    <Suspense fallback={<div role="status">正在加载 3D 素材目录…</div>}>{open && <PrevisModelLibrary onAdd={(object) => onConfirm({ kind: "library", objects: [object] })} onClose={onClose} />}</Suspense>
+                    <Suspense fallback={<div role="status">正在加载 3D 素材目录…</div>}>{open && <PrevisModelLibrary context={libraryContext} onAdd={(object) => onConfirm({ kind: "library", objects: [object] })} onClose={onClose} />}</Suspense>
                 ) : (
                     renderStandardPicker()
                 )}
@@ -374,7 +378,7 @@ export function PrevisAddDialog({
                     </div>
                     <div className="previs-add-dialog__preview">
                         <div className="previs-add-dialog__preview-label">{kind === "camera" ? "机位画面预览" : kind === "light" ? "灯光效果预览（参考演员）" : kind === "layout" ? "布景鸟瞰 · 拖动旋转、滚轮缩放" : "预览 · 拖动旋转"}</div>
-                        <Canvas key={kind === "layout" ? "layout" : "stage"} shadows dpr={[1, 1.75]} camera={{ position: [2.6, 1.7, 3.4], fov: 40, far: 8000 }} gl={{ antialias: true, preserveDrawingBuffer: false }}>
+                        <Canvas key={kind === "layout" ? "layout" : "stage"} frameloop="demand" shadows dpr={[1, 1.25]} camera={{ position: [2.6, 1.7, 3.4], fov: 40, far: 8000 }} gl={{ antialias: true, preserveDrawingBuffer: false }}>
                             <color attach="background" args={["#d8dde3"]} />
                             <Suspense fallback={null}>
                                 {kind === "actor" ? <ActorPreview actor={previewActor} retryKey={actorPreviewRetryKey} onStatusChange={setActorPreviewStatus} /> : null}
@@ -465,34 +469,26 @@ function OptionCard({
     );
 }
 
-const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
-
-/** 预设色 + 取色器 + 十六进制输入；输入框只在合法时提交，避免半截输入把颜色改成黑色。 */
 function Swatches({ colors, value, onChange }: { colors: string[]; value: string; onChange: (color: string) => void }) {
-    const [draft, setDraft] = useState(value);
-    useEffect(() => setDraft(value), [value]);
-    const custom = !colors.includes(value.toLowerCase());
+    const normalized = normalizePrevisHexColor(value);
+    const custom = !colors.includes(normalized);
     return (
         <div className="previs-add-dialog__swatches">
             {colors.map((color) => (
-                <button key={color} type="button" aria-label={`颜色 ${color}`} aria-pressed={value === color} className={`previs-add-dialog__swatch ${value === color ? "is-active" : ""}`} style={{ background: color }} onClick={() => onChange(color)} />
+                <button
+                    key={color}
+                    type="button"
+                    aria-label={`颜色 ${color}`}
+                    aria-pressed={normalized === color}
+                    className={`previs-add-dialog__swatch ${normalized === color ? "is-active" : ""}`}
+                    style={{ background: color }}
+                    onClick={() => onChange(color)}
+                />
             ))}
-            <ColorPicker size="small" value={value} disabledAlpha getPopupContainer={(node) => node.parentElement ?? document.body} onChange={(color) => onChange(color.toHexString())}>
-                <button type="button" aria-label="自定义颜色" aria-pressed={custom} className={`previs-add-dialog__swatch previs-add-dialog__swatch--custom ${custom ? "is-active" : ""}`} style={custom ? { background: value } : undefined} />
+            <ColorPicker size="small" value={normalized} disabledAlpha getPopupContainer={(node) => node.parentElement ?? document.body} onChange={(color) => onChange(color.toHexString())}>
+                <button type="button" aria-label="自定义颜色" aria-pressed={custom} className={`previs-add-dialog__swatch previs-add-dialog__swatch--custom ${custom ? "is-active" : ""}`} style={custom ? { background: normalized } : undefined} />
             </ColorPicker>
-            <input
-                className="previs-add-dialog__hex"
-                aria-label="十六进制颜色"
-                value={draft}
-                maxLength={7}
-                spellCheck={false}
-                onChange={(event) => {
-                    const next = event.target.value.startsWith("#") ? event.target.value : `#${event.target.value}`;
-                    setDraft(next);
-                    if (HEX_COLOR.test(next)) onChange(next.toLowerCase());
-                }}
-                onBlur={() => setDraft(value)}
-            />
+            <HexColorInput className="previs-add-dialog__hex" value={normalized} onChange={onChange} />
         </div>
     );
 }
@@ -527,6 +523,7 @@ function PreviewMannequin({
     onStatusChange?: (status: "loading" | "ready" | "error") => void;
 }) {
     const [template, setTemplate] = useState<Object3D | null>(null);
+    const invalidate = useThree((state) => state.invalidate);
     useEffect(() => {
         let alive = true;
         onStatusChange?.("loading");
@@ -557,7 +554,8 @@ function PreviewMannequin({
         if (!mannequin) return;
         mannequin.setColor(ghost ? "#9aa3ad" : actor.color, false);
         mannequin.applyPose(evaluatePrevisActorPose({ pose: actor.pose || "stand", keyframes: [] }, 0));
-    }, [actor.color, actor.pose, ghost, mannequin]);
+        invalidate();
+    }, [actor.color, actor.pose, ghost, invalidate, mannequin]);
     if (!mannequin) {
         return (
             <group position={actor.transform.position} rotation={actor.transform.rotation} scale={actor.transform.scale}>
@@ -591,7 +589,7 @@ function LayoutPreview({ object }: { object: PrevisObject }) {
                 position={[size * 0.4, size * 0.8, size * 0.3]}
                 intensity={2}
                 castShadow
-                shadow-mapSize={[2048, 2048]}
+                shadow-mapSize={[1024, 1024]}
                 shadow-camera-left={-size / 2}
                 shadow-camera-right={size / 2}
                 shadow-camera-top={size / 2}
@@ -628,7 +626,7 @@ function PropPreview({ objects, size, spread }: { objects: PrevisObject[]; size:
                 position={[span * 1.5 + 3, span * 2 + 5, span + 4]}
                 intensity={1.8}
                 castShadow
-                shadow-mapSize={[2048, 2048]}
+                shadow-mapSize={[1024, 1024]}
                 shadow-camera-left={-span}
                 shadow-camera-right={span}
                 shadow-camera-top={span}
@@ -647,10 +645,12 @@ function PropPreview({ objects, size, spread }: { objects: PrevisObject[]; size:
 
 function FitCamera({ distance }: { distance: number }) {
     const camera = useThree((state) => state.camera);
+    const invalidate = useThree((state) => state.invalidate);
     useEffect(() => {
         const direction = camera.position.clone().normalize();
         camera.position.copy(direction.multiplyScalar(distance));
-    }, [camera, distance]);
+        invalidate();
+    }, [camera, distance, invalidate]);
     return null;
 }
 
@@ -690,15 +690,17 @@ function LightPreview({ light }: { light: PrevisLight }) {
 
 function SpotPreview({ light, color }: { light: PrevisLight; color: Color }) {
     const scene = useThree((state) => state.scene);
+    const invalidate = useThree((state) => state.invalidate);
     // 聚光灯需要场景里的 target 对象才能朝向演员胸口。
     const [spotTarget] = useState(() => new Object3D());
     useEffect(() => {
         spotTarget.position.set(0, 1, 0);
         scene.add(spotTarget);
+        invalidate();
         return () => {
             scene.remove(spotTarget);
         };
-    }, [scene, spotTarget]);
+    }, [invalidate, scene, spotTarget]);
     return <spotLight position={light.transform.position} color={color} intensity={light.intensity * 8} angle={light.angle ?? Math.PI / 4} penumbra={light.penumbra ?? 0.35} decay={1.4} distance={0} castShadow target={spotTarget} />;
 }
 

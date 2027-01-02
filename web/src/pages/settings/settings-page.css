@@ -92,24 +92,17 @@
 
 .settings-nav-item.is-active {
     position: relative;
-    border-color: rgba(99, 102, 241, 0.2);
-    background: linear-gradient(100deg, rgba(238, 242, 255, 0.92) 0%, #ffffff 65%);
+    border-color: transparent;
+    background: rgba(24, 24, 27, 0.055);
     color: var(--user-ink);
-    font-weight: 500;
-    box-shadow: 0 2px 6px -2px rgba(79, 70, 229, 0.1);
+    font-weight: 600;
+    box-shadow: none;
 }
 
 .dark .settings-nav-item.is-active {
-    border-color: rgba(165, 180, 252, 0.2);
-    background: linear-gradient(100deg, rgba(129, 140, 248, 0.16) 0%, rgba(255, 255, 255, 0.06) 70%);
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.06),
-        0 2px 8px -2px rgba(0, 0, 0, 0.3);
-}
-
-.settings-nav-item.is-active .settings-nav-icon {
-    color: var(--user-studio-accent, #6366f1);
-    opacity: 1;
+    border-color: transparent;
+    background: rgba(255, 255, 255, 0.085);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
 }
 
 .settings-nav-item:focus-visible {
@@ -127,6 +120,7 @@
 }
 
 .settings-nav-item.is-active .settings-nav-icon {
+    color: var(--user-ink);
     opacity: 1;
 }
 
@@ -142,10 +136,13 @@
 
 .settings-pane-header {
     display: flex;
-    align-items: center;
+    flex-wrap: wrap;
+    align-items: flex-end;
     justify-content: space-between;
-    gap: 16px;
-    margin-bottom: 20px;
+    gap: 12px 16px;
+    margin-bottom: 22px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--user-border);
 }
 
 .settings-pane-header h2 {
@@ -154,10 +151,253 @@
     font-size: 20px;
     font-weight: 600;
     letter-spacing: -0.025em;
+    line-height: 1.3;
 }
 
 .settings-pane-header p {
     margin: 4px 0 0;
     color: var(--user-ink-muted);
     font-size: 13px;
+    line-height: 1.55;
+}
+
+.settings-pane-header-actions {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+/* 暗房统一卡片材质：顶沿 1px 受光高光 + 克制下沉影 */
+.settings-surface-card {
+    border: 1px solid var(--user-border);
+    border-radius: 14px;
+    background: var(--user-surface);
+    box-shadow: var(--user-shadow-card);
+}
+
+.dark .settings-surface-card,
+.dark .app-user-workspace.settings-page .settings-preference-block {
+    border-color: rgba(255, 255, 255, 0.085) !important;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.024) 0%, transparent 56%), var(--user-surface) !important;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.08),
+        0 6px 18px -8px rgba(0, 0, 0, 0.5) !important;
+}
+
+/* 暗色主按钮与次级按钮收口：与创作首页同源柔亮 #e4e4e7 */
+.dark .settings-page .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous) {
+    border-color: rgba(255, 255, 255, 0.32) !important;
+    background: #e4e4e7 !important;
+    color: #0a0a0c !important;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.55),
+        0 2px 8px rgba(0, 0, 0, 0.35) !important;
+}
+
+.dark .settings-page .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous):hover {
+    background: #f4f4f6 !important;
+    color: #0a0a0c !important;
+}
+
+.dark .settings-page .ant-btn-primary:disabled {
+    border: 1px solid rgba(255, 255, 255, 0.13) !important;
+    background: rgba(255, 255, 255, 0.06) !important;
+    color: rgba(244, 244, 245, 0.42) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+.dark .settings-page .ant-btn-default:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.11) !important;
+    background: rgba(255, 255, 255, 0.055) !important;
+    color: var(--user-ink) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+.dark .settings-page .ant-btn-default:not(:disabled):hover {
+    border-color: rgba(255, 255, 255, 0.2) !important;
+    background: rgba(255, 255, 255, 0.1) !important;
+    color: var(--user-ink) !important;
+}
+
+.dark .settings-page .ant-btn-default:disabled {
+    border-color: rgba(255, 255, 255, 0.07) !important;
+    background: rgba(255, 255, 255, 0.025) !important;
+    color: rgba(244, 244, 245, 0.35) !important;
+    box-shadow: none !important;
+}
+
+html:not(.dark) .settings-page .ant-btn-default:not(:disabled) {
+    border-color: rgba(24, 24, 27, 0.1);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.045);
+}
+
+/* 统一设置页表单输入槽（暗色内凹槽底 + 清晰细边，亮色纯白细边） */
+.dark .app-user-workspace.settings-page :where(.ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-select.app-unified-select, .ant-picker) {
+    border: 1px solid rgba(255, 255, 255, 0.11) !important;
+    background: #0c0c0f !important;
+    color: var(--user-ink) !important;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.48) !important;
+}
+
+.dark .app-user-workspace.settings-page .ant-input-affix-wrapper > .ant-input,
+.dark .app-user-workspace.settings-page .ant-input-number .ant-input-number-input {
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+.dark .app-user-workspace.settings-page :where(.ant-input:hover, .ant-input-affix-wrapper:hover, .ant-input-number:hover, .ant-select.app-unified-select:hover, .ant-picker:hover) {
+    border-color: rgba(255, 255, 255, 0.2) !important;
+}
+
+.dark
+    .app-user-workspace.settings-page
+    :where(.ant-input:focus, .ant-input-affix-wrapper-focused, .ant-input-affix-wrapper:focus-within, .ant-input-number-focused, .ant-select.app-unified-select.ant-select-focused, .ant-select.app-unified-select.ant-select-open, .ant-picker-focused) {
+    border-color: rgba(255, 255, 255, 0.32) !important;
+    box-shadow:
+        inset 0 1px 2px rgba(0, 0, 0, 0.48),
+        0 0 0 3px rgba(255, 255, 255, 0.05) !important;
+}
+
+html:not(.dark) .app-user-workspace.settings-page :where(.ant-input-number, .ant-select.app-unified-select) {
+    border: 1px solid rgba(24, 24, 27, 0.12) !important;
+    background: #ffffff !important;
+}
+
+html:not(.dark) .app-user-workspace.settings-page :where(.ant-input-number:hover, .ant-select.app-unified-select:hover) {
+    border-color: rgba(24, 24, 27, 0.24) !important;
+}
+
+/* 统一设置页分段控制器凹槽与顶光激活滑块 */
+.settings-page .app-segmented {
+    border: 1px solid rgba(24, 24, 27, 0.07);
+    background: var(--user-surface-muted);
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.045);
+}
+
+.settings-page .app-segmented-thumb {
+    background: #ffffff;
+    box-shadow:
+        0 1px 2px rgba(15, 23, 42, 0.08),
+        0 0 0 1px rgba(24, 24, 27, 0.04);
+}
+
+.dark .settings-page .app-segmented {
+    border-color: rgba(255, 255, 255, 0.085);
+    background: #0c0c0f;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.48);
+}
+
+.dark .settings-page .app-segmented-thumb {
+    background: #1d1d22;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.14),
+        0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+/* 提示词偏好双栏对称面板与紧凑工具栏 */
+.settings-prompt-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    padding: 14px 18px;
+}
+
+.settings-prompt-panel {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    padding: 18px 20px;
+}
+
+.settings-prompt-editor-shell {
+    min-height: 320px;
+    max-height: 520px;
+    overflow: hidden;
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
+    background: var(--user-surface-muted);
+}
+
+.dark .settings-prompt-editor-shell {
+    border-color: rgba(255, 255, 255, 0.085);
+    background: #0c0c0f;
+}
+
+.dark .settings-prompt-editor-shell .prompt-code-editor .cm-editor {
+    background: #0c0c0f !important;
+}
+
+.settings-prompt-editor-shell .prompt-code-editor .cm-gutters {
+    border-right: 1px solid var(--user-border) !important;
+    padding-right: 6px;
+}
+
+.dark .settings-prompt-editor-shell .prompt-code-editor .cm-gutters {
+    border-right-color: rgba(255, 255, 255, 0.08) !important;
+    background: #101014 !important;
+}
+
+/* Agent 记忆主卡片、用量凹槽与底部旧版信息条 */
+.settings-memory-card {
+    padding: 20px;
+}
+
+.settings-memory-usage-track {
+    height: 6px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--user-surface-muted);
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.dark .settings-memory-usage-track {
+    background: #0c0c0f;
+    box-shadow:
+        inset 0 1px 2px rgba(0, 0, 0, 0.55),
+        0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.settings-memory-legacy-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 12px 16px;
+    border: 1px solid var(--user-border);
+    border-radius: 12px;
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
+    font-size: 12.5px;
+}
+
+.dark .settings-memory-legacy-bar {
+    border-color: rgba(255, 255, 255, 0.075);
+    background: rgba(255, 255, 255, 0.025);
+}
+
+/* 问题诊断页头紧凑脱敏状态胶囊 */
+.settings-diagnostics-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    border: 1px solid rgba(16, 185, 129, 0.24);
+    border-radius: 999px;
+    background: rgba(16, 185, 129, 0.08);
+    color: #059669;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.4;
+}
+
+.dark .settings-diagnostics-badge {
+    border-color: rgba(52, 211, 153, 0.24);
+    background: rgba(16, 185, 129, 0.1);
+    color: #6ee7b7;
 }

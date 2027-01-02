@@ -171,7 +171,7 @@ func compactAgentModelNode(value any, key string) (any, bool) {
 
 // Resolve actual canvas resources before filtering the shared catalog. Counts
 // supplied by the model must not replace resource ownership/readiness checks.
-func (s *Service) cloudAgentModelIntent(userID, canvasID, arguments string) (*ModelRequestIntent, error) {
+func (s *Service) cloudAgentModelIntent(userID, canvasID, arguments string, targets ...*CloudAgentTargetScope) (*ModelRequestIntent, error) {
 	var a struct {
 		Mode               string                        `json:"mode"`
 		AudioMode          string                        `json:"audioMode"`
@@ -180,6 +180,13 @@ func (s *Service) cloudAgentModelIntent(userID, canvasID, arguments string) (*Mo
 	}
 	if err := decodeCloudAgentJSONObject(arguments, &a); err != nil {
 		return nil, BadAuthRequest("模型查询参数无效")
+	}
+	var scope *CloudAgentTargetScope
+	if len(targets) > 0 {
+		scope = targets[0]
+	}
+	if err := checkAgentTargetReferences(scope, cloudAgentMediaArgs{ReferenceNodeIDs: a.ReferenceNodeIDs, AudioVoiceBindings: a.AudioVoiceBindings}); err != nil {
+		return nil, err
 	}
 	if a.Mode == "" && len(a.ReferenceNodeIDs) == 0 {
 		return nil, nil
@@ -193,6 +200,9 @@ func (s *Service) cloudAgentModelIntent(userID, canvasID, arguments string) (*Mo
 	}
 	doc, err := creationDocument(canvas.PayloadJSON)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkAgentTarget(scope, canvas, doc); err != nil {
 		return nil, err
 	}
 	nodes, err := creationObjects(doc["nodes"])
@@ -286,6 +296,7 @@ type cloudAgentAudioVoiceBinding struct {
 }
 
 type cloudAgentMediaPlan struct {
+	batchDependencyHash string
 	Args                cloudAgentMediaArgs
 	CallID              string
 	TransientReferences map[string]cloudAgentTransientReference
@@ -463,6 +474,10 @@ func cloudAgentReferenceDescriptor(node map[string]any) (cloudAgentNodeCapabilit
 }
 
 func cloudAgentReference(repo *repository.Repository, userID string, node map[string]any) (map[string]any, string, error) {
+	return cloudAgentReferenceWithLookup(repo.ResourceForUser, userID, node)
+}
+
+func cloudAgentReferenceWithLookup(lookup func(string, string) (*model.Resource, error), userID string, node map[string]any) (map[string]any, string, error) {
 	descriptor, adapter, err := cloudAgentReferenceDescriptor(node)
 	if err != nil {
 		return nil, "", err
@@ -472,14 +487,15 @@ func cloudAgentReference(repo *repository.Repository, userID string, node map[st
 	if !strings.HasPrefix(key, "resource:") {
 		return nil, "", BadAuthRequest("参考资产尚未保存到账号资源库，请先上传；不能用外部地址代替")
 	}
-	resource, err := repo.ResourceForUser(userID, strings.TrimPrefix(key, "resource:"))
+	resourceID := strings.TrimPrefix(key, "resource:")
+	resource, err := lookup(userID, resourceID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, "", BadAuthRequest("参考资产不存在或不属于当前用户")
 		}
 		return nil, "", err
 	}
-	if resource.Status != "ready" || !strings.HasPrefix(strings.ToLower(resource.MimeType), adapter.MIMEMajor+"/") {
+	if resource == nil || resource.UserID != userID || resource.ID != resourceID || resource.Status != "ready" || !strings.HasPrefix(strings.ToLower(resource.MimeType), adapter.MIMEMajor+"/") {
 		return nil, "", BadAuthRequest("参考资产尚未就绪或媒体类型不匹配")
 	}
 	return map[string]any{"id": node["id"], "name": node["title"], "storageKey": key, "type": resource.MimeType, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs, "inputKind": descriptor.InputKind, "metadata": meta["audioProviderMetadata"]}, adapter.PayloadField, nil
@@ -687,6 +703,25 @@ func cloudAgentMediaDocumentInDoc(repo *repository.Repository, canvas *model.Can
 			return nil, nil, nil, cloudAgentFieldError(field, "invalid_connection", cloudAgentSafeToolError(err))
 		}
 		prospectiveConnections = append(prospectiveConnections, edge)
+	}
+	for _, id := range args.ReferenceTransientIDs {
+		if len(transient) == 0 {
+			continue
+		}
+		ref := transient[0][id]
+		if ref.SourceKey == "" {
+			continue
+		}
+		if args.Mode != "image" || len(args.ReferenceNodeIDs) != 1 || args.ReferenceNodeIDs[0] != ref.SourceNodeID || len(args.ReferenceTransientIDs) != 1 || nodes[ref.SourceNodeID] == nil {
+			return nil, nil, nil, Forbidden("区域改图只可使用标注时的原图和对应标注")
+		}
+		source, _, err := cloudAgentReference(repo, userID, nodes[ref.SourceNodeID])
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if stringField(source, "storageKey") != ref.SourceKey || time.Now().After(ref.ExpiresAt) {
+			return nil, nil, nil, creationConflict("标注原图已变化或标注已过期")
+		}
 	}
 	if args.Prepared != nil {
 		refs, err := cloudAgentPreparedReferences(repo, userID, args.Prepared)
@@ -964,8 +999,14 @@ func (s *Service) prepareCanvasMedia(userID, draftRunID, draftOperationID string
 		return CreateTaskRequest{}, nil, err
 	}
 	a.dramaService = s
-	_, doc, refs, err := cloudAgentMediaDocument(s.repo, userID, state.Request.CanvasID, &a, state.TransientReferences)
+	source, doc, refs, err := cloudAgentMediaDocument(s.repo, userID, state.Request.CanvasID, &a, state.TransientReferences)
 	if err != nil {
+		return CreateTaskRequest{}, nil, err
+	}
+	if err := checkAgentTarget(state.Request.TargetScope, source, doc); err != nil {
+		return CreateTaskRequest{}, nil, err
+	}
+	if err := checkAgentMediaTargets(state.Request.TargetScope, a, creationMaps(doc["nodes"])); err != nil {
 		return CreateTaskRequest{}, nil, err
 	}
 	if err := validateCloudAgentMediaShape(a, state); err != nil {
@@ -1023,7 +1064,12 @@ func (s *Service) prepareCanvasMedia(userID, draftRunID, draftOperationID string
 		return CreateTaskRequest{}, nil, err
 	}
 	applyCloudAgentMediaVoice(a, characters, config, metadata)
-	return finalizeCloudAgentMediaRequest(s, state, call, a, refs, config, metadata)
+	req, plan, err := finalizeCloudAgentMediaRequest(s, state, call, a, refs, config, metadata)
+	if err == nil && state.MediaBatch != nil {
+		// 用产生本次报价的同一份文档固定依赖，允许其他批次条目并行回写。
+		plan.batchDependencyHash, err = cloudAgentMediaDependencyHash(doc, plan.Args)
+	}
+	return req, plan, err
 }
 
 func decodeCloudAgentPrepareMediaArgs(userID, draftRunID, draftOperationID string, state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentMediaArgs, error) {
@@ -1309,12 +1355,35 @@ func applyCloudAgentResolvedMediaDefaults(req *CreateTaskRequest, plan *cloudAge
 }
 
 func saveCloudAgentDocument(repo *repository.Repository, project *model.CanvasProject, doc map[string]any, policy RuntimePolicySetting) error {
+	// Keep mutation, readback and verification in one transaction. A failed
+	// verification must not commit even if the caller records a tool error.
+	scope := agentCanvasTarget(repo)
+	next := copyAgentTarget(scope)
+	err := repo.Transaction(func(tx *repository.Repository) error {
+		if scope != nil {
+			current, err := lockAgentCanvasTarget(tx, project.UserID, project.ID)
+			if err != nil {
+				return err
+			}
+			if current.Revision != project.Revision {
+				return agentTargetChanged()
+			}
+		}
+		return saveVerifiedAgentDocument(tx, project, doc, policy, next)
+	})
+	if err == nil && scope != nil {
+		*scope = *next
+	}
+	return err
+}
+
+func saveVerifiedAgentDocument(repo *repository.Repository, project *model.CanvasProject, doc map[string]any, policy RuntimePolicySetting, scope *CloudAgentTargetScope) error {
 	doc["updatedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		return err
 	}
-	usage, err := repo.UserStorageUsage(project.UserID)
+	usage, err := repo.UserStructuredStorageUsage(project.UserID)
 	if err != nil {
 		return err
 	}
@@ -1323,6 +1392,9 @@ func saveCloudAgentDocument(repo *repository.Repository, project *model.CanvasPr
 	}
 	beforeDoc, err := creationDocument(project.PayloadJSON)
 	if err != nil {
+		return err
+	}
+	if err := validateAgentTargetDelta(scope, beforeDoc, doc); err != nil {
 		return err
 	}
 	operations := canvas.DiffCanvasDocuments(beforeDoc, doc)
@@ -1340,11 +1412,20 @@ func saveCloudAgentDocument(repo *repository.Repository, project *model.CanvasPr
 	if err != nil {
 		return err
 	}
-	*project = *latest
 	persistedDoc, err := creationDocument(latest.PayloadJSON)
 	if err != nil {
 		return err
 	}
+	if err := verifyAgentCanvasOperations(operations, persistedDoc); err != nil {
+		return err
+	}
+	if scope != nil && agentTargetBinding(latest) != scope.Binding {
+		return agentTargetChanged()
+	}
+	if err := advanceAgentCanvasTarget(scope, beforeDoc, persistedDoc, latest.Revision); err != nil {
+		return err
+	}
+	*project = *latest
 	for key := range doc {
 		delete(doc, key)
 	}
@@ -1365,6 +1446,11 @@ func jsonValuesEqual(left, right any) bool {
 // 返回保存错误；提交生成时由调用方放在任务、计费和 Agent 检查点的同一个事务中执行。
 func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID string, plan *cloudAgentMediaPlan, task *model.Task, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) error {
 	a := plan.Args
+	if agentCanvasTarget(repo) != nil {
+		if _, err := lockAgentCanvasTarget(repo, userID, canvasID); err != nil {
+			return err
+		}
+	}
 	canvas, doc, refs, err := cloudAgentMediaDocument(repo, userID, canvasID, &a, plan.TransientReferences)
 	if err != nil {
 		return err
@@ -1375,7 +1461,7 @@ func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID str
 // createCloudAgentMediaDraftBatch 在同一画布文档会话里依次写入多条草稿，每条仍独立保存与记录撤销回执，
 // 但避免每条草稿重复整画布查询和 JSON 解析。saveCloudAgentDocument 每次保存后会原地同步 canvas 与 doc。
 func createCloudAgentMediaDraftBatch(repo *repository.Repository, userID, canvasID string, plans []*cloudAgentMediaPlan, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) error {
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	canvas, err := lockAgentCanvasTarget(repo, userID, canvasID)
 	if err != nil {
 		return err
 	}
@@ -1401,6 +1487,9 @@ func applyCloudAgentMediaNodeDoc(repo *repository.Repository, canvas *model.Canv
 	beforeJSON := canvas.PayloadJSON
 	beforeHash := cloudAgentCanvasHash(doc)
 	nodes := creationMaps(doc["nodes"])
+	if err := checkAgentMediaTargets(agentCanvasTarget(repo), a, nodes); err != nil {
+		return err
+	}
 	x, y := 80.0, 80.0
 	for _, node := range nodes {
 		position, _ := node["position"].(map[string]any)
@@ -1474,6 +1563,11 @@ func applyCloudAgentMediaNodeDoc(repo *repository.Repository, canvas *model.Canv
 		nodes = append(nodes, node)
 	}
 	doc["nodes"] = nodes
+	if !replaced {
+		if err := placeAgentTargetAdditions(agentCanvasTarget(repo), doc, []agentCanvasOp{{Type: "add_node", ID: a.NodeID}}); err != nil {
+			return err
+		}
+	}
 	edges := cloudAgentMediaConnections(doc, a)
 	for _, edge := range edges {
 		if edge["id"] == nil {
@@ -1522,12 +1616,21 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 	if validateCloudAgentID(targetNodeID, "生成节点ID", 80) != nil {
 		return "", &cloudAgentMediaWritebackError{error: creationConflict("任务缺少有效的目标节点记录，未回写画布"), reason: "target_node_unknown"}
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	canvas, err := lockAgentCanvasTarget(repo, userID, canvasID)
 	if err != nil {
+		if agentCanvasTarget(repo) != nil {
+			var appErr *AppError
+			if errors.As(err, &appErr) {
+				return "", &cloudAgentMediaWritebackError{error: agentTargetChanged(), reason: "agent_target_changed"}
+			}
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", &cloudAgentMediaWritebackError{error: creationConflict("目标画布不存在或已不可访问，未回写任务状态"), reason: "canvas_unavailable"}
 		}
 		return "", err
+	}
+	if scope := agentCanvasTarget(repo); scope != nil && !slices.Contains(scope.NodeIDs, targetNodeID) {
+		return "", &cloudAgentMediaWritebackError{error: agentTargetChanged(), reason: "agent_target_changed"}
 	}
 	doc, err := creationDocument(canvas.PayloadJSON)
 	if err != nil {

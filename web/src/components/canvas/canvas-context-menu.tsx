@@ -68,6 +68,7 @@ type CanvasNodeContextMenuProps = {
     onUpload: () => void;
     onOpenAssets: () => void;
     onOpenProjectCharacters: () => void;
+    onOpenDigitalHuman?: () => void;
     onOpenPoseLibrary?: () => void;
     onUndo: () => void;
     onRedo: () => void;
@@ -137,6 +138,7 @@ export function CanvasNodeContextMenu({
     onUpload,
     onOpenAssets,
     onOpenProjectCharacters,
+    onOpenDigitalHuman,
     onOpenPoseLibrary,
     onUndo,
     onRedo,
@@ -322,7 +324,8 @@ export function CanvasNodeContextMenu({
     const nodeContent = typeof node?.metadata?.content === "string" ? node.metadata.content : "";
     const isImage = node?.type === CanvasNodeType.Image;
     const isText = node?.type === CanvasNodeType.Text;
-    const isCharacterReference = Boolean(isText && node?.metadata?.workflowKind === "character" && node.metadata.characterAssetId);
+    const isCharacterReference = Boolean(isText && node?.metadata?.workflowKind === "character" && (node.metadata.characterAssetId || node.metadata.officialAssetId));
+    const isOfficialReference = Boolean(node?.metadata?.officialAssetId && !node.metadata.assetId);
     const isDrawing = node?.type === CanvasNodeType.Drawing;
     const isVideo = node?.type === CanvasNodeType.Video;
     const isMedia = isImage || isVideo;
@@ -330,7 +333,7 @@ export function CanvasNodeContextMenu({
     const isModel = node?.type === CanvasNodeType.Model;
     const isFrame = node?.type === CanvasNodeType.Frame;
     const isFolder = isCanvasFolderNode(node);
-    const hasNodeContent = isText ? Boolean(nodeContent.trim()) : Boolean(nodeContent);
+    const hasNodeContent = isText ? Boolean(nodeContent.trim()) : Boolean(nodeContent || node?.metadata?.storageKey);
     const canSaveAsset = Boolean(node && !isCharacterReference && (isText ? hasNodeContent : hasNodeContent && (isImage || isVideo || isAudio || isModel)));
     const canOpenPreview = Boolean(isMedia && hasNodeContent);
     const canGenerateFromText = Boolean(isText && !isCharacterReference && hasNodeContent);
@@ -516,7 +519,7 @@ export function CanvasNodeContextMenu({
                                         {onAdoptToDrama ? <MenuButton icon={<CircleCheckBig />} label="采用到短剧" detail={isImage ? "设为设定参考图" : "设为剧情段视频"} disabled={!hasNodeContent} onClick={() => runAction(onAdoptToDrama)} /> : null}
                                         {versionMenuButton}
                                         <MenuButton icon={<Tags />} label="设置资产分类" chevron onClick={() => setCategoryOpen(true)} />
-                                        {isImage ? <MenuButton icon={<CloudUpload />} label="上传到方舟素材库" onClick={() => runAction(onUploadToArkPrivateAsset)} /> : null}
+                                        {isImage && !isOfficialReference ? <MenuButton icon={<CloudUpload />} label="上传到方舟素材库" onClick={() => runAction(onUploadToArkPrivateAsset)} /> : null}
                                         <MenuDivider />
                                         <MenuSection label="节点" />
                                         <MenuButton icon={<AtSign />} label="发送到 Agent" disabled={!onSendToAgent} onClick={() => onSendToAgent && runAction(onSendToAgent)} />
@@ -540,9 +543,9 @@ export function CanvasNodeContextMenu({
                                                 />
                                                 {!isFolder ? <MenuButton icon={<PanelTop />} label="设置背板颜色" chevron onClick={() => setFrameColorOpen(true)} /> : null}
                                             </>
-                                        ) : (
+                                        ) : !isOfficialReference ? (
                                             <MenuButton icon={<FolderPlus />} label="保存到我的素材" disabled={!canSaveAsset} onClick={() => runAction(onSaveAsset)} />
-                                        )}
+                                        ) : null}
                                         {isText ? <MenuButton icon={<Maximize2 />} label="放大编辑" onClick={() => runAction(onEditText)} /> : null}
                                         {isDrawing ? <MenuButton icon={<Pencil />} label="打开绘图" onClick={() => runAction(onOpenDrawing)} /> : null}
                                         {isAudio || isModel ? versionMenuButton : null}
@@ -604,6 +607,7 @@ export function CanvasNodeContextMenu({
                         onUpload={() => runAction(onUpload)}
                         onOpenAssets={() => runAction(onOpenAssets)}
                         onOpenProjectCharacters={() => runAction(onOpenProjectCharacters)}
+                        onOpenDigitalHuman={onOpenDigitalHuman ? () => runAction(onOpenDigitalHuman) : undefined}
                         onOpenPoseLibrary={onOpenPoseLibrary ? () => runAction(onOpenPoseLibrary) : undefined}
                     />
                 </CanvasFloatingLayer>
@@ -626,6 +630,7 @@ function AddNodeContextMenu({
     onUpload,
     onOpenAssets,
     onOpenProjectCharacters,
+    onOpenDigitalHuman,
     onOpenPoseLibrary,
 }: {
     workspaceMode: CanvasWorkspaceMode;
@@ -641,6 +646,7 @@ function AddNodeContextMenu({
     onUpload: () => void;
     onOpenAssets: () => void;
     onOpenProjectCharacters: () => void;
+    onOpenDigitalHuman?: () => void;
     onOpenPoseLibrary?: () => void;
 }) {
     const installations = usePluginStore((state) => state.installations);
@@ -665,6 +671,7 @@ function AddNodeContextMenu({
             onUpload,
             onOpenMyAssets: onOpenAssets,
             onOpenProjectCharacters,
+            onOpenDigitalHuman,
             onOpenPoseLibrary,
         },
     };

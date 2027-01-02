@@ -3,7 +3,9 @@ import { nanoid } from "nanoid";
 import { batchCellConnectionError, parseBatchCellHandle } from "@/lib/canvas/canvas-batch-references";
 import type { CanvasConnectionDropTarget } from "@/lib/canvas/canvas-connection-hit";
 import { canvasConnectionError } from "@/lib/canvas/canvas-connection-policy";
+import { preferredVideoRemakeSource } from "@/lib/canvas/canvas-resource-mention";
 import { normalizeConnection } from "@/lib/canvas/canvas-project-domain";
+import { canvasNodeLookup } from "@/lib/canvas/canvas-spatial-index";
 import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type ConnectionHandle, type Position } from "@/types/canvas";
 
@@ -58,9 +60,12 @@ export function buildBatchConnectionCreateRequest(sourceNodeIds: string[], nodes
 }
 
 export function hasBatchConnectionCandidate(sourceNodeIds: string[], targetNodeId: string, nodes: CanvasNodeData[]) {
+    const { findNode } = canvasNodeLookup(nodes);
+    const target = findNode(targetNodeId);
+    if (!target) return false;
     return sourceNodeIds.some((sourceNodeId) => {
-        const source = nodes.find((node) => node.id === sourceNodeId);
-        return Boolean(source && !batchSourceRestriction(source) && normalizeConnection(source.id, targetNodeId, nodes, "source"));
+        const source = findNode(sourceNodeId);
+        return Boolean(source && !batchSourceRestriction(source) && normalizeConnection(source.id, targetNodeId, [source, target], "source"));
     });
 }
 
@@ -69,14 +74,23 @@ export function planBatchConnections({ sourceNodeIds, targetNodeId, targetHandle
     const duplicates: string[] = [];
     const skipped: BatchConnectionSkip[] = [];
     const nextConnections: CanvasConnection[] = [];
-    const workingConnections = [...connections];
+    // 批量连线从 source 端发起，所有候选的目标相同。校验只依赖该目标的入边和对应来源。
+    // 保留原入边顺序，后续每通过一条就追加，让下一条按已占用的容量继续校验。
+    const { findNode } = canvasNodeLookup(nodes);
+    const workingConnections = connections.filter((edge) => edge.toNodeId === targetNodeId);
+    const participantIds = new Set([targetNodeId, ...sourceNodeIds]);
+    for (const edge of workingConnections) participantIds.add(edge.fromNodeId);
+    const participants = Array.from(participantIds, findNode).filter((node): node is CanvasNodeData => Boolean(node));
     const seenSourceIds = new Set<string>();
 
-    sourceNodeIds.forEach((sourceNodeId) => {
+    // 模型仅有一个图片名额时，也要先校验真正接替复刻空位的素材。
+    const preferred = sourceNodeIds.length > 1 && preferredVideoRemakeSource(participants, workingConnections, targetNodeId, sourceNodeIds);
+    const ordered = preferred ? [preferred.sourceId, ...sourceNodeIds] : sourceNodeIds;
+    ordered.forEach((sourceNodeId) => {
         if (seenSourceIds.has(sourceNodeId)) return;
         seenSourceIds.add(sourceNodeId);
 
-        const source = nodes.find((node) => node.id === sourceNodeId);
+        const source = findNode(sourceNodeId);
         if (!source) {
             skipped.push({ nodeId: sourceNodeId, reason: "找不到连接源节点" });
             return;
@@ -91,7 +105,7 @@ export function planBatchConnections({ sourceNodeIds, targetNodeId, targetHandle
             return;
         }
 
-        const normalized = normalizeConnection(source.id, targetNodeId, nodes, "source");
+        const normalized = normalizeConnection(source.id, targetNodeId, participants, "source");
         if (!normalized) {
             skipped.push({ nodeId: source.id, reason: "节点之间不能连接" });
             return;
@@ -105,7 +119,7 @@ export function planBatchConnections({ sourceNodeIds, targetNodeId, targetHandle
             return;
         }
 
-        const policyError = canvasConnectionError(config, nodes, workingConnections, normalized, { ignoreCapacity: allowCapacityOverflow });
+        const policyError = canvasConnectionError(config, participants, workingConnections, normalized, { ignoreCapacity: allowCapacityOverflow });
         if (policyError) {
             skipped.push({ nodeId: source.id, reason: policyError });
             return;

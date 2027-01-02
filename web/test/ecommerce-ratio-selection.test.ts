@@ -3,9 +3,43 @@ import { commerceAutoRatio, displayImageSizeChoices, imageSizeLabel, resolveAuto
 import { automaticMarketingSelections, parseMarketingSelections } from "../src/pages/ecommerce/marketing-materials";
 import { emptyEcommerceDraft } from "../src/services/api/ecommerce";
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
-import { commerceImageParameters } from "../src/pages/ecommerce/workflow";
+import { commerceImageParameters, commercePixelPreset, commerceGenerationRatio } from "../src/pages/ecommerce/workflow";
 
 describe("ecommerce ratio selection", () => {
+    test("pixel channels without a resolution selector quote and submit the same allowed preset", () => {
+        const profile = defaultModelCapabilityConfig().image!;
+        const values = ["auto", "1:1", "3:4", "2048x2048", "1024x1024", "1024x1360"];
+        profile.size = {
+            parameter: "aspect_ratio",
+            default: "1:1",
+            allowCustom: false,
+            values,
+            presets: [
+                { tier: "2k", ratio: "1:1", size: "2048x2048", width: 2048, height: 2048 },
+                { tier: "1k", ratio: "3:4", size: "1024x1360", width: 1024, height: 1360 },
+                { tier: "1k", ratio: "1:1", size: "1024x1024", width: 1024, height: 1024 },
+            ],
+        };
+        profile.parameters = [
+            { name: "size", type: "string", label: "画幅", encoding: "pixels", binding: "aspectRatio", values, default: "1:1" },
+            { name: "imageResolution", label: "分辨率", type: "string", enabled: false },
+        ];
+        profile.resolution = { supported: false, values: [], default: "auto" };
+        const config = { channels: [{ id: "qa", models: ["gpt-image-2"], modelCosts: [{ model: "gpt-image-2", capabilityConfig: { image: profile } }] }] } as Parameters<typeof commerceGenerationRatio>[0];
+        const quoteSize = commerceGenerationRatio(config, { platform: "taobao", imageType: "main" }, { imageModel: "qa::gpt-image-2", ratio: "1:1" });
+        expect(quoteSize).toBe("1024x1024");
+        expect(commerceImageParameters(profile, "1:1", "auto").size).toBe(quoteSize);
+        expect(commercePixelPreset(profile, "3:4")).toBe("1024x1360");
+        expect(commercePixelPreset(profile, "9:16")).toBe("9:16");
+        expect(commercePixelPreset(profile, "2048x2048")).toBe("2048x2048");
+        profile.size.defaultTier = "2k";
+        expect(commercePixelPreset(profile, "1:1")).toBe("2048x2048");
+        profile.resolution.supported = true;
+        expect(commercePixelPreset(profile, "1:1")).toBe("1:1");
+        profile.resolution.supported = false;
+        profile.parameters[0].encoding = "ratio";
+        expect(commercePixelPreset(profile, "1:1")).toBe("1:1");
+    });
     test("selected ratios reach generation unchanged, including 9:16 alongside 2:3", () => {
         const profile = defaultModelCapabilityConfig().image!;
         profile.size.values = ["1024x1824", "1024x1536", "1824x1024", "1024x1024"];

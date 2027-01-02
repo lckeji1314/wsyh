@@ -29,7 +29,9 @@ type mediaCheckpoint struct {
 	LastManualAt   time.Time             `json:"lastManualAt"`
 	// RefundedBilling 是管理员恢复已退款订单时的计费决定：charge 补扣，waive 免除。
 	// 为空时，已退款订单交付成功后也不会自动补扣。
-	RefundedBilling string `json:"refundedBilling,omitempty"`
+	RefundedBilling   string                `json:"refundedBilling,omitempty"`
+	ImageGridPrepared bool                  `json:"imageGridPrepared,omitempty"`
+	SourceImages      []mediaCheckpointItem `json:"sourceImages,omitempty"`
 }
 
 const (
@@ -38,10 +40,12 @@ const (
 )
 
 type mediaCheckpointItem struct {
-	Reference  protocol.MediaReference `json:"reference"`
-	TempName   string                  `json:"tempName,omitempty"`
-	MIMEType   string                  `json:"mimeType,omitempty"`
-	ResourceID string                  `json:"resourceId,omitempty"`
+	Reference     protocol.MediaReference `json:"reference"`
+	TempName      string                  `json:"tempName,omitempty"`
+	MIMEType      string                  `json:"mimeType,omitempty"`
+	ResourceID    string                  `json:"resourceId,omitempty"`
+	ImageGridCrop *mediaImageGridCrop     `json:"imageGridCrop,omitempty"`
+	ContentSHA256 string                  `json:"contentSha256,omitempty"`
 }
 
 type mediaRecoveryError struct {
@@ -171,7 +175,12 @@ func recoverProtocolMedia(ctx context.Context, config providerConfig, mode strin
 		if len(reference.URL) > 16_384 {
 			return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: errors.New("上游媒体地址过长")}
 		}
-		item := mediaCheckpointItem{Reference: protocol.MediaReference{URL: reference.URL, MIMEType: reference.MIMEType, Name: reference.Name, FileName: reference.FileName, Order: reference.Order, Metadata: reference.Metadata}}
+		var item mediaCheckpointItem
+		if mode == "image" {
+			item.Reference = checkpointMediaReference(reference)
+		} else {
+			item.Reference = protocol.MediaReference{URL: reference.URL, MIMEType: reference.MIMEType, Name: reference.Name, FileName: reference.FileName, Order: reference.Order, Metadata: reference.Metadata}
+		}
 		// Inline bytes are staged, never stored as a large base64 DB checkpoint.
 		if reference.DataURL != "" {
 			mimeType, data, decodeErr := decodeProviderDataURL(reference.DataURL)
@@ -240,6 +249,10 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 	if _, err := s.mediaTaskProject(task); err != nil {
 		return nil, &mediaRecoveryError{stage: "register", cause: err}
 	}
+	if err := s.prepareTaskImageGrids(ctx, task, config, checkpoint); err != nil {
+		return nil, err
+	}
+	var gridImageCache *mediaImageGridCache
 	items := make([]interface{}, 0, len(checkpoint.Items))
 	for index := range checkpoint.Items {
 		item := &checkpoint.Items[index]
@@ -251,6 +264,11 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 			return nil, &mediaRecoveryError{stage: "register", retryable: true, cause: err}
 		}
 		if resource == nil || resource.Status != model.ResourceStatusReady {
+			if item.ImageGridCrop != nil {
+				if err := s.stageTaskImageGridTile(ctx, task, checkpoint, item, &gridImageCache); err != nil {
+					return nil, err
+				}
+			}
 			path := s.mediaTempPath(item.TempName)
 			info, statErr := os.Lstat(path)
 			if path == "" || statErr != nil || !info.Mode().IsRegular() {
@@ -316,7 +334,9 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 		if checkpoint.Mode == "model" {
 			output["fileName"] = protocolModelFileName(item.Reference, resource.MimeType)
 		}
-		if len(item.Reference.Metadata) > 0 {
+		if checkpoint.Mode == "image" {
+			appendImageGridResultMetadata(output, *item, checkpoint)
+		} else if len(item.Reference.Metadata) > 0 {
 			output["metadata"] = item.Reference.Metadata
 		}
 		if item.Reference.Name != "" {
@@ -327,6 +347,9 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 	result = map[string]interface{}{"mode": checkpoint.Mode}
 	if checkpoint.Mode == "image" {
 		result["images"] = items
+		if len(checkpoint.SourceImages) > 0 {
+			result["sourceImages"] = checkpointImageGridSources(checkpoint)
+		}
 	} else if checkpoint.Mode == "model" {
 		result["models"] = items
 	} else if checkpoint.Mode == "audio" {

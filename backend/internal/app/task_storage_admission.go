@@ -29,8 +29,7 @@ func (s *Service) requireStoredFileCapacityForTask(userID string, taskType strin
 	return requireStoredFileCapacityWhileLocked(s.repo, userID, taskType, policy)
 }
 
-// 调用方已持有 storageMu。审批事务内必须通过该事务取上传锁并释放过期预留，
-// 否则 SQLite 的第二条连接会等待外层事务释放写锁。
+// 复用调用方已持有的存储锁与事务，防止短剧、数字人或电商写入等待第二条数据库连接。
 func requireStoredFileCapacityWhileLocked(repo *repository.Repository, userID string, taskType string, policy RuntimePolicySetting) error {
 	if !taskTypeProducesStoredFile(taskType) {
 		return nil
@@ -50,7 +49,7 @@ func requireStoredFileCapacityWhileLocked(repo *repository.Repository, userID st
 		return err
 	}
 
-	usage, err := repo.UserStorageUsage(userID)
+	usage, err := repo.UserStructuredStorageUsage(userID)
 	if err != nil {
 		return err
 	}

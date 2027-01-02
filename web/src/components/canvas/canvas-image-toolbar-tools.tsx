@@ -252,8 +252,8 @@ const imageToolDefinitions: ImageToolDefinition[] = [
         label: "canvasB.imageTools.reversePromptLabel",
         description: "canvasB.imageTools.reversePromptDesc",
         icon: () => <FileText className="size-3.5" />,
-        group: "more",
-        order: 60,
+        group: "process",
+        order: 2,
         run: (node, handlers) => handlers.onReversePrompt(node),
     },
     {

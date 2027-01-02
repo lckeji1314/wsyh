@@ -93,8 +93,8 @@ export function canvasPromptSummaryText(prompt: string) {
         .trim();
 }
 
-export function removeToolMentions(prompt: string, type: string) {
-    return prompt.replace(new RegExp(`@\\[tool:${escapeRegExp(type)}:\\d+:[^\\]]*\\]`, "gu"), "").trim();
+export function removeToolMentions(prompt: string, type: string, id?: number) {
+    return prompt.replace(TOOL_REF_PATTERN, (token, kind: string, toolId: string) => (kind === type && (id === undefined || id === Number(toolId)) ? "" : token)).trim();
 }
 
 export function applyToolMention(prompt: string, tool: { id: number; type: string; label: string }, icon = "Wrench") {
@@ -655,6 +655,12 @@ function hasResourceContent(node: CanvasNodeData) {
     if (node.metadata?.workflowKind === "character") return true;
     if (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio) return Boolean(node.metadata?.content || node.metadata?.storageKey || node.metadata?.previewContent);
     return true;
+}
+
+/** 空位只用于引导补图；正在上传或生成的节点仍是实际输入。 */
+export function isEmptyVideoRemakeSlot(node: CanvasNodeData | undefined): node is CanvasNodeData {
+    const metadata = node?.metadata;
+    return node?.type === CanvasNodeType.Image && metadata?.videoRemakePlaceholder === true && !hasResourceContent(node) && !metadata.fileUpload && !metadata.taskId && metadata.status === "idle";
 }
 
 function skillResourceText(node: CanvasNodeData) {

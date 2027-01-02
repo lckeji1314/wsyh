@@ -37,31 +37,55 @@ export function canvasOverlayBounds(size: Size, insets: Partial<CanvasOverlayBou
 /** Measure screen-space chrome only when its size changes, never on canvas pan frames. */
 export function observeCanvasOverlayBounds(container: HTMLElement, onChange: (bounds: CanvasOverlayBounds) => void) {
     const root = container.closest("main") || container;
-    const left = [...root.querySelectorAll<HTMLElement>(".canvas-workspace-shell, .canvas-project-sidebar")];
-    const top = [...root.querySelectorAll<HTMLElement>(".canvas-topbar")];
-    const bottom = [...root.querySelectorAll<HTMLElement>(".canvas-floating-dock, .canvas-workspace-zoom-controls")];
+    const leftSelector = ".canvas-workspace-rail, .canvas-workspace-shell > aside, .canvas-project-sidebar";
+    const topSelector = ".canvas-topbar .canvas-project-title-slot, .canvas-topbar > .canvas-topbar-view-switch, .canvas-topbar .canvas-topbar-island, .canvas-topbar";
+    const bottomSelector = ".canvas-floating-dock, .canvas-workspace-zoom-controls";
+    const queryVisibleChrome = (selector: string, rect: DOMRect) =>
+        [...root.querySelectorAll<HTMLElement>(selector)]
+            .map((element) => ({ element, box: element.getBoundingClientRect() }))
+            .filter(({ element, box }) => {
+                if (box.width <= 0 || box.height <= 0) return false;
+                // 排除仅作透明定位容器的全屏/全宽 pointer-events:none 外壳
+                if (element.classList.contains("canvas-topbar") && element.querySelector(".canvas-topbar-island, .canvas-project-title-slot")) return false;
+                return box.right > rect.left && box.left < rect.right && box.bottom > rect.top && box.top < rect.bottom;
+            })
+            .map(({ box }) => box);
+    let previous: CanvasOverlayBounds | undefined;
+    let frame: number | null = null;
     const measure = () => {
+        frame = null;
         const rect = container.getBoundingClientRect();
-        const visibleRects = (elements: HTMLElement[]) =>
-            elements.map((element) => element.getBoundingClientRect()).filter((item) => item.width > 0 && item.height > 0 && item.right > rect.left && item.left < rect.right && item.bottom > rect.top && item.top < rect.bottom);
-        onChange(
-            canvasOverlayBounds(rect, {
-                left: Math.max(12, ...visibleRects(left).map((item) => item.right - rect.left + 12)),
-                top: Math.max(12, ...visibleRects(top).map((item) => item.bottom - rect.top + 12)),
-                bottom: Math.min(rect.height - 12, ...visibleRects(bottom).map((item) => item.top - rect.top - 12)),
-            }),
-        );
+        const leftRects = queryVisibleChrome(leftSelector, rect);
+        const topRects = queryVisibleChrome(topSelector, rect);
+        const bottomRects = queryVisibleChrome(bottomSelector, rect);
+        const next = canvasOverlayBounds(rect, {
+            left: Math.max(12, ...leftRects.map((item) => item.right - rect.left + 12)),
+            top: Math.max(12, ...topRects.map((item) => item.bottom - rect.top + 12)),
+            bottom: Math.min(rect.height - 12, ...bottomRects.map((item) => item.top - rect.top - 12)),
+        });
+        if (previous && next.left === previous.left && next.top === previous.top && next.right === previous.right && next.bottom === previous.bottom) return;
+        previous = next;
+        onChange(next);
     };
-    const resizeObserver = new ResizeObserver(measure);
-    for (const element of new Set([container, root, ...left, ...top, ...bottom])) resizeObserver.observe(element);
-    const stateObserver = new MutationObserver(measure);
-    stateObserver.observe(root, { attributes: true, attributeFilter: ["class"] });
-    window.addEventListener("resize", measure);
+    const schedule = () => {
+        if (frame === null) frame = window.requestAnimationFrame(measure);
+    };
+    const resizeObserver = new ResizeObserver(schedule);
+    for (const element of new Set([container, root, ...root.querySelectorAll<HTMLElement>(".canvas-workspace-rail, .canvas-workspace-shell, .canvas-project-sidebar, .canvas-topbar, .canvas-floating-dock, .canvas-workspace-zoom-controls")]))
+        resizeObserver.observe(element);
+    const stateObserver = new MutationObserver((records) => {
+        // 画布内节点与连线的挂载、悬停不改变外部工具栏边界。视口本身的尺寸仍由 ResizeObserver 监听。
+        if (frame !== null || (root !== container && records.every(({ target }) => target !== container && container.contains(target)))) return;
+        schedule();
+    });
+    stateObserver.observe(root, { attributes: true, attributeFilter: ["class"], childList: true, subtree: true });
+    window.addEventListener("resize", schedule);
     measure();
     return () => {
         resizeObserver.disconnect();
         stateObserver.disconnect();
-        window.removeEventListener("resize", measure);
+        window.removeEventListener("resize", schedule);
+        if (frame !== null) window.cancelAnimationFrame(frame);
     };
 }
 

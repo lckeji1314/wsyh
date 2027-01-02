@@ -269,6 +269,9 @@ func finalizeSkillArchive(files map[string][]byte, metadata skillPackageMetadata
 	if utf8.RuneCountInString(metadata.Name) > 80 || utf8.RuneCountInString(metadata.Description) > 500 {
 		return skillPackageArchive{}, kernel.BadAuthRequest("技能名称或简介超过长度限制")
 	}
+	if _, err := ValidateSkillScriptManifest(files); err != nil {
+		return skillPackageArchive{}, err
+	}
 	hash, total := contentHashAndSize(files)
 	return skillPackageArchive{Files: files, Metadata: metadata, ContentHash: hash, TotalBytes: total}, nil
 }

@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { translate } from "@/i18n";
 
 import { catalogIdOf, type CreationInspiration } from "@/lib/inspirations/catalog";
 import {
@@ -71,12 +72,12 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
     });
 
     function assertCurrentReader() {
-        if (!isCurrent()) throw new Error("登录状态已变化，请重新打开灵感后操作");
+        if (!isCurrent()) throw new Error(translate("create.hall.sessionChanged"));
     }
 
     function assertCurrent() {
         assertCurrentReader();
-        if (!userId) throw new Error("请先登录后再保存灵感");
+        if (!userId) throw new Error(translate("create.hall.loginToSave"));
         return userId;
     }
 
@@ -108,7 +109,7 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
 
     async function mutate<T>(operation: () => Promise<T>): Promise<T> {
         assertCurrent();
-        if (inFlight.current) throw new Error("正在保存灵感，请稍候");
+        if (inFlight.current) throw new Error(translate("create.hall.saving"));
         inFlight.current = true;
         setBusy(true);
         try {
@@ -150,7 +151,7 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
         assertCurrentReader();
         const entry = await getUserInspiration(catalogIdOf(item), signal);
         assertCurrentReader();
-        if (entry.revision !== item.revision || entry.status !== item.status) throw new Error("灵感已更新，请重新打开");
+        if (entry.revision !== item.revision || entry.status !== item.status) throw new Error(translate("create.hall.updated"));
         return { ...item, ...entry };
     }
 

@@ -21,7 +21,7 @@ export function createPluginHostContext(plugin: RegisteredPlugin, installation: 
                             (request.tools || []) as ResponseFunctionTool[],
                             (request.toolChoice || "auto") as ToolChoice,
                             request.onDelta,
-                            { signal: request.signal },
+                            { signal: request.signal, thinkingLevel: request.thinkingLevel, onToolArgumentsDelta: request.onToolArgumentsDelta },
                         );
                         return {
                             content: response.content,

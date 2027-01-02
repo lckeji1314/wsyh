@@ -1,3 +1,4 @@
+import { currentLocale, translate } from "@/i18n";
 import { modelRequestOptions, resolveVideoOperation, type ModelRequirements } from "@/lib/model-selection";
 import { mediaSettingIssues, resolvedMediaConfig } from "@/lib/media-settings";
 import { videoResolutionComparisonKey } from "@/lib/video-generation-options";
@@ -38,7 +39,7 @@ export function modelPriceSpecLabel(selector: Record<string, string>) {
     const operation = MODEL_GENERATION_OPERATIONS.find((item) => item.value === selector.operation);
     const options = Object.keys(MODEL_PRICE_OPTIONS)
         .filter((name) => selector[name] && selector[name] !== "*")
-        .map((name) => `${modelParameterLabel(name)}：${modelParameterValueLabel(name, selector[name])}`);
+        .map((name) => translate("create.modelMenu.pricing.label", { name: modelParameterLabel(name), value: modelParameterValueLabel(name, selector[name]) }));
     return [operation?.label, ...options].filter(Boolean).join(" / ");
 }
 
@@ -115,7 +116,7 @@ export function priceTiersForCurrentSelection(tiers: ModelPriceTier[], capabilit
 }
 
 export function priceTierSummaryLabel(tiers: ModelPriceTier[], capability?: ModelCapability, compactTokenUnit = false) {
-    if (tiers.some((tier) => tier.billingMode === "image_usage")) return "按图片输入张数及实际输出像素计费";
+    if (tiers.some((tier) => tier.billingMode === "image_usage")) return translate("create.modelMenu.pricing.byPixels");
     const unitPrices = (billingMode: ModelPriceTier["billingMode"]) =>
         tiers
             .filter((tier) => tier.billingMode === billingMode)
@@ -133,63 +134,96 @@ export function priceTierSummaryLabel(tiers: ModelPriceTier[], capability?: Mode
         .filter((value) => Number.isFinite(value) && value >= 0);
     const timeBased = tokenTiers.some((tier) => tier.tokenPriceRules?.some((rule) => rule.enabled));
     const fixedTimeBased = hasFixedRequestTimePricing(tiers);
-    return (
-        [
-            fixedRequestValues.length ? `${formatPriceRange(fixedRequestValues, fixedTimeBased ? "积分/次" : "积分")}${fixedTimeBased ? " · 分时" : ""}` : "",
-            perSecondValues.length ? formatPriceRange(perSecondValues, "积分/秒") : "",
-            ...audioBillingOptions.map(({ value, unit }) => {
-                const prices = unitPrices(value);
-                return prices.length ? formatPriceRange(prices, "积分/" + unit) : "";
-            }),
-            tokenValues.length ? `${capability === "video" ? "" : "输出 "}${formatPriceRange(tokenValues, compactTokenUnit ? "/M Token" : capability === "video" ? "积分/百万视频 Token" : "积分/百万 Token")}${timeBased ? " · 分时" : ""}` : "",
-        ]
-            .filter(Boolean)
-            .join(" · ") || "未配置"
-    );
+    const scheduled = translate("create.modelMenu.pricing.scheduled");
+    const prices = [];
+    if (fixedRequestValues.length) {
+        const fixed = formatPriceRange(fixedRequestValues, fixedTimeBased ? priceUnitLabel(translate("account.settings.models.unitCall")) : translate("shell.credits"));
+        prices.push(fixedTimeBased ? `${fixed} · ${scheduled}` : fixed);
+    }
+    if (perSecondValues.length) prices.push(formatPriceRange(perSecondValues, priceUnitLabel(translate("account.settings.models.unitSecond"))));
+    for (const option of audioBillingOptions) {
+        const amounts = unitPrices(option.value);
+        if (amounts.length) prices.push(formatPriceRange(amounts, priceUnitLabel(option.unit)));
+    }
+    if (tokenValues.length) {
+        const unit = compactTokenUnit ? translate("create.modelMenu.pricing.compactToken") : capability === "video" ? translate("create.modelMenu.pricing.perVideo") : priceUnitLabel(translate("account.settings.models.unitToken"));
+        const price = formatPriceRange(tokenValues, unit);
+        const output = capability === "video" ? price : translate("create.modelMenu.pricing.output", { price });
+        prices.push(timeBased ? `${output} · ${scheduled}` : output);
+    }
+    return prices.join(" · ") || translate("create.modelMenu.pricing.unset");
+}
+
+export function priceUnitLabel(unit: string) {
+    return translate("create.modelMenu.pricing.per", { unit });
 }
 
 export function hasFixedRequestTimePricing(tiers: ModelPriceTier[] | undefined) {
     return tiers?.some((tier) => tier.billingMode === "fixed_request" && tier.tokenPriceRules?.some((rule) => rule.enabled)) ?? false;
 }
 
-const WEEKDAY_LABELS = ["", "一", "二", "三", "四", "五", "六", "日"];
+// 2024 年 1 月 1 日为星期一，对应接口的星期编号 1…7。
 
 /** 一条分时与上下文规则的用户可读说明，例如「周一至周五 00:30–08:30 · 输入 ≥ 32,000 Token：输入 1 / 输出 2 积分/百万 Token」。 */
 export function tokenPriceRuleDescription(rule: NonNullable<ModelPriceTier["tokenPriceRules"]>[number], billingMode: ModelPriceTier["billingMode"] = "token") {
     const days = [...(rule.weekdays || [])].sort((a, b) => a - b);
     const contiguous = days.length > 2 && days.every((day, index) => index === 0 || day === days[index - 1] + 1);
-    const dayLabel = days.length === 7 ? "每天" : contiguous ? `周${WEEKDAY_LABELS[days[0]]}至周${WEEKDAY_LABELS[days[days.length - 1]]}` : days.map((day) => `周${WEEKDAY_LABELS[day]}`).join("、");
-    const format = (value: number) => value.toLocaleString("zh-CN");
-    const context = rule.maxInputTokens > 0 ? `输入 ${format(rule.minInputTokens)}–${format(rule.maxInputTokens)} Token` : rule.minInputTokens > 0 ? `输入 ≥ ${format(rule.minInputTokens)} Token` : "";
-    const price = (value: number) => (value / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 6 });
-    if (billingMode === "fixed_request") return `${dayLabel} ${rule.start}–${rule.end}：${typeof rule.unitPriceMicrocredits === "number" ? price(rule.unitPriceMicrocredits) : "未配置"} 积分/次`;
-    return `${[`${dayLabel} ${rule.start}–${rule.end}`, context].filter(Boolean).join(" · ")}：输入 ${price(rule.inputTokenPriceMicrocredits)} / 输出 ${price(rule.outputTokenPriceMicrocredits)} / 缓存读取 ${price(rule.cachedTokenPriceMicrocredits)} 积分/百万 Token`;
+    const locale = currentLocale();
+    const formatter = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
+    const weekday = (day: number) => formatter.format(Date.UTC(2024, 0, day));
+    const dayLabel =
+        days.length === 7
+            ? translate("create.modelMenu.pricing.daily")
+            : contiguous
+              ? translate("create.modelMenu.pricing.dayRange", { first: weekday(days[0]), last: weekday(days[days.length - 1]) })
+              : days.map(weekday).join(translate("library.tasks.params.listSeparator"));
+    const time = `${dayLabel} ${rule.start}–${rule.end}`;
+    const format = (value: number) => value.toLocaleString(locale);
+    const context =
+        rule.maxInputTokens > 0
+            ? translate("create.modelMenu.pricing.inputRange", { min: format(rule.minInputTokens), max: format(rule.maxInputTokens) })
+            : rule.minInputTokens > 0
+              ? translate("create.modelMenu.pricing.inputMin", { min: format(rule.minInputTokens) })
+              : "";
+    const price = (value: number) => (value / 1_000_000).toLocaleString(locale, { maximumFractionDigits: 6 });
+    if (billingMode === "fixed_request") return translate("create.modelMenu.pricing.byCall", { time, amount: typeof rule.unitPriceMicrocredits === "number" ? price(rule.unitPriceMicrocredits) : translate("create.modelMenu.pricing.unset") });
+    return translate("create.modelMenu.pricing.byToken", {
+        condition: [time, context].filter(Boolean).join(" · "),
+        input: price(rule.inputTokenPriceMicrocredits),
+        output: price(rule.outputTokenPriceMicrocredits),
+        cache: price(rule.cachedTokenPriceMicrocredits),
+    });
 }
 
 export function formatPriceRange(values: number[], suffix: string) {
     const unique = Array.from(new Set(values)).sort((left, right) => left - right);
-    const format = (value: number) => value.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
+    const format = (value: number) => value.toLocaleString(currentLocale(), { maximumFractionDigits: 6 });
     return unique.length === 1 ? `${format(unique[0])} ${suffix}` : `${format(unique[0])}-${format(unique[unique.length - 1])} ${suffix}`;
 }
 
 export function modelQuoteDescription(quote: LogicalModelQuote) {
-    const amount = (quote.amountMicrocredits / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 6 });
-    if (quote.billingMode === "image_usage") return `最多冻结 ${amount} 积分；输入 ${quote.imageUsage?.inputImages ?? 0} 张，最多输出 ${quote.imageUsage?.maxOutputImages ?? quote.quantity} 张（含底图）；完成后按实际输入张数及每张输出像素结算，退回差额`;
-    const descriptions = [`${quote.estimated ? "预计" : "本次"}消耗 ${amount} 积分`];
+    const amount = (quote.amountMicrocredits / 1_000_000).toLocaleString(currentLocale(), { maximumFractionDigits: 6 });
+    if (quote.billingMode === "image_usage") return translate("create.modelMenu.pricing.imageHold", { amount, input: quote.imageUsage?.inputImages ?? 0, max: quote.imageUsage?.maxOutputImages ?? quote.quantity });
+    const descriptions = [translate(quote.estimated ? "create.modelMenu.pricing.estimate" : "create.modelMenu.pricing.cost", { amount })];
     const audioUsage = audioUsageLabel(quote.billingMode, quote.quantity);
     if (audioUsage) descriptions.push(audioUsage);
     const breakdown = referenceVideoQuoteBreakdown(quote.referenceVideo);
     if (breakdown) descriptions.push(breakdown);
     const estimate = quote.videoTokenEstimate;
     if (estimate) {
-        descriptions.push(`公式预估 ${estimate.formulaTokens.toLocaleString("zh-CN")} 视频 Token，平台额外预留 ${estimate.reservationMarginPercent}%（共 ${estimate.reservedTokens.toLocaleString("zh-CN")} Token）`);
-        if (estimate.referenceDurationEstimated && !breakdown) descriptions.push("未知的参考视频时长按 15 秒估算");
-        if (estimate.dimensionsEstimated) descriptions.push("实际画幅尚未确定，尺寸按当前参数估算");
+        descriptions.push(
+            translate("create.modelMenu.pricing.videoEstimate", {
+                tokens: estimate.formulaTokens.toLocaleString(currentLocale()),
+                percent: estimate.reservationMarginPercent.toLocaleString(currentLocale()),
+                reserved: estimate.reservedTokens.toLocaleString(currentLocale()),
+            }),
+        );
+        if (estimate.referenceDurationEstimated && !breakdown) descriptions.push(translate("create.modelMenu.pricing.unknownLength"));
+        if (estimate.dimensionsEstimated) descriptions.push(translate("create.modelMenu.pricing.unknownRatio"));
     }
-    if (quote.billingMode === "token")
-        descriptions.push(estimate ? "预估金额并非费用上限，成功任务优先按有效的实际用量结算；未返回用量时按火山引擎公式结算，额外预留不计入公式结算，可能补扣或退回差额" : "预估金额并非费用上限，最终以成功任务返回的实际用量结算，可能补扣或退回差额");
-    if (quote.timeBased) descriptions.push("按询价时的北京时间、星期与时段预估，实际价格在任务创建时锁定");
-    return descriptions.join("；");
+    if (quote.billingMode === "token") descriptions.push(translate(estimate ? "create.modelMenu.pricing.videoSettlement" : "create.modelMenu.pricing.settlement"));
+    if (quote.timeBased) descriptions.push(translate("create.modelMenu.pricing.atCreation"));
+    return descriptions.join(translate("account.settings.channels.separator"));
 }
 
 /**
@@ -300,16 +334,16 @@ function referenceVideoQuoteDurations(input: ModelRequirements["input"]) {
 }
 
 function formatSeconds(value: number) {
-    return value.toLocaleString("zh-CN", { maximumFractionDigits: 1 });
+    return value.toLocaleString(currentLocale(), { maximumFractionDigits: 1 });
 }
 
 /** 报价构成，例如“生成 5 秒 + 参考视频 8 秒（参考视频另计费）”。 */
 export function referenceVideoQuoteBreakdown(reference: LogicalModelQuote["referenceVideo"]) {
     if (!reference || reference.count <= 0) return "";
     const seconds = reference.billedSeconds > 0 ? reference.billedSeconds : reference.referenceSeconds;
-    const referenceText = seconds > 0 ? `参考视频 ${formatSeconds(seconds)} 秒` : `参考视频 ${reference.count} 个`;
-    const status = reference.billed ? (reference.estimated ? "参考视频另计费，时长未知按 15 秒预估" : "参考视频另计费") : "参考视频不计费";
-    return `生成 ${formatSeconds(reference.generatedSeconds)} 秒 + ${referenceText}（${status}）`;
+    const referenceText = seconds > 0 ? translate("create.modelMenu.pricing.referenceSeconds", { seconds: formatSeconds(seconds) }) : translate("create.modelMenu.pricing.referenceCount", { count: reference.count });
+    const status = translate(reference.billed ? (reference.estimated ? "create.modelMenu.pricing.billedEstimate" : "create.modelMenu.pricing.billed") : "create.modelMenu.pricing.free");
+    return translate("create.modelMenu.pricing.breakdown", { seconds: formatSeconds(reference.generatedSeconds), reference: referenceText, billing: status });
 }
 
 function creditAmount(billingMode: "fixed_request" | "per_second", unitPriceMicrocredits: number, count?: string | number, seconds?: string | number) {

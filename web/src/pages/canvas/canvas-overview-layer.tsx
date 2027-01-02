@@ -3,8 +3,9 @@ import { CanvasImageDistanceContext, useNodeResourceUrl } from "@/components/can
 import { canvasThemes } from "@/lib/canvas-theme";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
 import { subscribeCanvasGraphicsViewportPreview } from "@/lib/canvas/canvas-live-viewport";
+import { overviewScene, overviewCovers, overviewDamage, repaintOverview, type OverviewRaster } from "@/lib/canvas/canvas-overview-cache";
 import { canvasNodeRenderPadding } from "@/lib/canvas/canvas-render-budget";
-import { buildCanvasSpatialIndex, canvasNodeBounds, type CanvasSpatialBounds } from "@/lib/canvas/canvas-spatial-index";
+import { buildCanvasSpatialIndex, canvasNodeBounds, type CanvasSpatialBounds, type CanvasSpatialIndex } from "@/lib/canvas/canvas-spatial-index";
 import { prepareCanvasImage } from "@/services/canvas-image-loader";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "@/types/canvas";
@@ -23,18 +24,24 @@ export function useCanvasOverview(nodes: CanvasNodeData[], count: number, scale:
     const previous = useRef(false);
     const active = useMemo(() => {
         if (unavailable || count < MIN_PROJECT_SIZE || scale > 0.5) return false;
-        const sizes = nodes.filter((node) => !isFrameNode(node)).map((node) => Math.max(node.width, node.height));
-        if (sizes.length < (previous.current ? 36 : 60)) return false;
-        sizes.sort((a, b) => a - b);
-        return sizes[Math.floor(sizes.length / 2)] * scale < (previous.current ? 172 : 140);
+        // 上中位数小于阈值等价于过半节点达标，无需在扩窗时排序。
+        const threshold = previous.current ? 172 : 140;
+        let total = 0;
+        let small = 0;
+        for (const node of nodes) {
+            if (isFrameNode(node)) continue;
+            total++;
+            if (Math.max(node.width, node.height) * scale < threshold) small++;
+        }
+        return total >= (previous.current ? 36 : 60) && small > total / 2;
     }, [count, nodes, scale, unavailable]);
     useLayoutEffect(() => {
         previous.current = active;
     }, [active]);
-    const eligible = useMemo(() => {
+    const { eligible, overviewIndex } = useMemo(() => {
         // 刚进入视野的图文无需先挂载编辑卡片。临时预览不改变总览进出阈值，
         // 重叠判断仍覆盖全部可见节点，保证与已挂载卡片的堆叠顺序。
-        if (!failed || count < MIN_PROJECT_SIZE || (!active && !incomingIds)) return EMPTY;
+        if (!failed || count < MIN_PROJECT_SIZE || (!active && !incomingIds)) return { eligible: EMPTY, overviewIndex: null };
         const regular = nodes.filter((node) => !isFrameNode(node));
         const index = buildCanvasSpatialIndex(regular.map((node) => ({ id: node.id, bounds: canvasNodeBounds(node), value: node.id })));
         const ids = new Set<string>();
@@ -60,9 +67,9 @@ export function useCanvasOverview(nodes: CanvasNodeData[], count: number, scale:
             if (index.query(canvasNodeBounds(node), 2).length !== 1) continue;
             ids.add(node.id);
         }
-        return ids;
+        return { eligible: ids, overviewIndex: index };
     }, [active, count, failed, incomingIds, nodes]);
-    return { eligible, disable };
+    return { eligible, overviewIndex, disable };
 }
 
 type Tile = { source: CanvasNodeData; image: HTMLImageElement };
@@ -96,6 +103,7 @@ const OverviewImage = memo(function OverviewImage({ node, publish, fallback }: {
 
 export function CanvasOverviewLayer({
     nodes,
+    overviewIndex,
     containerRef,
     scale,
     view,
@@ -103,6 +111,7 @@ export function CanvasOverviewLayer({
     fallback,
 }: {
     nodes: CanvasNodeData[];
+    overviewIndex: CanvasSpatialIndex<string> | null;
     containerRef: RefObject<HTMLDivElement | null>;
     scale: number;
     view: CanvasSpatialBounds;
@@ -113,10 +122,14 @@ export function CanvasOverviewLayer({
     const ref = useRef<HTMLCanvasElement>(null);
     const preview = useRef<ViewportTransform | null>(null);
     const images = useRef(new Map<string, Tile>());
+    const scene = useMemo(() => overviewScene(nodes), [nodes]);
+    const raster = useRef<OverviewRaster | null>(null);
+    const dirty = useRef(new Set<CanvasNodeData>());
     const requestDraw = useRef<(() => void) | null>(null);
     const publish = useCallback<Publish>((node, image) => {
         if (image) images.current.set(node.id, { source: node, image });
         else images.current.delete(node.id);
+        dirty.current.add(node);
         requestDraw.current?.();
     }, []);
     useLayoutEffect(() => {
@@ -136,28 +149,46 @@ export function CanvasOverviewLayer({
         const dpr = Math.min(window.devicePixelRatio || 1, 1.5, 4096 / Math.max(w, h));
         const pixelWidth = Math.ceil(w * dpr);
         const pixelHeight = Math.ceil(h * dpr);
-        if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
-        if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-        const live = container.dataset.canvasViewportInteracting === "true" ? (preview.current ?? initialViewport) : null;
-        let zoom = live?.k ?? scale;
-        let left = live ? (-live.x - padding) / zoom : view.left - padding / zoom;
-        let top = live ? (-live.y - padding) / zoom : view.top - padding / zoom;
+        if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+            canvas.width = pixelWidth;
+            canvas.height = pixelHeight;
+            raster.current = null;
+        }
         let frame = 0;
         const draw = () => {
             frame = 0;
-            canvas.style.left = `${left}px`;
-            canvas.style.top = `${top}px`;
-            canvas.style.width = `${w / zoom}px`;
-            canvas.style.height = `${h / zoom}px`;
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.clearRect(0, 0, w, h);
-            ctx.textBaseline = "middle";
-            for (const node of nodes) {
+            const live = container.dataset.canvasViewportInteracting === "true" ? (preview.current ?? initialViewport) : null;
+            const current = live ?? { x: -view.left * scale, y: -view.top * scale, k: scale };
+            const before = raster.current;
+            const covered = before && (overviewCovers(before, scene.bounds) || overviewCovers(before, { left: -current.x / current.k, top: -current.y / current.k, right: (width - current.x) / current.k, bottom: (height - current.y) / current.k }));
+            // 缩放过程中图片到达时继续补在已有位图，避免每次加载都重采整面。
+            const zoom = live && covered && before ? before.zoom : current.k;
+            let left = (-current.x - padding) / zoom;
+            let top = (-current.y - padding) / zoom;
+            if (before && before.zoom === zoom && before.dpr === dpr) {
+                // 手势中让世界层负责小数位移，栅格只搬整数设备像素。提交后按精确位置恢复。
+                const units = zoom * dpr;
+                const dx = (before.left - left) * units;
+                const dy = (before.top - top) * units;
+                if (live || (Math.abs(dx - Math.round(dx)) < 1e-5 && Math.abs(dy - Math.round(dy)) < 1e-5)) {
+                    left = covered ? before.left : before.left - Math.round(dx) / units;
+                    top = covered ? before.top : before.top - Math.round(dy) / units;
+                }
+            }
+            const next = { left, top, zoom, dpr, width: pixelWidth, height: pixelHeight, theme, scene };
+            const damage = overviewDamage(before, next, dirty.current);
+            if (!damage || damage.dx || damage.dy) {
+                canvas.style.left = `${left}px`;
+                canvas.style.top = `${top}px`;
+                canvas.style.width = `${w / zoom}px`;
+                canvas.style.height = `${h / zoom}px`;
+            }
+            repaintOverview(ctx, next, damage, overviewIndex, (node) => {
                 const x = (node.position.x - left) * zoom;
                 const y = (node.position.y - top) * zoom;
                 const nw = node.width * zoom;
                 const nh = node.height * zoom;
-                if (x >= w || y >= h || x + nw <= 0 || y + nh <= 0) continue;
+                if (x >= w || y >= h || x + nw <= 0 || y + nh <= 0) return;
                 ctx.save();
                 ctx.beginPath();
                 ctx.roundRect(x, y, nw, nh, Math.min(6, nw / 8, nh / 8));
@@ -183,30 +214,38 @@ export function CanvasOverviewLayer({
                     }
                 }
                 ctx.restore();
-            }
+            });
+            dirty.current.clear();
+            raster.current = next;
         };
         requestDraw.current = () => {
             if (!frame) frame = requestAnimationFrame(draw);
         };
         draw();
-        // 世界层自身负责平移缩放。只在镜头即将越出位图时重新栅格化。
-        const stop = subscribeCanvasGraphicsViewportPreview(container, ({ x, y, k }) => {
-            preview.current = { x, y, k };
-            if (-x / k >= left && -y / k >= top && (width - x) / k <= left + w / zoom && (height - y) / k <= top + h / zoom) return;
-            left = (-x - padding) / k;
-            top = (-y - padding) / k;
-            zoom = k;
-            requestDraw.current?.();
+        // 镜头覆盖范围或所有可绘对象都还在旧位图中时，只更新外层变换。
+        const stop = subscribeCanvasGraphicsViewportPreview(container, (next) => {
+            preview.current = next;
+            const previous = raster.current;
+            if (!previous) return;
+            if (container.dataset.canvasViewportInteracting !== "true") {
+                // 取消操作时相机可能回到完全相同的值，React 不一定再次提交视口。
+                if (scale === next.k && -view.left * scale === next.x && -view.top * scale === next.y) requestDraw.current?.();
+                return;
+            }
+            const { x, y, k } = next;
+            if (overviewCovers(previous, scene.bounds) || overviewCovers(previous, { left: -x / k, top: -y / k, right: (width - x) / k, bottom: (height - y) / k })) return;
+            if (frame) cancelAnimationFrame(frame);
+            draw();
         });
         return () => {
             stop();
             if (frame) cancelAnimationFrame(frame);
             requestDraw.current = null;
         };
-    }, [containerRef, fallback, initialViewport, nodes, scale, theme, view]);
+    }, [containerRef, fallback, initialViewport, scene, overviewIndex, scale, theme, view]);
     return (
         <>
-            <canvas aria-hidden data-canvas-overview ref={ref} className="pointer-events-none absolute z-[var(--z-node)]" />
+            <canvas aria-hidden data-canvas-overview data-static-count={nodes.length} ref={ref} className="pointer-events-none absolute z-[var(--z-node)]" />
             {nodes.map((node) => (node.type === CanvasNodeType.Image ? <OverviewImage key={node.id} node={node} publish={publish} fallback={fallback} /> : null))}
         </>
     );

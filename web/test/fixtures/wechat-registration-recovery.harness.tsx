@@ -56,7 +56,6 @@ const settings: AuthSettings = {
     emailVerificationRequired: false,
     smsBindingAvailable: false,
     emailBindingAvailable: false,
-    loginMode: "modal",
     captcha: { provider: "none" },
     smsLogin: false,
     emailLogin: false,

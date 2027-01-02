@@ -10,6 +10,7 @@ import { TRANSITION_LABEL } from "@/lib/drama/storyboard";
 import type { DramaCast, DramaEpisodeDetail, DramaModelChoice, DramaSegment, DramaSegmentReferencePatch, DramaShot, DramaShotPatch, DramaTake, DramaTransition } from "@/services/api/drama";
 import { ReferenceBoard } from "./segment-references";
 import { SegmentPromptRewrite } from "./segment-prompt-rewrite";
+import { SegmentRetake } from "./segment-retake";
 import { dramaChoiceKey, dramaChoiceLabel, dramaVideoResolutionValue } from "@/lib/drama/model-choice";
 import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
 
@@ -294,6 +295,18 @@ export function SegmentDialog({
                                     <dd>{segment.videoJob ? `${formatCredits(segment.videoJob.costMicrocredits)} 积分` : "—"}</dd>
                                 </div>
                             </dl>
+                            {segment.videoResourceId && (
+                                <SegmentRetake
+                                    key={JSON.stringify([segment.id, segment.revision, segment.videoResourceId])}
+                                    projectId={detail.episode.projectId}
+                                    episodeId={detail.episode.id}
+                                    segment={segment}
+                                    sourceResourceId={segment.videoResourceId}
+                                    shots={shots}
+                                    disabled={busy || boardLocked || mediaBusy(segment.videoStatus) || !!previewResourceId}
+                                    videoBlockedReason={videoBlockedReason}
+                                />
+                            )}
                             <DramaTakeList
                                 projectId={detail.episode.projectId}
                                 ownerId={segment.id}
@@ -919,24 +932,12 @@ function PromptNotice({ segment, text }: { segment: DramaSegment; text: ReactNod
 
 /** 单个镜头的剧本内容；镜头是撰写段提示词的素材，不再单独生成媒体。 */
 export function ShotEditor({ shot, onPatch, locked }: { shot: DramaShot; onPatch: (patch: DramaShotPatch) => void; locked?: boolean }) {
+    const saveDuration = useRef(onPatch);
     return (
-        <div className="drama-sd-form" inert={locked}>
+        <div key={shot.id} className="drama-sd-form" inert={locked}>
             <FieldText label="台词" value={shot.dialogue} placeholder="无台词" onSave={(value) => onPatch({ dialogue: value })} />
             <div className="drama-sd-row">
-                <label className="drama-sd-field">
-                    <span className="drama-sd-label">
-                        <span>说话人</span>
-                    </span>
-                    <Input
-                        defaultValue={shot.speaker}
-                        key={`${shot.id}-speaker-${shot.speaker}`}
-                        placeholder="旁白"
-                        aria-label="说话人"
-                        onBlur={(event) => {
-                            if (event.target.value.trim() !== shot.speaker) onPatch({ speaker: event.target.value });
-                        }}
-                    />
-                </label>
+                <FieldText singleLine label="说话人" value={shot.speaker} placeholder="旁白" onSave={(value) => onPatch({ speaker: value })} />
                 <label className="drama-sd-field">
                     <span className="drama-sd-label">
                         <span>时长</span>
@@ -951,9 +952,12 @@ export function ShotEditor({ shot, onPatch, locked }: { shot: DramaShot; onPatch
                         defaultValue={shot.durationMs / 1000}
                         suffix="秒"
                         aria-label="镜头时长"
+                        onFocus={() => {
+                            saveDuration.current = onPatch;
+                        }}
                         onBlur={(event) => {
                             const seconds = Number(event.target.value);
-                            if (Number.isFinite(seconds) && Math.abs(seconds * 1000 - shot.durationMs) >= 50) onPatch({ durationSeconds: seconds });
+                            if (Number.isFinite(seconds) && Math.abs(seconds * 1000 - shot.durationMs) >= 50) saveDuration.current({ durationSeconds: seconds });
                         }}
                         onPressEnter={(event) => (event.target as HTMLInputElement).blur()}
                     />
@@ -1001,24 +1005,41 @@ export function ShotEditor({ shot, onPatch, locked }: { shot: DramaShot; onPatch
     );
 }
 
-export function FieldText({ label, value, placeholder, rows = 1, onSave }: { label: string; value: string; placeholder?: string; rows?: number; onSave: (value: string) => void }) {
-    const [draft, setDraft] = useState(value);
-    useEffect(() => setDraft(value), [value]);
+export function FieldText({ label, value, placeholder, rows = 1, onSave, singleLine }: { label: string; value: string; placeholder?: string; rows?: number; onSave: (value: string) => void; singleLine?: boolean }) {
+    // 首次改动时留住当时的镜头版本。轮询接到其他人的改动后保留本地输入供核对。
+    const [draft, setDraft] = useState<{ text: string; original: string; save: typeof onSave }>();
+    const conflict = draft && draft.original !== value && draft.text.trim() !== value.trim();
+    useEffect(() => {
+        setDraft((prev) => (prev && prev.text.trim() === value.trim() ? undefined : prev));
+    }, [value]);
+    const input = {
+        "aria-label": label,
+        value: draft?.text ?? value,
+        placeholder,
+        onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+            const text = event.target.value;
+            setDraft(text === value ? undefined : { text, original: draft?.original ?? value, save: draft?.save ?? onSave });
+        },
+        onBlur: () => {
+            if (!draft || conflict) return;
+            if (draft.text.trim() === value.trim()) setDraft(undefined);
+            else draft.save(draft.text);
+        },
+        onKeyDown: (event: React.KeyboardEvent) => {
+            if (draft && event.key === "Escape" && !event.nativeEvent.isComposing) {
+                event.stopPropagation();
+                setDraft(undefined);
+            }
+        },
+    };
     return (
         <label className="drama-sd-field">
             <span className="drama-sd-label">
                 <span>{label}</span>
-                {draft !== value ? <small className="is-dirty">未保存</small> : null}
+                {draft ? <small className="is-dirty">{conflict ? "内容已更新，请核对" : "未保存"}</small> : null}
             </span>
-            <Input.TextArea
-                value={draft}
-                placeholder={placeholder}
-                autoSize={{ minRows: rows, maxRows: 5 }}
-                onChange={(event) => setDraft(event.target.value)}
-                onBlur={() => {
-                    if (draft.trim() !== value.trim()) onSave(draft);
-                }}
-            />
+            {singleLine ? <Input {...input} /> : <Input.TextArea {...input} autoSize={{ minRows: rows, maxRows: 5 }} />}
+            {conflict ? <small role="alert">当前保存的版本为「{value || "空"}」。请先复制需要保留的内容，按 Esc 读取新版。</small> : null}
         </label>
     );
 }

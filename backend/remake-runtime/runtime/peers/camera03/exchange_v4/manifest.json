@@ -1,0 +1,54 @@
+{
+ "api": {
+  "03": {
+   "call": "camera03_r4.stream.observe_windowed",
+   "conditions": "Absolute source_frame; PTS, xy right/down clockwise, pixel centres, forward columns. For projected local A also pass window.result, window.transitions and global window.parent_refs. Only finish() is final.",
+   "entry": "observe_windowed(result, refs, pixels, transitions=None, *, core_size=96, overlap=16, expected=None, cancel=None, drift_review=True)",
+   "incremental": "camera03_r4.CameraStream(result, transitions=full_A, expected=binding).push(window); finish()",
+   "input": "01 result 0.1.3/01.15 + global refs and (source_frame, uint8 BGR) once. Core [start,end), immutable context refs/pixels. Use expected={result_digest,index_digest,pixel_digest} unless full bound A provided.",
+   "legacy": "camera03.pipeline.observe unchanged, v3",
+   "memory": "bounded raster queue, O(frames) numeric output; results final after finish",
+   "output": "draft-03.1 global steps, segments, vibration, drift_checks, windows, quality",
+   "path": "camera03_r4/stream.py",
+   "source": "camera03_r4/stream.py",
+   "stream_input": "window={core:[a,b], refs, pixels}; for projected views also result, transitions, parent_refs",
+   "validation": "Full A: use expected co-issued input receipt or A digest fields. Without A require expected. Local A mode yields bound_windows only.",
+   "windows": "camera03_r4.observe_windows(result,windows,transitions=full_A,expected=binding)"
+  }
+ },
+ "artifacts": [],
+ "branch": "B",
+ "derived_from": {
+  "exchange_v3_sha256": "ee78c0c21281525a3ae0bec2ee7bc304fdcc94476e40c654f6925e87f499058a",
+  "exchange_v4_sha256": "939cc9a0399f4af3c49989452b7633256648cd3c7030b5b494a93f8f9886c32e",
+  "original_source_count": 16
+ },
+ "limitations": [
+  "Runtime subset only. Parent exchange artifacts and test results not included."
+ ],
+ "modules": [
+  "03"
+ ],
+ "schema_version": "wsyh.exchange.v4",
+ "scope": "R4.1 package-local subset. Fresh per-file and caller receipts required.",
+ "sources": {
+  "camera03/__init__.py": "941dc09838abdf54628a2eb96a2cd1bb6125e521195ac49c9aa4b0a05aa908f1",
+  "camera03/cached.py": "0819ca4ff25b4bf31524c83ad54c489cd749ff8bfcc2c1092e232723c802abe1",
+  "camera03/contract.py": "1cd0ce5bf0f5a5290e5ed9317fa079956969a020ec781d44c18856d2b1239627",
+  "camera03/geometry.py": "1edffb5215b5e4063d4cae26849766cc7fbbf34705736b1cdfa8ba5279463438",
+  "camera03/path_review.py": "5694af24d8ab50d31ab540d2ad43e491117e07969a3852ad3752c3d38d63604c",
+  "camera03/perimeter.py": "4669f09f52cbfee270fba9a3593898e6a9f94df9ec4904b01fe013a52527c2d9",
+  "camera03/pipeline.py": "f1537923fe4de198e4fc0e4765104a8804160858a2578d29061c32321159c7a7",
+  "camera03/trajectory.py": "a208638c8680f8e9d3632ce237dbcb1e47c6d384f50b35a8942d63d7f55f6d76",
+  "camera03/upstream/editast.py": "a5ede04d0b8a7c8c3c14ec38319b076c355f86dfee7dea7139bebfb165e9e0de",
+  "camera03/upstream/rea.py": "04d5db276cbc24eedc02db7f098d199a7a4239b04039718decb0e9fb0208138a",
+  "camera03/upstream/sharingan.py": "3218d497b9b8e6f3881ca027998c193990909082660ef655b242f77c861ace38",
+  "camera03/vibration.py": "6d77c897f7165ee875f182da578746d4df7e51b01cf17f10941ea24a64a37bb4",
+  "camera03_r4/__init__.py": "aa07b7a37bb83bc6dcd41ba4be72d51798477d1090b11b28911e94114ab9e7e7",
+  "camera03_r4/quality.py": "df7599f0be431310d85138752627f14647f9ca801c93224eadb9a912ad3a14f3",
+  "camera03_r4/stream.py": "4a21b7f1ff07e4683510e44d92268f37b777045ad4013c3b8b9e1133736f6478",
+  "licenses/manifest.json": "5366166fb60b1258beb07f0bf10b6204cd7a3d43afeff40a74d44a85da7bad3a"
+ },
+ "status": "ready",
+ "tests": []
+}

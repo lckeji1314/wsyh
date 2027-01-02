@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { avoidCanvasNodePanels, canvasNodePanelBounds, canvasOverlayBounds, canvasToolbarLayoutLevel, placeCanvasNodePanel, subscribeCanvasNodePanelBounds, updateCanvasNodePanelBounds } from "@/lib/canvas/canvas-overlay-layout";
+import { Window } from "happy-dom";
+import {
+    avoidCanvasNodePanels,
+    canvasNodePanelBounds,
+    canvasOverlayBounds,
+    canvasToolbarLayoutLevel,
+    observeCanvasOverlayBounds,
+    placeCanvasNodePanel,
+    subscribeCanvasNodePanelBounds,
+    updateCanvasNodePanelBounds,
+} from "@/lib/canvas/canvas-overlay-layout";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 const image: CanvasNodeData = { id: "image", title: "Image", type: CanvasNodeType.Image, position: { x: 20, y: 500 }, width: 180, height: 160 };
@@ -72,5 +82,57 @@ describe("canvas floating overlay layout", () => {
         expect(canvasToolbarLayoutLevel(232, [918, 520, 180], 2)).toBe(2);
         expect(canvasToolbarLayoutLevel(600, [918, 520, 180], 2)).toBe(1);
         expect(canvasToolbarLayoutLevel(936, [918, 520, 180], 1)).toBe(0);
+    });
+
+    test("observeCanvasOverlayBounds ignores full-screen transparent wrappers and measures real floating islands", () => {
+        const dom = new Window({ url: "http://localhost/" });
+        const prevWindow = globalThis.window;
+        const prevResizeObserver = globalThis.ResizeObserver;
+        const prevMutationObserver = globalThis.MutationObserver;
+        Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: dom });
+        Object.defineProperty(globalThis, "ResizeObserver", {
+            configurable: true,
+            writable: true,
+            value: class {
+                observe() {}
+                disconnect() {}
+            },
+        });
+        Object.defineProperty(globalThis, "MutationObserver", { configurable: true, writable: true, value: dom.MutationObserver });
+        try {
+            dom.document.body.innerHTML = `
+                <main>
+                    <div class="canvas-workspace-shell">
+                        <nav class="canvas-workspace-rail"></nav>
+                    </div>
+                    <header class="canvas-topbar">
+                        <div class="canvas-project-title-slot"></div>
+                        <div class="canvas-topbar-view-switch"></div>
+                    </header>
+                    <div data-container></div>
+                    <div class="canvas-floating-dock"></div>
+                </main>
+            `;
+            const rect = (left: number, top: number, width: number, height: number) => new dom.DOMRect(left, top, width, height);
+            const container = dom.document.querySelector<HTMLElement>("[data-container]")!;
+            container.getBoundingClientRect = () => rect(0, 0, 1440, 900);
+            dom.document.querySelector<HTMLElement>(".canvas-workspace-shell")!.getBoundingClientRect = () => rect(0, 0, 1440, 900);
+            dom.document.querySelector<HTMLElement>(".canvas-workspace-rail")!.getBoundingClientRect = () => rect(12, 220, 56, 460);
+            dom.document.querySelector<HTMLElement>(".canvas-topbar")!.getBoundingClientRect = () => rect(0, 10, 1440, 38);
+            dom.document.querySelector<HTMLElement>(".canvas-project-title-slot")!.getBoundingClientRect = () => rect(12, 10, 280, 38);
+            dom.document.querySelector<HTMLElement>(".canvas-topbar-view-switch")!.getBoundingClientRect = () => rect(660, 10, 120, 38);
+            dom.document.querySelector<HTMLElement>(".canvas-floating-dock")!.getBoundingClientRect = () => rect(540, 848, 360, 40);
+            let measured = canvasOverlayBounds({ width: 1440, height: 900 });
+            const stop = observeCanvasOverlayBounds(container, (bounds) => {
+                measured = bounds;
+            });
+            stop();
+            expect(measured).toEqual({ left: 80, top: 60, right: 1428, bottom: 836 });
+        } finally {
+            Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: prevWindow });
+            Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, writable: true, value: prevResizeObserver });
+            Object.defineProperty(globalThis, "MutationObserver", { configurable: true, writable: true, value: prevMutationObserver });
+            dom.happyDOM.abort();
+        }
     });
 });

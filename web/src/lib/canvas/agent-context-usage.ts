@@ -1,3 +1,5 @@
+import type { AgentBudgetTotals } from "@/services/api/agent";
+
 export type AgentContextUsage = {
     runId: string;
     reading: Record<string, unknown> | null;
@@ -107,6 +109,21 @@ export function reduceAgentContextUsage(current: AgentContextUsage, event: Agent
 
 export function finiteContextNumber(value: unknown): number | undefined {
     return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/** 供应商已回传的费用用量。不要用上下文估算补缺，也不能把缓存再次加到输入。 */
+export function agentReportedTokenUsage(usage: AgentBudgetTotals) {
+    const valid = (value: number) => Number.isSafeInteger(value) && value >= 0;
+    const hasUsage = valid(usage.knownUsageTasks) && usage.knownUsageTasks > 0;
+    if (!hasUsage || !valid(usage.inputTokens) || !valid(usage.outputTokens) || !valid(usage.inputTokens + usage.outputTokens)) {
+        return { known: false, partial: false, total: "未知", detail: "没有可核对的供应商用量" };
+    }
+    const format = (value: number) => value.toLocaleString("zh-CN");
+    const partial = !usage.usageKnown || usage.unknownUsageTasks > 0;
+    const detail = [`输入 ${format(usage.inputTokens)}`, `输出 ${format(usage.outputTokens)}`];
+    if (valid(usage.cachedTokens) && usage.cachedTokens > 0) detail.push(`缓存读取 ${format(usage.cachedTokens)}`);
+    if (valid(usage.cacheWriteTokens) && usage.cacheWriteTokens > 0) detail.push(`缓存写入 ${format(usage.cacheWriteTokens)}`);
+    return { known: true, partial, total: format(usage.inputTokens + usage.outputTokens), detail: detail.join(" · ") };
 }
 
 /** Returns a ratio only when the backend has a trustworthy configured model budget. */

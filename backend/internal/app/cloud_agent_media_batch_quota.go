@@ -22,8 +22,7 @@ func (s *Service) finishCloudAgentMediaBatchAtCapacity(ctx context.Context, run 
 	if err != nil {
 		return false, err
 	}
-	s.storageMu.Lock()
-	err = s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+	err = s.mutateCloudAgentWithStorageLock(s.repo.WithCloudAgentRunnerContext(ctx), run, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 		if !cloudAgentRunTerminal(current.Status) || !current.CleanupPending {
 			return repository.ErrCreationConflict
 		}
@@ -31,6 +30,7 @@ func (s *Service) finishCloudAgentMediaBatchAtCapacity(ctx context.Context, run 
 		if err != nil {
 			return err
 		}
+		state.runnerCtx = ctx
 		batch := state.MediaBatch
 		if batch == nil {
 			return repository.ErrCreationConflict
@@ -48,23 +48,23 @@ func (s *Service) finishCloudAgentMediaBatchAtCapacity(ctx context.Context, run 
 				continue
 			}
 			task, err := repo.TaskForUser(run.UserID, item.taskID())
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			if !cloudAgentBatchOwnsTask(run, batch, item.taskID(), task) {
 				item.Status = cloudAgentMediaBatchItemFailed
 				item.FailureStage = "unknown"
 				continue
-			}
-			if err != nil {
-				return err
 			}
 			// finishCloudAgentCleanup retains submitted upstream work on user
 			// cancellation and cancels other tasks. Wait for that durable outcome.
 			if !cloudAgentTaskTerminal(task.Status) {
 				return errCloudAgentMediaBatchWait
 			}
-			_, writeErr := completeCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, item.NodeID, task, policy)
+			_, writeErr := completeCloudAgentMediaNode(repoForAgentTarget(repo, &state), run.UserID, state.Request.CanvasID, item.NodeID, task, policy)
 			if writeErr != nil {
 				var appErr *AppError
-				if !errors.Is(writeErr, gorm.ErrRecordNotFound) && !(errors.As(writeErr, &appErr) && (appErr.Status == 400 || appErr.Status == 409)) {
+				if !errors.Is(writeErr, gorm.ErrRecordNotFound) && !(errors.As(writeErr, &appErr) && (appErr.Status == 400 || appErr.Status == 409 || appErr.Status == 403)) {
 					return writeErr
 				}
 			}
@@ -87,7 +87,6 @@ func (s *Service) finishCloudAgentMediaBatchAtCapacity(ctx context.Context, run 
 		}
 		return repo.ReleaseCloudAgentResourceLeases(run.UserID, batch.ID)
 	})
-	s.storageMu.Unlock()
 	if errors.Is(err, errCloudAgentMediaBatchWait) {
 		return false, nil
 	}

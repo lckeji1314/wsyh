@@ -63,6 +63,53 @@
     flex-wrap: wrap;
     gap: var(--space-2);
 }
+.pv-contact-order {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: var(--space-1);
+    align-items: center;
+    overflow-wrap: anywhere;
+}
+.pv-contact-batch,
+.pv-sequence-player {
+    background: var(--pd-s2);
+    border: 1px solid var(--pd-b1);
+    border-radius: var(--radius-md);
+    padding: var(--space-3);
+}
+.pv-contact-batch > summary {
+    font-weight: 600;
+    cursor: pointer;
+}
+.pv-contact-batch > :not(summary) {
+    margin-top: var(--space-2);
+}
+.pv-contact-batch > small,
+.pv-contact-batch > .ant-select {
+    display: block;
+}
+.pv-contact-batch > summary:focus-visible,
+.pv-sequence-player input:focus-visible {
+    outline: 2px solid var(--pd-a0);
+}
+.pv-sequence-player {
+    display: grid;
+    gap: var(--space-2);
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+.pv-sequence-player input {
+    width: 100%;
+    accent-color: var(--pd-a0);
+}
+.pv-sequence-image canvas {
+    width: 100%;
+    height: clamp(150px, 30dvh, 440px);
+    object-fit: contain;
+    background: var(--pd-s0);
+    display: block;
+}
 .pv-contacts [role="alert"] {
     color: var(--pd-red);
 }

@@ -2,3 +2,6 @@
 backend/internal/ecommerceskills/licenses/*.txt text eol=lf
 backend/internal/ecommerceskills/packages/*/SKILL.md text eol=lf
 backend/internal/app/testdata/agent_tools/*.json text eol=lf
+# Keep reviewed peer sources, license files and their digest manifests byte exact.
+backend/remake-runtime/** -text
+backend/remake-runtime/*.go text eol=lf

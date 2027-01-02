@@ -20,6 +20,7 @@ func newProjectDeleteTestService(t *testing.T) (*Service, *gorm.DB) {
 	}
 	if err := db.AutoMigrate(
 		&model.Project{},
+		&model.DramaProduction{},
 		&model.ProjectUnit{},
 		&model.CanvasProject{},
 		&model.CanvasEditLease{},
@@ -33,6 +34,8 @@ func newProjectDeleteTestService(t *testing.T) (*Service, *gorm.DB) {
 		&model.Asset{},
 		&model.Task{},
 		&model.CloudAgentExecution{},
+		&model.AgentProjectMemory{},
+		&model.AgentProjectMemoryRevision{},
 		&model.Shot{},
 		&model.ShotRevision{},
 		&model.ShotArtifact{},
@@ -62,6 +65,8 @@ func TestDeleteProjectUnlinksCanvasAndKeepsIndependentRecords(t *testing.T) {
 		&model.CanvasUnitLink{ID: "canvas-link-1", ProjectID: project.ID, CanvasID: canvas.ID, UnitID: "unit-1"},
 		&asset,
 		&model.ProjectAssetLink{ID: "asset-link-1", ProjectID: project.ID, AssetID: asset.ID},
+		&model.AgentProjectMemory{ID: "project-memory", AgentProjectMemoryScope: model.AgentProjectMemoryScope{OwnerKey: project.UserID, UserID: project.UserID, ProjectKind: "drama", ProjectID: project.ID}, SubjectKind: "character", SubjectID: asset.ID, Facet: "look", State: "active", ConfirmedRevisionID: "memory-revision", Sequence: 1},
+		&model.AgentProjectMemoryRevision{ID: "memory-revision", MemoryID: "project-memory", Value: "旧造型", Sequence: 1},
 		&model.ProjectAssetFolder{ID: "folder-1", ProjectID: project.ID, Name: "角色", NameKey: "角色"},
 		&model.ProjectAssetCandidate{ID: "candidate-1", ProjectID: project.ID, UnitID: "unit-1", Name: "角色", Status: "pending_confirmation"},
 		&model.Shot{ID: "shot-1", ProjectID: project.ID, UnitID: "unit-1", CurrentRevisionID: "revision-1", Title: "镜头一"},
@@ -84,6 +89,9 @@ func TestDeleteProjectUnlinksCanvasAndKeepsIndependentRecords(t *testing.T) {
 	var storedProject model.Project
 	if err := db.First(&storedProject, "id = ?", project.ID).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("project error = %v, want record not found", err)
+	}
+	if err := db.First(&model.AgentProjectMemoryRevision{}, "memory_id = ?", "project-memory").Error; !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("deleted project still has memory revisions: %v", err)
 	}
 	var storedCanvas model.CanvasProject
 	if err := db.First(&storedCanvas, "id = ?", canvas.ID).Error; err != nil {
@@ -111,6 +119,7 @@ func TestDeleteProjectUnlinksCanvasAndKeepsIndependentRecords(t *testing.T) {
 		{name: "asset link", model: &model.ProjectAssetLink{}, where: "project_id = ?"},
 		{name: "asset folder", model: &model.ProjectAssetFolder{}, where: "project_id = ?"},
 		{name: "asset candidate", model: &model.ProjectAssetCandidate{}, where: "project_id = ?"},
+		{name: "agent project memory", model: &model.AgentProjectMemory{}, where: "project_id = ?"},
 		{name: "shot", model: &model.Shot{}, where: "project_id = ?"},
 		{name: "shot artifact", model: &model.ShotArtifact{}, where: "project_id = ?"},
 		{name: "production task link", model: &model.ProductionTaskLink{}, where: "project_id = ?"},

@@ -1,0 +1,38 @@
+.rm-ref-clip {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    font-size: var(--fs-caption);
+    color: var(--rm-ink, var(--user-ink));
+}
+
+.rm-ref-clip label {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.rm-ref-clip .ant-input-number {
+    width: 6rem;
+}
+
+.rm-ref-clip-select {
+    width: min(13rem, 100%);
+}
+
+.rm-ref-clip-quote {
+    display: grid;
+    grid-column: 1 / -1;
+    justify-items: start;
+    gap: 4px;
+}
+
+.rm-ref-clip-video {
+    display: block;
+    width: 100%;
+    max-height: min(240px, 35vh);
+    object-fit: contain;
+    background: var(--surface-tertiary);
+}

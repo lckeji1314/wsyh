@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 )
@@ -320,9 +321,15 @@ func doBinaryWithConsumer(req *http.Request, onChunk func(string, []byte)) ([]by
 	}
 	ApplyDefaultOutboundHeaders(req)
 	client := providerRequestClient(requestTimeout, channelProxyURL, requestKind)
+	if err := checkNarrationOutbound(req, requestKind); err != nil {
+		return nil, "", err
+	}
+	if err := checkClaimedProviderCreate(req, requestKind); err != nil {
+		return nil, "", err
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		err = providerConnectionError(err)
+		err = providerDispatchConnectionError(req, requestKind, err)
 		if runtimeService != nil && !cacheManagementRequest {
 			_ = runtimeService.RecordChannelResult(req.Context(), channelID, !errors.Is(err, context.Canceled))
 		}
@@ -400,6 +407,23 @@ func providerRequestKindFromContext(ctx context.Context) string {
 	return strings.TrimSpace(metadata.RequestKind)
 }
 
+// EOF while waiting for headers is not a normal end-of-body. A worker
+// create may already have reached the provider. Keep the uncertain order
+// even when the transport reports a bare EOF instead of unexpected EOF.
+func providerDispatchConnectionError(req *http.Request, kind string, cause error) error {
+	if errors.Is(cause, io.EOF) || errors.Is(cause, io.ErrUnexpectedEOF) {
+		if dispatch, _ := req.Context().Value(providerDispatchKey{}).(*providerDispatch); dispatch != nil {
+			if kind == "" {
+				kind = providerRequestKind(req.Method, req.URL.Path)
+			}
+			if kind == "create" {
+				return fmt.Errorf("%w：%w", routeDispatchUncertainError{"上游连接在提交后中断，受理状态未知，请核对原任务与订单"}, cause)
+			}
+		}
+	}
+	return providerConnectionError(cause)
+}
+
 func providerConnectionError(err error) error {
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return fmt.Errorf("模型服务连接提前关闭，未收到完整结果；请先核对中转站任务和扣费记录，再决定是否重试：%w", err)
@@ -428,6 +452,21 @@ func providerPollingDeadline(ctx context.Context) time.Time {
 	return time.Now().Add(videoPollTimeout)
 }
 
+type ecommerceSkillSelectionKey struct{}
+
+const ecommerceSkillSelectionKind = "ecommerce-skill-select"
+const businessSkillRevisionKind = "skill-text-revision"
+
+// 选技沿用当前任务的租约、渠道和取消信号。只派生独立的上游幂等键，
+// 出站时仍按 create 校验任务归属，等到记日志时再区分这次内部请求。
+func withEcommerceSkillSelection(ctx context.Context) context.Context {
+	if key, _ := ctx.Value(providerSubmissionKeyContext{}).(string); key != "" {
+		selectionKey := uuid.NewSHA1(uuid.NameSpaceOID, []byte(key+":"+ecommerceSkillSelectionKind)).String()
+		ctx = context.WithValue(ctx, providerSubmissionKeyContext{}, selectionKey)
+	}
+	return context.WithValue(ctx, ecommerceSkillSelectionKey{}, true)
+}
+
 func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode int, responseBody []byte, requestErr error) {
 	metadata, ok := req.Context().Value(providerAnalyticsKey{}).(providerAnalyticsContext)
 	if !ok || metadata.Service == nil {
@@ -452,8 +491,27 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 	if metadata.RequestKind != "" {
 		requestKind = metadata.RequestKind
 	}
+	selection, _ := req.Context().Value(ecommerceSkillSelectionKey{}).(bool)
+	revision, _ := req.Context().Value(businessRevisionKey{}).(bool)
+	if selection || revision {
+		// 保留任务关联与上游用量供管理员核查。结算会按订单查询最近一次
+		// 成功用量，因此选技日志不能关联订单，也不能写入主任务的创建回执。
+		requestKind = ecommerceSkillSelectionKind
+		if revision {
+			requestKind = businessSkillRevisionKind
+		}
+		metadata.BillingOrderID, metadata.Billing, metadata.ProviderRequestID = "", nil, ""
+	}
 	if status == model.ApiCallStatusSucceeded && (requestKind == "create" || requestKind == "poll") && (metadata.Capability == "image" || metadata.Capability == "video") {
-		metadata.Service.syncProviderTaskProgress(metadata.TaskID, responseBody)
+		if dispatch, _ := req.Context().Value(providerDispatchKey{}).(*providerDispatch); dispatch != nil {
+			if progress, ok := providerProgressFromResponse(responseBody); ok && metadata.TaskID == dispatch.task.ID && metadata.UserID == dispatch.task.UserID && metadata.BillingOrderID == dispatch.task.BillingOrderID {
+				if err := metadata.Service.repo.UpdateClaimedProviderProgress(&dispatch.task, progress); err != nil {
+					log.Printf("provider progress sync failed: task_id=%s error=%v", metadata.TaskID, err)
+				}
+			}
+		} else {
+			metadata.Service.syncProviderTaskProgress(metadata.TaskID, responseBody)
+		}
 	}
 	apiFormat := "openai"
 	if req.Header.Get("x-goog-api-key") != "" {
@@ -469,7 +527,7 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 		ErrorCode: errorCode, Error: errorText, ConcurrencyLimit: metadata.ConcurrencyLimit, UpstreamURL: req.URL.Scheme + "://" + req.URL.Host + req.URL.Path,
 		ProviderRequestID: metadata.ProviderRequestID, RequestContentType: req.Header.Get("Content-Type"),
 	}
-	if !metadata.PrivateVoice {
+	if !metadata.PrivateVoice && !selection && !revision {
 		callLog.RequestBody = requestPayloadForLog(req)
 		callLog.ResponseBody = SanitizeAPICallPayload(responseBody, "")
 	}
@@ -510,7 +568,10 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 	if metadata.PrivateVoice && status == model.ApiCallStatusFailed {
 		callLog.Error = "私有音色请求失败"
 	}
-	if err := metadata.Service.LogAPICall(callLog); err != nil {
+	if selection && callLog.Status == model.ApiCallStatusFailed {
+		callLog.Error = "电商技能选择请求失败"
+	}
+	if err := metadata.Service.logAPICallContext(req.Context(), callLog); err != nil {
 		if !channelSlotFailure && metadata.Billing != nil {
 			if uncertainErr := metadata.Billing.MarkBillingUncertain(metadata.BillingOrderID, "上游调用日志写入失败，费用状态待核对"); uncertainErr != nil {
 				// 这里无法把日志落库错误返回给已完成的 HTTP 请求，只能把计费边界失败写入进程日志，交给待核对审计继续处理。
@@ -525,7 +586,7 @@ func providerRequestIsBillable(method, requestKind string) bool {
 		return false
 	}
 	switch requestKind {
-	case "cancel", "cache-create", "cache-delete", "upload":
+	case "cancel", "cache-create", "cache-delete", "upload", ecommerceSkillSelectionKind, businessSkillRevisionKind:
 		return false
 	default:
 		return true

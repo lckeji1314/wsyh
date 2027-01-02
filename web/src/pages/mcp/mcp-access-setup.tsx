@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronRight, ChevronUp, Clapperboard, Clock3, Cont
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import dayjs, { type Dayjs } from "dayjs";
-import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { AppDrawer } from "@/components/ui/product/app-drawer";
 import { EmptyState } from "@/components/ui/product/empty-state";
@@ -713,7 +713,7 @@ function TokenEditor({ userId, token, trigger, onClose, onSaved }: { userId: str
     );
 }
 
-export function QuickConnect({ userId }: { userId: string }) {
+export function QuickConnect({ userId, modeSwitcher }: { userId: string; modeSwitcher?: ReactNode }) {
     const { message } = App.useApp();
     const queryClient = useQueryClient();
     const current = useCurrentSession(userId);
@@ -876,29 +876,26 @@ export function QuickConnect({ userId }: { userId: string }) {
     const step3Done = status === "connected";
     return (
         <div className="mcp-access-stack">
-            <ol className="mcp-access-steps" aria-label="接入流程">
-                <li aria-current={!step1Done ? "step" : undefined} data-done={step1Done ? "true" : undefined}>
-                    <span>{step1Done ? <Check aria-hidden className="size-3.5" /> : "1"}</span>
-                    <div>
-                        <strong>选择或新建授权</strong>
-                        <small>选择画布范围和有效期</small>
-                    </div>
-                </li>
-                <li aria-current={step1Done && !step2Done ? "step" : undefined} data-done={step2Done ? "true" : undefined}>
-                    <span>{step2Done ? <Check aria-hidden className="size-3.5" /> : "2"}</span>
-                    <div>
-                        <strong>复制提示词给 Agent</strong>
-                        <small>粘贴到对话自动完成安装</small>
-                    </div>
-                </li>
-                <li aria-current={step2Done && !step3Done ? "step" : undefined} data-done={step3Done ? "true" : undefined}>
-                    <span>{step3Done ? <Check aria-hidden className="size-3.5" /> : "3"}</span>
-                    <div>
-                        <strong>验证远程连接</strong>
-                        <small>按需确认时，回到本站核对客户端</small>
-                    </div>
-                </li>
-            </ol>
+            <div className="mcp-inline-flow">
+                <div className="mcp-inline-flow-main">
+                    {modeSwitcher}
+                    <ol className="mcp-access-steps" aria-label="接入流程">
+                        <li aria-current={!step1Done ? "step" : undefined} data-done={step1Done ? "true" : undefined}>
+                            <span>{step1Done ? <Check aria-hidden className="size-3" /> : "1"}</span>
+                            <strong>配置授权范围</strong>
+                        </li>
+                        <li aria-current={step1Done && !step2Done ? "step" : undefined} data-done={step2Done ? "true" : undefined}>
+                            <span>{step2Done ? <Check aria-hidden className="size-3" /> : "2"}</span>
+                            <strong>复制安装提示词</strong>
+                        </li>
+                        <li aria-current={step2Done && !step3Done ? "step" : undefined} data-done={step3Done ? "true" : undefined}>
+                            <span>{step3Done ? <Check aria-hidden className="size-3" /> : "3"}</span>
+                            <strong>验证远程连接</strong>
+                        </li>
+                    </ol>
+                </div>
+                <span className="mcp-inline-clients">兼容 Codex · Claude Code · Antigravity · DeepSeek</span>
+            </div>
 
             {tokens.isPending ? (
                 <Skeleton active={false} paragraph={{ rows: 4 }} />
@@ -997,21 +994,23 @@ export function QuickConnect({ userId }: { userId: string }) {
                             </div>
                         ) : null}
 
-                        {localAddress ? <p className="mcp-access-note">当前使用本机地址。在另一台设备接入时，请用可访问的 HTTPS 地址打开本站再生成。</p> : null}
-
                         {selection === "new" ? (
-                            <AuthorizationForm
-                                userId={userId}
-                                busy={busy}
-                                submitLabel="生成安装提示词"
-                                onSubmit={prepare}
-                                onChange={() => {
-                                    clearInstallation();
-                                    setError(undefined);
-                                }}
-                            />
+                            <>
+                                {localAddress ? <p className="mcp-access-note">当前使用本机地址。在另一台设备接入时，请用可访问的 HTTPS 地址打开本站再生成。</p> : null}
+                                <AuthorizationForm
+                                    userId={userId}
+                                    busy={busy}
+                                    submitLabel="生成安装提示词"
+                                    onSubmit={prepare}
+                                    onChange={() => {
+                                        clearInstallation();
+                                        setError(undefined);
+                                    }}
+                                />
+                            </>
                         ) : (
-                            <div className="mcp-access-actions">
+                            <div className="mcp-setup-footer">
+                                {localAddress ? <p className="mcp-setup-footer-hint">当前使用本机地址。在另一台设备接入时，请用可访问的 HTTPS 地址打开本站再生成。</p> : null}
                                 <Button type={installation?.prompt ? "default" : "primary"} loading={busy} disabled={!selected || !isActiveMCPToken(selected)} onClick={() => void prepare()}>
                                     {installation ? "重新生成安装提示词" : "生成安装提示词"}
                                 </Button>

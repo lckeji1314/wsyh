@@ -11,7 +11,7 @@ export type CanvasStyleExecutionRuntime = {
 };
 
 export function resolveCanvasStyleExecution(nodes: CanvasNodeData[], sourceNode: CanvasNodeData | undefined, prompt: string, config: AiConfig, mode: "image" | "video"): CanvasStyleExecutionRuntime | null {
-    if (mode === "image" && parseToolMentionTokens(prompt).some((tool) => tool.type === "style")) return null;
+    if (mode === "image" && (sourceNode?.metadata?.expandedStylePrompt || parseToolMentionTokens(prompt).some((tool) => tool.type === "style"))) return null;
     const styleNode = nodes.find((node) => node.metadata?.workflowKind === "styleboard");
     if (!styleNode || sourceNode?.metadata?.workflowKind === "styleboard") return null;
     const profile = parseStyleProfile(styleNode.metadata?.styleProfileJson) || legacyStyleNodeProfile(styleNode);

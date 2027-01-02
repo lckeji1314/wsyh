@@ -1,15 +1,36 @@
-function textLines(context: CanvasRenderingContext2D, text: string, maxWidth: number) {
+import type { CutCaptionStyle } from "./episode-cut";
+
+type CaptionMeasure = Pick<CanvasRenderingContext2D, "font" | "measureText">;
+const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : undefined;
+
+// 预览、导出和预检用同一份排版。单词放不下才拆开，组合字符按字素换行。
+function textLines(context: CaptionMeasure, text: string, maxWidth: number) {
     const lines: string[] = [];
-    for (const paragraph of text.split("\n")) {
+    for (const paragraph of text.split(/\r\n?|\n/)) {
         let line = "";
-        for (const char of paragraph) {
-            if (line && context.measureText(line + char).width > maxWidth) {
-                lines.push(line);
+        const chars = graphemes ? Array.from(graphemes.segment(paragraph), (entry) => entry.segment) : Array.from(paragraph);
+        const words: string[] = [];
+        for (const char of chars) {
+            if (/^[a-z0-9]/i.test(char) && /^[a-z0-9]/i.test(words.at(-1) ?? "")) words[words.length - 1] += char;
+            else words.push(char);
+        }
+        for (const word of words) {
+            if (line && context.measureText(line + word).width > maxWidth) {
+                lines.push(line.trimEnd());
                 line = "";
             }
-            line += char;
+            if (!line && !word.trim()) continue;
+            if (line || context.measureText(word).width <= maxWidth) line += word;
+            else
+                for (const char of word) {
+                    if (line && context.measureText(line + char).width > maxWidth) {
+                        lines.push(line);
+                        line = "";
+                    }
+                    line += char;
+                }
         }
-        lines.push(line);
+        lines.push(line.trimEnd());
     }
     return lines;
 }
@@ -29,8 +50,6 @@ export function paintCutTitleCard(canvas: HTMLCanvasElement, text: string) {
     lines.forEach((line, index) => context.fillText(line, width / 2, height / 2 + (index - (lines.length - 1) / 2) * fontSize * 1.4));
 }
 
-import type { CutCaptionStyle } from "./episode-cut";
-
 export const CUT_CAPTION_STYLE_OPTIONS: Array<{ value: CutCaptionStyle; label: string }> = [
     { value: "classic", label: "经典描边白字" },
     { value: "drama_gold", label: "短剧爆款黄字" },
@@ -38,28 +57,37 @@ export const CUT_CAPTION_STYLE_OPTIONS: Array<{ value: CutCaptionStyle; label: s
     { value: "minimal_white", label: "极简质感白字" },
 ];
 
+export function layoutCutCaption(context: CaptionMeasure, text: string, width: number, height: number, style: CutCaptionStyle = "classic") {
+    const portrait = height > width;
+    const baseSize = Math.round(Math.min(width, height) / (style === "drama_gold" ? 21 : style === "minimal_white" ? 26 : 24));
+    // 与监看器竖屏安全区一致，右侧 15%、上 11%、下 18% 为平台控件预留空间。
+    const safeWidth = width * (portrait ? 0.7 : 0.9);
+    const padX = baseSize * (style === "cinema_bar" ? 0.65 : 0.1);
+    const padY = baseSize * (style === "cinema_bar" ? 0.36 : 0.1);
+    const maxWidth = Math.min(width * 0.86, safeWidth - 2 * padX);
+    context.font = `${style === "minimal_white" ? 500 : 600} ${baseSize}px system-ui, -apple-system, sans-serif`;
+    const lines = textLines(context, text, maxWidth);
+    const lineHeight = baseSize * (style === "minimal_white" ? 1.4 : 1.32);
+    const anchorY = height * (portrait ? 0.78 : 0.89);
+    const widest = lines.reduce((value, line) => Math.max(value, context.measureText(line).width), 0);
+    const top = anchorY - lines.length * lineHeight - padY;
+    const bottom = anchorY + baseSize * 0.3 + padY;
+    const overflow = widest + 2 * padX > safeWidth || top < height * (portrait ? 0.11 : 0.05) || bottom > height * (portrait ? 0.82 : 0.95);
+    return { lines, baseSize, lineHeight, anchorY, widest, padX, padY, overflow };
+}
+
 export function paintCutCaption(canvas: HTMLCanvasElement, text: string, style: CutCaptionStyle = "classic") {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("无法绘制字幕");
     const { width, height } = canvas;
     context.clearRect(0, 0, width, height);
     if (!text.trim()) return;
-    const portrait = height > width;
-    const baseSize = Math.round(Math.min(width, height) / (style === "drama_gold" ? 21 : style === "minimal_white" ? 26 : 24));
-    const maxWidth = width * (portrait ? 0.8 : 0.86);
-    context.font = `${style === "minimal_white" ? 500 : 600} ${baseSize}px system-ui, -apple-system, sans-serif`;
+    const { lines, baseSize, lineHeight, anchorY, widest, padX, padY } = layoutCutCaption(context, text, width, height, style);
     context.textAlign = "center";
     context.textBaseline = "alphabetic";
     context.lineJoin = "round";
-    const lines = textLines(context, text, maxWidth);
-    const lineHeight = baseSize * (style === "minimal_white" ? 1.4 : 1.32);
-    // 竖屏爆款黄字主动抬高至 0.78，避开抖音/红果底部标题与进度条遮挡区。
-    const anchorY = height * (style === "drama_gold" && portrait ? 0.78 : portrait ? 0.83 : 0.89);
 
     if (style === "cinema_bar") {
-        const widest = Math.max(...lines.map((line) => context.measureText(line).width));
-        const padX = baseSize * 0.65;
-        const padY = baseSize * 0.36;
         const blockHeight = lines.length * lineHeight;
         const boxY = anchorY - blockHeight + (lineHeight - baseSize) * 0.45 - padY;
         const boxW = Math.min(width * 0.92, widest + padX * 2);

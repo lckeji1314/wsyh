@@ -70,3 +70,11 @@ test("failed images are counted and direct projects skip directions and plans", 
     expect(direct.map((step) => step.key)).toEqual(["material", "generate", "deliver"]);
     expect(commerceFlowNextStep(direct)).toContain("直接按设置出图");
 });
+
+test("完成图片生成后仍须等待排版和采用版本确认", () => {
+    const ready = { planCount: 2, submitted: 2, completed: 2, planReady: true };
+    for (const deliveryHold of ["还有 1 张需确认排版后交付", "成品版本待核对"]) {
+        expect(current({ ...ready, deliveryHold })).toMatchObject({ key: "deliver", detail: deliveryHold });
+    }
+    expect(current(ready)?.detail).toContain("可导出");
+});

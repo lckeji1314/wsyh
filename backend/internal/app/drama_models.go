@@ -268,6 +268,11 @@ func (s *Service) validateDramaModelOverrides(userID string, models DramaModels)
 
 // validateDramaSkills 确认各文字步骤选定的技能文件都可读。
 func (s *Service) validateDramaSkills(userID string, settings DramaSettings) error {
+	if id := strings.TrimSpace(settings.Assets.SourceSkillID); id != "" {
+		if err := s.skillDomain().RequireSkillUnlocked(userID, id); err != nil {
+			return err
+		}
+	}
 	for _, item := range []struct {
 		label string
 		ref   *DramaSkillRef
@@ -579,6 +584,10 @@ func (s *Service) dramaPreviewVideoProfiles(segments []DramaSegmentView) func(Dr
 }
 
 func (s *Service) quoteDramaChoice(userID string, choice DramaModelChoice, intent ModelRequestIntent) (int64, bool) {
+	return s.quoteDramaChoiceRate(userID, choice, intent, nil)
+}
+
+func (s *Service) quoteDramaChoiceRate(userID string, choice DramaModelChoice, intent ModelRequestIntent, rates map[string]dramaPriceRate) (int64, bool) {
 	if choice.Empty() {
 		return 0, false
 	}
@@ -589,14 +598,20 @@ func (s *Service) quoteDramaChoice(userID string, choice DramaModelChoice, inten
 	} else {
 		quote, err = s.QuoteChannelModel(userID, ChannelModelQuoteRequest{ChannelID: choice.ChannelID, ModelKey: choice.ModelKey, Intent: intent})
 	}
-	if err != nil || quote == nil {
+	if err != nil || quote == nil || quote.AmountMicrocredits < 0 {
 		return 0, false
+	}
+	if rates != nil && quote.rateOrder != nil {
+		rates[dramaRateKey(choice.LogicalModelID, quote.rateOrder)] = dramaRate(quote.rateOrder)
 	}
 	return quote.AmountMicrocredits, true
 }
 
 // EstimateDrama 依据真实报价估算整部剧的费用区间；数量按经验比例推算，结果只用于预算决策。
 func (s *Service) EstimateDrama(userID string, req DramaEstimateRequest) (DramaEstimate, error) {
+	if req.ChapterCount < 0 || req.ChapterCount > dramaMaxChapters || req.WordCount < 0 || req.WordCount > dramaMaxNovelRunes {
+		return DramaEstimate{}, BadAuthRequest("请核对短剧章节数和原文字数")
+	}
 	req.Settings.EpisodeMode = firstNonEmpty(req.Settings.EpisodeMode, req.EpisodeMode)
 	settings := req.Settings.normalized()
 	models, err := s.resolveDramaModels(userID, settings)
@@ -635,7 +650,37 @@ func (s *Service) EstimateDrama(userID string, req DramaEstimateRequest) (DramaE
 		TextCalls:       1 + planCalls + episodes*(1+segmentsPerEpisode),
 		DurationMinutes: episodes * settings.EpisodeSeconds / 60,
 	}
-	textCost, okText := s.quoteDramaChoice(userID, models.textFor(DramaStepScript), ModelRequestIntent{Capability: "text"})
+	estimate.rates = make(map[string]dramaPriceRate)
+	// 报价复用现有供应线路，记录各工序的固定费率而非只按剧本模型推算。
+	type textRate struct {
+		amount int64
+		priced bool
+	}
+	textRates := map[DramaModelChoice]textRate{}
+	okText, anyText := true, false
+	var textTotal int64
+	for _, step := range []struct {
+		name  string
+		count int
+	}{
+		{DramaStepBible, 1}, {DramaStepPlan, planCalls}, {DramaStepScript, episodes}, {DramaStepPrompt, estimate.Videos},
+	} {
+		if step.count == 0 {
+			continue
+		}
+		choice := models.textFor(step.name)
+		rate, found := textRates[choice]
+		if !found {
+			rate.amount, rate.priced = s.quoteDramaChoiceRate(userID, choice, ModelRequestIntent{Capability: "text"}, estimate.rates)
+			textRates[choice] = rate
+		}
+		anyText = anyText || rate.priced
+		okText = okText && rate.priced
+		if rate.amount > (math.MaxInt64/64-textTotal)/int64(step.count) {
+			return DramaEstimate{}, BadAuthRequest("文本预估费用超过上限，请缩小制作范围")
+		}
+		textTotal += int64(step.count) * rate.amount
+	}
 	// 参考图按每类实际提交的模型、尺寸与分辨率报价，避免按模型默认档位低估；角色、道具、场景按等量估算。
 	var imageTotal int64
 	imagePriced, okImage := 0, false
@@ -655,7 +700,10 @@ func (s *Service) EstimateDrama(userID string, req DramaEstimateRequest) (DramaE
 				imageIntent.Options["imageResolution"] = request.Resolution
 			}
 		}
-		if cost, ok := s.quoteDramaChoice(userID, choice, imageIntent); ok {
+		if cost, ok := s.quoteDramaChoiceRate(userID, choice, imageIntent, estimate.rates); ok {
+			if cost > math.MaxInt64/256 {
+				return DramaEstimate{}, BadAuthRequest("参考图费用超过上限")
+			}
 			imageTotal += cost
 			imagePriced++
 			okImage = true
@@ -671,22 +719,76 @@ func (s *Service) EstimateDrama(userID string, req DramaEstimateRequest) (DramaE
 	if screen := profile.screen(settings.AspectRatio, profile.effectiveResolution(settings.VideoResolution)); screen.Issue == "" {
 		screen.apply(videoOptions)
 	}
-	videoCost, okVideo := s.quoteDramaChoice(userID, models.Video, ModelRequestIntent{Capability: "video", Operation: operation, Inputs: inputs, Options: videoOptions})
-	total := int64(estimate.TextCalls)*textCost + int64(estimate.Images)*imageCost + int64(estimate.Videos)*videoCost
-	sample := textCost*int64(2+segmentsPerEpisode) + int64(casts)*imageCost + int64(segmentsPerEpisode)*videoCost
-	estimate.Priced = okText || okImage || okVideo
+	videoIntent := ModelRequestIntent{Capability: "video", Operation: operation, Inputs: inputs, Options: videoOptions}
+	videoCost, okVideo := s.quoteDramaChoiceRate(userID, models.Video, videoIntent, estimate.rates)
+	keyframes := 0
+	var keyframeCost int64
+	okKeyframes := true
+	if settings.KeyframeFirst && profile.supports("image_to_video") && !models.imageFor("scene").Empty() {
+		// 拆镜前未知场景数量，预算按每段均为新场景预留上界。确定全程续接时仅首段有首帧图。
+		keyframes = estimate.Videos
+		if settings.VideoContinuity == DramaContinuityTailFrame {
+			keyframes = episodes
+		}
+		choice := models.imageFor("scene")
+		intent := *dramaModelIntent("image")
+		request := s.dramaImageRequestFor(choice, settings.AspectRatio, settings.Assets.ResolutionFor("scene"))
+		intent.Options = map[string]any{}
+		if request.Size != "" {
+			intent.Options["size"] = request.Size
+		}
+		if request.Resolution != "" {
+			intent.Options["imageResolution"] = request.Resolution
+		}
+		keyframeCost, okKeyframes = s.quoteDramaChoiceRate(userID, choice, intent, estimate.rates)
+		estimate.Images += keyframes
+	}
+	if settings.AutoFallbackModel {
+		for _, intent := range []ModelRequestIntent{{Capability: "text"}, *dramaModelIntent("image"), videoIntent} {
+			choice := settings.FallbackModels.forCapability(intent.Capability)
+			if !choice.Empty() {
+				s.quoteDramaChoiceRate(userID, choice, intent, estimate.rates)
+			}
+		}
+	}
+	if imageCost > math.MaxInt64/64/int64(casts) || keyframeCost > math.MaxInt64/64/int64(max(1, keyframes)) || videoCost > math.MaxInt64/64/int64(estimate.Videos) {
+		return DramaEstimate{}, BadAuthRequest("媒体预估费用超过上限，请缩小制作范围")
+	}
+	common := textTotal + int64(casts)*imageCost
+	total := common + int64(estimate.Videos)*videoCost + int64(keyframes)*keyframeCost
+	// 首集审核只拦截后续视频，其余集的文字与共享资产可能已生成。
+	sample := common + int64(segmentsPerEpisode)*videoCost + int64(keyframes/episodes)*keyframeCost
+	estimate.Priced = anyText || okImage || okVideo
+	complete := okText && imagePriced == 3 && okVideo && okKeyframes
+	switch {
+	case !estimate.Priced:
+		estimate.QuoteStatus = "unavailable"
+	case !complete:
+		estimate.QuoteStatus = "partial"
+	case total == 0:
+		estimate.QuoteStatus = "free"
+	default:
+		estimate.QuoteStatus = "priced"
+	}
 	estimate.MinMicrocredits = total * 9 / 10
 	// 上限包含失败重试与返工的余量。
 	estimate.MaxMicrocredits = total * 14 / 10
 	estimate.SampleMicrocredit = sample
 	notes := []string{}
-	if !(okText && okImage && okVideo) {
+	if !complete {
 		notes = append(notes, "部分模型暂无报价，费用按已知部分估算")
+	}
+	if keyframes > 0 {
+		notes = append(notes, "首帧图按可能的新场景上限估算")
+	}
+	if settings.ReviewMode == DramaReviewSample {
+		notes = append(notes, "样片估算包含后续集可能提前生成的文字与共享资产")
 	}
 	if missing := missingDramaCapabilities(models); len(missing) > 0 {
 		notes = append(notes, "尚无可用的"+strings.Join(missing, "、")+"模型")
 	}
 	estimate.Note = strings.Join(notes, "；")
+	estimate.QuoteRevision = dramaDigest([]any{userID, estimate.QuoteStatus, estimate.rates, estimate.Episodes, estimate.Videos, estimate.Images, estimate.MaxMicrocredits})
 	return estimate, nil
 }
 

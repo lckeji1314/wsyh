@@ -1,9 +1,10 @@
 type GitHubSkillSourceProps = {
-    skill: { sourceUrl: string; sourceRef: string; sourceSubdir: string };
+    skill: { sourceUrl?: string; sourceRef?: string; sourceSubdir?: string };
 };
 
 export function GitHubSkillSource({ skill }: GitHubSkillSourceProps) {
-    const { sourceUrl, sourceRef, sourceSubdir } = skill;
+    const { sourceUrl, sourceRef = "", sourceSubdir } = skill;
+    if (!sourceUrl) return null;
     const path = [sourceRef, ...(sourceSubdir ? sourceSubdir.split("/") : [])].map(encodeURIComponent).join("/");
     const url = sourceRef ? `${sourceUrl}/tree/${path}` : sourceUrl;
     const label = sourceSubdir || sourceUrl.replace("https://github.com/", "");

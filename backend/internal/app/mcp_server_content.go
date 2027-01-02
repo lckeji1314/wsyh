@@ -52,12 +52,35 @@ func (s *Service) mcpSkillTool(p *MCPAccessPrincipal, name string, args map[stri
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"skillId": item.SkillID, "name": item.SkillName, "versionId": item.VersionID, "installed": item.IsAdded}, nil
+		return map[string]any{"skillId": item.SkillID, "name": item.SkillName, "readRef": item.ReadRef, "installed": item.IsAdded}, nil
 	}
 	if name == "skill_read_file" {
-		id, version := stringValue(args["skillId"]), stringValue(args["versionId"])
+		id, ref := stringValue(args["skillId"]), stringValue(args["readRef"])
+		catalog, err := s.skillDomain().AgentSkillCatalogByIDs(p.UserID, []string{id})
+		if err != nil {
+			return nil, err
+		}
+		if len(catalog) != 1 || !catalog[0].Installed || catalog[0].SkillID != id || ref == "" ||
+			skills.SkillReadRef(p.UserID, id, catalog[0].VersionID) != ref {
+			return nil, creationConflict("技能已变化或不可用，请重新读取技能目录")
+		}
+		version := catalog[0].VersionID
 		state := &cloudAgentRuntime{SkillVersions: map[string]string{id: version}}
-		return s.cloudAgentReadSkillFile(p.UserID, state, agenttool.SkillReadArgs{SkillID: id, Path: stringValue(args["path"]), Offset: mcpInt(args, "offset")})
+		page, err := s.readSkillDocument(p.UserID, state, agenttool.SkillReadArgs{SkillID: id, Path: stringValue(args["path"]), Offset: mcpInt(args, "offset")}, true)
+		if err != nil {
+			return nil, err
+		}
+		fields, ok := page.(map[string]any)
+		if !ok {
+			return nil, creationConflict("技能资料不可用，请重新读取技能目录")
+		}
+		view := map[string]any{"skillId": id, "readRef": ref}
+		for _, key := range []string{"skillName", "entryPath", "files", "path", "content", "offset", "nextOffset", "hasMore", "guidance"} {
+			if value, present := fields[key]; present {
+				view[key] = value
+			}
+		}
+		return view, nil
 	}
 	entries, err := s.skillDomain().AgentSkillCatalog(p.UserID)
 	if name == "skill_market_search" {
@@ -73,11 +96,19 @@ func (s *Service) mcpSkillTool(p *MCPAccessPrincipal, name string, args map[stri
 		}
 		start := min(len(entries), mcpInt(args, "offset"))
 		end := min(len(entries), start+limit)
-		return map[string]any{"items": entries[start:end], "total": len(entries), "nextOffset": end, "hasMore": end < len(entries)}, nil
+		items := make([]map[string]any, 0, end-start)
+		for _, entry := range entries[start:end] {
+			items = append(items, map[string]any{
+				"skillId": entry.SkillID, "name": entry.Name, "description": entry.Description, "tag": entry.Tag,
+				"owned": entry.Owned, "installed": entry.Installed, "agentMode": entry.AgentMode,
+				"readRef": skills.SkillReadRef(p.UserID, entry.SkillID, entry.VersionID),
+			})
+		}
+		return map[string]any{"items": items, "total": len(entries), "nextOffset": end, "hasMore": end < len(entries)}, nil
 	}
 	versions := []string{}
 	for _, entry := range entries {
-		if name == "skill_market_search" || entry.AgentMode == model.UserSkillAgentModeAuto {
+		if name != "skill_market_search" && entry.AgentMode == model.UserSkillAgentModeAuto {
 			versions = append(versions, entry.VersionID)
 		}
 	}
@@ -93,7 +124,9 @@ func (s *Service) mcpSkillTool(p *MCPAccessPrincipal, name string, args map[stri
 		files := map[string]string{"SKILL.md": ""}
 		if name != "skill_market_search" {
 			for _, path := range paths[entry.VersionID] {
-				files[path] = ""
+				if skills.PublicSkillDocumentPath(path) {
+					files[path] = ""
+				}
 			}
 		}
 		pool = append(pool, cloudAgentSkill{ID: entry.SkillID, Name: entry.Name, Description: entry.Description, Version: entry.VersionID, Hash: entry.ContentHash, Files: files})
@@ -102,18 +135,16 @@ func (s *Service) mcpSkillTool(p *MCPAccessPrincipal, name string, args map[stri
 	if err != nil {
 		return nil, err
 	}
-	// Search results carry a stable version identity for subsequent file reads.
-	versionByID := map[string]string{}
-	for _, entry := range entries {
-		versionByID[entry.SkillID] = entry.VersionID
-	}
-	if matches, ok := result["matches"].([]map[string]any); ok {
-		for _, match := range matches {
-			match["versionId"] = versionByID[stringValue(match["skillId"])]
-		}
-	}
 	if name == "skill_market_search" {
 		result["guidance"] = "仅返回市场简介。用户要求加入后调用 skill_add，再读取技能；不能把市场命中当作正文授权。"
+	} else if matches, ok := result["matches"].([]map[string]any); ok {
+		refs := make(map[string]string, len(pool))
+		for _, entry := range pool {
+			refs[entry.ID] = skills.SkillReadRef(p.UserID, entry.ID, entry.Version)
+		}
+		for _, match := range matches {
+			match["readRef"] = refs[stringValue(match["skillId"])]
+		}
 	}
 	return result, nil
 }

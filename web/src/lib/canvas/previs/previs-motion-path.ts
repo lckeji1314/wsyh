@@ -1,3 +1,4 @@
+import { samplePrevisBezierSegment, samplePrevisTimeBezier, splitPrevisBezierSegment, validPrevisTimeBezier } from "@/lib/canvas/previs/previs-camera-curves";
 import { simplifyPrevisPath } from "@/lib/canvas/previs/previs-path";
 import type { PrevisKeyframe, PrevisMotionPath, PrevisPathEasing, PrevisSketchPath, PrevisTransform, PrevisVec3 } from "@/types/previs";
 
@@ -5,7 +6,7 @@ import type { PrevisKeyframe, PrevisMotionPath, PrevisPathEasing, PrevisSketchPa
  * 路径动画：途经点（带离地高度）+ 速率 + 每段速度倍率 + 停留 + 运动规律 + 折线 / 平滑曲线，
  * 展开成 transform 关键帧。关键帧是渲染、录制、Agent 读取的唯一时间真源。
  *
- * 后端 cloud_agent_previs_path.go 用完全相同的规则展开 Agent 写入的路径，两边改动需同步；
+ * 后端 cloud_agent_previs_path.go 对齐普通路径。手动贝塞尔曲线保留作者参数，并烘焙为同种关键帧；
  * web/test/previs-motion-path.test.ts 与 cloud_agent_previs_path_test.go 用同一组数值互相校对。
  *
  * 规则：
@@ -74,11 +75,12 @@ export type PrevisPathGeometry = {
     edgeSegment: number[];
 };
 
-/** 折线或均匀 Catmull-Rom 平滑曲线；曲线经过每个途经点。 */
-export function previsPathGeometry(points: readonly PrevisVec3[], curve: boolean): PrevisPathGeometry {
+/** 保留历史 Catmull-Rom 的采样次序；显式控制点可在只有起终点时构成弧线。 */
+export function previsPathGeometry(points: readonly PrevisVec3[], curve: boolean, handles?: PrevisMotionPath["bezierHandles"]): PrevisPathGeometry {
     const count = points.length;
-    if (!curve || count < 3) return { vertices: points.map((point) => [...point] as PrevisVec3), waypointVertex: points.map((_, index) => index), edgeSegment: points.slice(1).map((_, index) => index) };
-    const subdivisions = clamp(Math.floor(MAX_SAMPLES / (count - 1)), 1, 8);
+    const bezier = Array.isArray(handles) && handles.length === count && count >= 2 ? { points: [...points], bezierHandles: handles } : null;
+    if (!bezier && (!curve || count < 3)) return { vertices: points.map((point) => [...point] as PrevisVec3), waypointVertex: points.map((_, index) => index), edgeSegment: points.slice(1).map((_, index) => index) };
+    const subdivisions = clamp(Math.floor(MAX_SAMPLES / (count - 1)), 1, bezier ? 32 : 8);
     const vertices: PrevisVec3[] = [];
     const waypointVertex: number[] = [];
     const edgeSegment: number[] = [];
@@ -90,6 +92,11 @@ export function previsPathGeometry(points: readonly PrevisVec3[], curve: boolean
         waypointVertex.push(vertices.length);
         for (let step = 0; step < subdivisions; step += 1) {
             const t = step / subdivisions;
+            if (bezier) {
+                vertices.push(samplePrevisBezierSegment(bezier, segment, t));
+                edgeSegment.push(segment);
+                continue;
+            }
             const t2 = t * t;
             const t3 = t2 * t;
             const axis = (index: 0 | 1 | 2) => 0.5 * (2 * p1[index] + (-p0[index] + p2[index]) * t + (2 * p0[index] - 5 * p1[index] + 4 * p2[index] - p3[index]) * t2 + (-p0[index] + 3 * p1[index] - 3 * p2[index] + p3[index]) * t3);
@@ -126,7 +133,7 @@ export function planPrevisMotionPath(path: PrevisMotionPath, shotDuration: numbe
     const points = path.points;
     if (points.length < 2 || points.length > PREVIS_PATH_MAX_POINTS) throw new Error(`路径需要 2 到 ${PREVIS_PATH_MAX_POINTS} 个途经点`);
     if (!points.every((point) => point.length === 3 && point.every(Number.isFinite))) throw new Error("路径点坐标无效");
-    const geometry = previsPathGeometry(points, Boolean(path.curve));
+    const geometry = previsPathGeometry(points, Boolean(path.curve), path.bezierHandles);
     const speed = resolvePrevisPathSpeed(path);
     const segmentSpeed = (segment: number) => {
         const value = path.speeds?.[segment];
@@ -134,7 +141,7 @@ export function planPrevisMotionPath(path: PrevisMotionPath, shotDuration: numbe
     };
     const lengths = geometry.edgeSegment.map((_, index) => distance(geometry.vertices[index], geometry.vertices[index + 1]));
     const length = lengths.reduce((sum, value) => sum + value, 0);
-    if (length < 0.01) throw new Error("路径起终点过近，无法形成移动");
+    if (!Number.isFinite(length) || length < 0.01) throw new Error("路径起终点过近，无法形成移动");
     let edgeTimes = lengths.map((value, index) => value / (speed * segmentSpeed(geometry.edgeSegment[index])));
     let travel = edgeTimes.reduce((sum, value) => sum + value, 0);
     if (typeof path.duration === "number" && Number.isFinite(path.duration) && path.duration > 0) {
@@ -215,19 +222,20 @@ export function buildPrevisMotionPathKeyframes(input: { id: string; base: Previs
         }
     }
     const easing = path.easing ?? "linear";
-    const rate = plan.travel * SAMPLE_RATE > MAX_SAMPLES ? MAX_SAMPLES / plan.travel : SAMPLE_RATE;
+    const timeBezier = validPrevisTimeBezier(path.timeBezier) ? path.timeBezier : undefined;
+    const rate = Math.min(timeBezier || path.bezierHandles ? 30 : SAMPLE_RATE, MAX_SAMPLES / plan.travel);
     for (const [from, to, waypoint] of legs) {
         const cumulative = [0];
         for (let edge = from; edge < to; edge += 1) cumulative.push(cumulative[cumulative.length - 1] + plan.edgeTimes[edge]);
         const legTime = cumulative[cumulative.length - 1];
-        if (easing === "linear") {
+        if (easing === "linear" && !timeBezier) {
             for (let vertex = from + 1; vertex <= to; vertex += 1) push(time + cumulative[vertex - from], vertices[vertex], vertexYaw(vertex));
         } else {
             const samples = Math.max(2, Math.ceil(legTime * rate));
             let edge = 0;
             for (let step = 1; step <= samples; step += 1) {
                 const w = step / samples;
-                const target = previsPathEase(easing, w) * legTime;
+                const target = (timeBezier ? samplePrevisTimeBezier(timeBezier, w) : previsPathEase(easing, w)) * legTime;
                 while (edge < to - from - 1 && cumulative[edge + 1] < target) edge += 1;
                 const span = cumulative[edge + 1] - cumulative[edge];
                 const k = span > 1e-9 ? clamp((target - cumulative[edge]) / span, 0, 1) : 1;
@@ -252,10 +260,16 @@ export function isPrevisPathKeyframe(keyframe: Pick<PrevisKeyframe, "id">, owner
     return keyframe.id.startsWith(`${ownerId}-path-`);
 }
 
-/** 写入路径：生成关键帧并替换对象的全部 transform 关键帧（与画走位一致）。失败抛错，调用方提示。 */
+export function clearPrevisMotionPath(item: { id: string; keyframes: PrevisKeyframe[] }) {
+    return { keyframes: item.keyframes.filter((frame) => !isPrevisPathKeyframe(frame, item.id)), motionPath: undefined };
+}
+
+/** 仅更新路径生成的帧。同一时刻由手工帧接管，保留其焦点、离地、缓动等附加字段。 */
 export function applyPrevisMotionPath<T extends { id: string; transform: PrevisTransform; keyframes: PrevisKeyframe[]; motionPath?: PrevisMotionPath }>(item: T, path: PrevisMotionPath, shotDuration: number, locked: boolean): T {
     const normalized = normalizePrevisMotionPath(path, locked);
-    const keyframes = buildPrevisMotionPathKeyframes({ id: item.id, base: item.transform, path: normalized, shotDuration, locked });
+    const generated = buildPrevisMotionPathKeyframes({ id: item.id, base: item.transform, path: normalized, shotDuration, locked });
+    const manual = clearPrevisMotionPath(item).keyframes;
+    const keyframes = manual.length ? [...manual, ...generated.filter((frame) => !manual.some((key) => Math.abs(key.time - frame.time) < 0.001))].toSorted((a, b) => a.time - b.time) : generated;
     return { ...item, keyframes, motionPath: normalized };
 }
 
@@ -270,6 +284,17 @@ export function normalizePrevisMotionPath(path: PrevisMotionPath, locked: boolea
     if (typeof path.duration === "number" && Number.isFinite(path.duration) && path.duration > 0) next.duration = clamp(path.duration, 0.1, 60);
     if (path.easing && path.easing !== "linear") next.easing = path.easing;
     if (path.curve) next.curve = true;
+    if (validPrevisTimeBezier(path.timeBezier)) next.timeBezier = [...path.timeBezier];
+    if (Array.isArray(path.bezierHandles) && path.bezierHandles.length === points.length) {
+        next.bezierHandles = path.bezierHandles.map((handle) => {
+            const result: NonNullable<PrevisMotionPath["bezierHandles"]>[number] = {};
+            for (const side of ["in", "out"] as const) {
+                const value = handle?.[side];
+                if (Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)) result[side] = [...value];
+            }
+            return result;
+        });
+    }
     const speeds = points.slice(1).map((_, index) => clamp(path.speeds?.[index] ?? 1, 0.1, 10));
     if (speeds.some((value) => value !== 1)) next.speeds = speeds;
     const holds = points.map((_, index) => (index < points.length - 1 ? clamp(path.holds?.[index] ?? 0, 0, 60) : 0));
@@ -284,11 +309,13 @@ export function insertPrevisPathPoint(path: PrevisMotionPath, index: number, poi
     const current = path.points[at];
     const next = path.points[at + 1];
     const previous = path.points[at - 1] ?? current;
-    const inserted: PrevisVec3 = point ?? (next ? [(current[0] + next[0]) / 2, (current[1] + next[1]) / 2, (current[2] + next[2]) / 2] : extend(previous, current));
+    const split = path.bezierHandles && !point && next ? splitPrevisBezierSegment(path, at) : null;
+    const inserted: PrevisVec3 = point ?? split?.point ?? (next ? [(current[0] + next[0]) / 2, (current[1] + next[1]) / 2, (current[2] + next[2]) / 2] : extend(previous, current));
     const points = [...path.points.slice(0, at + 1), inserted, ...path.points.slice(at + 1)];
     const speeds = path.speeds ? [...path.speeds.slice(0, at + 1), path.speeds[at] ?? 1, ...path.speeds.slice(at + 1)] : undefined;
     const holds = path.holds ? [...path.holds.slice(0, at + 1), 0, ...path.holds.slice(at + 1)] : undefined;
-    return { ...path, points, speeds, holds };
+    const bezierHandles = split?.handles ?? path.bezierHandles?.toSpliced(at + 1, 0, {});
+    return { ...path, points, speeds, holds, bezierHandles };
 }
 
 function extend(previous: PrevisVec3, current: PrevisVec3): PrevisVec3 {
@@ -304,7 +331,7 @@ export function removePrevisPathPoint(path: PrevisMotionPath, index: number): Pr
     const segment = Math.min(index, path.points.length - 2);
     const speeds = path.speeds ? path.speeds.filter((_, itemIndex) => itemIndex !== segment) : undefined;
     const holds = path.holds ? path.holds.filter((_, itemIndex) => itemIndex !== index) : undefined;
-    return { ...path, points, speeds, holds };
+    return { ...path, points, speeds, holds, bezierHandles: path.bezierHandles?.toSpliced(index, 1) };
 }
 
 export function updatePrevisPathPoint(path: PrevisMotionPath, index: number, point: Partial<{ x: number; y: number; z: number }>): PrevisMotionPath {
@@ -328,8 +355,8 @@ export function previsPathPointsFromStroke(points: readonly PrevisVec3[], maxPoi
 }
 
 /** 路径显示用的几何（曲线已细分），点的 Y 为离地高度。 */
-export function previsMotionPathDisplayPoints(path: Pick<PrevisMotionPath, "points" | "curve">): PrevisVec3[] {
-    return previsPathGeometry(path.points, Boolean(path.curve)).vertices;
+export function previsMotionPathDisplayPoints(path: Pick<PrevisMotionPath, "points" | "curve" | "bezierHandles">): PrevisVec3[] {
+    return previsPathGeometry(path.points, Boolean(path.curve), path.bezierHandles).vertices;
 }
 
 export function nextPrevisSketchPathLabel(paths: readonly PrevisSketchPath[] = []) {
@@ -343,9 +370,10 @@ export function nextPrevisSketchPathLabel(paths: readonly PrevisSketchPath[] = [
 export function describePrevisMotionPath(path: PrevisMotionPath, plan: PrevisMotionPathPlan | null) {
     const parts: string[] = [];
     if (plan) parts.push(`${plan.length.toFixed(1)} 米`, `${plan.start.toFixed(1)}–${plan.end.toFixed(1)}s`);
-    parts.push(PREVIS_PATH_EASINGS.find((item) => item.value === (path.easing ?? "linear"))?.label ?? "匀速");
-    const top = Math.max(...path.points.map((point) => point[1]));
+    parts.push(path.timeBezier ? "自定义贝塞尔缓动" : (PREVIS_PATH_EASINGS.find((item) => item.value === (path.easing ?? "linear"))?.label ?? "匀速"));
+    const top = Math.max(...(plan?.geometry.vertices ?? path.points).map((point) => point[1]));
     if (top > 0.05) parts.push(`最高离地 ${top.toFixed(1)} 米`);
-    if (path.curve) parts.push("平滑曲线");
+    if (path.bezierHandles) parts.push("贝塞尔路径");
+    else if (path.curve) parts.push("平滑曲线");
     return parts.join(" · ");
 }

@@ -1,15 +1,17 @@
 import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { useReducedMotion } from "motion/react";
 import { useGlobalAgentStore, type AgentPageActivity } from "@/stores/use-global-agent-store";
 import "./agent-page-activity.css";
 
-const activityLabels: Record<AgentPageActivity["kind"], string> = {
-    navigation: "正在打开页面",
-    reading: "正在读取页面",
-    control: "正在处理页面",
+const activityLabelKeys: Record<AgentPageActivity["kind"], string> = {
+    navigation: "account.ui.loader.route",
+    reading: "create.shell.pageReading",
+    control: "create.shell.pageProcessing",
 };
 
 export function AgentPageActivity() {
+    const { t } = useTranslation();
     const activity = useGlobalAgentStore((state) => state.pageActivity);
     const clear = useGlobalAgentStore((state) => state.clearPageActivity);
     const reducedMotion = useReducedMotion();
@@ -21,7 +23,7 @@ export function AgentPageActivity() {
     }, [activity, clear, reducedMotion]);
 
     if (!activity) return null;
-    const label = activity.status === "running" ? activityLabels[activity.kind] : activity.status === "success" ? "页面处理完成" : "页面处理失败";
+    const label = t(activity.status === "running" ? activityLabelKeys[activity.kind] : activity.status === "success" ? "create.shell.pageDone" : "create.shell.pageFailed");
     return (
         <div className="agent-page-activity" data-kind={activity.kind} data-status={activity.status} role="status" aria-live="polite" aria-label={label}>
             <span className="agent-page-activity-edge agent-page-activity-edge-top" aria-hidden="true" />

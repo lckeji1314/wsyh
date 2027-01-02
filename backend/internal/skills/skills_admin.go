@@ -4,10 +4,12 @@ package skills
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/kernel"
@@ -23,11 +25,19 @@ type AdminSkillListRequest struct {
 	Keyword    string
 	Status     string
 	SourceType string
+	Pricing    string
 	Tag        string
 }
 
 type AdminSkillItem struct {
 	SkillItem
+	CustomAuthorName     string     `json:"customAuthorName"`
+	InitialAddedCount    int64      `json:"initialAddedCount"`
+	InitialLikeCount     int64      `json:"initialLikeCount"`
+	InitialPurchaseCount int64      `json:"initialPurchaseCount"`
+	DisplayPurchaseCount int64      `json:"displayPurchaseCount"`
+	GrantCount           int64      `json:"grantCount"`
+	RevenueMicrocredits  int64      `json:"revenueMicrocredits"`
 	Enabled              bool       `json:"enabled"`
 	ContentEditable      bool       `json:"contentEditable"`
 	AdminInfoEditedAt    *time.Time `json:"adminInfoEditedAt,omitempty"`
@@ -42,14 +52,21 @@ type AdminSkillList struct {
 	Categories []SkillCategory  `json:"categories"`
 }
 
-// AdminSkillInfoRequest 是后台可改的基本信息。正文走文件编辑接口；公开状态属于作者的选择，后台不改。
+// 展示设置使用指针区分未提交和显式清空，正文仍走文件编辑接口。
 type AdminSkillInfoRequest struct {
-	SkillName     string               `json:"skillName"`
-	Description   string               `json:"description"`
-	Tag           string               `json:"tag"`
-	MarkdownURL   string               `json:"markdownUrl"`
-	ShowcaseMedia []SkillShowcaseMedia `json:"showcaseMedia"`
-	ExtraInfo     string               `json:"extraInfo"`
+	CustomAuthorName     *string              `json:"customAuthorName"`
+	InitialAddedCount    *int64               `json:"initialAddedCount"`
+	InitialLikeCount     *int64               `json:"initialLikeCount"`
+	InitialPurchaseCount *int64               `json:"initialPurchaseCount"`
+	IsPrivate            *bool                `json:"isPrivate"`
+	IsPaid               *bool                `json:"isPaid"`
+	PriceMicrocredits    *int64               `json:"priceMicrocredits"`
+	SkillName            string               `json:"skillName"`
+	Description          string               `json:"description"`
+	Tag                  string               `json:"tag"`
+	MarkdownURL          string               `json:"markdownUrl"`
+	ShowcaseMedia        []SkillShowcaseMedia `json:"showcaseMedia"`
+	ExtraInfo            string               `json:"extraInfo"`
 }
 
 type AdminSkillPackageEditResult struct {
@@ -91,6 +108,9 @@ func (s *Service) adminSkillItems(actor *model.User, rows []model.Skill) ([]Admi
 		row := rows[index]
 		result = append(result, AdminSkillItem{
 			SkillItem: item, Enabled: row.Status == skillStatusEnabled, ContentEditable: row.SourceType != "github",
+			CustomAuthorName: row.CustomAuthorName, InitialAddedCount: row.InitialAddedCount, InitialLikeCount: row.InitialLikeCount,
+			InitialPurchaseCount: row.InitialPurchaseCount, DisplayPurchaseCount: row.InitialPurchaseCount + item.PurchaseCount,
+			GrantCount: item.sales.GrantCount, RevenueMicrocredits: item.sales.RevenueMicrocredits,
 			AdminInfoEditedAt: row.AdminInfoEditedAt, AdminContentEditedAt: row.AdminContentEditedAt,
 		})
 	}
@@ -130,13 +150,18 @@ func (s *Service) AdminSkills(actor *model.User, req AdminSkillListRequest) (*Ad
 	default:
 		return nil, kernel.BadAuthRequest("来源筛选无效")
 	}
+	switch req.Pricing {
+	case "", "free", "paid":
+	default:
+		return nil, kernel.BadAuthRequest("技能收费筛选无效")
+	}
 	if req.Tag != "" {
 		if _, ok := skillCategoryLabels[req.Tag]; !ok {
 			return nil, kernel.BadAuthRequest("技能分类筛选无效")
 		}
 	}
 	rows, total, err := s.repo.AdminSkills(repository.AdminSkillListFilter{
-		Keyword: req.Keyword, Status: req.Status, SourceType: req.SourceType, Tag: req.Tag,
+		Keyword: req.Keyword, Status: req.Status, SourceType: req.SourceType, Pricing: req.Pricing, Tag: req.Tag,
 		Limit: req.PageSize, Offset: (req.Page - 1) * req.PageSize,
 	})
 	if err != nil {
@@ -164,6 +189,10 @@ func (s *Service) AdminUpdateSkillInfo(actor *model.User, id string, req AdminSk
 	if err != nil {
 		return nil, err
 	}
+	price, err := normalizeSkillPrice(skill, req.IsPaid, req.PriceMicrocredits)
+	if err != nil {
+		return nil, err
+	}
 	markdownURL := strings.TrimSpace(req.MarkdownURL)
 	// 内置技能的 markdownUrl 是包内相对路径；未改动时保留原值，不按外链校验。
 	keepMarkdownURL := markdownURL == skill.MarkdownURL
@@ -179,11 +208,37 @@ func (s *Service) AdminUpdateSkillInfo(actor *model.User, id string, req AdminSk
 		normalized.MarkdownURL = skill.MarkdownURL
 	}
 	now := time.Now()
-	if err := s.repo.UpdateSkillFields(skill.ID, map[string]any{
+	updates := map[string]any{
 		"name": normalized.SkillName, "description": normalized.Description, "tag": normalized.Tag,
 		"markdown_url": normalized.MarkdownURL, "showcase_media_json": mediaJSON, "extra_info": normalized.ExtraInfo,
 		"admin_info_edited_at": now, "updated_at": now,
-	}); err != nil {
+	}
+	if price != nil {
+		updates["is_paid"], updates["price_microcredits"] = *price > 0, *price
+	}
+	if req.IsPrivate != nil {
+		updates["is_private"] = *req.IsPrivate
+	}
+	if req.CustomAuthorName != nil {
+		name := strings.TrimSpace(*req.CustomAuthorName)
+		if utf8.RuneCountInString(name) > 120 {
+			return nil, kernel.BadAuthRequest("自定义作者名称最多 120 个字符")
+		}
+		updates["custom_author_name"] = name
+	}
+	for column, count := range map[string]*int64{
+		"initial_added_count": req.InitialAddedCount, "initial_like_count": req.InitialLikeCount,
+		"initial_purchase_count": req.InitialPurchaseCount,
+	} {
+		if count == nil {
+			continue
+		}
+		if *count < 0 || *count > math.MaxInt32 {
+			return nil, kernel.BadAuthRequest("初始人数必须是 0 到 2147483647 之间的整数")
+		}
+		updates[column] = *count
+	}
+	if err := s.repo.UpdateSkillFields(skill.ID, updates); err != nil {
 		return nil, err
 	}
 	return s.adminSkillItem(actor, skill.ID)

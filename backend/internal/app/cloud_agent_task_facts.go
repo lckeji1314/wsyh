@@ -36,6 +36,7 @@ type cloudAgentTaskFacts struct {
 	CancellationAt     *time.Time                   `json:"cancellationRequestedAt,omitempty"`
 	SubmissionReceipt  *cloudAgentSubmissionReceipt `json:"submissionReceipt,omitempty"`
 	Billing            *cloudAgentTaskBillingFacts  `json:"billing,omitempty"`
+	Recovery           *CloudAgentRecoveryPolicy    `json:"recovery,omitempty"`
 }
 
 type cloudAgentSubmissionReceipt struct {
@@ -90,7 +91,8 @@ func cloudAgentTaskDiagnostic(repo *repository.Repository, task *model.Task) map
 	if context := taskClientContext(task.InputJSON); context != nil {
 		facts.NodeID = context.NodeID
 	}
-	if diagnostic := taskExecutionDiagnostic(task); diagnostic != nil {
+	diagnostic := taskExecutionDiagnostic(task)
+	if diagnostic != nil {
 		facts.TaskSubmitted = diagnostic.TaskSubmitted
 		facts.SubmissionOutcome = diagnostic.SubmissionOutcome
 		facts.Phase = diagnostic.Phase
@@ -126,6 +128,11 @@ func cloudAgentTaskDiagnostic(repo *repository.Repository, task *model.Task) map
 			}
 		}
 	}
+	recovery := agentTaskRecoveryView(task, diagnostic)
+	if task.Status == model.TaskStatusFailed && facts.Billing != nil && (!facts.Billing.StateAvailable || facts.Billing.Status != model.BillingStatusRefunded) && recovery.Action != "restore_result" {
+		recovery.Reason, recovery.Action, recovery.Automatic = recoveryUncertain, "query_original", false
+	}
+	facts.Recovery = &recovery
 	raw, err := json.Marshal(facts)
 	if err != nil {
 		return map[string]any{"taskId": task.ID, "taskStatus": task.Status, "taskSubmitted": true, "submissionOutcome": "unknown"}

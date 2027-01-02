@@ -1,11 +1,13 @@
 /* The populated view stays distinct from the bare command menu. All affordances keep their place. */
 .canvas-command-menu-layer--create .canvas-command-menu {
-    width: min(var(--canvas-menu-preferred-width, 360px), var(--canvas-menu-available-width, calc(100vw - 16px)));
+    width: min(var(--canvas-menu-preferred-width, 364px), var(--canvas-menu-available-width, calc(100vw - 16px)));
     overflow: visible;
     gap: 0;
-    padding: 8px;
-    background: var(--canvas-menu-surface);
-    color: var(--canvas-menu-text);
+    padding: 10px;
+    border-radius: 16px;
+    /* 创建菜单的主题变量在子内容上，外层浮面也必须能独立遮住画布。 */
+    background: var(--canvas-menu-surface, var(--user-surface, var(--popover)));
+    color: var(--canvas-menu-text, var(--user-ink, var(--text-primary)));
 }
 
 .canvas-create-menu {
@@ -147,7 +149,7 @@
     display: grid;
     min-width: 0;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 2px;
+    gap: 6px;
     max-height: min(240px, var(--canvas-menu-available-height, 480px));
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -157,20 +159,23 @@
 .canvas-create-menu .canvas-create-pinned {
     flex-direction: column;
     justify-content: flex-start;
-    gap: 8px;
+    gap: 7px;
     min-width: 0;
-    padding: 8px 4px;
+    padding: 10px 4px 8px;
+    border: 1px solid var(--canvas-menu-border);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--create-track) 55%, transparent);
 }
 
 .canvas-create-pinned__icon {
     display: grid;
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
     flex-shrink: 0;
     place-items: center;
-    border-radius: 8px;
+    border-radius: 9px;
     background: var(--create-track);
-    transition: background-color 150ms ease-out;
+    transition: background-color 140ms ease-out;
 }
 
 .canvas-create-menu .canvas-create-pinned:hover .canvas-create-pinned__icon {

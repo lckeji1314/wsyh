@@ -59,9 +59,6 @@ export type RuntimeLimits = {
     recycleBinRetentionDays?: number;
 };
 
-/** 登录注册打开方式：modal 在当前页面弹窗，page 跳转独立的 /login 页面。 */
-export type AuthLoginMode = "modal" | "page";
-
 export type AuthSettings = VerificationPolicy & {
     firstUser: boolean;
     registrationEnabled: boolean;
@@ -78,7 +75,6 @@ export type AuthSettings = VerificationPolicy & {
     emailBindingAvailable: boolean;
     agreementTitle?: string;
     agreementContent?: string;
-    loginMode: AuthLoginMode;
     captcha: PublicCaptchaSetting;
 };
 
@@ -121,8 +117,7 @@ export function getFeatureAvailability() {
     return http.get<{ features: FeatureAvailability }>("/features");
 }
 
-/** autoRegister：一体表单在账号不存在且允许注册时收到 reason=account_not_registered，而不是“密码不正确”。 */
-export async function login(input: { username: string; password: string; acceptedTerms: boolean; autoRegister?: boolean } & CaptchaProof) {
+export async function login(input: { username: string; password: string; acceptedTerms: boolean } & CaptchaProof) {
     const result = await http.post<AuthLoginResult>("/auth/login", input, { session: "public" });
     // 登录会改变服务端会话身份，不能让登录前缓存的游客 session 污染后续恢复。
     invalidateAuthSessionCache();
@@ -149,7 +144,6 @@ export async function register(
         phone?: string;
         smsCode?: string;
         ticket?: string;
-        registrationTicket?: string;
         displayName?: string;
         password: string;
         acceptedTerms: boolean;

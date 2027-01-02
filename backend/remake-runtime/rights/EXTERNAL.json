@@ -1,0 +1,86 @@
+{
+  "fonts_bundled": false,
+  "models_bundled": false,
+  "runtime_notices_bundled": false,
+  "scope": "Previously verified Windows environment. Not bundled.",
+  "software": {
+    "ffmpeg": {
+      "archive": "https://github.com/GyanD/codexffmpeg/releases/download/8.1.2/ffmpeg-8.1.2-full_build.zip",
+      "archive_sha256": "b8cdefab5f50590a076c27c2b56b0294a0e6154faded28ba1ba05ebc4f801f57",
+      "commit": "38b88335f99e76ed89ff3c93f877fdefce736c13",
+      "files": {
+        "ffmpeg.exe": "ad8f211bc894755e0061c55ab280ae00e8d3d4f15a8cc4372b24cfa247b5942e",
+        "ffprobe.exe": "9df3b0b5275e830961df6d94e1f7a71121a7abd5ff708e9fec8a0b6084a55015"
+      },
+      "license": "GPL-3.0-or-later (Gyan full_build)",
+      "release_commit": "46465995c991fe65c5de853fa79bddec09cd6c37",
+      "repository": "https://git.ffmpeg.org/ffmpeg.git",
+      "tag": "n8.1.2",
+      "version": "8.1.2-full_build-www.gyan.dev"
+    },
+    "numpy": {
+      "attribution": "2005-2025 NumPy Developers",
+      "commit": "c3d60fc8393f3ca3306b8ce8b6453d43737e3d90",
+      "filename": "numpy-2.3.5-cp313-cp313-win_amd64.whl",
+      "inventory_sha256": "60bceca981aa29dfd26666e0016ba1312332be77cd97b7e0bc4d35fa129e7a19",
+      "license": "BSD-3-Clause",
+      "members": 918,
+      "metadata": {
+        "numpy-2.3.5.dist-info/DELVEWHEEL": "04cff02f6f1f4c71392c6d78715f041020a5cb617cc637bd973b873996c08f3a",
+        "numpy-2.3.5.dist-info/LICENSE.txt": "596b953e1dcbe829b32ae444387efa15003fc6abdeca8a2179f364a6364c286e",
+        "numpy-2.3.5.dist-info/METADATA": "7f8a1bfc2b82fee89e1ceef1038aa174ee814832b54c39b4b1b93028ce3f27b1",
+        "numpy-2.3.5.dist-info/WHEEL": "b2eabc011af16e223b88b1f70602bef36bb3c50fb81e6fa6f30d35a02a24aed0",
+        "numpy-2.3.5.dist-info/entry_points.txt": "ec26fade0c8bdac211a6c1dd003a65eb16885b925395423e93fcaa115af4052c"
+      },
+      "repository": "https://github.com/numpy/numpy",
+      "scope": "runtime",
+      "sha256": "00dc4e846108a382c5869e77c6ed514394bdeb3403461d25a829711041217d5b",
+      "tag": "v2.3.5",
+      "url": "https://files.pythonhosted.org/packages/0c/88/e2eaa6cffb115b85ed7c7c87775cb8bcf0816816bc98ca8dbfa2ee33fe6e/numpy-2.3.5-cp313-cp313-win_amd64.whl",
+      "version": "2.3.5"
+    },
+    "opencv": {
+      "commit": "0654a42e19215ef25b1d367d822f3c630447e7c7",
+      "ffmpeg_plugin_commit": "bd9418020a5c342be979c56d6e6434261959d3af",
+      "ippicv_archive_sha256": "61defc16b76c3f3545d3113cfeec87e75b45277fca50eaf1fd450db698c0fd98",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/opencv/opencv",
+      "tag": "4.14.0",
+      "version": "4.14.0"
+    },
+    "opencv-python-headless": {
+      "attribution": "Olli-Pekka Heinisuo; OpenCV contributors",
+      "commit": "2ba8bf62f2f1215ab620416b041c9659005fa25c",
+      "filename": "opencv_python_headless-4.14.0.94-cp37-abi3-win_amd64.whl",
+      "inventory_sha256": "163d1404cda171abc504a518009009e5bdb2b1743fc036eb3ef475493599833a",
+      "license": "MIT (packaging); Apache-2.0 (OpenCV); see bundled licenses",
+      "members": 87,
+      "metadata": {
+        "opencv_python_headless-4.14.0.94.dist-info/LICENSE-3RD-PARTY.txt": "e24e3768561906cc7ccba808f2e8bb4b4bcb2988fece11656b7b56cf14da6bc5",
+        "opencv_python_headless-4.14.0.94.dist-info/LICENSE.txt": "edef0fac1eb08d29d34563f724742e078da2513e196133a12c6ad9ff01e26107",
+        "opencv_python_headless-4.14.0.94.dist-info/METADATA": "dfae8c30ae21718f3565c6f5a5b7044fdae4339a849b1b6307ce6d58b3d21e4e",
+        "opencv_python_headless-4.14.0.94.dist-info/WHEEL": "ee1dadc9761cd36148a1e2cb6009d4c081305d9b669bee21eacd2ee6d05ce607",
+        "opencv_python_headless-4.14.0.94.dist-info/top_level.txt": "498f2fadffec60e83df4e3fd7ae873eeadfaa4fcbfd952b9bdb784597c304a87"
+      },
+      "repository": "https://github.com/opencv/opencv-python",
+      "scope": "runtime",
+      "sha256": "cbed65415b8f6a9541c705afe3e64795840524d0ff3bc58f507826284a1dc64b",
+      "tag": "94",
+      "url": "https://files.pythonhosted.org/packages/ad/8d/db8673846ee53cbb5de4c2b4decc11cf733e203eb7d5146297869f69bd48/opencv_python_headless-4.14.0.94-cp37-abi3-win_amd64.whl",
+      "version": "4.14.0.94"
+    },
+    "python": {
+      "archive": "https://www.python.org/ftp/python/3.13.7/python-3.13.7-amd64.exe",
+      "archive_sha256": "b12e2e82461ac8e51fc43289050bc8eb937a32d84ce4d242e2c88258c37cf2bb",
+      "commit": "bcee1c322115c581da27600f2ae55e5439c027eb",
+      "files": {
+        "python.exe": "d932e5e2f324d57f392e8fd063dcf6d0185be8a664c57c6d24e7762ed02c28ca",
+        "python313.dll": "41ec4fc4e5bc8b207258590238f7f050b13fdfee84c4a7b1ecff6e945d031a10"
+      },
+      "license": "PSF-2.0 and bundled licenses",
+      "repository": "https://github.com/python/cpython",
+      "tag": "v3.13.7",
+      "version": "3.13.7"
+    }
+  }
+}

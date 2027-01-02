@@ -56,7 +56,7 @@ func RegisterSiteMetadataRoutes(r *gin.Engine, svc *service.Service) {
 				meta := siteMetadata{
 					siteName: home.Brand, title: home.Title,
 					description: home.Description, keywords: home.Keywords,
-					themeColor: home.ThemeColor, iconRevision: home.IconRevision,
+					iconRevision: home.IconRevision,
 				}
 				// / 和 /create 共享首页规范地址，域名按请求生成，不写入公共缓存。
 				c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(meta.render(requestOrigin(c), "/")))

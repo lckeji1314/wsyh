@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,6 +11,117 @@ import (
 
 	"yingce/backend/internal/model"
 )
+
+func TestCloudAgentPiModelAdmissionWhilePaused(t *testing.T) {
+	for _, mode := range []string{"awaiting_user", "awaiting_browser", "approved_pending", "old_contract"} {
+		t.Run(mode, func(t *testing.T) {
+			s, db, root := approvalPauseRoot(t)
+			run, state := agentInterjectionState(t, s, root.ID)
+			switch mode {
+			case "awaiting_user", "awaiting_browser":
+				run.Status = "waiting_user"
+				if mode == "awaiting_browser" {
+					state.PendingPageObservation = &cloudAgentPageObservation{CallID: "page-1", Tool: "workspace_control"}
+				}
+			case "approved_pending":
+				approvalPauseStage(t, s, db, run, &state)
+				run, state = agentInterjectionState(t, s, root.ID)
+				run.Status = "running"
+				state.Approval.Decision = "approve"
+			case "old_contract":
+				state.Policy.CompilerVersion = "legacy-compiler"
+			}
+			approvalPauseSaveState(t, s, db, run, &state)
+			before, _ := agentInterjectionState(t, s, root.ID)
+			if _, err := s.loadCloudAgentPiStepState("user", root.ID, &state); err == nil {
+				t.Error("late /model passed the execution guard")
+			} else if mode == "approved_pending" && !errors.Is(err, errCloudAgentAwaitingApproval) {
+				t.Errorf("approved call should still be paused: %v", err)
+			} else if (mode == "awaiting_browser" || mode == "awaiting_user") && !errors.Is(err, cloudAgentPiPause(mode)) {
+				t.Errorf("wrong pause reason: got %v, want %s", err, mode)
+			}
+			payload := approvalPauseModelPayload(t, []map[string]any{{"role": "user", "content": "continue"}})
+			payload["contextUsage"] = json.RawMessage(`{"tokens":1000,"contextWindow":8192}`)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if _, err := s.cloudAgentPiModel(ctx, "user", root.ID, payload); err == nil || errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("late /model did not stop before scheduling: %v", err)
+			}
+			after, _ := agentInterjectionState(t, s, root.ID)
+			if after.Revision != before.Revision || after.ActiveTaskID != "" {
+				t.Fatalf("paused or obsolete run mutated: revision=%d→%d task=%s", before.Revision, after.Revision, after.ActiveTaskID)
+			}
+		})
+	}
+}
+
+func TestCloudAgentPiModelDeliversToolBatchIdentity(t *testing.T) {
+	s, db, root := interjectionPiRoot(t)
+	result := interjectionModelStep(t, s, db, "user", root.ID,
+		[]map[string]any{{"role": "user", "content": "read"}},
+		`{"toolCalls":[{"id":"read-1","function":{"name":"canvas_get_state","arguments":"{}"}}]}`)
+	_, state := agentInterjectionState(t, s, root.ID)
+	if state.PiModelTaskID == "" || state.PiModelTaskID != result["modelTaskId"] || !cloudAgentContainsString(state.TaskIDs, state.PiModelTaskID) {
+		t.Fatalf("missing durable identity for model tool batch: saved=%q delivered=%v", state.PiModelTaskID, result["modelTaskId"])
+	}
+}
+
+func TestCloudAgentPiReceiptPromptWithoutFirstSnapshot(t *testing.T) {
+	const prompt = "已审批并完成，勿重复提交"
+	canonical := canonicalAgentRequest{Messages: []map[string]any{
+		{"role": "user", "content": "开始"}, canonicalCallMessage("a"),
+		{"role": "tool", "tool_call_id": "a", "content": "done"},
+	}}
+	messages := []map[string]any{{"role": "user", "content": prompt}}
+	got, err := cloudAgentPiCanonicalForModelRequest(messages, canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloudAgentPiRestoreReceiptPrompt(&got, messages, "unrelated")
+	if len(got.Messages) != 3 {
+		t.Fatal("accepted an unrelated resume prompt")
+	}
+	for range 2 {
+		cloudAgentPiRestoreReceiptPrompt(&got, messages, prompt)
+	}
+	if len(got.Messages) != 4 || got.Messages[3]["content"] != prompt {
+		t.Fatal("receipt prompt must be delivered once after a lost snapshot")
+	}
+}
+
+func TestCloudAgentPiRetainsBrowserReceiptOnResume(t *testing.T) {
+	receipt := pageObservationContent(CloudAgentPageObservationRequest{Action: "read", Message: "verified page"})
+	existing := canonicalAgentRequest{Messages: []map[string]any{
+		{"role": "user", "content": "inspect"},
+		{"role": "assistant", "tool_calls": []any{map[string]any{"id": "page", "function": map[string]any{"name": "workspace_control", "arguments": "{}"}}}},
+		{"role": "tool", "tool_call_id": "page", "content": "requested"},
+		{"role": "user", "content": receipt, cloudAgentContextSourceKey: "browser_page_observation", "pageObservationCallId": "page"},
+	}}
+	for _, resume := range []string{"inspect", receipt} {
+		messages := []map[string]any{
+			{"role": "user", "content": "inspect"},
+			{"role": "assistant", "content": []any{runtimeToolCallPart("page", "workspace_control")}},
+			{"role": "toolResult", "toolCallId": "page", "toolName": "workspace_control", "content": "requested"},
+			{"role": "user", "content": resume},
+		}
+		result, err := cloudAgentPiCanonicalForModelRequest(messages, existing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, message := range result.Messages {
+			if runtimeContentText(message["content"]) == receipt {
+				count++
+				if message[cloudAgentContextSourceKey] != "browser_page_observation" || message["pageObservationCallId"] != "page" {
+					t.Errorf("lost browser provenance: %+v", message)
+				}
+			}
+		}
+		if count != 1 {
+			t.Fatalf("browser receipt delivered %d times: %+v", count, result.Messages)
+		}
+	}
+}
 
 func TestCloudAgentPiCompactionSummaryUsesStandardStepWithoutAssistantEvent(t *testing.T) {
 	s, db, _ := agentMediaFixture(t)
@@ -98,6 +210,21 @@ func TestCloudAgentPiCompactionSummaryUsesStandardStepWithoutAssistantEvent(t *t
 	if stringField(firstMessage, "role") != "system" || !strings.HasPrefix(stringField(firstMessage, "content"), cloudAgentCompactionSummarySystemPromptPrefix) {
 		t.Fatalf("Pi summary system prompt was not preserved: %#v", firstMessage)
 	}
+	var streaming canvasGenerationInput
+	if err := json.Unmarshal([]byte(task.InputJSON), &streaming); err != nil {
+		t.Fatal(err)
+	}
+	closeStream := s.setupCanvasTextStreaming(withTaskExecutionID(ctx, taskID), "user", task.Type, &streaming)
+	if streaming.OnTextDelta != nil {
+		streaming.OnTextDelta("private summary text")
+	}
+	if streaming.OnReasoningDelta != nil {
+		streaming.OnReasoningDelta("private summary reasoning")
+	}
+	closeStream()
+	if !streaming.StreamText || streaming.OnTextDelta != nil || streaming.OnReasoningDelta != nil {
+		t.Error("compaction must keep upstream streaming without publishing chat deltas")
+	}
 
 	if err := db.Create(&model.ApiCallLog{
 		ID: "pi-summary-usage", UserID: "user", TaskID: taskID, Capability: "text",
@@ -149,6 +276,9 @@ func TestCloudAgentPiCompactionSummaryUsesStandardStepWithoutAssistantEvent(t *t
 		t.Fatalf("internal summary changed response count %d → %d", initialState.PiAssistantResponses, state.PiAssistantResponses)
 	}
 	for _, event := range state.Events {
+		if (event.Type == "assistant_delta" || event.Type == "reasoning_delta") && strings.Contains(stringField(event.Payload, "text"), "private summary") {
+			t.Errorf("compaction leaked into the durable stream: %s", event.Type)
+		}
 		if event.Type == "assistant_message" && stringField(event.Payload, "text") == "internal compaction summary" {
 			t.Fatal("internal summary was published as assistant message")
 		}

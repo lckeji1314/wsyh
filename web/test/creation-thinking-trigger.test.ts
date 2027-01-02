@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { catalog as create } from "../src/i18n/messages/areas/create";
 
 test("creation thinking retains the shared draggable slider inside Agent parameters", () => {
     const source = readFileSync(new URL("../src/pages/create/creation-workspace.tsx", import.meta.url), "utf8");
@@ -11,7 +12,9 @@ test("creation thinking retains the shared draggable slider inside Agent paramet
     const menu = source.slice(source.indexOf("function TextSettingsMenu("), source.indexOf("function GenerationSettingsMenu("));
     expect(menu).toContain("<ThinkingControl levels={levels} value={value} resolvedLevel={resolvedLevel} onChange={onChange} disabled={disabled}");
     expect(menu).toContain("checked={streaming} onChange={onStreamingChange} disabled={disabled}");
-    expect(menu).toContain('aria-label="Agent 参数"');
+    expect(menu).toContain('aria-label={t("create.composer.agentSettings")}');
+    expect(create["zh-CN"].composer.agentSettings).toBe("Agent 参数");
+    expect(create["en-US"].composer.agentSettings).toBe("Agent settings");
     expect(menu).toContain('event.key !== "ArrowDown"');
     expect(menu).toContain('event.key !== "Escape"');
     expect(menu).toContain("triggerRef.current?.focus({ preventScroll: true })");

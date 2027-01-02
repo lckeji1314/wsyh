@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"yingce/backend/internal/model"
 )
@@ -81,6 +83,9 @@ func (s *Service) validateSaveEcommerceProject(userID string, project *model.Eco
 	if err := s.validateEcommercePlanShape(userID, project, req.Plan, roundMode); err != nil {
 		return err
 	}
+	if err := s.validateEcommerceBoundImageIdentity(project, req); err != nil {
+		return err
+	}
 	return s.validateEcommercePlanDetails(userID, project, req, slots)
 }
 
@@ -97,7 +102,20 @@ func validateEcommerceDraftCounts(draft *EcommerceDraft) error {
 	return validateEcommerceCreativeOptions(draft.CreativeOptions)
 }
 
+func validCommerceCode(code string) bool {
+	return len(code) <= 512 && utf8.RuneCountInString(code) <= 128 && strings.TrimSpace(code) == code && strings.IndexFunc(code, unicode.IsControl) < 0
+}
+
 func validateEcommerceDraftTextFields(draft *EcommerceDraft) error {
+	if !validCommerceCode(draft.ProductCode) {
+		return BadAuthRequest("商品货号最多 128 个字符，不能包含首尾空格或控制字符")
+	}
+	if len(draft.BrandText) > 1024 || len(draft.ModelNumber) > 512 || len(draft.ForbiddenContent) > 4000 {
+		return BadAuthRequest("商品原文、型号或禁止内容过长")
+	}
+	if draft.ExpectedQuantity < 0 || draft.ExpectedQuantity > 9999 {
+		return BadAuthRequest("单张画面的商品件数须为1到9999件，未知时请留空")
+	}
 	if len(draft.TypeOptions) > ecommerceMaxTypeOptions {
 		return BadAuthRequest("创作类型参数超出限制")
 	}
@@ -123,6 +141,14 @@ func (s *Service) validateEcommerceDraftContent(userID string, draft *EcommerceD
 		return BadAuthRequest("请选择平台和图片类型")
 	}
 	for _, ref := range slices.Concat(draft.References, draft.ReserveReferences, draft.LayoutReferences) {
+		switch ref.View {
+		case "", "front", "back", "side", "top", "bottom", "angle", "package", "logo", "label", "detail":
+		default:
+			return BadAuthRequest("商品参考图角度或部位无效")
+		}
+		if ref.View != "" && !isEcommerceProductPhoto(ref.Role) && ref.Role != "sku" {
+			return BadAuthRequest("仅商品和SKU参考图可以标记商品角度或部位")
+		}
 		if !validEcommerceReferenceRole(ref.Role) {
 			return BadAuthRequest("参考图片用途无效")
 		}
@@ -137,13 +163,39 @@ func (s *Service) validateEcommerceDraftContent(userID string, draft *EcommerceD
 }
 
 func (s *Service) validateEcommerceDraftSkus(userID string, draft *EcommerceDraft) error {
+	seen := make(map[string]bool, len(draft.Skus))
+	codes := make(map[string]bool, len(draft.Skus))
+	bound := make(map[string]bool, len(draft.Skus))
+	total := 0
 	for _, sku := range draft.Skus {
+		if sku.SKUCode != "" {
+			key := strings.ToLower(sku.SKUCode)
+			if !validCommerceCode(sku.SKUCode) || codes[key] {
+				return BadAuthRequest("SKU 编码格式无效或同一商品中有重复编码，请核对后重试")
+			}
+			codes[key] = true
+		}
+		if sku.ID == "" || strings.TrimSpace(sku.ID) != sku.ID || len(sku.ID) > 160 || seen[sku.ID] {
+			return BadAuthRequest("SKU ID无效或重复")
+		}
+		seen[sku.ID] = true
+		if len(sku.Name) > 512 || len(sku.Color) > 512 || len(sku.ModelNumber) > 512 || len(sku.Spec) > 1024 || len(sku.Packaging) > 1024 || len(sku.Claims) > 4000 || len(sku.Price) > 512 {
+			return BadAuthRequest("SKU资料过长")
+		}
+		if sku.ExpectedQuantity < 0 || sku.ExpectedQuantity > 9999 {
+			return BadAuthRequest("SKU单张画面商品件数须为1到9999件，未知时请留空")
+		}
 		if sku.Count < 0 || sku.Count > ecommerceMaxSkuCount {
 			return BadAuthRequest("SKU生成数量无效")
 		}
+		total += sku.Count
 		if sku.ResourceID == "" {
 			continue
 		}
+		if bound[sku.ResourceID] {
+			return BadAuthRequest("同一张SKU专图只能绑定一个款式，共用图片请标记为商品主图或细节参考")
+		}
+		bound[sku.ResourceID] = true
 		if err := s.requireReadyImageResource(userID, sku.ResourceID, "SKU参考图不存在或不可用"); err != nil {
 			return err
 		}
@@ -151,14 +203,17 @@ func (s *Service) validateEcommerceDraftSkus(userID string, draft *EcommerceDraf
 			return BadAuthRequest("SKU参考图须加入商品参考图列表")
 		}
 	}
+	if draft.ImageType == "sku" && total > ecommerceMaxImageCount {
+		return BadAuthRequest("SKU生成总数不能超过30张")
+	}
 	return nil
 }
 
 func (s *Service) validateEcommerceDraftTasks(userID, projectID string, draft *EcommerceDraft) error {
 	if draft.PlanningTaskID != "" {
 		task, err := s.repo.TaskForUser(userID, draft.PlanningTaskID)
-		if err != nil || task.Type != ecommercePlanningTaskType {
-			return BadAuthRequest("策划任务不存在或不属于当前用户")
+		if err != nil || !isEcommercePlanningReceipt(task, projectID) {
+			return BadAuthRequest("策划回执与当前商品或任务阶段不匹配，请重新核对原任务")
 		}
 	}
 	if draft.DirectionsTaskID != "" {
@@ -167,6 +222,25 @@ func (s *Service) validateEcommerceDraftTasks(userID, projectID string, draft *E
 		}
 	}
 	return nil
+}
+
+// Only a planning receipt can resume a draft. Product recognition, review
+// and video scripts all share the same canvas_text task type.
+func isEcommercePlanningReceipt(task *model.Task, projectID string) bool {
+	if task == nil || projectID == "" || task.ProjectID != projectID || task.Type != ecommercePlanningTaskType {
+		return false
+	}
+	var input struct {
+		Metadata struct {
+			Source    string `json:"source"`
+			Stage     string `json:"stage"`
+			ProjectID string `json:"ecommerceProjectId"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal([]byte(task.InputJSON), &input) != nil {
+		return false
+	}
+	return input.Metadata.Source == "ecommerce-agent" && input.Metadata.Stage == "planning" && input.Metadata.ProjectID == projectID
 }
 
 func (s *Service) isEcommerceDirectionsTask(userID, projectID, taskID string) bool {

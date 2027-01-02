@@ -1,5 +1,7 @@
 import { hasSkillLibraryAccess } from "@/lib/skill-access";
 import type { AgentCanvasPatch } from "@/lib/canvas/agent-canvas-patch";
+import type { AgentMemorySource } from "@/services/api/agent-project-memories";
+import type { AgentProduction, AgentProductionInput } from "@/services/api/agent-production";
 import { http, apiBaseURL } from "@/services/api/request";
 import { consumeTaskTextStream, createTaskTextStreamParser } from "@/services/api/task-text-stream";
 import { assertCurrentUserSession, captureUserSession, isUserSessionInvalidated } from "@/lib/user-scope";
@@ -51,6 +53,10 @@ export type AgentApprovalPreviewOperation =
     | "add_node"
     | "update_node"
     | "connect_nodes"
+    | "disconnect_nodes"
+    | "remove_node"
+    | "skill_script"
+    | "ecommerce_quality_check"
     | "arrange_nodes"
     | "generate_media"
     | "generate_media_item"
@@ -63,6 +69,7 @@ export type AgentApprovalPreviewOperation =
     | "mcp_call"
     | "create_character"
     | "plan_step"
+    | "production_control"
     | "adopt_drama_media"
     | "update_drama_shot"
     | "update_drama_settings"
@@ -91,6 +98,17 @@ export type AgentApprovalPreviewItem = {
 };
 
 export type AgentApprovalPreview = {
+    skillScript?: {
+        purpose: string;
+        inputJson: string;
+        expires: number;
+        skillId?: string;
+        versionId?: string;
+        path?: string;
+        sha256?: string;
+        adapter?: string;
+        resourcesDigest?: string;
+    };
     kind: string;
     title: string;
     description: string;
@@ -107,7 +125,144 @@ export type AgentApproval = {
     reason?: string;
 };
 
+export type AgentBranchSource = { runId: string; revision: number };
+
+export type AgentTargetScope = {
+    kind: "nodes" | "region";
+    canvasRevision: number;
+    nodeIds: string[];
+    rect?: { x: number; y: number; width: number; height: number };
+    mode: "analyze" | "edit";
+};
+
+export type AgentDeliveryStatus = "pending" | "verifying" | "verified" | "partial" | "blocked" | "failed" | "unknown";
+export type AgentDeliveryItem = {
+    callId: string;
+    stepId?: string;
+    tool: string;
+    taskId?: string;
+    nodeId?: string;
+    status: AgentDeliveryStatus;
+    reason?: string;
+    detail?: string;
+    resourceId?: string;
+    outputIndex?: number;
+    projectId?: string;
+    episodeId?: string;
+    shotId?: string;
+    sourceVersion?: string;
+    sourceId?: string;
+    segmentIndex?: number;
+    reviewId?: string;
+    durationMs?: number;
+    outputCount?: number;
+    batchId?: string;
+    modelTaskId?: string;
+    structureValid?: boolean;
+    targetIds?: string[];
+    targetStamp?: string;
+    mode?: string;
+    sourceIndex?: number;
+    adopted?: boolean;
+};
+export type AgentDelivery = { status: AgentDeliveryStatus; summary: string; items: AgentDeliveryItem[]; earlierUnverified?: boolean };
+
+export type AgentRecoveryAction = "recheck" | "query_original" | "reattach" | "restore_result" | "prepare_rework" | "request_approval";
+export type AgentRecoveryOption = { action: AgentRecoveryAction; stepId?: string; callId?: string; reason?: string; taskId?: string };
+export type AgentRecoveryRequest = Pick<AgentRecoveryOption, "action" | "stepId" | "callId"> & { expectedRevision: number; idempotencyKey: string };
+export type AgentRecoveryResult = AgentRecoveryOption & {
+    runId: string;
+    revision: number;
+    status: string;
+    message: string;
+    delivery?: AgentDelivery;
+    draft?: string;
+    replayed?: boolean;
+};
+export type AgentRecoveryPolicy = { reason: string; action: string; automatic: boolean; taskId?: string };
+
+export type AgentBudgetTotals = {
+    authorizedMicrocredits: number;
+    settledMicrocredits: number;
+    reservedMicrocredits: number;
+    refundedMicrocredits: number;
+    uncertainMicrocredits: number;
+    inputTokens: number;
+    outputTokens: number;
+    cachedTokens: number;
+    cacheWriteTokens: number;
+    knownUsageTasks: number;
+    unknownUsageTasks: number;
+    unknownCostTasks: number;
+    taskCount: number;
+    usageKnown: boolean;
+    costKnown: boolean;
+};
+export type AgentBudgetKind = "text" | "subagent" | "vision" | "image" | "video" | "audio" | "mcp" | "other" | "ecommerce";
+export type AgentBudgetSummary = AgentBudgetTotals & {
+    limitMicrocredits: number;
+    remainingMicrocredits: number;
+    estimatedMicrocredits: number;
+    visualCalls: number;
+    mediaTasks: number;
+    externalCalls: number;
+    pendingInterjections: number;
+    requiresReview: boolean;
+    estimateKnown: boolean;
+    items: (AgentBudgetTotals & { kind: AgentBudgetKind })[];
+};
+
+export type AgentSkillUsageEntry = {
+    skillId: string;
+    skillName?: string;
+    runsEnabled: number;
+    searchHits: number;
+    readCalls: number;
+    readFailures: number;
+    entryReads: number;
+    cardReads: number;
+    topCards?: { path: string; count: number }[];
+};
+export type AgentSkillEvaluation = {
+    skillId: string;
+    skillName?: string;
+    versionId?: string;
+    source: "personal" | "platform" | "project" | "unknown";
+    taskKind: "drama" | "commerce" | "visual" | "previs" | "writing" | "general";
+    runs: number;
+    readAttempts: number;
+    readSuccesses: number;
+    toolAttempts: number;
+    toolSuccesses: number;
+    structureChecks: number;
+    structurePassed: number;
+    qualityChecks: number;
+    qualityPassed: number;
+    sharedRuns: number;
+    usageKnown?: boolean;
+    costKnown?: boolean;
+    inputTokens?: number;
+    outputTokens?: number;
+    settledMicrocredits?: number;
+    flags?: string[];
+};
+export type AgentSkillUsage = { scannedRuns: number; searchCalls: number; skills: AgentSkillUsageEntry[]; evaluations: AgentSkillEvaluation[]; unattributedRuns: number };
+
+export type AgentQueueNotice = {
+    reason: "waiting_capacity" | "queue_full" | "queue_timeout" | "service_closing" | "under_pressure" | "runtime_interrupted" | "admitted";
+    text?: string;
+};
+
 export type AgentRun = {
+    production?: AgentProduction;
+    /** 按持久事件投影的本轮排队状态，不是发件箱队列或重连游标。 */
+    runtimeQueue?: { seq: number; notice?: AgentQueueNotice };
+    branchFrom?: AgentBranchSource;
+    branchId?: string;
+    targetScope?: AgentTargetScope;
+    budgetSummary?: AgentBudgetSummary;
+    delivery?: AgentDelivery;
+    recoveryOptions?: AgentRecoveryOption[];
     pageContext?: import("@/lib/agent-page-context").AgentPageContext;
     pendingPageObservation?: {
         callId: string;
@@ -176,6 +331,7 @@ export type AgentMessageEventPayload = AgentTextEventPayload & {
 };
 
 export type AgentToolEventPayload = AgentTextEventPayload & {
+    recovery?: AgentRecoveryPolicy;
     toolName?: string;
     callId?: string;
     title?: string;
@@ -184,6 +340,11 @@ export type AgentToolEventPayload = AgentTextEventPayload & {
 };
 
 export type AgentRunStatusEventPayload = AgentRecordPayload & {
+    production?: AgentProduction;
+    targetScope?: AgentTargetScope;
+    budgetSummary?: AgentBudgetSummary;
+    delivery?: AgentDelivery;
+    recoveryOptions?: AgentRecoveryOption[];
     status?: AgentRun["status"];
     revision?: number;
     cleanupPending?: boolean;
@@ -246,6 +407,7 @@ export type AgentSkillSuggestionEventPayload = AgentTextEventPayload & {
 };
 
 export type AgentCanvasUpdatedEventPayload = AgentRecordPayload & {
+    preserveViewport?: boolean;
     actions?: unknown;
     undo?: unknown;
     operation?: string;
@@ -258,7 +420,31 @@ export type AgentContextPressureEventPayload = AgentRecordPayload & {
     tokenSource?: string;
 };
 
+export type AgentCollaborationEventPayload = AgentTextEventPayload & {
+    childId?: string;
+    usageKnown?: boolean;
+    groupId?: string;
+    stepId?: string;
+    role?: string;
+    title?: string;
+    status?: string;
+    inputTokens?: number;
+    outputTokens?: number;
+    count?: number;
+    failed?: number;
+};
+
 export type AgentEventPayloadMap = {
+    agent_queue: AgentRecordPayload & AgentQueueNotice;
+    run_completed: AgentTextEventPayload;
+    delivery_updated: AgentRecordPayload & { delivery: AgentDelivery; item?: AgentDeliveryItem };
+    subagent_started: AgentCollaborationEventPayload;
+    subagent_progress: AgentCollaborationEventPayload;
+    subagent_completed: AgentCollaborationEventPayload;
+    subagent_failed: AgentCollaborationEventPayload;
+    subagent_cancelled: AgentCollaborationEventPayload;
+    parallel_read_started: AgentCollaborationEventPayload;
+    parallel_read_completed: AgentCollaborationEventPayload;
     run_status: AgentRunStatusEventPayload;
     approval_decided: AgentApprovalDecidedEventPayload;
     approval_requested: AgentToolEventPayload & { approvalId?: string };
@@ -269,7 +455,7 @@ export type AgentEventPayloadMap = {
     reasoning_delta: AgentMessageEventPayload;
     reasoning_message: AgentMessageEventPayload;
     media_batch_progress: AgentRecordPayload;
-    plan_updated: AgentRecordPayload & { items?: unknown };
+    plan_updated: AgentRecordPayload & { items?: unknown; planRevision?: number; replanRequired?: boolean; readyIds?: string[] | null; blockedIds?: string[] | null };
     page_observation_requested: AgentTextEventPayload;
     page_observation: AgentToolEventPayload;
     page_observation_timeout: AgentTextEventPayload;
@@ -290,7 +476,7 @@ export type AgentEventPayloadMap = {
     skill_install_suggested: AgentSkillSuggestionEventPayload;
     tool_completed: AgentToolEventPayload;
     tool_failed: AgentToolEventPayload;
-    canvas_undone: AgentRecordPayload & { stepId?: string; text?: string };
+    canvas_undone: AgentRecordPayload & { stepId?: string; text?: string; preserveViewport?: boolean };
     canvas_updated: AgentCanvasUpdatedEventPayload;
     generation_task_created: AgentToolEventPayload;
 };
@@ -388,6 +574,11 @@ export class AgentStreamError extends Error {
 }
 
 export type CreateAgentRunInput = {
+    production?: AgentProductionInput;
+    /** 仅用于分支首次提交，后续轮次通过 parentId 追加。 */
+    branchFrom?: AgentBranchSource;
+    targetScope?: AgentTargetScope;
+    professionalSources?: AgentMemorySource[];
     pageContext?: import("@/lib/agent-page-context").AgentPageContext;
     reasoningMode?: AgentReasoningMode;
     profileRevision?: string;
@@ -450,6 +641,7 @@ export async function createAgentRun(input: CreateAgentRunInput) {
 }
 
 export async function sendAgentMessage(runId: string, input: CreateAgentRunInput) {
+    if (input.branchFrom) throw new Error("创建分支和继续原对话不能同时进行");
     return submitAgentRequest(`/agent/runs/${encodeURIComponent(runId)}/messages`, input);
 }
 
@@ -459,7 +651,8 @@ export function sendAgentInterjection(runId: string, input: { text: string; mess
 
 export type AgentPageControlObservation = {
     callId: string;
-    action: "inspect" | "locate" | "search" | "invoke" | "form" | "navigate";
+    action: "inspect" | "locate" | "search" | "invoke" | "form" | "navigate" | "previs";
+    previs?: import("@/lib/canvas/previs/previs-preview").AgentPrevisReceipt;
     message: string;
     controls?: Array<{ label: string; type: string; executable: boolean }>;
 };
@@ -477,6 +670,13 @@ export function getAgentCapabilities() {
     return http.get<{ version: number; permissionModes: AgentPermissionMode[]; contextScopes: string[]; skills: boolean; writeTools: boolean; capabilitySetVersion?: string; capabilitySetHash?: string; nodeTypes?: string[] }>("/agent/capabilities", {
         timeout: AGENT_REQUEST_TIMEOUT_MS,
     });
+}
+
+export async function getAgentSkillUsage(runId?: string, signal?: AbortSignal): Promise<AgentSkillUsage> {
+    if (runId !== undefined && !runId.trim()) throw new Error("缺少要统计的助手轮次");
+    const result = await http.get<AgentSkillUsage>("/agent/skills/usage", { params: runId ? { runId } : undefined, signal, timeout: AGENT_REQUEST_TIMEOUT_MS });
+    // 旧服务只返回调用次数。未建立关联的历史记录不沿用为评测样本。
+    return { ...result, skills: result.skills ?? [], evaluations: result.evaluations ?? [], unattributedRuns: result.unattributedRuns ?? result.scannedRuns };
 }
 
 export function getAgentProfile(options: { projectId?: string; canvasId?: string; scope?: AgentProfileScope } = {}) {
@@ -519,6 +719,16 @@ export function cancelAgentRun(runId: string) {
     return http.post<{ accepted: boolean }>(`/agent/runs/${encodeURIComponent(runId)}/cancel`, undefined, { timeout: AGENT_REQUEST_TIMEOUT_MS });
 }
 
+export async function recoverAgentRun(runId: string, input: AgentRecoveryRequest, signal?: AbortSignal) {
+    if (!runId.trim() || !input.idempotencyKey.trim() || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) throw new Error("请重新读取任务及恢复操作");
+    const { expectedRevision, action, stepId, callId, idempotencyKey } = input;
+    const session = captureUserSession();
+    const result = await http.post<AgentRecoveryResult>(`/agent/runs/${encodeURIComponent(runId)}/recovery`, { expectedRevision, action, stepId, callId, idempotencyKey }, { signal, timeout: AGENT_LONG_REQUEST_TIMEOUT_MS });
+    assertCurrentUserSession(session);
+    if (result.runId !== runId || result.action !== action) throw new Error("返回的恢复记录与本次请求不一致，请重新读取");
+    return result;
+}
+
 export function undoAgentCanvasRun(runId: string, input: { stepId?: string; expectedSnapshotHash: string; reason?: string }, signal?: AbortSignal) {
     return http.post<{ accepted: boolean; snapshotHash: string }>(`/agent/runs/${encodeURIComponent(runId)}/undo`, input, { signal });
 }
@@ -540,6 +750,7 @@ export function subscribeAgentEvents(
     let cursor = typeof options.after === "number" && Number.isSafeInteger(options.after) && options.after > 0 ? options.after : 0;
     let lastActiveMessageKey = "";
     let lastStatusKey = "";
+    let latestRevision = 0;
     let lastPendingPageObservationKey = "";
     const emit = (type: string, payload: Record<string, unknown>) => {
         if (controller.signal.aborted) return;
@@ -616,6 +827,10 @@ export function subscribeAgentEvents(
                                 } else if (item.event === "run_snapshot") {
                                     const run = agentRunFromUnknown(item.data);
                                     if (!run || run.id !== runId) return;
+                                    if (typeof run.revision === "number" && Number.isSafeInteger(run.revision)) {
+                                        if (run.revision < latestRevision) return;
+                                        latestRevision = run.revision;
+                                    }
                                     options.onConnectionChange?.("connected");
                                     if (run.activeMessage) {
                                         const messageKey = `${run.activeMessage.messageId}\u0000${run.activeMessage.text}`;
@@ -625,12 +840,17 @@ export function subscribeAgentEvents(
                                         }
                                     }
                                     const statusPayload = {
+                                        production: run.production,
                                         status: run.status,
                                         revision: run.revision,
                                         cleanupPending: run.cleanupPending,
                                         failureMessage: run.failureMessage,
                                         skills: run.skills,
                                         spentCredits: run.spentCredits,
+                                        budgetSummary: run.budgetSummary,
+                                        delivery: run.delivery,
+                                        recoveryOptions: run.recoveryOptions,
+                                        targetScope: run.targetScope,
                                         step: run.step,
                                         approval: run.approval,
                                         pendingPageObservation: run.pendingPageObservation,

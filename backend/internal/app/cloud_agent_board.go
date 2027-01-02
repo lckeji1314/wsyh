@@ -348,8 +348,8 @@ func (b *cloudAgentBoardBuilder) buildOverview() (float64, float64) {
 	}
 	id := cloudAgentID(b.userID, fmt.Sprintf("board:%s:%s:overview", b.canvasID, b.args.StoryboardNodeID))
 	if !b.existing[id] {
-		descriptor, _ := cloudAgentNodeCapabilityForType("markdown")
-		b.add(b.newNode(id, "markdown", "总控 · "+truncateRunes(stringValue(b.storyboard["title"]), 60), cursorX, b.originY, 420, 320, descriptor.Metadata(text)))
+		descriptor, _ := cloudAgentNodeCapabilityForType("text")
+		b.add(b.newNode(id, "text", "总控 · "+truncateRunes(stringValue(b.storyboard["title"]), 60), cursorX, b.originY, 420, 320, descriptor.Metadata(text)))
 		b.plan.Counts["overview"]++
 	}
 	cursorX += 420 + 80

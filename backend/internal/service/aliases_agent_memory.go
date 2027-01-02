@@ -12,6 +12,16 @@ type AgentMemoryDocUpdateRequest = app.AgentMemoryDocUpdateRequest
 type AgentMemoryDocSettingsRequest = app.AgentMemoryDocSettingsRequest
 type AgentMemoryDocDecisionRequest = app.AgentMemoryDocDecisionRequest
 
+type AgentMemoryChange = app.AgentMemoryChange
+type AgentMemoryChangeResult = app.AgentMemoryChangeResult
+type AgentMemoryItem = app.AgentMemoryItem
+type AgentMemoryRevision = app.AgentMemoryRevision
+type AgentMemorySource = app.AgentMemorySource
+
+type CloudAgentRecoveryRequest = app.CloudAgentRecoveryRequest
+type CloudAgentRecoveryResult = app.CloudAgentRecoveryResult
+type CloudAgentRecoveryOption = app.CloudAgentRecoveryOption
+
 type SkillRecommendationList = app.SkillRecommendationList
 type SkillRecommendationIndustry = app.SkillRecommendationIndustry
 type SkillRecommendationItem = app.SkillRecommendationItem

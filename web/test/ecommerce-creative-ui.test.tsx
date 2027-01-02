@@ -403,14 +403,18 @@ test("material modal portal inherits --cm-* tokens and history modal keeps reduc
     modal.className = "ecs-material-modal";
     styleDom.document.body.append(modal);
     try {
-        expect(styleDom.getComputedStyle(modal).getPropertyValue("--cm-accent").trim()).toBe("#2a6df4");
+        expect(styleDom.getComputedStyle(modal).getPropertyValue("--cm-accent").trim()).toBe("#18181b");
         expect(styleDom.getComputedStyle(modal).getPropertyValue("--cm-accent-ink").trim()).toBe("#ffffff");
         styleDom.document.documentElement.classList.add("dark");
         const darkModal = styleDom.document.createElement("div");
         darkModal.className = "ecs-material-modal";
         styleDom.document.body.append(darkModal);
-        expect(styleDom.getComputedStyle(darkModal).getPropertyValue("--cm-accent").trim()).toBe("#5aa5ff");
-        expect(styleDom.getComputedStyle(darkModal).getPropertyValue("--cm-accent-ink").trim()).toBe("#0b1220");
+        expect(styleDom.getComputedStyle(darkModal).getPropertyValue("--cm-accent").trim()).toBe("#f4f4f5");
+        expect(styleDom.getComputedStyle(darkModal).getPropertyValue("--cm-accent-ink").trim()).toBe("#111317");
+        styleDom.document.documentElement.style.setProperty("--button-primary-bg", "#f0f0f0");
+        styleDom.document.documentElement.style.setProperty("--button-primary-fg", "#171717");
+        expect(styleDom.getComputedStyle(darkModal).getPropertyValue("--cm-accent").trim()).toBe("#f0f0f0");
+        expect(styleDom.getComputedStyle(darkModal).getPropertyValue("--cm-accent-ink").trim()).toBe("#171717");
     } finally {
         styleDom.happyDOM.abort();
     }

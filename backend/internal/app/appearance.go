@@ -36,79 +36,74 @@ const (
 )
 
 const (
-	appearanceThemePackLibraryVersion       = 12
-	appearanceSchemaVersion                 = appearanceThemePackLibraryVersion
-	appearanceLogoMaxBytes            int64 = 5 << 20
-	appearancePosterMaxBytes          int64 = 10 << 20
-	appearanceVideoMaxBytes           int64 = 256 << 20
+	appearanceSchemaVersion        = 13
+	appearanceLogoMaxBytes   int64 = 5 << 20
+	appearancePosterMaxBytes int64 = 10 << 20
+	appearanceVideoMaxBytes  int64 = 256 << 20
 )
 
 const (
-	defaultAppearanceBrandName = "万世映画"
-	defaultAppearanceBrandSlug = "open-ai-canvas"
-	defaultAppearanceSkinID    = "classic"
-	defaultAppearanceLogoURL   = "/logo.webp"
-	defaultAppearanceVideoURL  = "https://boss-shjd.biliapi.net/updream/aniforge/video/video_bbcb00bd-650d-4249-9346-5cd21fd2484c_m1hc-u0-1pu13x-3v1s.mp4"
-	defaultAppearancePosterURL = "https://i0.hdslb.com/bfs/aitool/aniforge/image/02933f26-5f1b-49ff-a811-b7f95ee5e5b8_m1hc-u0-sau.jpg"
-	defaultAppearanceHeroTitle = "让一个故事，\n从文字走向银幕。"
-	defaultRedeemPurchaseURL   = "" // 默认不配置购买链接，前端为空时不展示入口
+	defaultAppearanceBrandName   = "万世映画"
+	defaultAppearanceBrandSlug   = "wsyh"
+	defaultAppearanceLogoURL     = "/logo.webp"
+	defaultAppearanceDarkLogoURL = "/logo-dark.webp"
+	defaultAppearanceVideoURL    = "https://boss-shjd.biliapi.net/updream/aniforge/video/video_bbcb00bd-650d-4249-9346-5cd21fd2484c_m1hc-u0-1pu13x-3v1s.mp4"
+	defaultAppearancePosterURL   = "https://i0.hdslb.com/bfs/aitool/aniforge/image/02933f26-5f1b-49ff-a811-b7f95ee5e5b8_m1hc-u0-sau.jpg"
+	defaultAppearanceHeroTitle   = "让一个故事，\n从文字走向银幕。"
+	defaultRedeemPurchaseURL     = "" // 默认不配置购买链接，前端为空时不展示入口
 )
 
 type AppearanceSetting struct {
-	Updates                   UpdateAnnouncement    `json:"updates"`
-	Canvas                    CanvasAppearance      `json:"canvas"`
-	SchemaVersion             int                   `json:"schemaVersion"`
-	BrandName                 string                `json:"brandName"`
-	BrandSlug                 string                `json:"brandSlug"`
-	AuthHeroTitle             string                `json:"authHeroTitle"`
-	AuthHeroDescription       string                `json:"authHeroDescription"`
-	LogoResourceID            string                `json:"logoResourceId"`
-	DarkLogoResourceID        string                `json:"darkLogoResourceId"`
-	LogoFrameEnabled          bool                  `json:"logoFrameEnabled"`
-	AuthVideoResourceID       string                `json:"authVideoResourceId"`
-	AuthVideoPosterResourceID string                `json:"authVideoPosterResourceId"`
-	AuthVideoAutoplay         bool                  `json:"authVideoAutoplay"`
-	SkinID                    string                `json:"skinId"`
-	SkinThemes                []AppearanceSkinTheme `json:"skinThemes"`
-	SEOTitle                  string                `json:"seoTitle"`
-	SEODescription            string                `json:"seoDescription"`
-	SEOKeywords               string                `json:"seoKeywords"`
-	FooterCopyright           string                `json:"footerCopyright"`
-	ICPFilingEnabled          bool                  `json:"icpFilingEnabled"`
-	ICPFilingNumber           string                `json:"icpFilingNumber"`
-	RedeemPurchaseURL         string                `json:"redeemPurchaseUrl"`
+	Updates                   UpdateAnnouncement `json:"updates"`
+	Canvas                    CanvasAppearance   `json:"canvas"`
+	SchemaVersion             int                `json:"schemaVersion"`
+	BrandName                 string             `json:"brandName"`
+	BrandSlug                 string             `json:"brandSlug"`
+	AuthHeroTitle             string             `json:"authHeroTitle"`
+	AuthHeroDescription       string             `json:"authHeroDescription"`
+	LogoResourceID            string             `json:"logoResourceId"`
+	DarkLogoResourceID        string             `json:"darkLogoResourceId"`
+	LogoFrameEnabled          bool               `json:"logoFrameEnabled"`
+	AuthVideoResourceID       string             `json:"authVideoResourceId"`
+	AuthVideoPosterResourceID string             `json:"authVideoPosterResourceId"`
+	AuthVideoAutoplay         bool               `json:"authVideoAutoplay"`
+	SEOTitle                  string             `json:"seoTitle"`
+	SEODescription            string             `json:"seoDescription"`
+	SEOKeywords               string             `json:"seoKeywords"`
+	FooterCopyright           string             `json:"footerCopyright"`
+	ICPFilingEnabled          bool               `json:"icpFilingEnabled"`
+	ICPFilingNumber           string             `json:"icpFilingNumber"`
+	RedeemPurchaseURL         string             `json:"redeemPurchaseUrl"`
 }
 
 type PublicAppearanceSetting struct {
-	Updates                   UpdateAnnouncement  `json:"updates"`
-	Canvas                    CanvasAppearance    `json:"canvas"`
-	SchemaVersion             int                 `json:"schemaVersion"`
-	BrandName                 string              `json:"brandName"`
-	BrandSlug                 string              `json:"brandSlug"`
-	AuthHeroTitle             string              `json:"authHeroTitle"`
-	AuthHeroDescription       string              `json:"authHeroDescription"`
-	LogoURL                   string              `json:"logoUrl"`
-	DarkLogoURL               string              `json:"darkLogoUrl"`
-	LogoFrameEnabled          bool                `json:"logoFrameEnabled"`
-	AuthVideoURL              string              `json:"authVideoUrl"`
-	AuthVideoPosterURL        string              `json:"authVideoPosterUrl"`
-	AuthVideoAutoplay         bool                `json:"authVideoAutoplay"`
-	SkinID                    string              `json:"skinId"`
-	ActiveSkin                AppearanceSkinTheme `json:"activeSkin"`
-	SEOTitle                  string              `json:"seoTitle"`
-	SEODescription            string              `json:"seoDescription"`
-	SEOKeywords               string              `json:"seoKeywords"`
-	FooterCopyright           string              `json:"footerCopyright"`
-	ICPFilingEnabled          bool                `json:"icpFilingEnabled"`
-	ICPFilingNumber           string              `json:"icpFilingNumber"`
-	RedeemPurchaseURL         string              `json:"redeemPurchaseUrl"`
-	LogoConfigured            bool                `json:"logoConfigured"`
-	DarkLogoConfigured        bool                `json:"darkLogoConfigured"`
-	AuthVideoConfigured       bool                `json:"authVideoConfigured"`
-	AuthVideoPosterConfigured bool                `json:"authVideoPosterConfigured"`
-	Configured                bool                `json:"configured"`
-	Revision                  string              `json:"revision"`
-	UpdatedAt                 time.Time           `json:"updatedAt,omitempty"`
+	Updates                   UpdateAnnouncement `json:"updates"`
+	Canvas                    CanvasAppearance   `json:"canvas"`
+	SchemaVersion             int                `json:"schemaVersion"`
+	BrandName                 string             `json:"brandName"`
+	BrandSlug                 string             `json:"brandSlug"`
+	AuthHeroTitle             string             `json:"authHeroTitle"`
+	AuthHeroDescription       string             `json:"authHeroDescription"`
+	LogoURL                   string             `json:"logoUrl"`
+	DarkLogoURL               string             `json:"darkLogoUrl"`
+	LogoFrameEnabled          bool               `json:"logoFrameEnabled"`
+	AuthVideoURL              string             `json:"authVideoUrl"`
+	AuthVideoPosterURL        string             `json:"authVideoPosterUrl"`
+	AuthVideoAutoplay         bool               `json:"authVideoAutoplay"`
+	SEOTitle                  string             `json:"seoTitle"`
+	SEODescription            string             `json:"seoDescription"`
+	SEOKeywords               string             `json:"seoKeywords"`
+	FooterCopyright           string             `json:"footerCopyright"`
+	ICPFilingEnabled          bool               `json:"icpFilingEnabled"`
+	ICPFilingNumber           string             `json:"icpFilingNumber"`
+	RedeemPurchaseURL         string             `json:"redeemPurchaseUrl"`
+	LogoConfigured            bool               `json:"logoConfigured"`
+	DarkLogoConfigured        bool               `json:"darkLogoConfigured"`
+	AuthVideoConfigured       bool               `json:"authVideoConfigured"`
+	AuthVideoPosterConfigured bool               `json:"authVideoPosterConfigured"`
+	Configured                bool               `json:"configured"`
+	Revision                  string             `json:"revision"`
+	UpdatedAt                 time.Time          `json:"updatedAt,omitempty"`
 }
 
 type AdminAppearanceSetting struct {
@@ -129,8 +124,6 @@ func defaultAppearanceSetting() AppearanceSetting {
 		AuthHeroTitle:     defaultAppearanceHeroTitle,
 		AuthVideoAutoplay: true,
 		LogoFrameEnabled:  true,
-		SkinID:            defaultAppearanceSkinID,
-		SkinThemes:        defaultAppearanceSkinThemes(),
 		RedeemPurchaseURL: defaultRedeemPurchaseURL,
 	}
 }
@@ -212,11 +205,6 @@ func (s *Service) UpdateAppearance(actor *model.User, value AppearanceSetting) (
 	value.DarkLogoResourceID = strings.TrimSpace(value.DarkLogoResourceID)
 	value.AuthVideoResourceID = strings.TrimSpace(value.AuthVideoResourceID)
 	value.AuthVideoPosterResourceID = strings.TrimSpace(value.AuthVideoPosterResourceID)
-	value.SkinID = strings.TrimSpace(value.SkinID)
-	if len(value.SkinThemes) == 0 {
-		value.SkinThemes = defaultAppearanceSkinThemes()
-	}
-	value.SkinThemes = normalizeAppearanceSkinThemes(value.SkinThemes)
 	value.SEOTitle = normalizeAppearanceSingleLine(value.SEOTitle)
 	value.SEODescription = normalizeAppearanceCopy(value.SEODescription)
 	value.SEOKeywords = normalizeAppearanceSingleLine(value.SEOKeywords)
@@ -462,22 +450,24 @@ func (s *Service) readAppearance() (*model.SystemSetting, AppearanceSetting, err
 		return nil, AppearanceSetting{}, err
 	}
 	value := defaultAppearanceSetting()
-	// Decode stored themes without reusing built-in slice entries: omitted
-	// fields must be migrated according to each stored theme's identity.
-	value.SkinThemes = nil
-	// An omitted version in an old record must still trigger the upgrade.
-	value.SchemaVersion = 0
+	value.BrandSlug = ""
 	if strings.TrimSpace(setting.ValueJSON) == "" || json.Unmarshal([]byte(setting.ValueJSON), &value) != nil {
 		return nil, AppearanceSetting{}, errors.New("外观配置格式无效")
 	}
-	upgradeStoredLongyingInk(value.SkinThemes, setting.ValueJSON)
-	storedSchemaVersion := value.SchemaVersion
 	value.SchemaVersion = appearanceSchemaVersion
 	value.BrandName = strings.TrimSpace(value.BrandName)
 	if value.BrandName == "" {
 		value.BrandName = defaultAppearanceBrandName
 	}
 	value.BrandSlug = strings.ToLower(strings.TrimSpace(value.BrandSlug))
+	// 旧站点曾将内置品牌随其他外观字段一并保存。只识别完整的默认组合，不覆盖自定义站名、标识或助手。
+	if (value.BrandName == "影策" || value.BrandName == defaultAppearanceBrandName) && (value.BrandSlug == "" || value.BrandSlug == "open-ai-canvas") {
+		value.BrandName = defaultAppearanceBrandName
+		value.BrandSlug = defaultAppearanceBrandSlug
+		if value.Canvas.AgentName == "影策" {
+			value.Canvas.AgentName = defaultAppearanceBrandName
+		}
+	}
 	if value.BrandSlug == "" {
 		value.BrandSlug = defaultAppearanceBrandSlug
 	}
@@ -486,17 +476,6 @@ func (s *Service) readAppearance() (*model.SystemSetting, AppearanceSetting, err
 		value.AuthHeroTitle = defaultAppearanceHeroTitle
 	}
 	value.AuthHeroDescription = normalizeAppearanceCopy(value.AuthHeroDescription)
-	value.SkinID = strings.TrimSpace(value.SkinID)
-	if value.SkinID == "" {
-		value.SkinID = defaultAppearanceSkinID
-	}
-	if len(value.SkinThemes) == 0 {
-		value.SkinThemes = defaultAppearanceSkinThemes()
-	}
-	value.SkinThemes = normalizeAppearanceSkinThemes(value.SkinThemes)
-	if storedSchemaVersion < appearanceThemePackLibraryVersion {
-		value.SkinThemes = appendMissingAppearanceThemePackSkins(value.SkinThemes)
-	}
 	value.SEOTitle = normalizeAppearanceSingleLine(value.SEOTitle)
 	value.SEODescription = normalizeAppearanceCopy(value.SEODescription)
 	value.SEOKeywords = normalizeAppearanceSingleLine(value.SEOKeywords)
@@ -561,9 +540,6 @@ func validateAppearanceSetting(value AppearanceSetting) error {
 		return err
 	}
 	if err := validateAppearanceCopy(value.AuthHeroDescription, "登录页说明文案", 160, false); err != nil {
-		return err
-	}
-	if err := validateAppearanceSkinThemes(value.SkinThemes, value.SkinID); err != nil {
 		return err
 	}
 	for _, field := range []struct {
@@ -763,13 +739,11 @@ func publicAppearanceSetting(setting *model.SystemSetting, value AppearanceSetti
 		AuthHeroTitle:       value.AuthHeroTitle,
 		AuthHeroDescription: value.AuthHeroDescription,
 		LogoURL:             defaultAppearanceLogoURL,
-		DarkLogoURL:         defaultAppearanceLogoURL,
+		DarkLogoURL:         defaultAppearanceDarkLogoURL,
 		LogoFrameEnabled:    value.LogoFrameEnabled,
 		AuthVideoURL:        defaultAppearanceVideoURL,
 		AuthVideoPosterURL:  defaultAppearancePosterURL,
 		AuthVideoAutoplay:   value.AuthVideoAutoplay,
-		SkinID:              value.SkinID,
-		ActiveSkin:          activeAppearanceSkin(value.SkinThemes, value.SkinID),
 		SEOTitle:            effectiveAppearanceSEOTitle(value),
 		SEODescription:      effectiveAppearanceSEODescription(value),
 		SEOKeywords:         value.SEOKeywords,

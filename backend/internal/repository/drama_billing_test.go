@@ -22,7 +22,7 @@ func newDramaBillingRepository(t *testing.T) (*Repository, *gorm.DB) {
 	return &Repository{db: db}, db
 }
 
-func seedDramaBillingTask(t *testing.T, db *gorm.DB, userID, projectID, taskID string, order model.BillingOrder) {
+func seedDramaBillingTask(t *testing.T, db *gorm.DB, userID, projectID, taskID string, order model.BillingOrder, owner ...string) {
 	t.Helper()
 	order.ID, order.UserID, order.TaskID = "order-"+taskID, userID, taskID
 	if order.IdempotencyKey == "" {
@@ -35,6 +35,9 @@ func seedDramaBillingTask(t *testing.T, db *gorm.DB, userID, projectID, taskID s
 		t.Fatal(err)
 	}
 	task := model.Task{ID: taskID, UserID: userID, ProjectID: projectID, Type: "canvas_text", Status: model.TaskStatusRunning, BillingOrderID: order.ID, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if len(owner) > 0 {
+		task.DramaBillingProjectID = &owner[0]
+	}
 	if err := db.Create(&task).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -122,4 +125,61 @@ func TestDramaBillingTotalsGroupPipelineAndCanvasPerProject(t *testing.T) {
 	if empty := dramaTotalsFor(t, repo, user); len(empty) != 0 {
 		t.Fatalf("no project IDs must not query: %+v", empty)
 	}
+}
+
+func TestDramaBillingCanvasReassignmentPreservesOriginalOwner(t *testing.T) {
+	repo, db := newDramaBillingRepository(t)
+	const user, canvasID, first, second = "author", "canvas", "first-drama", "second-drama"
+	canvas := model.CanvasProject{ID: canvasID, UserID: user, Title: "精修", PayloadJSON: "{}"}
+	if err := db.Create(&canvas).Error; err != nil {
+		t.Fatal(err)
+	}
+	bind := func(project string) {
+		t.Helper()
+		if err := repo.AssignCanvasToProject(user, canvasID, project); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(userID, id, original string, amount, cap int64) {
+		t.Helper()
+		seedDramaBillingTask(t, db, userID, canvasID, id, model.BillingOrder{
+			Capability: "text", BillingMode: "fixed_request", Status: model.BillingStatusReserved,
+			AmountMicrocredits: amount, ReservedAmountMicrocredits: amount, ChargeLimitSet: true, ChargeLimitMicrocredits: cap,
+		}, original)
+	}
+	// 空字符串是创建时确定未关联，NULL 表示历史上没有可靠归属快照。
+	add(user, "unlinked", "", 40, 40)
+	bind(first)
+	add(user, "first-request", first, 10, 25)
+	add("another", "foreign-request", first, 100, 100)
+	bind(second)
+	add(user, "second-request", second, 20, 20)
+	seedDramaBillingTask(t, db, user, canvasID, "legacy", model.BillingOrder{
+		Capability: "text", Status: model.BillingStatusSettled, AmountMicrocredits: 8, ActualAmountMicrocredits: 7,
+	})
+	check := func(legacy int64) {
+		t.Helper()
+		totals := dramaTotalsFor(t, repo, user, first, second)
+		if totals[first] != (DramaBillingTotals{CanvasHeldMicrocredits: 10}) ||
+			totals[second] != (DramaBillingTotals{CanvasHeldMicrocredits: 20, CanvasChargedMicrocredits: 7 * legacy}) {
+			t.Fatalf("reassignment moved frozen charges or billed unlinked work: %+v", totals)
+		}
+		for _, want := range []struct {
+			project                string
+			committed, legacyCount int64
+		}{{first, 25, 0}, {second, 20 + 7*legacy, legacy}} {
+			usage, err := repo.DramaApprovalUsage(user, want.project, "", "")
+			if err != nil || usage.ProjectMicrocredits != want.committed {
+				t.Fatalf("budget usage for %s: %+v err=%v", want.project, usage, err)
+			}
+			rows, err := repo.DramaCostRows(user, want.project)
+			if err != nil || len(rows) != 1 || rows[0].Source != "canvas" || rows[0].LegacyCanvasCount != want.legacyCount ||
+				rows[0].CommittedMicrocredits != want.committed || rows[0].TaskCount != 1+want.legacyCount {
+				t.Fatalf("bill detail for %s: %+v err=%v", want.project, rows, err)
+			}
+		}
+	}
+	check(1)
+	bind("")
+	check(0)
 }

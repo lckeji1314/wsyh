@@ -19,16 +19,22 @@ import (
 	"unicode/utf8"
 
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/skills"
 )
 
 type cloudAgentSkill struct {
 	ID          string            `json:"id"`
 	Name        string            `json:"name"`
 	Description string            `json:"description,omitempty"`
-	Version     string            `json:"version"`
-	Hash        string            `json:"hash"`
+	Version     string            `json:"version,omitempty"`
+	Hash        string            `json:"hash,omitempty"`
 	Instruction string            `json:"instruction,omitempty"`
 	Files       map[string]string `json:"files,omitempty"`
+	// Search-only context. Neither the prompt nor a score is frozen as
+	// skill content. A task match cannot promote a zero-keyword match.
+	taskAffinity int
 }
 
 const cloudAgentSkillEntryPath = "SKILL.md"
@@ -246,7 +252,7 @@ func cloudAgentSearchSkills(skills []cloudAgentSkill, keyword string, limit int)
 	if limit > cloudAgentSkillSearchMax {
 		limit = cloudAgentSkillSearchMax
 	}
-	guidance := "用 skill_read_file 读取命中的 path。命中 SKILL.md 时，可先读入口，或从 cards 索引选一篇相关参考资料。只能读取返回的路径。"
+	guidance := "用 skill_read_file 读取命中的 path。命中 SKILL.md 时，可先读入口，或从 cards 索引选一篇相关参考资料。只能读取返回的路径。使用脚本前必须先读本轮的 SKILL.md，不能只凭搜索或卡片运行。"
 	if len(skills) == 0 {
 		return map[string]any{"matches": []map[string]any{}, "total": 0,
 			"guidance": "本轮没有可用的已安装技能；任务明显需要专业工作法时可以用 skill_market_search 找候选推荐给用户。"}, nil
@@ -275,7 +281,7 @@ func cloudAgentSearchSkills(skills []cloudAgentSkill, keyword string, limit int)
 	ranked := make([]scored, 0, len(skills))
 	for _, skill := range skills {
 		if score, path := cloudAgentSkillMatch(skill, tokens); score > 0 {
-			ranked = append(ranked, scored{skill: skill, score: score, path: path})
+			ranked = append(ranked, scored{skill: skill, score: score + skill.taskAffinity, path: path})
 		}
 	}
 	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].score > ranked[j].score })
@@ -296,6 +302,9 @@ func cloudAgentSearchSkills(skills []cloudAgentSkill, keyword string, limit int)
 			"score":     entry.score,
 			"snippet":   cloudAgentSkillSnippet(entry.skill, tokens),
 			"cardCount": len(cards),
+		}
+		if entry.skill.taskAffinity > 0 {
+			item["taskMatch"] = true
 		}
 		if entry.path == cloudAgentSkillEntryPath && len(cards) > 0 && cardBudget > 0 {
 			shown := cards
@@ -341,7 +350,7 @@ func (s *Service) cloudAgentSkillPoolForSearch(userID string, state *cloudAgentR
 	versionIDs := make([]string, 0, len(entries))
 	usable := entries[:0]
 	for _, entry := range entries {
-		if entry.Installed && entry.VersionID == state.SkillVersions[entry.SkillID] {
+		if entry.Installed && entry.VersionID == state.SkillVersions[entry.SkillID] && cloudAgentSkillCanUse(state, entry.SkillID, entry.AgentMode) {
 			usable = append(usable, entry)
 			versionIDs = append(versionIDs, entry.VersionID)
 		}
@@ -351,14 +360,38 @@ func (s *Service) cloudAgentSkillPoolForSearch(userID string, state *cloudAgentR
 		return nil, err
 	}
 	pool := make([]cloudAgentSkill, 0, len(usable))
+	query := cloudAgentSkillTaskQuery(state)
+	kind := cloudAgentSkillTaskKind(state, query)
 	for _, entry := range usable {
 		files := map[string]string{cloudAgentSkillEntryPath: ""}
 		for _, path := range paths[entry.VersionID] {
 			files[path] = ""
 		}
-		pool = append(pool, cloudAgentSkill{ID: entry.SkillID, Name: entry.Name, Description: entry.Description, Version: entry.VersionID, Hash: entry.ContentHash, Files: files})
+		candidate := cloudAgentSkill{ID: entry.SkillID, Name: entry.Name, Description: entry.Description, Version: entry.VersionID, Hash: entry.ContentHash, Files: files}
+		candidate.taskAffinity = cloudAgentSkillTaskAffinity(state, candidate, entry.Tag, kind, query)
+		pool = append(pool, candidate)
 	}
 	return pool, nil
+}
+
+func cloudAgentSkillCanUse(state *cloudAgentRuntime, id, mode string) bool {
+	return mode != model.UserSkillAgentModeManual || slices.ContainsFunc(state.Skills, func(selected cloudAgentSkill) bool {
+		return selected.ID == id && selected.Version == state.SkillVersions[id]
+	})
+}
+
+// 只在成功回执与本轮对话一起落库时记录入口。搜索、列目录和缓存占位不代表读过手册。
+func (state *cloudAgentRuntime) recordSkillEntryRead(args agenttool.SkillReadArgs, fields map[string]any) {
+	version := state.SkillVersions[args.SkillID]
+	if version == "" || args.Offset != 0 || args.Path != cloudAgentSkillEntryPath ||
+		stringField(fields, "version") != version || stringField(fields, "skillId") != args.SkillID ||
+		stringField(fields, "path") != cloudAgentSkillEntryPath || strings.TrimSpace(stringField(fields, "content")) == "" {
+		return
+	}
+	if state.SkillEntryReads == nil {
+		state.SkillEntryReads = make(map[string]string)
+	}
+	state.SkillEntryReads[args.SkillID] = version
 }
 
 // Fresh reads and cache replays share the same installed-skill and frozen-version boundary.
@@ -368,15 +401,21 @@ func (s *Service) cloudAgentSkillForRead(userID string, state *cloudAgentRuntime
 	if state != nil {
 		version = state.SkillVersions[id]
 	}
-	if version == "" {
-		return nil, BadAuthRequest("技能不在本轮可用范围：只能读取已安装且允许自动使用、或本轮固定的技能。可用 skill_search 找到 skillId")
-	}
-	detail, err := s.SkillDetail(userID, id)
+	detail, err := s.skillDomain().SkillDetailForAgent(userID, id)
 	if err != nil {
 		return nil, err
 	}
+	if detail.IsPaid && !detail.IsUnlocked {
+		return nil, kernel.SkillPurchaseRequired()
+	}
+	if version == "" {
+		return nil, BadAuthRequest("技能不在本轮可用范围：只能读取已安装且允许自动使用、或本轮固定的技能。可用 skill_search 找到 skillId")
+	}
 	if !detail.IsAdded {
 		return nil, BadAuthRequest("技能已被卸载或停用，本轮不能再读取")
+	}
+	if !cloudAgentSkillCanUse(state, id, detail.AgentMode) {
+		return nil, BadAuthRequest("这个技能只允许在点名或固定时使用，本轮未指定")
 	}
 	if detail.VersionID != version {
 		return nil, creationConflict("技能在本轮开始后更新了；为避免混读两个版本，本轮不再读取它，下一条消息会使用新版本")
@@ -387,24 +426,33 @@ func (s *Service) cloudAgentSkillForRead(userID string, state *cloudAgentRuntime
 // cloudAgentReadSkillFile 读取本轮可读技能的文件。版本以建 run 时冻结的为准：技能在运行中更新后
 // 本轮不再读取，避免把同一技能两个版本的内容混在一起。读取成功会计入技能使用次数，用于目录排序。
 func (s *Service) cloudAgentReadSkillFile(userID string, state *cloudAgentRuntime, args agenttool.SkillReadArgs) (any, error) {
+	return s.readSkillDocument(userID, state, args, false)
+}
+
+func (s *Service) readSkillDocument(userID string, state *cloudAgentRuntime, args agenttool.SkillReadArgs, publicOnly bool) (any, error) {
 	detail, err := s.cloudAgentSkillForRead(userID, state, args.SkillID)
 	if err != nil {
 		return nil, err
 	}
 	id, version := detail.SkillID, detail.VersionID
+	source := "platform"
+	if detail.IsOwner {
+		source = "personal"
+	}
 	paths, err := s.skillDomain().SkillVersionTextPaths([]string{version})
 	if err != nil {
 		return nil, err
 	}
 	files := []string{cloudAgentSkillEntryPath}
 	for _, path := range paths[version] {
-		if path != cloudAgentSkillEntryPath {
+		if path != cloudAgentSkillEntryPath && (!publicOnly || skills.PublicSkillDocumentPath(path)) {
 			files = append(files, path)
 		}
 	}
 	if args.Path == "" {
-		return map[string]any{"skillId": id, "skillName": detail.SkillName, "version": version, "entryPath": cloudAgentSkillEntryPath, "files": files,
-			"guidance": "先读取 SKILL.md，再只读取入口明确引用且当前任务需要的参考文件。只能读取 files 中列出的路径；不要重复列目录或猜测路径"}, nil
+		directory := map[string]any{"skillId": id, "skillName": detail.SkillName, "version": version, "skillSource": source, "entryPath": cloudAgentSkillEntryPath, "files": files,
+			"guidance": "先读取 SKILL.md，再只读取入口明确引用且当前任务需要的参考文件。只能读取 files 中列出的路径；不要重复列目录或猜测路径"}
+		return directory, nil
 	}
 	content := detail.Instruction
 	if args.Path != cloudAgentSkillEntryPath {
@@ -415,18 +463,21 @@ func (s *Service) cloudAgentReadSkillFile(userID string, state *cloudAgentRuntim
 			}
 			return nil, BadAuthRequest(fmt.Sprintf("技能里没有这个可读文件；可读路径：%s。不要猜路径", strings.Join(shown, ", ")))
 		}
-		file, err := s.SkillPackageFile(userID, id, args.Path)
+		file, err := s.skillDomain().SkillDocumentForAgent(userID, id, args.Path)
 		if err != nil {
 			return nil, err
 		}
 		if file.Binary {
 			return nil, BadAuthRequest("不支持读取二进制技能文件")
 		}
-		latest, err := s.SkillDetail(userID, id)
+		latest, err := s.skillDomain().SkillDetailForAgent(userID, id)
 		if err != nil {
 			return nil, err
 		}
-		if !latest.IsAdded || latest.VersionID != version {
+		if latest.IsPaid && !latest.IsUnlocked {
+			return nil, kernel.SkillPurchaseRequired()
+		}
+		if !latest.IsAdded || latest.VersionID != version || !cloudAgentSkillCanUse(state, id, latest.AgentMode) {
 			return nil, creationConflict("技能在读取过程中更新或被卸载，本轮不再读取它")
 		}
 		content = file.Content
@@ -437,8 +488,9 @@ func (s *Service) cloudAgentReadSkillFile(userID string, state *cloudAgentRuntim
 	}
 	if fields, ok := page.(map[string]any); ok {
 		fields["skillId"], fields["skillName"] = id, detail.SkillName
+		fields["skillSource"], fields["contentHash"] = source, detail.ContentHash
 		if args.Path == cloudAgentSkillEntryPath && args.Offset == 0 {
-			fields["guidance"] = "影策读取技能文本。若需执行包内校验脚本，请下载后在本地运行。"
+			fields["guidance"] = "技能文本仅供参考，读取文档不会运行校验脚本。当前会话不能执行技能脚本。"
 		}
 	}
 	if err := s.skillDomain().RecordSkillAgentUse(userID, []string{id}); err != nil {

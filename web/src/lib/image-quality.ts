@@ -1,45 +1,55 @@
-const IMAGE_QUALITY_LABELS: Record<string, string> = {
-    auto: "自动",
-    low: "低",
-    medium: "中",
-    high: "高",
-    xhigh: "超高",
-    max: "最高",
-    "1k": "1K",
-    "2k": "2K",
-    "4k": "4K",
+import { translate } from "@/i18n";
+
+const IMAGE_QUALITY_KEYS: Record<string, string> = {
+    auto: "canvasB.common.auto",
+    low: "create.imageOptions.low",
+    medium: "create.imageOptions.medium",
+    high: "create.audioSettings.choices.high",
+    xhigh: "create.imageOptions.extraHigh",
+    max: "create.audioSettings.choices.max",
 };
 
 export function imageQualityLabel(value: string) {
-    const normalized = String(value || "").trim().toLowerCase();
-    return IMAGE_QUALITY_LABELS[normalized] || value;
+    const normalized = String(value || "")
+        .trim()
+        .toLowerCase();
+    if (Object.hasOwn(IMAGE_QUALITY_KEYS, normalized)) return translate(IMAGE_QUALITY_KEYS[normalized]);
+    return /^(1|1\.5|2|4)k$/.test(normalized) ? normalized.toUpperCase() : value;
 }
 
 export function imageQualityDescription(value: string) {
-    switch (String(value || "").trim().toLowerCase()) {
+    switch (
+        String(value || "")
+            .trim()
+            .toLowerCase()
+    ) {
         case "auto":
-            return "由模型决定";
+            return translate("create.imageOptions.chooseByModel");
         case "low":
-            return "更快生成";
+            return translate("create.imageOptions.fasterGeneration");
         case "medium":
-            return "均衡模式";
+            return translate("create.imageOptions.balanced");
         case "high":
-            return "优先速度";
+            return translate("create.imageOptions.favorSpeed");
         case "xhigh":
-            return "优先质量";
+            return translate("create.imageOptions.favorQuality");
         case "max":
-            return "优先细节";
+            return translate("create.imageOptions.favorDetails");
         case "1k":
-            return "标准清晰度";
+            return translate("create.imageOptions.standardDefinition");
         case "2k":
-            return "更高清晰度";
+            return translate("create.imageOptions.higherDefinition");
         case "4k":
-            return "最高清晰度";
+            return translate("create.imageOptions.highestDefinition");
         default:
-            return "模型支持的质量/分辨率";
+            return translate("create.imageOptions.supportedQuality");
     }
 }
 
 export function isImageResolutionTier(value: string) {
-    return ["1k", "2k", "4k"].includes(String(value || "").trim().toLowerCase());
+    return ["1k", "2k", "4k"].includes(
+        String(value || "")
+            .trim()
+            .toLowerCase(),
+    );
 }

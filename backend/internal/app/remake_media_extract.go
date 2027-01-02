@@ -14,9 +14,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 //go:embed remake_media.py
@@ -30,16 +30,23 @@ const (
 )
 
 type remakePlan struct {
-	DurationMs int64   `json:"durationMs"`
-	FPS        float64 `json:"fps"`
-	Shots      []struct {
-		StartMs int64      `json:"startMs"`
-		EndMs   int64      `json:"endMs"`
-		Frames  [][2]int64 `json:"frames"` // decoder frame, presentation time in ms
-	} `json:"shots"`
+	DurationMs int64            `json:"durationMs"`
+	FPS        float64          `json:"fps"`
+	Shots      []remakePlanShot `json:"shots"`
+	seekMs     int64
+}
+
+type remakePlanShot struct {
+	StartMs int64      `json:"startMs"`
+	EndMs   int64      `json:"endMs"`
+	Frames  [][2]int64 `json:"frames"` // decoder frame, presentation time in ms
 }
 
 func (s *Service) copyRemakeSource(ctx context.Context, userID, resourceID, dir string) error {
+	return s.writeRemakeSource(ctx, userID, resourceID, dir, nil)
+}
+
+func (s *Service) writeRemakeSource(ctx context.Context, userID, resourceID, dir string, input *professionalSource) error {
 	source, body, err := s.OpenResource(userID, resourceID)
 	if err != nil {
 		return err
@@ -51,10 +58,21 @@ func (s *Service) copyRemakeSource(ctx context.Context, userID, resourceID, dir 
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(file, io.LimitReader(body, maxRemakeBytes+1))
+	var dest io.Writer = file
+	hash := sha256.New()
+	if input != nil {
+		dest = io.MultiWriter(file, hash)
+	}
+	n, err := io.Copy(dest, io.LimitReader(body, maxRemakeBytes+1))
 	closeErr := file.Close()
 	if err != nil || n != source.Size || n > maxRemakeBytes {
 		return BadAuthRequest("参考视频读取不完整，请重新上传")
+	}
+	if input != nil {
+		input.SHA256 = fmt.Sprintf("%x", hash.Sum(nil))
+		if source.ContentSHA256 != "" && !strings.EqualFold(input.SHA256, source.ContentSHA256) {
+			return BadAuthRequest("视频内容与已上传的来源不一致，请重新核对")
+		}
 	}
 	return closeErr
 }
@@ -107,11 +125,19 @@ func (l *remakeLog) Write(b []byte) (int, error) {
 }
 
 func decodeRemake(ctx context.Context, dir string, log io.Writer, args ...string) error {
+	return decodeRemakeFrom(ctx, dir, 0, log, args...)
+}
+
+func decodeRemakeFrom(ctx context.Context, dir string, seekMs int64, log io.Writer, args ...string) error {
 	bin, err := renderFfmpegBinary()
 	if err != nil {
 		return NewAppError(503, "后台视频分析需要安装 FFmpeg")
 	}
-	options := []string{"-hide_banner", "-nostdin", "-nostats", "-loglevel", "info", "-protocol_whitelist", "file", "-format_whitelist", remakeFormats, "-threads", "2", "-filter_threads", "1", "-i", "source.mp4", "-map_metadata", "-1", "-sn", "-dn"}
+	options := []string{"-hide_banner", "-nostdin", "-nostats", "-loglevel", "info", "-protocol_whitelist", "file", "-format_whitelist", remakeFormats, "-threads", "2", "-filter_threads", "1"}
+	if seekMs > 0 {
+		options = append(options, "-ss", fmt.Sprintf("%.3f", float64(seekMs)/1000), "-copyts", "-start_at_zero")
+	}
+	options = append(options, "-i", "source.mp4", "-map_metadata", "-1", "-sn", "-dn")
 	cmd := hideCommandWindow(exec.CommandContext(ctx, bin, append(options, args...)...))
 	cmd.Dir = dir
 	cmd.Stderr = log
@@ -128,12 +154,9 @@ func planRemake(ctx context.Context, dir string, duration int64) (*remakePlan, e
 	if err != nil || closeErr != nil {
 		return nil, BadAuthRequest("视频预解码失败，请尝试标准 MP4 文件")
 	}
-	python := "python3"
-	if runtime.GOOS == "windows" {
-		python = "python"
-	}
-	bin, err := exec.LookPath(python)
-	if err != nil {
+	// 与复刻主运行时共用同一受信任解释器配置，不再按 PATH 猜测 python。
+	bin := remakeInterpreter()
+	if bin == "" {
 		return nil, NewAppError(503, "后台视频分析需要安装 Python 3")
 	}
 	cmd := hideCommandWindow(exec.CommandContext(ctx, bin, "-I", "-S", "-B", "-c", remakeMediaScript, strconv.FormatInt(duration, 10)))
@@ -204,7 +227,7 @@ func (s *Service) remakeFrames(ctx context.Context, userID, dir string, plan *re
 	slices.Sort(indices)
 	indices = slices.Compact(indices)
 	filter := "select='" + remakeSelection(indices) + "',scale='min(960,iw)':'min(960,ih)':force_original_aspect_ratio=decrease,format=yuvj420p"
-	if err := decodeRemake(ctx, dir, nil, "-map", "0:v:0", "-an", "-vf", filter, "-vsync", "0", "-frames:v", strconv.Itoa(len(indices)), "-threads", "1", "-q:v", "3", "frame-%04d.jpg"); err != nil {
+	if err := decodeRemakeFrom(ctx, dir, plan.seekMs, nil, "-map", "0:v:0", "-an", "-vf", filter, "-vsync", "0", "-frames:v", strconv.Itoa(len(indices)), "-threads", "1", "-q:v", "3", "frame-%04d.jpg"); err != nil {
 		return nil, BadAuthRequest("关键帧解码失败，请检查视频编码")
 	}
 	ids := make(map[int64]string, len(indices))
@@ -278,13 +301,17 @@ func (s *Service) remakeAudio(ctx context.Context, userID, dir string, extract b
 	return nil
 }
 
-func (s *Service) extractRemakeEvidence(ctx context.Context, userID, resourceID string, audio bool, report func(string)) (*RemakeMediaAnalysis, error) {
+func (s *Service) extractRemakeEvidence(ctx context.Context, userID, resourceID string, audio, professional bool, rendered string, report func(string)) (*RemakeMediaAnalysis, error) {
 	dir, err := os.MkdirTemp("", "yingce-remake-")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	if err = s.copyRemakeSource(ctx, userID, resourceID, dir); err != nil {
+	var input *professionalSource
+	if professional {
+		input = &professionalSource{Audio: audio}
+	}
+	if err = s.writeRemakeSource(ctx, userID, resourceID, dir, input); err != nil {
 		return nil, err
 	}
 	if _, err = renderFfmpegBinary(); err != nil || !mediaProbeAvailable() {
@@ -294,12 +321,25 @@ func (s *Service) extractRemakeEvidence(ctx context.Context, userID, resourceID 
 	if err != nil {
 		return nil, err
 	}
-	report("正在检测镜头变化与时间轴")
-	plan, err := planRemake(ctx, dir, info.DurationMs)
+	var plan *remakePlan
+	var extra *RemakeEnhancement
+	if professional {
+		input.HasAudio = hasAudio
+		report("正在核对专业拆镜、时间轴与安全采样")
+		plan, extra, err = s.planProfessional(ctx, userID, dir, rendered, input)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if plan == nil {
+		report("正在检测镜头变化与时间轴")
+		plan, err = planRemake(ctx, dir, info.DurationMs)
+	}
 	if err != nil {
 		return nil, err
 	}
 	result := &RemakeMediaAnalysis{ResourceID: resourceID, Width: info.Width, Height: info.Height, DurationMs: plan.DurationMs, FPS: plan.FPS, HasAudio: hasAudio, Silences: []remakeSilence{}}
+	result.Enhancement = extra
 	if hasAudio {
 		report("正在分析音轨和静音区间")
 		if err = s.remakeAudio(ctx, userID, dir, audio, result); err != nil {

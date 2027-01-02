@@ -66,13 +66,7 @@ describe("skill runtime", () => {
     });
 
     test("普通生成只加载入口和与当前任务最相关的直接引用文本", async () => {
-        const entry = [
-            "# AI导演",
-            "视频提示词读取 `references/prompt_templates.md`。",
-            "角色资产读取 [角色规则](references/character_assets.md)。",
-            "维护脚本见 `scripts/audit_skill.py`。",
-            "项目模板见 `assets/project-ledger-template.md`。",
-        ].join("\n");
+        const entry = ["# AI导演", "视频提示词读取 `references/prompt_templates.md`。", "角色资产读取 [角色规则](references/character_assets.md)。", "维护脚本见 `scripts/audit_skill.py`。", "项目模板见 `assets/project-ledger-template.md`。"].join("\n");
         const files: SkillPackageFile[] = [
             file("SKILL.md", entry).file,
             file("references/prompt_templates.md", "视频提示词模板正文").file,
@@ -111,6 +105,17 @@ describe("skill runtime", () => {
         expect(result.selectedSkills.map((item) => item.skillId)).toEqual(["director"]);
         expect(result.prompt).toContain('<skill-context skill-id="director"');
         expect(result.metadata.skillIds).toEqual(["director"]);
+    });
+
+    test("技能发布新版本后不混用已选择的旧引用和新版正文", async () => {
+        const selected = skill({ readRef: "selected", version: undefined, versionId: undefined });
+        const runtime = createSkillRuntime({
+            resolveContext: async () => ({
+                entries: [{ skillId: "director", name: "AI导演", readRef: "newer", files: [{ path: "SKILL.md", content: "新版正文" }] }],
+                warnings: [],
+            }),
+        });
+        await expect(runtime.prepare({ profile: "canvas", prompt: "@[skill:director] 开始", skills: [selected] })).rejects.toThrow();
     });
 });
 

@@ -194,7 +194,7 @@ func TestDramaCancelRedoPreservesPreviousSegmentWork(t *testing.T) {
 					}
 				} else {
 					camera := "缓慢推近"
-					if _, err := service.UpdateDramaShot(userID, projectID, detail.Shots[0].ID, UpdateDramaShotRequest{Camera: &camera}); err != nil {
+					if _, err := service.UpdateDramaShot(userID, projectID, detail.Shots[0].ID, UpdateDramaShotRequest{ExpectedUpdatedAt: testDramaShotStamp(t, service, projectID, detail.Shots[0].ID), Camera: &camera}); err != nil {
 						t.Fatal(err)
 					}
 				}

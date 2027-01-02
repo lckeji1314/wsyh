@@ -1,10 +1,12 @@
 package app
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -41,19 +43,8 @@ func applyEpisodeSourceWindows(episode *model.DramaEpisode, chapters []model.Pro
 }
 
 func (r *dramaRun) loadEpisodeSources(episode *model.DramaEpisode) ([]production.Chapter, error) {
-	units, err := r.s.repo.DramaChaptersByIDs(r.project.ID, decodeStringList(episode.ChapterIDsJSON))
-	if err != nil {
-		return nil, err
-	}
-	windows, err := applyEpisodeSourceWindows(episode, units)
-	if err != nil {
-		return nil, err
-	}
-	chapters := dramaSourceChapters(units)
-	for index := range chapters {
-		chapters[index].RevisitReason = strings.TrimSpace(windows[chapters[index].ID].RevisitReason)
-	}
-	return chapters, nil
+	chapters, _, err := r.episodeScriptSources(episode)
+	return chapters, err
 }
 
 func retryInvalidDramaPlan(repo *repository.Repository, row *model.DramaProduction) error {
@@ -67,7 +58,7 @@ func retryInvalidDramaPlan(repo *repository.Repository, row *model.DramaProducti
 	if err != nil || job.Status != model.DramaJobFailed {
 		return err
 	}
-	var payload dramaPlanPayload
+	var payload dramaTextJobPayload
 	if err := json.Unmarshal([]byte(job.PayloadJSON), &payload); err != nil {
 		return err
 	}
@@ -79,4 +70,58 @@ func retryInvalidDramaPlan(repo *repository.Repository, row *model.DramaProducti
 	job.StartedAt, job.FinishedAt = nil, nil
 	job.Attempt++
 	return repo.BindDramaJobTask(job, model.DramaJobFailed, previousTask)
+}
+
+// 使用读取实际提示词素材的同一批行生成原文版本，覆盖读取原文与任务建档之间的编辑。
+func (r *dramaRun) episodeScriptSources(episode *model.DramaEpisode) ([]production.Chapter, string, error) {
+	ids := decodeStringList(episode.ChapterIDsJSON)
+	units, err := r.s.repo.DramaChaptersByIDs(r.project.ID, ids)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(ids) != len(units) {
+		return nil, "", errors.New("分集引用的原文章节已变化，请重新核对取材")
+	}
+	windows, err := applyEpisodeSourceWindows(episode, units)
+	if err != nil {
+		return nil, "", err
+	}
+	chapters := dramaSourceChapters(units)
+	for index := range chapters {
+		chapters[index].RevisitReason = strings.TrimSpace(windows[chapters[index].ID].RevisitReason)
+	}
+	return chapters, dramaScriptSourceHash(units), nil
+}
+
+func dramaScriptSourceHash(units []model.ProjectUnit) string {
+	digest := sha256.New()
+	for _, unit := range units {
+		fmt.Fprintf(digest, "%q:%d:%d\n", unit.ID, unit.Position, unit.UpdatedAt.UnixNano())
+	}
+	return fmt.Sprintf("%x", digest.Sum(nil))
+}
+
+// 写入正式分镜前再次在事务内锁住本集章节，避免校验通过后才发生编辑。
+func checkDramaScriptSource(repo *repository.Repository, episode *model.DramaEpisode, expected string, createdAt time.Time, lock bool) error {
+	ids := decodeStringList(episode.ChapterIDsJSON)
+	units, err := repo.DramaScriptSourceVersions(episode.ProjectID, ids, lock)
+	if err != nil {
+		return &dramaSyncDeferred{err: err}
+	}
+	changed := len(units) != len(ids)
+	if expected != "" {
+		changed = changed || dramaScriptSourceHash(units) != expected
+	} else {
+		// 旧任务没有章节版本，沿用原任务时间戳检查。
+		for _, unit := range units {
+			if unit.UpdatedAt.After(createdAt) {
+				changed = true
+				break
+			}
+		}
+	}
+	if changed {
+		return &dramaResultIssue{message: "原文已修改，无法沿用已有分镜，请确认后重新改编本集"}
+	}
+	return nil
 }

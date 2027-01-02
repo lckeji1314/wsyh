@@ -206,6 +206,18 @@ func readMigrationPage[T any](db *gorm.DB, primaryKey string, fields []*schema.F
 	return rows, next, nil
 }
 
+// A database copy preserves checkpoints, not the source process's permission
+// to execute them. Normalize only source rows; a non-empty target lease must
+// still fail verification rather than being silently rewritten.
+func clearCopiedRunnerClaims(rows any) {
+	if runs, ok := rows.([]model.CloudAgentExecution); ok {
+		for i := range runs {
+			runs[i].RunnerToken = ""
+			runs[i].RunnerExpiresAt = 0
+		}
+	}
+}
+
 func copyMigrationRows[T any](source, target *gorm.DB, tableName, primaryKey string, fields []*schema.Field) error {
 	var cursor []any
 	for {
@@ -216,6 +228,7 @@ func copyMigrationRows[T any](source, target *gorm.DB, tableName, primaryKey str
 		if len(rows) == 0 {
 			return nil
 		}
+		clearCopiedRunnerClaims(rows)
 		if err := validateExplicitStringLengths(source, tableName, rows); err != nil {
 			return err
 		}
@@ -237,6 +250,7 @@ func verifyMigrationRows[T any](source, target *gorm.DB, primaryKey string, fiel
 		if err != nil {
 			return 0, err
 		}
+		clearCopiedRunnerClaims(sourceRows)
 		targetRows, _, err := readMigrationPage[T](target, primaryKey, fields, cursor, migrationBatchSize)
 		if err != nil {
 			return 0, err
@@ -458,6 +472,14 @@ func migrations() []tableMigration {
 		migrateTable[model.DramaTake]("drama_takes"),
 		migrateTable[model.DramaSegment]("drama_segments"),
 		migrateTable[model.DramaJob]("drama_jobs"),
+		migrateTable[model.DramaStoryFact]("drama_story_facts"),
+		migrateTable[model.DramaStoryFactVersion]("drama_story_fact_versions"),
+		migrateTable[model.DramaQualityReport]("drama_quality_reports"),
+		migrateTable[model.DramaDependencySnapshot]("drama_dependency_snapshots"),
+		migrateTable[model.DramaPreflightReview]("drama_preflight_reviews"),
+		migrateTable[model.DramaRenderState]("drama_render_states"),
+		migrateTable[model.DramaRetake]("drama_retakes"),
+		migrateTable[model.DramaVoiceBatchLine]("drama_voice_batch_lines"),
 		migrateTable[model.AuthSession]("auth_sessions"),
 		migrateTable[model.UserTOTP]("user_totps"),
 		migrateTable[model.TOTPChallenge]("totp_challenges"),
@@ -537,7 +559,13 @@ func migrations() []tableMigration {
 		migrateTable[model.SkillVersion]("skill_versions"),
 		migrateTable[model.SkillFile]("skill_files"),
 		migrateTable[model.UserSkillState]("user_skill_states"),
+		migrateTable[model.SkillEntitlement]("skill_entitlements"),
 		migrateTable[model.BuiltinSkillTombstone]("builtin_skill_tombstones"),
+		migrateTable[model.SkillUpdateCandidate]("skill_update_candidates"),
+		migrateTable[model.AdminNotification]("admin_notifications"),
+		migrateTable[model.SkillScriptApproval]("skill_script_approvals"),
+		migrateTable[model.SkillScriptRun]("skill_script_runs"),
+		migrateTable[model.QualityIssue]("quality_issues"),
 		migrateTable[model.ResourceObject]("resource_objects"),
 		migrateTable[model.Resource]("resources"),
 		migrateTable[model.ResourceObjectPin]("resource_object_pins"),
@@ -559,6 +587,18 @@ func migrations() []tableMigration {
 		migrateTable[model.StyleProfile]("style_profiles"),
 		migrateTable[model.EcommerceProject]("ecommerce_projects"),
 		migrateTable[model.EcommerceRound]("ecommerce_rounds"),
+		migrateTable[model.EcommerceQualityReview]("ecommerce_quality_reviews"),
+		migrateTable[model.EcommerceDeliverable]("ecommerce_deliverables"),
+		migrateTable[model.EcommerceBatch]("ecommerce_batches"),
+		migrateTable[model.EcommerceBatchItem]("ecommerce_batch_items"),
+		migrateTable[model.EcommerceBatchResource]("ecommerce_batch_resources"),
+		migrateTable[model.EcommercePlanningAdmission]("ecommerce_planning_admissions"),
+		migrateTable[model.EcommerceQualityDecision]("ecommerce_quality_decisions"),
+		migrateTable[model.EcommerceDeliverySelection]("ecommerce_delivery_selections"),
+		migrateTable[model.EcommerceVideoQualityReview]("ecommerce_video_quality_reviews"),
+		migrateTable[model.EcommercePlanningTarget]("ecommerce_planning_targets"),
+		migrateTable[model.EcommerceQueue]("ecommerce_queues"),
+		migrateTable[model.EcommerceQueueItem]("ecommerce_queue_items"),
 		migrateTable[model.EcommerceKnowledgeSource]("ecommerce_knowledge_sources"),
 		migrateTable[model.EcommerceKnowledgeEntry]("ecommerce_knowledge_entries"),
 		migrateTable[model.EcommerceCreativeRecommendation]("ecommerce_creative_recommendations"),
@@ -623,6 +663,10 @@ func migrations() []tableMigration {
 		migrateTable[model.AgentMemoryRevision]("agent_memory_revisions"),
 		migrateTable[model.AgentMemoryDocument]("agent_memory_documents"),
 		migrateTable[model.AgentMemoryDocumentRevision]("agent_memory_document_revisions"),
+		migrateTable[model.AgentProjectMemory]("agent_project_memories"),
+		migrateTable[model.AgentProjectMemoryRevision]("agent_project_memory_revisions"),
+		migrateTable[model.AgentProduction]("agent_productions"),
+		migrateTable[model.AgentProductionBinding]("agent_production_bindings"),
 		migrateTable[model.AgentStorageUsage]("agent_storage_usages"),
 		migrateTable[model.BridgeDevice]("bridge_devices"),
 		migrateTable[model.BridgePairingSession]("bridge_pairing_sessions"),

@@ -241,7 +241,7 @@ func TestDramaRegeneratedVideoAfterEarlierShotDeletion(t *testing.T) {
 				}
 			case "edit-own":
 				action := "new action after submission"
-				if _, err := svc.UpdateDramaShot("usr-drama", project, shots[2].ID, UpdateDramaShotRequest{Action: &action}); err != nil {
+				if _, err := svc.UpdateDramaShot("usr-drama", project, shots[2].ID, UpdateDramaShotRequest{ExpectedUpdatedAt: testDramaShotStamp(t, svc, project, shots[2].ID), Action: &action}); err != nil {
 					t.Fatal(err)
 				}
 			}

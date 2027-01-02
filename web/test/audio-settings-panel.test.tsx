@@ -87,6 +87,10 @@ describe("canvas audio settings", () => {
         };
         const html = renderToStaticMarkup(<AudioSettingsPanel config={declared} theme={theme} onConfigChange={() => {}} />);
         expect(html).toContain("添加台词");
+        expect(html).toContain('class="media-settings-panel-title"');
+        expect(html).toContain('<legend class="image-param-title">');
+        expect(html).toMatch(/class="image-param-header media-switch-row"><label[^>]*>[^<]+<\/label><button[^>]*role="switch"[^>]*aria-checked="false"/);
+        expect(html).toContain('class="audio-settings-more"');
         expect(html).toContain('aria-label="第 1 句音色 ID"');
         expect(html).toContain("Rachel");
         expect(html).toContain("更多参数");
@@ -96,6 +100,10 @@ describe("canvas audio settings", () => {
         const invalid = renderToStaticMarkup(<AudioSettingsPanel config={{ ...declared, audioParameters: "{" }} theme={theme} onConfigChange={() => {}} />);
         expect(invalid).toContain("JSON 格式不正确");
         expect(invalid).toContain("修正音频参数 JSON");
+        expect(invalid).toMatch(/<button[^>]*role="switch"[^>]*disabled/);
+        const embedded = renderToStaticMarkup(<AudioSettingsPanel config={declared} theme={theme} showTitle={false} onConfigChange={() => {}} />);
+        expect(embedded).not.toContain("media-settings-panel-title");
+        expect(embedded).toContain('class="image-param-title"');
     });
     test("stale voice bindings remain recoverable without crashing", () => {
         const html = renderToStaticMarkup(
@@ -132,6 +140,7 @@ describe("canvas audio settings", () => {
         const html = renderToStaticMarkup(<AudioSettingsPanel config={config} theme={theme} onConfigChange={() => {}} />);
         expect(html).toContain('aria-label="豆包音色 ID"');
         expect(html).toContain("豆包提示词写法");
+        expect(html.match(/<legend class="image-param-title">/g)).toHaveLength(3);
         expect(html).toContain("@Audio1");
         expect(html).toContain("1x 为正常语速");
         expect(html).not.toContain('aria-label="声音指令"');

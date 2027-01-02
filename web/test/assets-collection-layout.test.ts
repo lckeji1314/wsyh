@@ -27,13 +27,14 @@ describe("asset library filtering", () => {
 });
 
 describe("wallet history pagination", () => {
-    test("pins ledger pagination to the history panel footer", () => {
+    test("keeps ledger pagination in the full page scroll flow", () => {
         const modal = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-wallet-modal.tsx"), "utf8");
         const css = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
         expect(modal).toContain("workspace-wallet-history-scroll");
         expect(modal).toContain("workspace-wallet-pagination");
         expect(modal).not.toContain("wallet.total > 20");
-        expect(css).toMatch(/\.workspace-wallet-content\.is-history\s*\{[^}]*overflow:\s*hidden/s);
+        expect(css).toMatch(/\.workspace-wallet-shell\s*\{[^}]*overflow-y:\s*auto/s);
+        expect(css).not.toMatch(/\.workspace-wallet-history-scroll\s*\{[^}]*overflow(?:-y)?:\s*(?:scroll|auto)/s);
         expect(css).toMatch(/\.workspace-wallet-pagination\s*\{[^}]*margin-top:\s*auto/s);
     });
 });

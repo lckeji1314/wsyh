@@ -1,46 +1,33 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
-import bannerAssetsUrl from "@/assets/create-showcase/banner-assets.webp";
-import bannerCanvasUrl from "@/assets/create-showcase/banner-canvas.webp";
-import bannerDramaUrl from "@/assets/create-showcase/banner-drama.webp";
-import bannerEcommerceUrl from "@/assets/create-showcase/banner-ecommerce.webp";
-import bannerSkillsUrl from "@/assets/create-showcase/banner-skills.webp";
-import thumbCanvasUrl from "@/assets/create-showcase/thumb-canvas.webp";
-import thumbDramaUrl from "@/assets/create-showcase/thumb-drama.webp";
-import thumbEcommerceUrl from "@/assets/create-showcase/thumb-ecommerce.webp";
-import thumbSkillsUrl from "@/assets/create-showcase/thumb-skills.webp";
-import thumbStoryboardUrl from "@/assets/create-showcase/thumb-storyboard.webp";
-import thumbVideoUrl from "@/assets/create-showcase/thumb-video.webp";
-import { canPrefetchWorkspace, preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
+import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { workspacePath } from "@/lib/workspace-routes";
 import { useUserStore } from "@/stores/use-user-store";
 import type { CreationMode } from "./creation-assets";
 import "./creation-feature-showcase.css";
 
-type ShowcaseBanner = {
-    id: "drama" | "canvas" | "ecommerce" | "skills" | "assets";
-    imageUrl: string;
-    title: string;
-    subtitle: string;
-    label: string;
-    to?: string;
-    fallbackMode?: CreationMode;
+type ShowcasePhoto = {
+    src: string;
+    objectPosition?: string;
 };
 
-type ShowcaseCard = {
+type ShowcaseToolCard = {
     id: string;
-    thumbUrl: string;
-    tone: "cinema" | "emerald" | "amber" | "neutral";
     title: string;
     subtitle: string;
-    badge?: "hot" | "new";
-    badgeLabel?: string;
+    media: { kind: "single"; photo: ShowcasePhoto } | { kind: "diptych"; left: ShowcasePhoto; right: ShowcasePhoto };
     to?: string;
     mode?: CreationMode;
     promptSeed?: string;
+};
+
+type ShowcaseHeroSlide = {
+    id: string;
+    src: string;
+    objectPosition: string;
 };
 
 export type CreationFeatureShowcaseProps = {
@@ -49,171 +36,92 @@ export type CreationFeatureShowcaseProps = {
     onQuickStart: (mode: CreationMode, promptSeed?: string) => void;
 };
 
+const showcaseAsset = (file: string) => `${import.meta.env.BASE_URL}images/showcase/${file}`;
+
+const HERO_SLIDES: ShowcaseHeroSlide[] = [
+    { id: "drama-night-street", src: showcaseAsset("drama-hero-1.webp"), objectPosition: "62% 28%" },
+    { id: "drama-rain-window", src: showcaseAsset("drama-hero-2.webp"), objectPosition: "52% 22%" },
+];
+
+function ShowcaseImage({ src, objectPosition, eager = false }: { src: string; objectPosition?: string; eager?: boolean }) {
+    const [failed, setFailed] = useState(false);
+    if (failed) return <span className="creation-showcase-img-fallback" aria-hidden="true" />;
+
+    return <img src={src} alt="" aria-hidden="true" loading={eager ? "eager" : "lazy"} decoding="async" draggable={false} style={objectPosition ? { objectPosition } : undefined} className="creation-showcase-img" onError={() => setFailed(true)} />;
+}
+
 export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQuickStart }: CreationFeatureShowcaseProps) {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const features = useUserStore((state) => state.features);
+    const [heroIndex, setHeroIndex] = useState(0);
 
-    const banners = useMemo<ShowcaseBanner[]>(
-        () => [
-            ...(features.shortDramaEnabled
-                ? [
-                      {
-                          id: "drama" as const,
-                          imageUrl: bannerDramaUrl,
-                          title: t("create.empty.showcase.banners.dramaTitle"),
-                          subtitle: t("create.empty.showcase.banners.dramaSubtitle"),
-                          label: t("create.empty.showcase.banners.drama"),
-                          to: "/projects",
-                      },
-                  ]
-                : []),
-            {
-                id: "canvas",
-                imageUrl: bannerCanvasUrl,
-                title: t("create.empty.showcase.banners.canvasTitle"),
-                subtitle: t("create.empty.showcase.banners.canvasSubtitle"),
-                label: t("create.empty.showcase.banners.canvas"),
-                to: "/canvas",
-            },
-            {
-                id: "ecommerce",
-                imageUrl: bannerEcommerceUrl,
-                title: t("create.empty.showcase.banners.ecommerceTitle"),
-                subtitle: t("create.empty.showcase.banners.ecommerceSubtitle"),
-                label: t("create.empty.showcase.banners.ecommerce"),
-                to: features.ecommerceEnabled ? "/ecommerce" : undefined,
-                fallbackMode: "image",
-            },
-            {
-                id: "skills",
-                imageUrl: bannerSkillsUrl,
-                title: t("create.empty.showcase.banners.skillsTitle"),
-                subtitle: t("create.empty.showcase.banners.skillsSubtitle"),
-                label: t("create.empty.showcase.banners.skills"),
-                to: "/skills",
-            },
-            {
-                id: "assets",
-                imageUrl: bannerAssetsUrl,
-                title: t("create.empty.showcase.banners.assetsTitle"),
-                subtitle: t("create.empty.showcase.banners.assetsSubtitle"),
-                label: t("create.empty.showcase.banners.assets"),
-                to: "/assets",
-            },
-        ],
-        [features.ecommerceEnabled, features.shortDramaEnabled, t],
-    );
-
-    const cards = useMemo<ShowcaseCard[]>(() => {
-        const items: ShowcaseCard[] = [];
+    const heroEntry = useMemo(() => {
         if (features.shortDramaEnabled) {
-            items.push({
-                id: "drama-studio",
-                thumbUrl: thumbDramaUrl,
-                tone: "cinema",
-                badge: "new",
-                badgeLabel: "New",
+            return {
+                id: "drama",
                 title: t("create.empty.showcase.cards.dramaTitle"),
-                subtitle: t("create.empty.showcase.cards.dramaSubtitle"),
+                subtitle: t("create.empty.showcase.banners.dramaSubtitle"),
                 to: "/projects",
-            });
-        } else {
-            items.push({
-                id: "asset-vault",
-                thumbUrl: thumbDramaUrl,
-                tone: "neutral",
-                title: t("create.empty.showcase.cards.assetsTitle"),
-                subtitle: t("create.empty.showcase.cards.assetsSubtitle"),
-                to: "/assets",
-            });
+            };
         }
-
-        items.push({
-            id: "infinite-canvas",
-            thumbUrl: thumbCanvasUrl,
-            tone: "emerald",
-            title: t("create.empty.showcase.cards.canvasTitle"),
-            subtitle: t("create.empty.showcase.cards.canvasSubtitle"),
-            to: "/canvas",
-        });
-
-        if (features.ecommerceEnabled) {
-            items.push({
-                id: "ecommerce-agent",
-                thumbUrl: thumbEcommerceUrl,
-                tone: "amber",
-                badge: "hot",
-                badgeLabel: "Hot",
-                title: t("create.empty.showcase.cards.ecommerceTitle"),
-                subtitle: t("create.empty.showcase.cards.ecommerceSubtitle"),
-                to: "/ecommerce",
-            });
-        } else {
-            items.push({
-                id: "image",
-                thumbUrl: thumbEcommerceUrl,
-                tone: "neutral",
-                title: t("create.empty.showcase.cards.imageTitle"),
-                subtitle: t("create.empty.showcase.cards.imageSubtitle"),
-                mode: "image",
-            });
-        }
-
-        items.push({
-            id: "storyboard-breakdown",
-            thumbUrl: thumbStoryboardUrl,
-            tone: "neutral",
+        return {
+            id: "storyboard",
             title: t("create.empty.showcase.cards.storyboardTitle"),
             subtitle: t("create.empty.showcase.cards.storyboardSubtitle"),
-            to: features.shortDramaEnabled ? "/projects/new" : undefined,
-            mode: "text",
+            mode: "text" as CreationMode,
             promptSeed: t("create.empty.showcase.cards.storyboardSeed"),
-        });
-
-        const productVideo = features.ecommerceEnabled && features.ecommerceVideoEnabled;
-        items.push({
-            id: "video",
-            thumbUrl: thumbVideoUrl,
-            tone: "neutral",
-            badge: "hot",
-            badgeLabel: "Hot",
-            title: productVideo ? t("create.empty.showcase.cards.productVideoTitle") : t("create.empty.showcase.cards.videoTitle"),
-            subtitle: t("create.empty.showcase.cards.videoSubtitle"),
-            to: productVideo ? "/ecommerce?mode=video" : undefined,
-            mode: "video",
-        });
-
-        items.push({
-            id: "skills-workshop",
-            thumbUrl: thumbSkillsUrl,
-            tone: "neutral",
-            title: t("create.empty.showcase.cards.skillsTitle"),
-            subtitle: t("create.empty.showcase.cards.skillsSubtitle"),
-            to: "/skills",
-        });
-
-        return items;
-    }, [features.ecommerceEnabled, features.ecommerceVideoEnabled, features.shortDramaEnabled, t]);
-
-    const [activeIndex, setActiveIndex] = useState(0);
-    const [warmedSlides, setWarmedSlides] = useState(false);
-
-    const safeIndex = banners.length ? activeIndex % banners.length : 0;
-    const currentBanner = banners[safeIndex];
-
-    useEffect(() => {
-        if (warmedSlides || banners.length <= 1 || !canPrefetchWorkspace()) return;
-        const warm = () => {
-            if (canPrefetchWorkspace()) setWarmedSlides(true);
         };
-        if (typeof window.requestIdleCallback === "function") {
-            const handle = window.requestIdleCallback(warm, { timeout: 1800 });
-            return () => window.cancelIdleCallback(handle);
-        }
-        const timer = window.setTimeout(warm, 1200);
-        return () => window.clearTimeout(timer);
-    }, [banners.length, warmedSlides]);
+    }, [features.shortDramaEnabled, t]);
+
+    const toolCards = useMemo<ShowcaseToolCard[]>(() => {
+        const commerceCard: ShowcaseToolCard = features.ecommerceEnabled
+            ? {
+                  id: "ecommerce",
+                  title: t("create.empty.showcase.cards.ecommerceTitle"),
+                  subtitle: t("create.empty.showcase.cards.ecommerceSubtitle"),
+                  media: { kind: "single", photo: { src: showcaseAsset("ecommerce.webp"), objectPosition: "56% 48%" } },
+                  to: "/ecommerce",
+              }
+            : {
+                  id: "image",
+                  title: t("create.empty.showcase.cards.imageTitle"),
+                  subtitle: t("create.empty.showcase.cards.imageSubtitle"),
+                  media: { kind: "single", photo: { src: showcaseAsset("ecommerce.webp"), objectPosition: "56% 48%" } },
+                  mode: "image",
+              };
+
+        return [
+            {
+                id: "canvas",
+                title: t("create.empty.showcase.cards.canvasTitle"),
+                subtitle: t("create.empty.showcase.cards.canvasSubtitle"),
+                media: { kind: "single", photo: { src: showcaseAsset("canvas.webp"), objectPosition: "50% 56%" } },
+                to: "/canvas",
+            },
+            commerceCard,
+            {
+                id: "digital-human",
+                title: t("create.empty.showcase.cards.digitalHumanTitle"),
+                subtitle: t("create.empty.showcase.cards.digitalHumanSubtitle"),
+                media: { kind: "single", photo: { src: showcaseAsset("digital-human.webp"), objectPosition: "58% 24%" } },
+                to: "/digital-human",
+            },
+            {
+                id: "remake-studio",
+                title: t("create.empty.showcase.cards.remakeTitle"),
+                subtitle: t("create.empty.showcase.cards.remakeSubtitle"),
+                media: {
+                    kind: "diptych",
+                    left: { src: showcaseAsset("remake-a.webp"), objectPosition: "34% 40%" },
+                    right: { src: showcaseAsset("remake-b.webp"), objectPosition: "66% 36%" },
+                },
+                to: "/remake",
+            },
+        ];
+    }, [features.ecommerceEnabled, t]);
+
+    const activeSlide = HERO_SLIDES[heroIndex] ?? HERO_SLIDES[0];
 
     const warmDestination = (to?: string) => {
         if (to) preloadWorkspaceRoute(to);
@@ -231,103 +139,80 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
         }
     };
 
-    const stepSlide = (delta: -1 | 1) => {
-        if (banners.length <= 1) return;
-        setActiveIndex((index) => (index + delta + banners.length) % banners.length);
-    };
-
-    const handleCarouselKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-        if (banners.length <= 1) return;
-        if (event.key === "ArrowLeft") {
-            event.preventDefault();
-            stepSlide(-1);
-        } else if (event.key === "ArrowRight") {
-            event.preventDefault();
-            stepSlide(1);
-        }
+    const stepHero = (delta: number) => {
+        setHeroIndex((current) => (current + delta + HERO_SLIDES.length) % HERO_SLIDES.length);
     };
 
     return (
         <section className="creation-feature-showcase" aria-label={t("create.empty.showcase.regionLabel")}>
-            {currentBanner ? (
-                <div
-                    className="creation-showcase-carousel"
-                    onMouseEnter={() => {
-                        if (canPrefetchWorkspace()) setWarmedSlides(true);
-                        warmDestination(currentBanner.to);
-                    }}
-                    onFocusCapture={() => {
-                        if (canPrefetchWorkspace()) setWarmedSlides(true);
-                        warmDestination(currentBanner.to);
-                    }}
-                    onKeyDown={handleCarouselKeyDown}
-                >
-                    <button type="button" className="creation-showcase-banner-trigger" disabled={disabled} aria-label={currentBanner.label} onClick={() => openDestination(currentBanner.to, currentBanner.fallbackMode)}>
-                        <span className="creation-showcase-slides" aria-live="off">
-                            {banners.map((banner, index) => {
-                                const isCurrent = index === safeIndex;
-                                const shouldLoad = isCurrent || warmedSlides;
-                                return (
-                                    <img
-                                        key={banner.id}
-                                        src={shouldLoad ? banner.imageUrl : undefined}
-                                        alt=""
-                                        decoding="async"
-                                        loading={index === 0 ? "eager" : "lazy"}
-                                        data-active={isCurrent || undefined}
-                                        aria-hidden={!isCurrent}
-                                        className="creation-showcase-slide-image"
-                                    />
-                                );
-                            })}
-                        </span>
-                        <span className="creation-showcase-banner-scrim" aria-hidden="true" />
-                        <span key={currentBanner.id} className="creation-showcase-banner-copy" aria-hidden="true">
-                            <strong>{currentBanner.title}</strong>
-                            <small>{currentBanner.subtitle}</small>
-                        </span>
-                    </button>
-
-                    {banners.length > 1 ? (
-                        <div className="creation-showcase-controls">
-                            <div className="creation-showcase-arrows">
-                                <button type="button" className="creation-showcase-arrow" aria-label={t("create.empty.showcase.previousSlide")} disabled={disabled} onClick={() => stepSlide(-1)}>
-                                    <ChevronLeft aria-hidden="true" />
-                                </button>
-                                <button type="button" className="creation-showcase-arrow" aria-label={t("create.empty.showcase.nextSlide")} disabled={disabled} onClick={() => stepSlide(1)}>
-                                    <ChevronRight aria-hidden="true" />
-                                </button>
-                            </div>
-                        </div>
-                    ) : null}
-                </div>
-            ) : null}
-
-            <div className="creation-showcase-matrix" role="list">
-                {cards.map((card) => (
+            <div className="creation-showcase-bento">
+                <div className="creation-showcase-hero" data-card-id={heroEntry.id}>
                     <button
-                        key={card.id}
                         type="button"
-                        role="listitem"
                         disabled={disabled}
-                        data-tone={card.tone}
-                        className="creation-showcase-card"
-                        onPointerEnter={() => warmDestination(card.to)}
-                        onFocus={() => warmDestination(card.to)}
-                        onClick={() => openDestination(card.to, card.mode, card.promptSeed)}
+                        className="creation-showcase-hero-trigger"
+                        onPointerEnter={() => warmDestination(heroEntry.to)}
+                        onFocus={() => warmDestination(heroEntry.to)}
+                        onClick={() => openDestination(heroEntry.to, heroEntry.mode, heroEntry.promptSeed)}
                     >
-                        <span className="creation-showcase-thumb" aria-hidden="true">
-                            <img src={card.thumbUrl} alt="" loading="lazy" decoding="async" />
+                        <span className="creation-showcase-hero-media" aria-hidden="true">
+                            <ShowcaseImage key={activeSlide.id} src={activeSlide.src} objectPosition={activeSlide.objectPosition} eager />
+                            <span className="creation-showcase-hero-scrim" />
                         </span>
-                        <span className="creation-showcase-card-body">
-                            <span className="creation-showcase-card-title-row">
-                                <strong className="creation-showcase-card-title">{card.title}</strong>
-                                {card.badge ? <em className={`creation-showcase-badge is-${card.badge}`}>{card.badgeLabel}</em> : null}
-                            </span>
-                            <small className="creation-showcase-card-subtitle">{card.subtitle}</small>
+                        <span className="creation-showcase-hero-copy">
+                            <span className="creation-showcase-hero-title">{heroEntry.title}</span>
+                            <span className="creation-showcase-hero-subtitle">{heroEntry.subtitle}</span>
                         </span>
                     </button>
-                ))}
+                    <div className="creation-showcase-hero-controls" role="group" aria-label={t("create.empty.showcase.regionLabel")}>
+                        <button type="button" className="creation-showcase-hero-step" disabled={disabled} aria-label={t("create.empty.showcase.previousSlide")} onClick={() => stepHero(-1)}>
+                            <ChevronLeft strokeWidth={2} aria-hidden="true" />
+                        </button>
+                        <button type="button" className="creation-showcase-hero-step" disabled={disabled} aria-label={t("create.empty.showcase.nextSlide")} onClick={() => stepHero(1)}>
+                            <ChevronRight strokeWidth={2} aria-hidden="true" />
+                        </button>
+                    </div>
+                </div>
+
+                <div className="creation-showcase-tools" role="list">
+                    {toolCards.map((card) => (
+                        <button
+                            key={card.id}
+                            type="button"
+                            role="listitem"
+                            disabled={disabled}
+                            className="creation-showcase-card"
+                            data-card-id={card.id}
+                            onPointerEnter={() => warmDestination(card.to)}
+                            onFocus={() => warmDestination(card.to)}
+                            onClick={() => openDestination(card.to, card.mode, card.promptSeed)}
+                        >
+                            <span className={`creation-showcase-thumb${card.media.kind === "diptych" ? " is-diptych" : ""}`} aria-hidden="true">
+                                {card.media.kind === "diptych" ? (
+                                    <>
+                                        <span className="creation-showcase-thumb-pane">
+                                            <ShowcaseImage src={card.media.left.src} objectPosition={card.media.left.objectPosition} />
+                                        </span>
+                                        <span className="creation-showcase-thumb-pane">
+                                            <ShowcaseImage src={card.media.right.src} objectPosition={card.media.right.objectPosition} />
+                                        </span>
+                                    </>
+                                ) : (
+                                    <ShowcaseImage src={card.media.photo.src} objectPosition={card.media.photo.objectPosition} />
+                                )}
+                            </span>
+                            <span className="creation-showcase-copy">
+                                <span className="creation-showcase-title-row">
+                                    <span className="creation-showcase-title">{card.title}</span>
+                                    <span className="creation-showcase-arrow" aria-hidden="true">
+                                        <ArrowUpRight strokeWidth={1.75} />
+                                    </span>
+                                </span>
+                                <span className="creation-showcase-subtitle">{card.subtitle}</span>
+                            </span>
+                        </button>
+                    ))}
+                </div>
             </div>
         </section>
     );

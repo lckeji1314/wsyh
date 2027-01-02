@@ -1,6 +1,6 @@
 import { Euler, Quaternion } from "three";
 
-import { interpolatePrevisBoneRotation, interpolatePrevisKeyframeLift, interpolatePrevisTransform, resolvePrevisKeyframeProgress } from "@/lib/canvas/previs/previs-scene";
+import { interpolatePrevisBoneRotation, interpolatePrevisKeyframeLift, interpolatePrevisTransform, previsKeyframeIndex, resolvePrevisKeyframeProgress } from "@/lib/canvas/previs/previs-scene";
 import { evaluatePrevisTravel, previsTravelGaitRun, previsTravelPose, previsTravelSuppressesGait } from "@/lib/canvas/previs/previs-travel";
 import type { PrevisActorMotion, PrevisHumanoidBone, PrevisKeyframe, PrevisMotionId, PrevisObject, PrevisPose, PrevisQuat } from "@/types/previs";
 
@@ -331,27 +331,30 @@ export function previsMotionWeight(motion: Pick<PrevisActorMotion, "start" | "du
     return Math.min(1, local / fade, (motion.duration - local) / fade);
 }
 
-/**
- * 按位移累计路程：关键帧之间位置是 lerp(a, b, easing(progress))，
- * 段内路程 = |b-a|·easing(progress)，因此可以精确累计，不需要逐帧积分。
- */
+// 场景编辑使用不可变数组。累计里程只算一次，速度差分和步态相位可共用。
+const gaitTracks = new WeakMap<PrevisKeyframe[], { sorted: PrevisKeyframe[]; distances: Float64Array }>();
 export function previsTravelledDistance(keyframes: PrevisKeyframe[], time: number) {
-    const sorted = keyframes.filter((item) => Number.isFinite(item.time)).toSorted((a, b) => a.time - b.time);
-    let distance = 0;
-    for (let index = 1; index < sorted.length; index += 1) {
-        const previous = sorted[index - 1];
-        const next = sorted[index];
-        const [ax, , az] = previous.transform.position;
-        const [bx, , bz] = next.transform.position;
-        const length = Math.hypot(bx - ax, bz - az);
-        if (time >= next.time) {
-            distance += length;
-            continue;
+    if (keyframes.length < 2) return 0;
+    let track = gaitTracks.get(keyframes);
+    if (!track) {
+        const sorted = keyframes.filter((item) => Number.isFinite(item.time)).toSorted((a, b) => a.time - b.time);
+        const distances = new Float64Array(sorted.length);
+        for (let i = 1; i < sorted.length; i++) {
+            const [ax, , az] = sorted[i - 1].transform.position;
+            const [bx, , bz] = sorted[i].transform.position;
+            distances[i] = distances[i - 1] + Math.hypot(bx - ax, bz - az);
         }
-        if (time > previous.time) distance += length * resolvePrevisKeyframeProgress((time - previous.time) / Math.max(next.time - previous.time, 1e-3), previous.easing);
-        break;
+        track = { sorted, distances };
+        gaitTracks.set(keyframes, track);
     }
-    return distance;
+    const { sorted, distances } = track;
+    const index = previsKeyframeIndex(sorted, time);
+    if (index < 0) return 0;
+    const previous = sorted[index],
+        next = sorted[index + 1];
+    if (!next || time === previous.time) return distances[index];
+    const progress = resolvePrevisKeyframeProgress((time - previous.time) / Math.max(next.time - previous.time, 1e-3), previous.easing, previous.timeBezier);
+    return distances[index] + (distances[index + 1] - distances[index]) * progress;
 }
 
 /** 瞬时水平速度（m/s）。 */

@@ -25,6 +25,7 @@ const (
 
 	defaultSiteBrandName = "万世映画"
 	defaultSiteIcon      = "/logo.webp"
+	defaultSiteDarkIcon  = "/logo-dark.webp"
 )
 
 // indexTemplate 缓存构建产物 index.html，并依据 mtime/size 变化重载：
@@ -132,7 +133,6 @@ type siteMetadata struct {
 	description  string
 	keywords     string
 	siteName     string
-	themeColor   string
 	iconRevision string
 }
 
@@ -143,7 +143,6 @@ func renderSiteMetadata(origin string, path string, appearance *service.PublicAp
 		meta.description = strings.TrimSpace(appearance.SEODescription)
 		meta.keywords = strings.TrimSpace(appearance.SEOKeywords)
 		meta.siteName = strings.TrimSpace(appearance.BrandName)
-		meta.themeColor = strings.TrimSpace(appearance.ActiveSkin.Tokens.Light.Canvas)
 		if appearance.LogoConfigured {
 			meta.iconRevision = strings.TrimSpace(appearance.Revision)
 		}
@@ -176,9 +175,8 @@ func (meta siteMetadata) render(origin, path string) string {
 	}
 	line(`<meta name="description" content="%s" />`, html.EscapeString(meta.description))
 	line(`<meta name="robots" content="index,follow" />`)
-	if isSiteColor(meta.themeColor) {
-		line(`<meta name="theme-color" content="%s" />`, meta.themeColor)
-	}
+	// 服务端先使用站点默认深色，客户端加载后按本机的明暗偏好更新。
+	line(`<meta name="theme-color" content="#0a0a0a" />`)
 	line(`<meta property="og:type" content="website" />`)
 	line(`<meta property="og:title" content="%s" />`, html.EscapeString(meta.title))
 	line(`<meta property="og:description" content="%s" />`, html.EscapeString(meta.description))
@@ -195,8 +193,14 @@ func (meta siteMetadata) render(origin, path string) string {
 	}
 	line(`<link rel="canonical" href="%s" />`, html.EscapeString(joinSiteOrigin(origin, path)))
 	line(`<link rel="sitemap" type="application/xml" href="/sitemap.xml" />`)
-	line(`<link rel="icon" href="%s" />`, html.EscapeString(icon))
-	line(`<link rel="apple-touch-icon" href="%s" />`, html.EscapeString(icon))
+	if meta.iconRevision != "" {
+		line(`<link rel="icon" href="%s" />`, html.EscapeString(icon))
+		line(`<link rel="apple-touch-icon" href="%s" />`, html.EscapeString(icon))
+	} else {
+		line(`<link rel="icon" href="%s" media="(prefers-color-scheme: light)" />`, html.EscapeString(defaultSiteIcon))
+		line(`<link rel="icon" href="%s" media="(prefers-color-scheme: dark)" />`, html.EscapeString(defaultSiteDarkIcon))
+		line(`<link rel="apple-touch-icon" href="%s" />`, html.EscapeString(defaultSiteIcon))
+	}
 	line(`<title>%s</title>`, html.EscapeString(meta.title))
 	return strings.TrimSuffix(builder.String(), "\n")
 }
@@ -213,22 +217,6 @@ func joinSiteOrigin(origin string, path string) string {
 		return path
 	}
 	return origin + path
-}
-
-// isSiteColor 只放行 #rgb/#rrggbb(#aa) 形式，外观配置已校验，这里再兜一层。
-func isSiteColor(value string) bool {
-	if len(value) < 4 || value[0] != '#' {
-		return false
-	}
-	if len(value) != 4 && len(value) != 7 && len(value) != 9 {
-		return false
-	}
-	for _, char := range value[1:] {
-		if !((char >= '0' && char <= '9') || (char >= 'a' && char <= 'f') || (char >= 'A' && char <= 'F')) {
-			return false
-		}
-	}
-	return true
 }
 
 func serveBrandIcon(c *gin.Context, svc *service.Service) {

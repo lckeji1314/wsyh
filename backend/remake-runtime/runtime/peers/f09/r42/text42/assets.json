@@ -1,0 +1,22 @@
+{
+  "schema_version": "f10.assets.v42",
+  "source": "RapidAI/RapidOCR b6aaed126997e958f6bd750780dd9de1e0a79bea",
+  "model": "PP-OCRv4 mobile, ONNX det/rec only",
+  "dictionary": "PaddlePaddle/PaddleOCR 40c56628fda416e1c8710eb19e4b260536902520",
+  "license": "Apache-2.0",
+  "runtime": "onnxruntime 1.28.0 CPU, MIT + third party notices",
+  "runtime_record_sha256": "49ef53806b7a88ede967c8cacc761c8b54d1aadbb33ff3b2dc35c97b72aed774",
+  "sha256": {
+    "models/det.onnx": "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9",
+    "models/rec.onnx": "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b",
+    "licenses/ppocr_keys_v1.txt": "a1c84d9bdb9ab29043c58896224d32941783eb821629618416dcb08f12886492",
+    "licenses/default_models.yaml": "90e0159dead16c21adbf000014a46043c981ae097f041d92d8b19a52c2f2ed9a",
+    "licenses/MODEL_LICENSES.md": "7eb62bd5765467f8b6f1b610054b414c0e21cb9e32b1b70fb487b13363e6798a",
+    "licenses/PaddleOCR-LICENSE": "ff6311c56c1b22c9209c96cc8afc16da91c24ee55a15e14ebc46fe1960dbd856",
+    "licenses/RapidOCR-LICENSE": "3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333",
+    "licenses/rec.yml": "01afd2f8fb272e3f4f1722b00ff4f4df43bb5a71be8d1d9593b85d9ff2fb4595",
+    "licenses/onnxruntime-LICENSE": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
+    "licenses/onnxruntime-ThirdPartyNotices.txt": "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866",
+    "licenses/runtime-evidence.json": "c7af2e58d3584ebf90332fc09071b4c11360af7da3bfe76a978cd639cae55721"
+  }
+}

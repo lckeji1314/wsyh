@@ -1,5 +1,5 @@
 import { translate } from "@/i18n";
-import { appearanceLogoURL, applyAppearanceMetadata, useAppearanceStore } from "@/stores/use-appearance-store";
+import { appearanceLogoURL, applyAppearanceMetadata, browserIconTheme, useAppearanceStore } from "@/stores/use-appearance-store";
 import { useDocumentTitleStore } from "@/stores/use-document-title-store";
 
 let unseenCount = 0;
@@ -33,17 +33,27 @@ function ensureVisibilityListener() {
     listening = true;
     document.addEventListener("visibilitychange", clearTabAttention);
     window.addEventListener("focus", clearTabAttention);
+    if (typeof window.matchMedia === "function") {
+        window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+            if (unseenCount > 0) void applyFaviconBadge();
+        });
+    }
 }
 
 async function applyFaviconBadge() {
     const request = ++badgeRequest;
     const appearance = useAppearanceStore.getState().appearance;
-    const source = appearanceLogoURL(appearance, document.documentElement.classList.contains("dark") ? "dark" : "light");
+    const source = appearanceLogoURL(appearance, browserIconTheme(document));
     try {
         const href = await faviconWithBadge(source, badgeColor());
-        const favicon = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
-        if (request !== badgeRequest || !unseenCount || !favicon) return;
-        favicon.href = href;
+        const favicons = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]'));
+        if (request !== badgeRequest || !unseenCount || !favicons.length) return;
+        for (const favicon of favicons) {
+            favicon.href = href;
+            favicon.removeAttribute("media");
+            favicon.removeAttribute("type");
+            favicon.removeAttribute("sizes");
+        }
     } catch {
         // 跨域 Logo 没有 CORS 时画布会被污染，只保留标题提醒。
     }

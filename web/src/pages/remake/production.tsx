@@ -3,9 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, Film, History, ImageIcon, Layers, Pause, RefreshCw, RotateCcw, ScrollText, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { ModelPicker } from "@/components/model-picker";
+import { TextThinkingControl } from "@/components/text-thinking-control";
+import { CreditStar } from "@/components/ui/credit-star";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { manualSyncRows, useCreativeRecord } from "@/hooks/use-creative-record";
 import { configuredModelDisplayName } from "@/lib/model-selection";
+import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { remakeModelOptions, remakeModels, type RemakeJob } from "@/lib/remake/generation-adapter";
 import {
     adoptVersion,
@@ -14,6 +18,7 @@ import {
     isProductionRecord,
     productionKind,
     quoteProduction,
+    resolveComposite,
     reviseJob,
     runProduction,
     type ProductBatch,
@@ -29,6 +34,9 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import { deleteCreativeRecord, listCreativeRecords, saveCreativeRecord } from "@/services/api/creative-library";
 import { useEffectiveConfig } from "@/stores/use-config-store";
 import { RemakeResults } from "./results";
+import { ShotReferenceControls, QuotedVideoReference } from "./shot-reference";
+import { RegionRepairEditor, RegionRepairPreview, type RegionRepairInput } from "./region-repair";
+import { useProductionReviews } from "./use-production-reviews";
 import "./production.css";
 
 type Props = { draft: RemakeDraft; shotId?: string; batch?: ProductBatch; resumeId?: string; originalModel?: string; onHistoryChange?: () => void };
@@ -96,8 +104,10 @@ function ProductionPanel({ draft, shotId, batch, resumeId, originalModel, onHist
     const [expanded, setExpanded] = useState("1");
     const [busy, setBusy] = useState<"quote" | "run" | "sync" | "save">();
     const [progress, setProgress] = useState("");
+    const [textDraft, setTextDraft] = useState<{ operationId: string; text: string }>();
     const [notice, setNotice] = useState("");
     const [preview, setPreview] = useState<Preview>();
+    const [region, setRegion] = useState<{ id: string; resourceId: string; version: number; mode: "edit" | "preview" }>();
     const [pausing, setPausing] = useState(false);
     const pause = useRef(false);
     const lock = useRef<AbortController | null>(null);
@@ -112,14 +122,19 @@ function ProductionPanel({ draft, shotId, batch, resumeId, originalModel, onHist
     const listed = history.data?.find((item) => item.id === selected);
     const latest = detail.data?.kind === "remake" && isProductionRecord(detail.data) && detail.data.version > (listed?.version ?? 0) ? detail.data : listed;
     const active = record ?? latest;
+    const { dirty: reviewDirty, ...reviewProps } = useProductionReviews(active, (saved) => {
+        remember(saved, true);
+        onHistoryChange?.();
+    });
     const outdated = !!latest && !!record && latest.version > record.version;
     const hasEdits = Object.keys(edits).length > 0;
     useEffect(() => {
-        if (!busy && !preview && !hasEdits && latest && (!record || outdated)) setRecord(latest);
-    }, [busy, preview, hasEdits, latest, record, outdated]);
+        if (!busy && !preview && !region && !reviewDirty && !hasEdits && latest && (!record || outdated)) setRecord(latest);
+    }, [busy, preview, region, reviewDirty, hasEdits, latest, record, outdated]);
     const kind = active?.data.draft.plan.kind ?? productionKind(draft, batch);
     const Icon = kind === "image" ? ImageIcon : kind === "video" ? Film : ScrollText;
     const models = useMemo(() => remakeModels(base, kind), [base, kind]);
+    const allowedModels = useMemo(() => new Set(models), [models]);
     const unavailable = !!active && !models.includes(active.data.settings.model);
     const preferred = kind === "image" ? base.imageModel : kind === "video" ? base.videoModel : base.textModel;
     const choices = settingsChoices(draft, kind, batch, shotId);
@@ -152,12 +167,16 @@ function ProductionPanel({ draft, shotId, batch, resumeId, originalModel, onHist
     const differs = !timingError && rows.some((row) => row.job.kind === "video" && row.expectedDurationMs && Number(row.job.seconds) > 0 && Number(row.job.seconds) * 1000 !== row.expectedDurationMs);
     const complete = rows.filter((r) => r.state === "done").length;
     const pending = rows.some((r) => r.state === "pending");
-    const disabled = !!busy || !!preview;
+    const disabled = !!busy || !!preview || reviewDirty;
+    const editing = region && rows.find((r) => r.id === region.id && r.resourceId === region.resourceId && r.state === "done" && active?.version === region.version);
+    const regionRefs = editing && modelCapabilityConfigFor(base, editing.job.model).image?.references;
+    const composite = editing?.pendingComposite;
     const modelOptions = remakeModelOptions(base, kind, unavailable ? "" : (active?.data.settings.model ?? model), rows[0]?.job);
     const results = useMemo(() => data?.rows.map((r) => ({ ...r, kind: r.job.kind, prompt: r.job.prompt })) ?? [], [data]);
 
     function openRecord(id?: string) {
-        if (lock.current) return;
+        if (lock.current || reviewDirty) return;
+        setRegion(undefined);
         if (!id && unavailable) setPrefs({ model: "" });
         setSelected(id);
         setRecord(undefined);
@@ -166,16 +185,16 @@ function ProductionPanel({ draft, shotId, batch, resumeId, originalModel, onHist
         setPreview(undefined);
         setExpanded("1");
     }
-    function remember(value: ProductionRecord) {
+    function remember(value: ProductionRecord, preserveEdits = false) {
         setRecord(value);
         setSelected(value.id);
-        setEdits({});
+        if (!preserveEdits) setEdits({});
         client.setQueryData<ProductionRecord[]>(historyKey, (previous) => [value, ...(previous ?? []).filter((item) => item.id !== value.id)]);
     }
     function configure(patch: Partial<ProductionSettings>) {
         setPrefs((old) => ({ ...old, ...patch }));
         setNotice("");
-        if (patch.mode || patch.range || "useMotion" in patch) setEdits({});
+        if (patch.mode || patch.range || "useMotion" in patch || "videoReference" in patch) setEdits({});
     }
     async function guarded(action: NonNullable<typeof busy>, fn: (signal: AbortSignal) => Promise<void>) {
         if (lock.current) return;
@@ -189,11 +208,15 @@ function ProductionPanel({ draft, shotId, batch, resumeId, originalModel, onHist
         try {
             await fn(ctrl.signal);
         } catch (error) {
-            if (!ctrl.signal.aborted) setNotice(readable(error));
+            if (!ctrl.signal.aborted) {
+                setNotice(readable(error));
+                if (region) void message.error(readable(error));
+            }
         } finally {
             if (!ctrl.signal.aborted) {
                 setBusy(undefined);
                 setProgress("");
+                setTextDraft(undefined);
                 if (action !== "quote") {
                     void history.refetch();
                     onHistoryChange?.();
@@ -202,10 +225,14 @@ function ProductionPanel({ draft, shotId, batch, resumeId, originalModel, onHist
             lock.current = null;
         }
     }
-    function checkPrice(items: ProductionRow[], label: string, repair?: string) {
+    function checkPrice(items: ProductionRow[], label: string, repair?: string | RemakeJob) {
         if (disabled || !data || pending || unavailable) return;
-        void guarded("quote", async (signal) => {
-            const job = repair === undefined ? undefined : reviseJob(base, items[0], repair);
+        if (items.some((item) => item.pendingComposite)) {
+            message.info("请先核对本项的局部返修预览");
+            return;
+        }
+        return guarded("quote", async (signal) => {
+            const job = typeof repair === "string" ? reviseJob(base, items[0], repair) : repair;
             const quote = await quoteProduction(
                 base,
                 data,
@@ -218,8 +245,42 @@ function ProductionPanel({ draft, shotId, batch, resumeId, originalModel, onHist
             setPreview({ data, quote, label, record: active });
         });
     }
+    function editRegion(id: string, mode: "edit" | "preview" = "edit") {
+        const row = rows.find((r) => r.id === id);
+        if (!row?.resourceId || !active || disabled || pending || row.job.kind !== "image" || row.state !== "done") return;
+        if (outdated) return void message.warning("请先载入最新生成进度");
+        setRegion({ id, resourceId: row.resourceId, version: active.version, mode: row.pendingComposite ? "preview" : mode });
+    }
+    async function quoteRegion(input: RegionRepairInput) {
+        if (!editing?.resourceId || outdated || !regionRefs) throw new Error("当前版本已变化，请重新打开本次返修");
+        const { model, ratio, resolution } = editing.job;
+        const images = [editing.resourceId];
+        if (input.annotationResourceId) images.push(input.annotationResourceId);
+        await checkPrice([editing], "局部返修", {
+            kind: "image",
+            model,
+            ratio,
+            resolution,
+            prompt: input.prompt,
+            imageResourceIds: images,
+            revisionImageId: editing.resourceId,
+            regionRepair: { maskResourceId: input.maskResourceId, protection: input.protection },
+        });
+    }
+    async function finishComposite(row: ProductionRow, resourceId?: string) {
+        if (!active || disabled || pending || outdated) throw new Error("请先同步制作记录再核对预览");
+        const next = resolveComposite(row, resourceId);
+        await guarded("save", async (signal) => {
+            const saved = await saveCreativeRecord({ ...active, data: { ...active.data, rows: active.data.rows.map((item) => (item.id === row.id ? next : item)) } });
+            signal.throwIfAborted();
+            remember(saved, true);
+            setRegion(undefined);
+            void message.success(resourceId ? "已另存并采用合成版本" : "已保留原版本");
+        });
+    }
     function execute(value?: Preview) {
         if (!data || lock.current) return;
+        setRegion(undefined);
         setPreview(undefined);
         if (value && !models.includes(value.data.settings.model)) {
             setNotice("原模型在网页中不可用，请重新选择并核价");
@@ -240,7 +301,16 @@ function ProductionPanel({ draft, shotId, batch, resumeId, originalModel, onHist
                 }
                 input = { ...input, rows };
             }
-            await runProduction({ data: input, current: active, signal, quote: value?.quote, shouldPause: () => pause.current, onSaved: remember, progress: setProgress });
+            await runProduction({
+                data: input,
+                current: active,
+                signal,
+                quote: value?.quote,
+                shouldPause: () => pause.current,
+                onSaved: remember,
+                progress: setProgress,
+                onTextDelta: (operationId, text) => setTextDraft({ operationId, text }),
+            });
             if (!signal.aborted && pause.current) void message.success("已暂停后续任务，剩余项目需重新确认费用");
         });
     }
@@ -261,302 +331,357 @@ function ProductionPanel({ draft, shotId, batch, resumeId, originalModel, onHist
 
     return (
         <section className="rm-produce-panel" aria-label="生成成品">
-            <div className="rm-produce-head">
-                <div className="rm-produce-heading">
-                    <Icon size={18} aria-hidden />
-                    <strong>{title}</strong>
-                </div>
-                <div className="rm-produce-actions">
-                    {selected && (
-                        <Button size="small" disabled={disabled} onClick={() => openRecord()}>
-                            回到当前方案
-                        </Button>
-                    )}
-                    <Select
-                        aria-label="生成记录"
-                        className="rm-produce-history"
-                        prefix={<History size={14} />}
-                        disabled={disabled}
-                        value={selected}
-                        placeholder="生成记录"
-                        loading={history.isLoading}
-                        onOpenChange={(open) => {
-                            if (open) void history.refetch();
-                        }}
-                        onChange={openRecord}
-                        options={(history.data ?? []).map((item) => ({ value: item.id, label: item.name + " · " + new Date(item.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) }))}
-                        notFoundContent="暂无生成记录"
-                    />
-                    {active && (
-                        <Popconfirm
-                            title="删除这份生成记录？"
-                            description="保留已入库的素材，删除后将无法在这里恢复本轮。"
-                            okText="删除"
-                            cancelText="取消"
-                            onConfirm={() =>
-                                void guarded("save", async (signal) => {
-                                    await deleteCreativeRecord(active.id, active.version);
-                                    signal.throwIfAborted();
-                                    setSelected(undefined);
-                                    setRecord(undefined);
-                                    setEdits({});
-                                })
-                            }
-                        >
-                            <Button type="text" danger icon={<Trash2 size={15} />} aria-label="删除生成记录" disabled={disabled || pending} />
-                        </Popconfirm>
-                    )}
-                </div>
-            </div>
-            {(history.isError || detail.isError) && (
-                <div className="rm-produce-warning" role="alert">
-                    生成记录加载失败{" "}
-                    <Button type="link" size="small" disabled={disabled} onClick={() => (detail.isError ? void detail.refetch() : void history.refetch())}>
-                        重试
-                    </Button>
-                </div>
-            )}
-            {active ? (
-                <div className="rm-produce-summary">
-                    <Layers size={15} />
-                    <strong>已保存的生成方案</strong>
-                    <span>{unavailable ? active.data.settings.model : configuredModelDisplayName(base, active.data.settings.model)}</span>
-                    <span>
-                        已完成 {complete} / {rows.length}
-                    </span>
-                    {outdated && (
-                        <Button
-                            type="link"
-                            size="small"
+            <div className="rm-produce-stage">
+                <div className="rm-produce-head">
+                    <div className="rm-produce-heading">
+                        <Icon size={17} aria-hidden />
+                        <strong>{title}</strong>
+                    </div>
+                    <div className="rm-produce-actions">
+                        {selected && (
+                            <Button size="small" disabled={disabled} onClick={() => openRecord()}>
+                                回到当前方案
+                            </Button>
+                        )}
+                        <Select
+                            aria-label="生成记录"
+                            className="rm-produce-history"
+                            prefix={<History size={14} />}
                             disabled={disabled}
-                            onClick={() => {
-                                const reload = () => openRecord(active.id);
-                                if (hasEdits) modal.confirm({ title: "载入最新进度？", content: "本轮未保存的提示词将被替换。", okText: "载入", cancelText: "继续编辑", onOk: reload });
-                                else reload();
+                            value={selected}
+                            placeholder="生成记录"
+                            loading={history.isLoading}
+                            onOpenChange={(open) => {
+                                if (open) void history.refetch();
                             }}
-                        >
-                            载入最新进度
-                        </Button>
-                    )}
+                            onChange={openRecord}
+                            options={(history.data ?? []).map((item) => ({ value: item.id, label: item.name + " · " + new Date(item.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) }))}
+                            notFoundContent="暂无生成记录"
+                        />
+                        {active && (
+                            <Popconfirm
+                                title="删除这份生成记录？"
+                                description="保留已入库的素材，删除后将无法在这里恢复本轮。"
+                                okText="删除"
+                                cancelText="取消"
+                                onConfirm={() =>
+                                    void guarded("save", async (signal) => {
+                                        await deleteCreativeRecord(active.id, active.version);
+                                        signal.throwIfAborted();
+                                        setSelected(undefined);
+                                        setRecord(undefined);
+                                        setEdits({});
+                                    })
+                                }
+                            >
+                                <Button type="text" danger icon={<Trash2 size={15} />} aria-label="删除生成记录" disabled={disabled || pending} />
+                            </Popconfirm>
+                        )}
+                    </div>
                 </div>
-            ) : (
-                !selected && (
-                    <>
-                        <div className="rm-produce-settings">
-                            <label>
-                                <span>生成模型</span>
-                                <Select
-                                    showSearch={{ optionFilterProp: "label" }}
-                                    aria-label="生成模型"
+                <div className="rm-produce-config">
+                    {(history.isError || detail.isError) && (
+                        <div className="rm-produce-warning" role="alert">
+                            生成记录加载失败{" "}
+                            <Button type="link" size="small" disabled={disabled} onClick={() => (detail.isError ? void detail.refetch() : void history.refetch())}>
+                                重试
+                            </Button>
+                        </div>
+                    )}
+                    {active ? (
+                        <div className="rm-produce-summary">
+                            <Layers size={15} />
+                            <strong>已保存的生成方案</strong>
+                            <span>{unavailable ? active.data.settings.model : configuredModelDisplayName(base, active.data.settings.model)}</span>
+                            <span>
+                                已完成 {complete} / {rows.length}
+                            </span>
+                            {outdated && (
+                                <Button
+                                    type="link"
+                                    size="small"
                                     disabled={disabled}
-                                    placeholder="请选择模型"
-                                    value={model || undefined}
-                                    options={models.map((value) => ({ value, label: configuredModelDisplayName(base, value) }))}
-                                    onChange={(value) => configure({ model: value, ratio: undefined, seconds: undefined, resolution: undefined })}
-                                />
-                            </label>
-                            {kind !== "text" && (
-                                <label>
-                                    <span>输入方式</span>
-                                    <Select<ReferenceMode>
-                                        aria-label="输入方式"
-                                        value={mode}
-                                        disabled={disabled || choices.length === 1}
-                                        options={choices}
-                                        onChange={(value) => configure({ mode: value, ratio: undefined, seconds: undefined, resolution: undefined })}
-                                    />
-                                </label>
-                            )}
-                            {!shotId && hasShots && !batch && kind !== "text" && (
-                                <label>
-                                    <span>生成范围</span>
-                                    <Select<ProductionSettings["range"]>
-                                        aria-label="生成范围"
-                                        value={range}
-                                        disabled={disabled}
-                                        options={[
-                                            { value: "shots", label: generationLabel },
-                                            { value: "full", label: kind === "image" ? "生成整张" : "生成整段" },
-                                        ]}
-                                        onChange={(value) => configure({ range: value })}
-                                    />
-                                </label>
-                            )}
-                            {modelOptions.ratios.length > 0 && (
-                                <label>
-                                    <span>画幅</span>
-                                    <Select aria-label="生成画幅" value={settings.ratio ?? modelOptions.ratios[0]} disabled={disabled} options={labelOptions(modelOptions.ratios)} onChange={(value) => configure({ ratio: value })} />
-                                </label>
-                            )}
-                            {modelOptions.resolutions.length > 0 && (
-                                <label>
-                                    <span>分辨率</span>
-                                    <Select aria-label="生成分辨率" value={settings.resolution ?? modelOptions.resolutions[0]} disabled={disabled} options={labelOptions(modelOptions.resolutions)} onChange={(value) => configure({ resolution: value })} />
-                                </label>
-                            )}
-                            {modelOptions.seconds.length > 0 && (
-                                <label>
-                                    <span>生成时长</span>
-                                    <Select
-                                        aria-label="生成时长"
-                                        value={settings.seconds ?? "match"}
-                                        disabled={disabled}
-                                        options={[{ value: "match", label: range === "full" && !shotId ? "按整段目标匹配" : "匹配最近时长" }, ...modelOptions.seconds.map((value) => ({ value, label: value + " 秒" }))]}
-                                        onChange={(value) => configure({ seconds: value === "match" ? undefined : value })}
-                                    />
-                                </label>
-                            )}
-                            {mode === "references" && kind === "video" && draft.persona?.motionResourceId && (
-                                <label>
-                                    <span>数字人动作参考</span>
-                                    <Switch aria-label="带入数字人动作视频" checked={useMotion} disabled={disabled} onChange={(value) => configure({ useMotion: value, ratio: undefined, seconds: undefined, resolution: undefined })} />
-                                </label>
+                                    onClick={() => {
+                                        const reload = () => openRecord(active.id);
+                                        if (hasEdits) modal.confirm({ title: "载入最新进度？", content: "本轮未保存的提示词将被替换。", okText: "载入", cancelText: "继续编辑", onOk: reload });
+                                        else reload();
+                                    }}
+                                >
+                                    载入最新进度
+                                </Button>
                             )}
                         </div>
-                        {kind !== "text" && mode === "prompt" && <p className="rm-produce-hint">仅使用下方文字，原片、图片和数字人参考素材不会随任务发送。</p>}
-                        {kind === "video" && mode === "source" && draft.source.kind === "video" && <p className="rm-produce-hint">每项都会向模型发送完整原片。单镜时间范围由提示词指定。</p>}
-                        {mode === "first" && <p className="rm-produce-hint">使用单张替换图或对应镜头的起始帧作为首帧。</p>}
-                        {Object.keys(edits).length > 0 && <p className="rm-produce-hint">已编辑本轮提示词。更换输入方式、参考素材或范围后将按方案重新组装。</p>}
-                    </>
-                )
-            )}
-            {unavailable && (
-                <div role="status" className="rm-produce-warning">
-                    网页中找不到原模型。已生成的作品可继续查看。使用原模型可从 MCP 继续，改用网页模型请点击「回到当前方案」，重新选择并核价。
-                </div>
-            )}
-            {timingError && (
-                <div role="alert" className="rm-produce-warning">
-                    {timingError}
-                </div>
-            )}
-            {differs && <p className="rm-produce-hint">部分模型档位与目标时长不同。请核对清单，必要时返回改编调整时长或拆镜。质检仍采用原目标。</p>}
-            {(notice || source.issue) && (
-                <div role="alert" className="rm-produce-warning">
-                    {notice || source.issue}
-                </div>
-            )}
-            {data && (
-                <>
-                    <div className="rm-produce-row-head">
-                        <strong>制作清单 · {rows.length} 项</strong>
-                        <span>展开可校对各项内容</span>
-                    </div>
-                    <div className="rm-produce-list">
-                        {rows.map((row) => {
-                            const open = expanded === row.id;
-                            const editable = !unavailable && (row.state === "ready" || row.state === "failed");
-                            return (
-                                <div key={row.id} className="rm-produce-row" data-state={row.state}>
-                                    <div className="rm-produce-line">
-                                        <button type="button" aria-expanded={open} onClick={() => setExpanded(open ? "" : row.id)}>
-                                            <span className="rm-produce-index">{row.id.padStart(2, "0")}</span>
-                                            <span className="rm-produce-title">
-                                                <strong>{row.title}</strong>
-                                                {params(row.job, row.expectedDurationMs) && <small>{params(row.job, row.expectedDurationMs)}</small>}
-                                            </span>
-                                            <span className="rm-produce-state">
-                                                {row.state === "done" && <Check size={13} />}
-                                                {stateName[row.state]}
-                                            </span>
-                                            <ChevronDown size={15} aria-hidden />
-                                        </button>
-                                        {row.price !== undefined && <small>上次报价 {credit(row.price)}</small>}
-                                        {editable && rows.length > 1 && (
-                                            <Button size="small" disabled={disabled || pending} onClick={() => checkPrice([row], row.state === "failed" ? "重试此项" : "试做此项")}>
-                                                {row.state === "failed" ? "重试" : "试做"}
-                                            </Button>
-                                        )}
+                    ) : (
+                        !selected && (
+                            <>
+                                <div className="rm-produce-settings">
+                                    <div className="rm-produce-field">
+                                        <span>生成模型</span>
+                                        <ModelPicker
+                                            ariaLabel="生成模型"
+                                            capability={kind}
+                                            className="creation-model-picker rm-model-picker"
+                                            config={base}
+                                            disabled={disabled}
+                                            fullWidth
+                                            modelFilter={(candidate) => allowedModels.has(candidate)}
+                                            placeholder="请选择模型"
+                                            preferGroupListOnMobile
+                                            showConfiguredModelName
+                                            showOptionPrices
+                                            showSelectedPrice={false}
+                                            value={model || undefined}
+                                            variant="creation"
+                                            onChange={(value) => {
+                                                if (!disabled && value !== model && allowedModels.has(value)) {
+                                                    configure({ model: value, thinkingLevel: undefined, ratio: undefined, seconds: undefined, resolution: undefined });
+                                                }
+                                            }}
+                                        />
+                                        {kind === "text" && <TextThinkingControl config={base} model={model} disabled={disabled} value={settings.thinkingLevel} onChange={(thinkingLevel) => configure({ thinkingLevel })} />}
                                     </div>
-                                    {row.error && <div className="rm-produce-error">{row.error}</div>}
-                                    {open && (
-                                        <div className="rm-produce-edit">
-                                            <Input.TextArea
-                                                aria-label={"第 " + row.id + " 项提示词"}
-                                                readOnly={!editable || disabled || pending}
-                                                value={row.job.prompt}
-                                                autoSize={{ minRows: 2, maxRows: 7 }}
-                                                onChange={(event) => setEdits((prev) => ({ ...prev, [row.id]: event.target.value }))}
+                                    {kind !== "text" && (
+                                        <label>
+                                            <span>输入方式</span>
+                                            <Select<ReferenceMode>
+                                                aria-label="输入方式"
+                                                value={mode}
+                                                disabled={disabled || choices.length === 1}
+                                                options={choices}
+                                                onChange={(value) => configure({ mode: value, ratio: undefined, seconds: undefined, resolution: undefined })}
                                             />
-                                            {(row.versions?.length ?? 0) > 0 && (
-                                                <div className="rm-produce-versions">
-                                                    <span>之前的成品</span>
-                                                    {row.versions?.map((version, i) => (
-                                                        <Button size="small" key={version.taskId} disabled={disabled || pending} onClick={() => adoptRow(row, version.taskId)}>
-                                                            采用版本 {i + 1}
-                                                        </Button>
-                                                    ))}
-                                                </div>
-                                            )}
-                                        </div>
+                                        </label>
+                                    )}
+                                    {!shotId && hasShots && !batch && kind !== "text" && (
+                                        <label>
+                                            <span>生成范围</span>
+                                            <Select<ProductionSettings["range"]>
+                                                aria-label="生成范围"
+                                                value={range}
+                                                disabled={disabled}
+                                                options={[
+                                                    { value: "shots", label: generationLabel },
+                                                    { value: "full", label: kind === "image" ? "生成整张" : "生成整段" },
+                                                ]}
+                                                onChange={(value) => configure({ range: value })}
+                                            />
+                                        </label>
+                                    )}
+                                    {modelOptions.ratios.length > 0 && (
+                                        <label>
+                                            <span>画幅</span>
+                                            <Select aria-label="生成画幅" value={settings.ratio ?? modelOptions.ratios[0]} disabled={disabled} options={labelOptions(modelOptions.ratios)} onChange={(value) => configure({ ratio: value })} />
+                                        </label>
+                                    )}
+                                    {modelOptions.resolutions.length > 0 && (
+                                        <label>
+                                            <span>分辨率</span>
+                                            <Select
+                                                aria-label="生成分辨率"
+                                                value={settings.resolution ?? modelOptions.resolutions[0]}
+                                                disabled={disabled}
+                                                options={labelOptions(modelOptions.resolutions)}
+                                                onChange={(value) => configure({ resolution: value })}
+                                            />
+                                        </label>
+                                    )}
+                                    {modelOptions.seconds.length > 0 && (
+                                        <label>
+                                            <span>生成时长</span>
+                                            <Select
+                                                aria-label="生成时长"
+                                                value={settings.seconds ?? "match"}
+                                                disabled={disabled}
+                                                options={[{ value: "match", label: range === "full" && !shotId ? "按整段目标匹配" : "匹配最近时长" }, ...modelOptions.seconds.map((value) => ({ value, label: value + " 秒" }))]}
+                                                onChange={(value) => configure({ seconds: value === "match" ? undefined : value })}
+                                            />
+                                        </label>
+                                    )}
+                                    {mode === "references" && kind === "video" && draft.persona?.motionResourceId && (
+                                        <label>
+                                            <span>数字人动作参考</span>
+                                            <Switch aria-label="带入数字人动作视频" checked={useMotion} disabled={disabled} onChange={(value) => configure({ useMotion: value, ratio: undefined, seconds: undefined, resolution: undefined })} />
+                                        </label>
                                     )}
                                 </div>
-                            );
-                        })}
-                    </div>
-                    <div className="rm-produce-footer">
-                        <span className="rm-produce-hint" aria-live="polite">
-                            {progress || (pending ? "请同步任务，避免重复提交。" : complete === rows.length ? "本轮已完成，可在下方检查作品。" : unavailable ? "原方案和生成进度已保留。" : "先查看费用，确认后才开始生成。")}
-                        </span>
-                        <div className="rm-produce-actions">
-                            {busy === "run" && (
-                                <Button
-                                    disabled={pausing}
-                                    icon={<Pause size={14} />}
-                                    onClick={() => {
-                                        pause.current = true;
-                                        setPausing(true);
-                                    }}
-                                >
-                                    {pausing ? "将暂停后续" : "暂停后续"}
-                                </Button>
-                            )}
-                            {busy === "quote" && (
-                                <Button
-                                    onClick={() => {
-                                        lock.current?.abort();
-                                        setBusy(undefined);
-                                        setProgress("");
-                                    }}
-                                >
-                                    取消核价
-                                </Button>
-                            )}
-                            {!busy && pending && (
-                                <Button type="primary" icon={<RefreshCw size={15} />} onClick={() => execute()}>
-                                    同步进度
-                                </Button>
-                            )}
-                            {!busy && !pending && !unavailable && (
-                                <>
-                                    {failed.length > 0 && (
-                                        <Button disabled={!!timingError} icon={<RotateCcw size={14} />} onClick={() => checkPrice(failed, "仅重试失败项")}>
-                                            仅重试失败项 · {failed.length}
-                                        </Button>
-                                    )}
-                                    {ready.length > 1 && !complete && <Button onClick={() => checkPrice([firstReady], "先试做一项")}>先试做一项</Button>}
-                                    {ready.length > 0 && (
-                                        <Button disabled={!!timingError} type="primary" onClick={() => checkPrice(ready, remaining)}>
-                                            查看{ready.length === rows.length ? "" : "剩余"}报价 · {ready.length} 项
-                                        </Button>
-                                    )}
-                                </>
-                            )}
-                        </div>
-                    </div>
-                    {active && (
-                        <RemakeResults
-                            key={active.id}
-                            draft={active.data.draft}
-                            items={results}
-                            disabled={disabled || pending || unavailable}
-                            onRepair={(id, note) => {
-                                const row = rows.find((item) => item.id === id);
-                                if (row) checkPrice([row], "仅返修此项", note);
-                            }}
-                        />
+                                {kind !== "text" && mode === "prompt" && <p className="rm-produce-hint">仅使用下方文字，原片、图片和数字人参考素材不会随任务发送。</p>}
+                                {kind === "video" && mode === "source" && draft.source.kind === "video" && <ShotReferenceControls draft={draft} shotId={shotId} settings={settings} disabled={disabled} onChange={configure} />}
+                                {mode === "first" && <p className="rm-produce-hint">使用单张替换图或对应镜头的起始帧作为首帧。</p>}
+                                {Object.keys(edits).length > 0 && <p className="rm-produce-hint">已编辑本轮提示词。更换输入方式、参考素材或范围后将按方案重新组装。</p>}
+                            </>
+                        )
                     )}
-                </>
+                    {unavailable && (
+                        <div role="status" className="rm-produce-warning">
+                            网页中找不到原模型。已生成的作品可继续查看。使用原模型可从 MCP 继续，改用网页模型请点击「回到当前方案」，重新选择并核价。
+                        </div>
+                    )}
+                    {timingError && (
+                        <div role="alert" className="rm-produce-warning">
+                            {timingError}
+                        </div>
+                    )}
+                    {differs && <p className="rm-produce-hint">部分模型档位与目标时长不同。请核对清单，必要时返回改编调整时长或拆镜。质检仍采用原目标。</p>}
+                    {(notice || source.issue) && (
+                        <div role="alert" className="rm-produce-warning">
+                            {notice || source.issue}
+                        </div>
+                    )}
+                </div>
+                {data && (
+                    <>
+                        <div className="rm-produce-row-head">
+                            <strong>制作清单 · {rows.length} 项</strong>
+                            <span>展开可校对各项提示词</span>
+                        </div>
+                        <div className="rm-produce-list">
+                            {rows.map((row) => {
+                                const open = expanded === row.id;
+                                const editable = !unavailable && (row.state === "ready" || row.state === "failed");
+                                return (
+                                    <div key={row.id} className="rm-produce-row" data-state={row.state}>
+                                        <div className="rm-produce-line">
+                                            <button type="button" aria-expanded={open} onClick={() => setExpanded(open ? "" : row.id)}>
+                                                <span className="rm-produce-index">{row.id.padStart(2, "0")}</span>
+                                                <span className="rm-produce-title">
+                                                    <strong>{row.title}</strong>
+                                                    {params(row.job, row.expectedDurationMs) && <small>{params(row.job, row.expectedDurationMs)}</small>}
+                                                </span>
+                                                <span className="rm-produce-state">
+                                                    {row.state === "done" && <Check size={13} />}
+                                                    {stateName[row.state]}
+                                                </span>
+                                                <ChevronDown size={15} aria-hidden />
+                                            </button>
+                                            {row.price !== undefined && <small>上次报价 {credit(row.price)}</small>}
+                                            {editable && rows.length > 1 && (
+                                                <Button size="small" disabled={disabled || pending} onClick={() => checkPrice([row], row.state === "failed" ? "重试此项" : "试做此项")}>
+                                                    {row.state === "failed" ? "重试" : "试做"}
+                                                </Button>
+                                            )}
+                                        </div>
+                                        {row.error && <div className="rm-produce-error">{row.error}</div>}
+                                        {row.pendingComposite && (
+                                            <div className="rm-produce-versions">
+                                                <span>局部返修已生成，确认前仍使用原版本</span>
+                                                <Button size="small" disabled={disabled || pending} onClick={() => editRegion(row.id, "preview")}>
+                                                    核对合成预览
+                                                </Button>
+                                                <Popconfirm title="放弃本次合成，保留原版本？" onConfirm={() => finishComposite(row).catch((e) => message.error(readable(e)))}>
+                                                    <Button size="small" disabled={disabled || pending || outdated}>
+                                                        保留原版本
+                                                    </Button>
+                                                </Popconfirm>
+                                            </div>
+                                        )}
+                                        {row.state === "pending" && textDraft && textDraft.operationId === row.operationId && (
+                                            <div className="rm-produce-edit">
+                                                <span className="rm-produce-hint">改写草稿 · 已接收 {textDraft.text.length} 个字符</span>
+                                                <Input.TextArea aria-label={"第 " + row.id + " 项改写草稿"} readOnly value={textDraft.text} autoSize={{ minRows: 2, maxRows: 8 }} />
+                                            </div>
+                                        )}
+                                        {open && (
+                                            <div className="rm-produce-edit">
+                                                <Input.TextArea
+                                                    aria-label={"第 " + row.id + " 项提示词"}
+                                                    readOnly={!editable || disabled || pending}
+                                                    value={row.job.prompt}
+                                                    autoSize={{ minRows: 2, maxRows: 7 }}
+                                                    onChange={(event) => setEdits((prev) => ({ ...prev, [row.id]: event.target.value }))}
+                                                />
+                                                {(row.versions?.length ?? 0) > 0 && (
+                                                    <div className="rm-produce-versions">
+                                                        <span>之前的成品</span>
+                                                        {row.versions?.map((version, i) => (
+                                                            <Button size="small" key={version.taskId} disabled={disabled || pending} onClick={() => adoptRow(row, version.taskId)}>
+                                                                采用版本 {i + 1}
+                                                            </Button>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                        <div className="rm-produce-footer">
+                            <span className="rm-produce-hint" aria-live="polite">
+                                {progress || (pending ? "请同步任务，避免重复提交。" : complete === rows.length ? "本轮已完成，可在下方检查作品。" : unavailable ? "原方案和生成进度已保留。" : "先查看费用，确认后才开始生成。")}
+                            </span>
+                            <div className="rm-produce-actions">
+                                {busy === "run" && (
+                                    <Button
+                                        disabled={pausing}
+                                        icon={<Pause size={14} />}
+                                        onClick={() => {
+                                            pause.current = true;
+                                            setPausing(true);
+                                        }}
+                                    >
+                                        {pausing ? "将暂停后续" : "暂停后续"}
+                                    </Button>
+                                )}
+                                {busy === "quote" && (
+                                    <Button
+                                        onClick={() => {
+                                            lock.current?.abort();
+                                            setBusy(undefined);
+                                            setProgress("");
+                                        }}
+                                    >
+                                        取消核价
+                                    </Button>
+                                )}
+                                {!busy && pending && (
+                                    <Button type="primary" icon={<RefreshCw size={15} />} onClick={() => execute()}>
+                                        同步进度
+                                    </Button>
+                                )}
+                                {!busy && !pending && !unavailable && (
+                                    <>
+                                        {failed.length > 0 && (
+                                            <Button disabled={!!timingError} icon={<RotateCcw size={14} />} onClick={() => checkPrice(failed, "仅重试失败项")}>
+                                                仅重试失败项 · {failed.length}
+                                            </Button>
+                                        )}
+                                        {ready.length > 1 && !complete && <Button onClick={() => checkPrice([firstReady], "先试做一项")}>先试做一项</Button>}
+                                        {ready.length > 0 && (
+                                            <Button disabled={!!timingError} type="primary" onClick={() => checkPrice(ready, remaining)}>
+                                                查看{ready.length === rows.length ? "" : "剩余"}报价 · {ready.length} 项
+                                            </Button>
+                                        )}
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    </>
+                )}
+            </div>
+            {data && active && (
+                <RemakeResults
+                    key={active.id}
+                    {...reviewProps}
+                    reviewDisabled={!!busy || !!preview || pending || !!region}
+                    onAdoptVersion={(id, taskId) => {
+                        const row = rows.find((r) => r.id === id);
+                        if (row) adoptRow(row, taskId);
+                    }}
+                    onLocalRepair={(id) => editRegion(id)}
+                    draft={active.data.draft}
+                    items={results}
+                    disabled={disabled || pending || unavailable}
+                    onRepair={(id, note) => {
+                        const row = rows.find((item) => item.id === id);
+                        if (row) checkPrice([row], "仅返修此项", note);
+                    }}
+                />
+            )}
+            {editing?.resourceId && region?.mode === "edit" && (
+                <RegionRepairEditor resourceId={editing.resourceId} maxImages={regionRefs?.maxImages ?? 0} maskSupported={!!regionRefs?.maskSupported} busy={disabled} onClose={() => setRegion(undefined)} onQuote={quoteRegion} />
+            )}
+            {editing && region?.mode === "preview" && composite?.job.regionRepair?.protection && composite.resourceId && (
+                <RegionRepairPreview protection={composite.job.regionRepair.protection} generatedResourceId={composite.resourceId} busy={disabled} onClose={() => setRegion(undefined)} onSave={(id) => finishComposite(editing, id)} />
             )}
             <AppModal title={preview?.label} open={!!preview} okText="确认费用并生成" cancelText="返回编辑" onCancel={() => setPreview(undefined)} onOk={() => execute(preview)} okButtonProps={{ disabled: !!busy || !preview }}>
                 {preview && (
@@ -577,13 +702,17 @@ function ProductionPanel({ draft, shotId, batch, resumeId, originalModel, onHist
                                         )}
                                     </span>
                                     <strong>{credit(entry.price)}</strong>
+                                    {entry.job.kind === "video" && entry.job.videoResourceId && <QuotedVideoReference resourceId={entry.job.videoResourceId} />}
                                     {entry.repair && <p>{entry.job.prompt}</p>}
                                 </div>
                             ))}
                         </div>
                         <div className="rm-produce-total">
                             <span>本次预计</span>
-                            <strong>{credit(preview.quote.total)}</strong>
+                            <strong className="rm-produce-total-value">
+                                <CreditStar className="size-4" />
+                                <span>{credit(preview.quote.total)}</span>
+                            </strong>
                         </div>
                         <small>任务按顺序提交，按实际用量结算。报价变化会暂停，已提交的任务将继续执行。</small>
                     </div>

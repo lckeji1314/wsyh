@@ -47,6 +47,37 @@ func cloudAgentToolService(services []*Service) *Service {
 	return services[0]
 }
 
+func (s *Service) cloudAgentToolWriteRepo(repo *repository.Repository, state *cloudAgentRuntime) *repository.Repository {
+	if repo == nil {
+		return s.runnerRepo(state)
+	}
+	return repo.WithCloudAgentRunnerContext(state.runnerCtx)
+}
+
+// These tools commit independently of the Agent checkpoint. A handoff or
+// cancellation during the write must roll back its revision or outbox entry.
+func withCloudAgentToolWrite(repo *repository.Repository, userID, runID string, write func(*repository.Repository) error) error {
+	if _, _, bound := repository.CloudAgentRunnerFromContext(repo.RequestContext()); !bound {
+		return write(repo)
+	}
+	return repo.Transaction(func(tx *repository.Repository) error {
+		if err := tx.CheckCloudAgentRunner(userID, runID); err != nil {
+			return err
+		}
+		run, err := tx.CloudAgentControl(userID, runID)
+		if err != nil {
+			return err
+		}
+		if run.Status != "running" && run.Status != "queued" {
+			return repository.ErrCloudAgentRunnerLost
+		}
+		if err := write(tx); err != nil {
+			return err
+		}
+		return tx.CheckCloudAgentRunner(userID, runID)
+	})
+}
+
 func cloudAgentMemoryChangeItems(changes []AgentMemoryDocChange) []any {
 	items := make([]any, 0, len(changes))
 	for _, change := range changes {
@@ -69,6 +100,9 @@ func cloudAgentHandleMemoryUpdate(repo *repository.Repository, userID string, st
 	}
 	if state.Request.PermissionMode == "read_only" {
 		return nil, BadAuthRequest("只读模式不能修改长期记忆")
+	}
+	if state.Request.BranchID != "" {
+		return nil, BadAuthRequest("独立分支不能修改个人长期记忆")
 	}
 	if mode := strings.TrimSpace(state.Request.MemoryMode); mode == "" || mode == model.AgentMemoryDocumentModeOff {
 		return nil, BadAuthRequest("本轮没有开启长期记忆，不要调用 memory_update")
@@ -93,7 +127,13 @@ func cloudAgentHandleMemoryUpdate(repo *repository.Repository, userID string, st
 		}
 	}
 	runID := cloudAgentRuntimeRunID(state)
-	outcome, detail, err := service.agentMemoryAgentWrite(userID, runID, call.ID, args.Operations, args.Reason)
+	var outcome agentMemoryWriteOutcome
+	var detail map[string]any
+	err := withCloudAgentToolWrite(service.cloudAgentToolWriteRepo(repo, state), userID, runID, func(tx *repository.Repository) error {
+		var writeErr error
+		outcome, detail, writeErr = (&Service{repo: tx}).agentMemoryAgentWrite(userID, runID, call.ID, args.Operations, args.Reason)
+		return writeErr
+	})
 	if err != nil {
 		if detail != nil {
 			return detail, err

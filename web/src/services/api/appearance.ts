@@ -1,5 +1,4 @@
 import { http } from "@/services/api/request";
-import type { SkinDefinition } from "@/lib/skin-themes";
 import type { AgentAvatarBundleManifest, CanvasAppearance } from "@/lib/canvas/agent-appearance";
 import { apiBaseURL } from "@/services/api/request";
 import type { UpdateAnnouncement } from "@/lib/update-announcement";
@@ -18,8 +17,6 @@ export type PublicAppearance = {
     authVideoUrl: string;
     authVideoPosterUrl: string;
     authVideoAutoplay: boolean;
-    skinId: string;
-    activeSkin: SkinDefinition;
     seoTitle: string;
     seoDescription: string;
     seoKeywords: string;
@@ -50,8 +47,6 @@ export type AdminAppearance = {
     authVideoResourceId: string;
     authVideoPosterResourceId: string;
     authVideoAutoplay: boolean;
-    skinId: string;
-    skinThemes: SkinDefinition[];
     seoTitle: string;
     seoDescription: string;
     seoKeywords: string;
@@ -107,8 +102,6 @@ export async function updateAdminAppearance(
         | "authVideoResourceId"
         | "authVideoPosterResourceId"
         | "authVideoAutoplay"
-        | "skinId"
-        | "skinThemes"
         | "seoTitle"
         | "seoDescription"
         | "seoKeywords"

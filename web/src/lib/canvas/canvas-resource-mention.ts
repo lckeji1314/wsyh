@@ -3,10 +3,12 @@ import {
     buildCanvasNodeMentionReferenceMap,
     buildCanvasResourceReferences,
     canvasNodeMentionToken,
+    isEmptyVideoRemakeSlot,
     replaceCanvasReferenceMentions,
     type CanvasResourceKind,
     type CanvasResourceReference,
 } from "./canvas-resource-references";
+import { canRemakeCanvasImage } from "./canvas-image-remake";
 import { writeCanvasNodePrompt } from "./canvas-node-prompt";
 import { nodeGenerationPrompt } from "./generation-contract";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeTypeId } from "@/types/canvas";
@@ -61,6 +63,7 @@ function resolveCanvasResourceMention(nodes: CanvasNodeData[], connections: Canv
     const sourceNode = nodes.find((node) => node.id === sourceId);
     const source = sourceNode && buildCanvasResourceReferences(nodes, connections, undefined, [sourceNode])[0];
     if (!target || !source || sourceId === targetId || target.metadata?.locked) return { error: "无法引用该素材节点" };
+    if (target.metadata?.videoRemake && isEmptyVideoRemakeSlot(sourceNode)) return { error: "请先为复刻参考图添加图片" };
     if (!isCanvasReferenceTypeAllowed(getDisallowedCanvasReferenceTypes(target.type), source.kind)) return { error: "当前节点类型不支持该参考素材" };
     const receiverId = canvasResourceMentionReceiverId(nodes, connections, targetId);
     if (nodes.find((node) => node.id === receiverId)?.metadata?.locked) return { error: "无法修改锁定节点的引用" };
@@ -72,13 +75,73 @@ export function connectCanvasResourceMention(nodes: CanvasNodeData[], connection
     const resolved = resolveCanvasResourceMention(nodes, connections, targetId, sourceId);
     if ("error" in resolved) throw new Error(resolved.error);
     const { receiverId } = resolved;
-    const nextConnections = connections.some((edge) => edge.fromNodeId === sourceId && edge.toNodeId === receiverId) ? connections : [...connections, { id: connectionId, fromNodeId: sourceId, toNodeId: receiverId }];
+    const linked = connections.some((edge) => edge.fromNodeId === sourceId && edge.toNodeId === receiverId);
+    const addition = { id: connectionId, fromNodeId: sourceId, toNodeId: receiverId };
+    if (!linked && resolved.target.metadata?.videoRemake) {
+        const replacement = fillVideoRemakeSlot(nodes, connections, [addition]);
+        if (replacement) {
+            if ("error" in replacement) throw new Error(replacement.error);
+            return replacement;
+        }
+    }
+    const nextConnections = linked ? connections : [...connections, addition];
     const nextNodes = applyCanvasConnectionPromptSync(nodes, connections, nodes, nextConnections);
     const reference = buildCanvasNodeMentionReferenceMap(nextNodes, nextConnections)
         .get(targetId)
         ?.find((item) => item.nodeId === sourceId);
     if (!reference) throw new Error("素材引用未建立");
     return { nodes: nextNodes, connections: nextConnections, reference };
+}
+
+/** 真实图片优先，随后是已有形象的角色和普通待生成图片。另一个复刻空位不能填入。 */
+function remakeVisualPriority(node?: CanvasNodeData) {
+    const metadata = node?.metadata;
+    if (metadata?.workflowKind === "character" && (metadata.characterAssetId || metadata.officialAssetId)) {
+        const ready = metadata.characterVisualStatus === "ready" || (!metadata.characterVisualStatus && (metadata.characterCoverUrl || metadata.officialCharacterSnapshot?.representations?.some((item) => item.resourceId)));
+        return ready ? 2 : 0;
+    }
+    if (node?.type !== CanvasNodeType.Image) return 0;
+    return canRemakeCanvasImage(node) ? 3 : metadata?.videoRemakePlaceholder ? 0 : 1;
+}
+
+export function preferredVideoRemakeSource(nodes: CanvasNodeData[], connections: CanvasConnection[], targetId: string, sourceIds: string[]) {
+    const target = nodes.find((node) => node.id === targetId);
+    if (!target?.metadata?.videoRemake || target.metadata.videoReferenceMode !== "all") return;
+    const inputs = connections.filter((edge) => edge.toNodeId === targetId);
+    const slot = inputs.find((edge) => !edge.relation && !edge.storyboardRowId && isEmptyVideoRemakeSlot(nodes.find((node) => node.id === edge.fromNodeId)));
+    if (!slot) return;
+    let best = 0;
+    let preferred: string | undefined;
+    for (const id of sourceIds) {
+        if (inputs.some((edge) => edge.fromNodeId === id)) continue;
+        const priority = remakeVisualPriority(nodes.find((node) => node.id === id));
+        if (priority > best) {
+            best = priority;
+            preferred = id;
+            if (best === 3) break;
+        }
+    }
+    return preferred ? { slot, sourceId: preferred } : undefined;
+}
+
+/** 点选、@ 和拖线共用。原位改接一条边，其余输入仍按选择顺序追加。 */
+export function fillVideoRemakeSlot(nodes: CanvasNodeData[], connections: CanvasConnection[], additions: CanvasConnection[]) {
+    const targetId = additions[0]?.toNodeId;
+    if (!targetId) return;
+    const preferred = preferredVideoRemakeSource(
+        nodes,
+        connections,
+        targetId,
+        additions.map((edge) => edge.fromNodeId),
+    );
+    if (!preferred) return;
+    const { slot, sourceId } = preferred;
+    const visual = additions.find((edge) => edge.toNodeId === targetId && edge.fromNodeId === sourceId);
+    if (!visual) return;
+    const replacement = replaceCanvasResourceMention(nodes, connections, targetId, slot.fromNodeId, sourceId);
+    if ("error" in replacement) return replacement;
+    const rewired = replacement.connections.map((edge) => (edge.id === slot.id ? { ...edge, ...visual, id: slot.id } : edge));
+    return { ...replacement, connections: [...rewired, ...additions.filter((edge) => edge !== visual)] };
 }
 
 /** 预览和提交共用同一组可改接的输入边。批量子节点继承的参考不能直接改写。 */
@@ -117,6 +180,16 @@ export function replaceCanvasResourceMention(
         ?.find((item) => item.nodeId === sourceId);
     if (!reference) return { error: "素材引用未建立" };
     const prompt = nodeGenerationPrompt(target);
+    const slot = target.metadata?.videoRemake && nodes.find((node) => node.id === oldSourceId);
+    if (slot && isEmptyVideoRemakeSlot(slot)) {
+        if (!remakeVisualPriority(nodes.find((node) => node.id === sourceId))) return { error: "请连接图片或已有形象的角色卡" };
+        // 图片与角色共享编号。只替换空位对应的标记，保留用户编辑过的分段和空格。
+        const updated = replaceCanvasReferenceMentions(prompt, oldReference, `@${reference.label}`);
+        let next = updated === prompt ? nodes : nodes.map((node) => (node.id === target.id ? writeCanvasNodePrompt(node, updated) : node));
+        const untouched = slot.title === "复刻参考图" && !slot.parentId && slot.createdAt === slot.updatedAt && Object.keys(slot.metadata || {}).every((key) => ["content", "status", "videoRemakePlaceholder"].includes(key));
+        if (untouched && !nextConnections.some((edge) => edge.fromNodeId === slot.id || edge.toNodeId === slot.id)) next = next.filter((node) => node.id !== slot.id);
+        return { nodes: next, connections: nextConnections, reference };
+    }
     const replaced = replaceCanvasReferenceMentions(prompt, oldReference, canvasNodeMentionToken(sourceId), nodes.find((node) => node.id === sourceId)?.title);
     const prepared = prompt === replaced ? nodes : nodes.map((node) => (node.id === targetId ? writeCanvasNodePrompt(node, replaced) : node));
     return { nodes: applyCanvasConnectionPromptSync(nodes, connections, prepared, nextConnections), connections: nextConnections, reference };

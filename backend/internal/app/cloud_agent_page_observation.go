@@ -21,16 +21,19 @@ type CloudAgentPageControl struct {
 }
 
 type CloudAgentPageObservationRequest struct {
-	CallID   string                  `json:"callId"`
-	Action   string                  `json:"action"`
-	Message  string                  `json:"message"`
-	Controls []CloudAgentPageControl `json:"controls,omitempty"`
+	Previs   *CloudAgentPrevisReceipt `json:"previs,omitempty"`
+	CallID   string                   `json:"callId"`
+	Action   string                   `json:"action"`
+	Message  string                   `json:"message"`
+	Controls []CloudAgentPageControl  `json:"controls,omitempty"`
 }
 
 type cloudAgentPageObservation struct {
-	CallID      string    `json:"callId"`
-	Tool        string    `json:"tool"`
-	RequestedAt time.Time `json:"requestedAt,omitempty"`
+	PrevisHolder     string    `json:"previsHolder,omitempty"`
+	PrevisLeaseUntil int64     `json:"previsLeaseUntil,omitempty"`
+	CallID           string    `json:"callId"`
+	Tool             string    `json:"tool"`
+	RequestedAt      time.Time `json:"requestedAt,omitempty"`
 }
 
 type CloudAgentPendingPageObservation struct {
@@ -67,7 +70,8 @@ func cloudAgentPageObservationResult(state *cloudAgentRuntime, callID string) ma
 	if state == nil || callID == "" {
 		return nil
 	}
-	for _, message := range state.Canonical.Messages {
+	for i := len(state.Canonical.Messages) - 1; i >= 0; i-- {
+		message := state.Canonical.Messages[i]
 		if stringField(message, "role") != "tool" || stringField(message, "tool_call_id") != callID {
 			continue
 		}
@@ -105,6 +109,9 @@ func cloudAgentPageObservationRequired(call cloudAgentCall, result any) bool {
 	if fields["status"] != "requested" {
 		return false
 	}
+	if call.Function.Name == agenttool.PrevisPreview {
+		return fields["execution"] == "browser_previs_viewport" && stringField(fields, "candidateKey") != ""
+	}
 	if call.Function.Name == agenttool.WorkspaceOpen || call.Function.Name == agenttool.DramaOpenView || call.Function.Name == agenttool.DramaProjectCreate {
 		_, hasDestination := fields["destination"]
 		return hasDestination
@@ -127,6 +134,9 @@ func cloudAgentPageObservationRecorded(state *cloudAgentRuntime, callID string) 
 func cloudAgentPageObservationAction(state *cloudAgentRuntime, callID string) (string, bool) {
 	if state == nil || callID == "" {
 		return "", false
+	}
+	if pending := state.PendingPageObservation; pending != nil && pending.CallID == callID && pending.Tool == agenttool.PrevisPreview {
+		return "previs", true
 	}
 	for _, message := range state.Canonical.Messages {
 		if stringField(message, "role") != "assistant" {
@@ -170,6 +180,9 @@ func validateCloudAgentPageObservation(request CloudAgentPageObservationRequest,
 	if request.Action != expectedAction {
 		return BadAuthRequest("页面回执动作与原始页面请求不一致")
 	}
+	if (request.Previs != nil) != (expectedAction == "previs") || request.Previs != nil && len(request.Controls) > 0 {
+		return BadAuthRequest("世界引擎回执必须与原始请求对应")
+	}
 	if request.Message == "" || utf8.RuneCountInString(request.Message) > 4000 || !utf8.ValidString(request.Message) || strings.ContainsRune(request.Message, 0) {
 		return BadAuthRequest("页面回执内容无效")
 	}
@@ -211,6 +224,29 @@ func (s *Service) ObserveCloudAgentPage(userID, runID string, request CloudAgent
 		}
 		state, err := cloudAgentDecode(run)
 		if err != nil {
+			return err
+		}
+		if request.Previs != nil || request.Action == "previs" || state.PendingPageObservation != nil && state.PendingPageObservation.Tool == agenttool.PrevisPreview {
+			if state.PendingPageObservation == nil || state.PendingPageObservation.Tool != agenttool.PrevisPreview || state.PendingPageObservation.CallID != request.CallID || run.Status != "waiting_user" {
+				if request.Previs != nil && request.Action == "previs" && request.Previs.Phase != "claim" && previsObservationStored(&state, request) {
+					return nil
+				}
+				return BadAuthRequest("本轮没有等待该世界引擎回执")
+			}
+			if err := validateCloudAgentPageObservation(request, "previs"); err != nil {
+				return err
+			}
+			err = s.observePrevisCapture(run, &state, request)
+			if errors.Is(err, repository.ErrCreationConflict) {
+				continue
+			}
+			if err == nil && request.Previs.Phase != "claim" {
+				if s.disablePiRuntime {
+					s.wakeCloudAgentScheduler()
+				} else {
+					s.resumeCloudAgentPi(userID, runID)
+				}
+			}
 			return err
 		}
 		if cloudAgentPageObservationRecorded(&state, request.CallID) {
@@ -274,6 +310,11 @@ func cloudAgentPageObservationExpired(run *model.CloudAgentExecution, state *clo
 	requestedAt := state.PendingPageObservation.RequestedAt
 	if requestedAt.IsZero() {
 		requestedAt = run.UpdatedAt
+	}
+	if state.PendingPageObservation.Tool == agenttool.PrevisPreview {
+		// Asset loading, frame encoding, and opening a disconnected
+		// workbench can all exceed the ordinary navigation timeout.
+		return !requestedAt.IsZero() && now.Sub(requestedAt) >= 10*time.Minute
 	}
 	return !requestedAt.IsZero() && now.Sub(requestedAt) >= cloudAgentPageObservationTimeout
 }

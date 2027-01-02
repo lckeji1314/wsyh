@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import type { TextThinkingConfig } from "./text-thinking";
 import type { ModelProtocol, ModelProtocolDefinition, ModelProtocolWorkflow, VideoModelModes } from "@/lib/model-protocols";
 import { projectImageParameters, normalizeImageParameters, imageParameterRequest } from "./image-parameters";
@@ -88,6 +89,12 @@ export type ImageCapabilityConfig = {
         promptMaxChars: number;
         maxImages: number;
         maxImageBytes: number;
+        minImageWidth?: number;
+        minImageHeight?: number;
+        maxImageWidth?: number;
+        maxImageHeight?: number;
+        minImageAspectRatio?: number;
+        maxImageAspectRatio?: number;
         maskSupported: boolean;
     };
     size: {
@@ -118,7 +125,25 @@ export type ImageCapabilityConfig = {
     maxOutputs: number;
 };
 
+export type VideoCombination = {
+    resolutions?: string[];
+    ratios?: string[];
+    seconds?: number[];
+    maxImages: number;
+    maxVideos: number;
+    maxAudios: number;
+    maxTotalReferences?: number;
+    maxVideoAudioReferences?: number;
+    requiresImage: boolean;
+    audioRequiresImage: boolean;
+    videoRequiresImage: boolean;
+    allowsMute: boolean;
+};
+
+export type { AudioCapabilityConfig } from "./audio-parameters";
+
 export type VideoCapabilityConfig = {
+    combinations?: VideoCombination[];
     modeLimits?: VideoModelModes[string];
     draft?: { resolution: string; finalResolutions: string[]; referenceOnly?: boolean };
     references: {
@@ -126,6 +151,12 @@ export type VideoCapabilityConfig = {
         minImages: number;
         maxImages: number;
         maxImageBytes: number;
+        minImageWidth?: number;
+        minImageHeight?: number;
+        maxImageWidth?: number;
+        maxImageHeight?: number;
+        minImageAspectRatio?: number;
+        maxImageAspectRatio?: number;
         maxVideos: number;
         maxVideoBytes: number;
         maxTotalVideoDurationSeconds?: number;
@@ -835,13 +866,57 @@ export function videoDurationOptions(profile: Pick<VideoCapabilityConfig, "durat
 }
 
 export function referenceMediaLimitError(kind: "video" | "audio", references: VideoCapabilityConfig["references"], durationsMs: readonly (number | undefined)[]) {
-    const label = kind === "video" ? "参考视频" : "参考音频";
+    const label = translate(kind === "video" ? "library.tasks.params.referenceVideos" : "library.tasks.params.referenceAudios");
     const maxClips = kind === "video" ? references.maxVideos : references.maxAudios;
     const maxTotalSeconds = (kind === "video" ? references.maxTotalVideoDurationSeconds : references.maxTotalAudioDurationSeconds) ?? 0;
-    if (durationsMs.length > maxClips) return `${label}最多支持 ${maxClips} 段`;
+    if (durationsMs.length > maxClips) return translate("create.videoOptions.maxReferences", { label, amount: maxClips });
     if (maxTotalSeconds <= 0) return "";
     const totalMs = durationsMs.reduce<number>((total, duration) => total + Math.max(0, duration || 0), 0);
-    return totalMs > maxTotalSeconds * 1000 ? `${label}总时长不能超过 ${maxTotalSeconds} 秒` : "";
+    return totalMs > maxTotalSeconds * 1000 ? translate("create.videoOptions.maxReferenceDuration", { label, seconds: maxTotalSeconds }) : "";
+}
+
+export type ImageReferenceBounds = {
+    minImageWidth?: number;
+    minImageHeight?: number;
+    maxImageWidth?: number;
+    maxImageHeight?: number;
+    minImageAspectRatio?: number;
+    maxImageAspectRatio?: number;
+};
+
+/** 按模型能力声明预检参考图尺寸与宽高比，未知宽高（<= 0）跳过校验以兼容历史未探测素材。 */
+export function referenceImageBoundsError(bounds: ImageReferenceBounds | undefined, images: readonly { width?: number; height?: number }[]): string {
+    if (!bounds) return "";
+    const minW = bounds.minImageWidth ?? 0;
+    const minH = bounds.minImageHeight ?? 0;
+    const maxW = bounds.maxImageWidth ?? 0;
+    const maxH = bounds.maxImageHeight ?? 0;
+    const minRatio = bounds.minImageAspectRatio ?? 0;
+    const maxRatio = bounds.maxImageAspectRatio ?? 0;
+    const hasDim = minW > 0 || minH > 0 || maxW > 0 || maxH > 0;
+    const hasRatio = minRatio > 0 || maxRatio > 0;
+    if (!hasDim && !hasRatio) return "";
+
+    for (let idx = 0; idx < images.length; idx += 1) {
+        const width = images[idx]?.width ?? 0;
+        const height = images[idx]?.height ?? 0;
+        if (width <= 0 || height <= 0) continue;
+        if (hasDim && ((minW > 0 && width < minW) || (minH > 0 && height < minH) || (maxW > 0 && width > maxW) || (maxH > 0 && height > maxH))) {
+            const parts: string[] = [];
+            if (minW > 0 || minH > 0) parts.push(`最小 ${minW}×${minH}`);
+            if (maxW > 0 || maxH > 0) parts.push(`最大 ${maxW}×${maxH}`);
+            return `第 ${idx + 1} 张参考图尺寸 ${width}×${height}，不符合当前模型要求（${parts.join("，")}），请调整图片尺寸后再试`;
+        }
+        if (hasRatio) {
+            const ratio = width / height;
+            const tolerance = 1e-6;
+            if ((minRatio > 0 && ratio + tolerance < minRatio) || (maxRatio > 0 && ratio - tolerance > maxRatio)) {
+                const req = minRatio > 0 && maxRatio > 0 ? `宽高比需在 ${minRatio.toFixed(2)}–${maxRatio.toFixed(2)} 之间` : minRatio > 0 ? `宽高比需不小于 ${minRatio.toFixed(2)}` : `宽高比需不大于 ${maxRatio.toFixed(2)}`;
+                return `第 ${idx + 1} 张参考图宽高比约 ${ratio.toFixed(2)}（${width}×${height}），不符合当前模型要求（${req}），请裁剪或更换参考图后再试`;
+            }
+        }
+    }
+    return "";
 }
 
 export function videoDurationAllowed(profile: VideoCapabilityConfig, value: number) {
@@ -850,4 +925,53 @@ export function videoDurationAllowed(profile: VideoCapabilityConfig, value: numb
     const max = profile.duration.max || min;
     const step = profile.duration.step || 1;
     return value >= min && value <= max && (value - min) % step === 0;
+}
+
+/** 校验是否存在至少一条供货线路同时满足当前视频分辨率、比例、时长、静音和参考素材数量。未配置组合时放行。 */
+export function matchesVideoCombination(combinations: readonly VideoCombination[] | undefined, params: { images: number; videos: number; audios: number; resolution?: string; ratio?: string; seconds?: number; mute?: boolean }): boolean {
+    if (!combinations?.length) return true;
+    const { images, videos, audios, seconds = 0, mute = false } = params;
+    const normalize = (value: string) => {
+        const resolution = value.trim().toLowerCase().replace(/p$/, "");
+        if (resolution === "low") return "480";
+        if (resolution === "2k") return "1440";
+        if (resolution === "4k") return "2160";
+        return resolution;
+    };
+    const normRes = normalize(params.resolution || "");
+    const normRatio = (params.ratio || "").trim().toLowerCase().replace("×", "x");
+    const dimensions = normRatio.split("x").map(Number);
+    const matchesRatio = (value: string) => {
+        if (value.trim().toLowerCase() === normRatio) return true;
+        if (dimensions.length !== 2 || !dimensions.every((part) => part > 0)) return false;
+        const [width, height] = value.split(":").map(Number);
+        const expected = width / height;
+        return expected > 0 && Math.abs(dimensions[0] / dimensions[1] - expected) / expected < 0.01;
+    };
+    return combinations.some((rule) => {
+        if ((mute && !rule.allowsMute) || images > rule.maxImages || videos > rule.maxVideos || audios > rule.maxAudios) return false;
+        if (rule.maxTotalReferences !== undefined && images + videos + audios > rule.maxTotalReferences) return false;
+        if (rule.maxVideoAudioReferences !== undefined && videos + audios > rule.maxVideoAudioReferences) return false;
+        if (images === 0 && (rule.requiresImage || (videos > 0 && rule.videoRequiresImage) || (audios > 0 && rule.audioRequiresImage))) return false;
+        if (seconds > 0 && rule.seconds?.length && !rule.seconds.includes(seconds)) return false;
+        if (normRatio && rule.ratios?.length && !rule.ratios.some(matchesRatio)) return false;
+        if (normRes && rule.resolutions?.length && !rule.resolutions.some((item) => normalize(item) === normRes)) return false;
+        return true;
+    });
+}
+
+export const unavailableVideoCombination = "没有供货线路同时支持当前分辨率、比例、时长、声音和参考素材，请调整视频设置或参考素材";
+
+export function videoCombinationError(profile: VideoCapabilityConfig, config: { vquality: string; size: string; videoSeconds: string; videoGenerateAudio: string }, inputs: { images: number; videos: number; audios: number }) {
+    if (!profile.combinations?.length || profile.processing) return "";
+    const quality = (config.vquality || "").trim().toLowerCase();
+    const automatic = !quality || ["auto", "default", "medium", "high"].includes(quality);
+    const valid = matchesVideoCombination(profile.combinations, {
+        ...inputs,
+        resolution: automatic || !profile.resolutions.length ? profile.defaultResolution : quality,
+        ratio: (profile.ratios.length && config.size) || profile.defaultRatio,
+        seconds: profile.durationSupported === false ? 0 : Number(config.videoSeconds),
+        mute: profile.generateAudio.supported && (config.videoGenerateAudio || String(profile.generateAudio.default)) === "false",
+    });
+    return valid ? "" : unavailableVideoCombination;
 }

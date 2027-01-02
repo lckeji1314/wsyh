@@ -190,8 +190,41 @@ func (s *Service) flushBridgeOutboxForDevice(deviceID string) {
 		slog.Warn("bridge outbox load failed", "deviceId", deviceID, "error", err)
 		return
 	}
+	// 旧队列中尚未送达的助手命令和启动许可也不能在升级后补发。取消消息仍然投递。
+	var ids []string
+	for _, row := range rows {
+		if row.MessageType == bridge.MsgJobOffer || row.MessageType == bridge.MsgJobStartPermit {
+			ids = append(ids, row.JobID)
+		}
+	}
+	jobs, err := s.repo.PendingBridgeDispatchJobs(deviceID, ids)
+	if err != nil {
+		slog.Warn("bridge job verification failed", "deviceId", deviceID)
+		return
+	}
 	now := time.Now().UTC()
 	for _, row := range rows {
+		if row.MessageType == bridge.MsgJobOffer || row.MessageType == bridge.MsgJobStartPermit {
+			job, ok := jobs[row.JobID]
+			if !ok {
+				slog.Warn("bridge dispatch missing job", "deviceId", deviceID, "jobId", row.JobID)
+				continue
+			}
+			if blockedAgentShellJob(job.Command, job.AgentRunID, job.OperationID) {
+				if job.CancelIntent != bridge.CancelRequested && !bridge.IsTerminalPhase(job.ExecutionPhase) {
+					if _, err := s.CancelBridgeJob(job.UserID, job.ID, "助手命令执行已暂停"); err != nil {
+						continue
+					}
+					job.CancelIntent = bridge.CancelRequested
+					jobs[row.JobID] = job
+				}
+				_ = s.repo.AckBridgeOutbox(row.ID, deviceID, now)
+				if row.MessageType == bridge.MsgJobStartPermit {
+					s.markBridgePermitExpired(row.JobID, row.AttemptID, now)
+				}
+				continue
+			}
+		}
 		if row.ExpiresAt != nil && now.After(*row.ExpiresAt) && row.MessageType == bridge.MsgJobStartPermit {
 			_ = s.repo.AckBridgeOutbox(row.ID, deviceID, now)
 			s.markBridgePermitExpired(row.JobID, row.AttemptID, now)

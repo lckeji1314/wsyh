@@ -22,6 +22,9 @@ export type GenerationTaskOutput = {
     materializationErrorCode?: string;
 };
 
+/** 服务端核对并随本次商品视频任务保留的款式范围。 */
+export type EcommerceVideoBinding = { roundId: string; skuId: string; projectRevision: number };
+
 export type GenerationTask = {
     id: string;
     clientOperationId?: string;
@@ -75,6 +78,7 @@ export type GenerationTask = {
     };
     clientContext?: {
         assetTitle?: string;
+        ecommerceVideoBinding?: EcommerceVideoBinding;
         conversationId?: string;
         messageId?: string;
         nodeId?: string;
@@ -239,6 +243,18 @@ async function collectGenerationTaskPages<T>(readPage: (request: GenerationTaskP
 
 export function queryGenerationTask(id: string, options?: { signal?: AbortSignal }) {
     return http.get<GenerationTask>(`/tasks/${encodeURIComponent(id)}`, { signal: options?.signal }).then(observedTask);
+}
+
+export async function queryRemakeAnalysisOperation(operationId: string, signal?: AbortSignal): Promise<GenerationTask | undefined> {
+    const session = captureUserSession();
+    if (workspaceTeamId || !session.userId || session.userId === "guest" || !/^[A-Za-z0-9_-]{1,128}$/.test(operationId)) throw new Error("请在原个人工作区核对复刻分析操作编号");
+    const receipt = await http.get<{ task?: GenerationTask }>(`/tasks/remake-analysis/${encodeURIComponent(operationId)}`, {
+        signal: signal ? AbortSignal.any([signal, session.signal]) : session.signal,
+    });
+    assertCurrentUserSession(session);
+    if (receipt && typeof receipt === "object" && !Array.isArray(receipt) && Object.keys(receipt).length === 0) return undefined;
+    if (!receipt?.task?.id || receipt.task.type !== "canvas_text") throw new Error("复刻分析回执格式无效，请到任务中心核对");
+    return observedTask(receipt.task);
 }
 
 /** 所有任务读取都汇入完成跟踪，生成完成提醒不依赖某个页面是否还在轮询。 */

@@ -1,3 +1,4 @@
+import { planPrevisDramaWriteback, selectedPrevisDramaPatch } from "../src/lib/canvas/previs/previs-drama-writeback";
 import { describe, expect, test } from "bun:test";
 
 import { buildDramaPrevisScene, findDramaPrevisDraft, previsReferencePlan, previsSamplePoints, syncDramaPrevisScene, type DramaPrevisRequest } from "../src/lib/canvas/drama-previs";
@@ -27,6 +28,7 @@ function shot(position: number, durationMs: number, patch: Partial<DramaShot> = 
         imagePrompt: "傍晚车站",
         videoPrompt: "人物转身",
         sourceQuote: "她在站台等着。",
+        updatedAt: "2026-11-26T08:54:00Z",
         ...patch,
     };
 }
@@ -59,6 +61,47 @@ function request(): DramaPrevisRequest {
 }
 
 describe("制作台到 3D 预演场景", () => {
+    test("按当前镜头回写勾选的摄影差异，保留手写提示词，避免附带来源剧本", () => {
+        const source = request();
+        const scene = buildDramaPrevisScene(source);
+        scene.shots[0].duration = 4.125;
+        scene.shots[0].shotSize = "wide";
+        scene.cameras[0].focalLength = 85;
+        scene.cameras[0].sensor = { width: 36, height: 24 };
+        const ref = { kind: "segment" as const, projectId: "project-a", episodeId: "episode-a", id: source.segment.id };
+        const detail = { episode: { ...source.episode, revision: 13 }, shots: source.shots, segments: [source.segment] };
+        const plan = planPrevisDramaWriteback(scene, ref, detail);
+        expect(plan.shotId).toBe("shot-2");
+        expect(plan.title).toBe("第 2 集 · 第 2 段 · 镜头 3");
+        expect(() => selectedPrevisDramaPatch(plan, [])).toThrow("勾选");
+        expect(selectedPrevisDramaPatch(plan, ["durationSeconds", "shotSize"])).toEqual({ durationSeconds: 4.125, shotSize: "远景", expectedUpdatedAt: "2026-11-26T08:54:00Z" });
+        expect(() => planPrevisDramaWriteback(scene, ref, { ...detail, shots: detail.shots.map((item) => ({ ...item, updatedAt: "" })) })).toThrow("版本");
+        const patch = selectedPrevisDramaPatch(plan, ["camera", "imagePrompt", "videoPrompt"]);
+        expect(patch.camera).toContain("85mm");
+        expect(patch.imagePrompt).toStartWith("傍晚车站\n");
+        expect(patch.imagePrompt).toContain("36×24mm");
+        expect(patch.videoPrompt).toStartWith("人物转身\n");
+        expect(JSON.stringify(patch)).not.toContain("好久不见");
+        expect(JSON.stringify(patch)).not.toContain("参考图1");
+        const saved = { ...detail, shots: detail.shots.map((row) => (row.id === plan.shotId ? { ...row, imagePrompt: patch.imagePrompt!, videoPrompt: patch.videoPrompt! } : row)) };
+        expect(planPrevisDramaWriteback(scene, ref, saved).changes.map((row) => row.field)).not.toContain("imagePrompt");
+        expect(planPrevisDramaWriteback(scene, ref, saved).changes.map((row) => row.field)).not.toContain("videoPrompt");
+        expect(() => planPrevisDramaWriteback(scene, { ...ref, projectId: "project-b" }, detail)).toThrow("分镜来源");
+        expect(() => planPrevisDramaWriteback(scene, ref, { ...detail, segments: [{ ...source.segment, shotIds: ["shot-3"] }] })).toThrow("已移出");
+        expect(() => planPrevisDramaWriteback(scene, ref, { ...detail, episode: { ...detail.episode, revision: Number.NaN } })).toThrow("版本");
+        scene.cameras[0].moves = [
+            { id: "later", technique: "pan_left", start: 7, duration: 1 },
+            { id: "current", technique: "push_in", start: 1, duration: 5 },
+        ];
+        const timed = selectedPrevisDramaPatch(planPrevisDramaWriteback(scene, ref, detail), ["videoPrompt"]);
+        expect(timed.videoPrompt).toContain("1–4.13 秒");
+        expect(timed.videoPrompt).not.toContain("7–8 秒");
+        scene.shots[0].duration = 0.5;
+        expect(() => selectedPrevisDramaPatch(planPrevisDramaWriteback(scene, ref, detail), ["durationSeconds"])).toThrow("时长");
+        scene.shots[0].cameraId = "missing";
+        expect(() => planPrevisDramaWriteback(scene, ref, detail)).toThrow("机位");
+    });
+
     test("联络表在有效帧内取样，保留原参考并核对来源与容量", () => {
         const input = request();
         const scene = buildDramaPrevisScene(input);

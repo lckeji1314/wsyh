@@ -1,12 +1,16 @@
 import { agentCanvasActions, agentCanvasActionLabel } from "@/lib/canvas/agent-canvas-actions";
 import { parseCloudAgentFormAnswer, type CloudAgentFormAnswer } from "@/lib/canvas/agent-form-answer";
 import { Button } from "antd";
+import { useTranslation } from "react-i18next";
+import { useUserStore } from "@/stores/use-user-store";
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from "react";
 
 import { motion, useReducedMotion } from "motion/react";
-import { Check, CheckCircle2, ChevronDown, ChevronUp, CircleAlert, CircleDot, Copy, CornerUpLeft, HelpCircle, ListChecks, LoaderCircle, RotateCcw, Undo2, XCircle, Blocks, FoldVertical, Info } from "lucide-react";
+import { Check, CheckCircle2, ChevronDown, ChevronUp, CircleAlert, CircleDot, Copy, CornerUpLeft, GitBranch, HelpCircle, ListChecks, LoaderCircle, RotateCcw, Undo2, XCircle, Blocks, FoldVertical, Info } from "lucide-react";
 import { agentCopyText } from "@/lib/canvas/agent-composer-attachments";
-import type { CloudAgentInterjectionState } from "@/services/cloud-agent-conversations";
+import { agentDelegationLabel } from "@/lib/canvas/cloud-agent-plan";
+import type { CloudAgentAnswerSource, CloudAgentCollaboration, CloudAgentInterjectionState, CloudAgentPlanItem, CloudAgentPlanState } from "@/services/cloud-agent-conversations";
+import type { AgentBranchSource } from "@/services/api/agent";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { AIMessageMarkdown } from "@/components/ai/ai-message-markdown";
@@ -18,10 +22,12 @@ import { extractAgentReplyOptions, type AgentReplyOptions } from "@/lib/canvas/a
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { Components } from "streamdown";
 import {
+    AGENT_TOOL_NAMES,
     agentPageReceiptTools,
     agentToolCategory,
     agentToolCategoryLabel,
     agentToolErrorClassLabel,
+    agentToolRecoveryNote,
     agentToolName,
     agentToolRetryLabel,
     agentToolStatus,
@@ -53,7 +59,7 @@ type CloudAgentOperationImpact = {
     items: string[];
     warning?: string;
 };
-export type CloudAgentPlanItem = { id: string; title: string; status: "pending" | "doing" | "done" };
+export type { CloudAgentPlanItem } from "@/services/cloud-agent-conversations";
 export type CloudAgentQuestionOption = {
     label: string;
     detail?: string;
@@ -89,40 +95,39 @@ export type CloudAgentUserQuestion = {
 };
 /** 问卷答案整理成的决策确认单：标题与 Markdown 正文。 */
 export type CloudAgentDecisionRecord = { title: string; markdown: string };
-export type CloudAgentChatMessage = {
-    id: string;
-    role: "user" | "assistant" | "system" | "tool" | "error";
-    title?: string;
-    text: string;
-    errorSeverity?: "warning" | "error";
-    streaming?: boolean;
-    reasoning?: boolean;
-    /**
-     * 本轮最终答复（服务端收尾闸门的结论）。false 表示这是过程正文——模型边做边说的那一段，
-     * 不是结论：运行还在继续，或者这次收尾被闸门拦下了。缺省按 true 处理（老后端没有这个字段）。
-     * 界面不再为它单独出角标（用户口径），但标记仍如实保存。
-     */
-    final?: boolean;
-    planItems?: CloudAgentPlanItem[];
-    /** 运行已进入终态，但计划项仍未全部完成；用于历史恢复时停止显示 loading。 */
-    planTerminal?: boolean;
-    /** 批量生成进度（media_batch_progress 合并结果）：进度条在输入区上方，已有成功条目时时间线里另出结果卡。 */
-    mediaBatch?: CloudAgentMediaBatchProgress;
-    /** ask_user 的提问：单选由提问卡、问卷由 AgentQuestionBar 渲染，都在输入区上方。 */
-    question?: CloudAgentUserQuestion;
-    formAnswer?: CloudAgentFormAnswer;
-    /** 上下文压缩状态；数值只展示 Pi SDK 实际提供的估计值。 */
-    compaction?: { status: "pending" | "completed" | "failed" | "aborted"; compactionId?: string; tokensBefore?: number; estimatedTokensAfter?: number; reason?: string; errorMessage?: string };
-    meta?: string;
-    detail?: unknown;
-    attachments?: CloudAgentChatAttachment[];
-    canvasReferenceNodeId?: string;
-    interjection?: CloudAgentInterjectionState;
-    /** Agent 修改了长期记忆：applied 可撤销，pending 等用户在设置里确认。 */
-    memoryUpdate?: CloudAgentMemoryUpdate;
-    /** Agent 推荐安装的技能市场技能；安装与否由用户决定。 */
-    skillSuggestion?: CloudAgentSkillSuggestion;
-};
+export type CloudAgentChatMessage = CloudAgentPlanState &
+    CloudAgentAnswerSource & {
+        collaboration?: CloudAgentCollaboration;
+        id: string;
+        role: "user" | "assistant" | "system" | "tool" | "error";
+        title?: string;
+        text: string;
+        errorSeverity?: "warning" | "error";
+        streaming?: boolean;
+        reasoning?: boolean;
+        /**
+         * 本轮最终答复（服务端收尾闸门的结论）。false 表示这是过程正文——模型边做边说的那一段，
+         * 不是结论：运行还在继续，或者这次收尾被闸门拦下了。缺省按 true 处理（老后端没有这个字段）。
+         * 界面不再为它单独出角标（用户口径），但标记仍如实保存。
+         */
+        final?: boolean;
+        /** 批量生成进度（media_batch_progress 合并结果）：进度条在输入区上方，已有成功条目时时间线里另出结果卡。 */
+        mediaBatch?: CloudAgentMediaBatchProgress;
+        /** ask_user 的提问：单选由提问卡、问卷由 AgentQuestionBar 渲染，都在输入区上方。 */
+        question?: CloudAgentUserQuestion;
+        formAnswer?: CloudAgentFormAnswer;
+        /** 上下文压缩状态；数值只展示 Pi SDK 实际提供的估计值。 */
+        compaction?: { status: "pending" | "completed" | "failed" | "aborted"; compactionId?: string; tokensBefore?: number; estimatedTokensAfter?: number; reason?: string; errorMessage?: string };
+        meta?: string;
+        detail?: unknown;
+        attachments?: CloudAgentChatAttachment[];
+        canvasReferenceNodeId?: string;
+        interjection?: CloudAgentInterjectionState;
+        /** Agent 修改了长期记忆：applied 可撤销，pending 等用户在设置里确认。 */
+        memoryUpdate?: CloudAgentMemoryUpdate;
+        /** Agent 推荐安装的技能市场技能；安装与否由用户决定。 */
+        skillSuggestion?: CloudAgentSkillSuggestion;
+    };
 
 export type CloudAgentMemoryUpdate = {
     revisionId: string;
@@ -391,6 +396,7 @@ export const AgentChatMessage = memo(function AgentChatMessage({
     onRequeueInterjection,
     replyOptions,
     onReplyOption,
+    onBranch,
     replyOptionsDisabled = false,
 }: {
     item: CloudAgentChatMessage;
@@ -412,6 +418,7 @@ export const AgentChatMessage = memo(function AgentChatMessage({
     /** 只给最后一条、还没被回复的 Agent 消息：末尾编号选项改为可点击卡片。 */
     replyOptions?: AgentReplyOptions | null;
     onReplyOption?: (text: string) => void;
+    onBranch?: (source: AgentBranchSource) => void;
     replyOptionsDisabled?: boolean;
 }) {
     const isUser = item.role === "user";
@@ -464,7 +471,7 @@ export const AgentChatMessage = memo(function AgentChatMessage({
     if (item.skillSuggestion) return <AgentSkillSuggestionCard suggestion={item.skillSuggestion} theme={theme} />;
     if (isSystem) {
         return (
-            <div className="agent-status-message agent-status-message--system flex items-start gap-2 text-xs">
+            <div className="agent-status-message agent-status-message--system flex items-start gap-2 text-xs" role={item.collaboration ? "status" : undefined}>
                 <AgentTimelineMarker theme={theme} tone="muted" icon={<Info className="size-3" />} />
                 <div className="min-w-0 flex-1 py-0.5 leading-5" style={{ color: theme.node.muted }}>
                     {item.text}
@@ -598,7 +605,15 @@ export const AgentChatMessage = memo(function AgentChatMessage({
                                 {author}
                             </span>
                         ) : null}
-                        <AgentMessageCopyButton text={agentCopyText(item.text, references)} />
+                        <div className="agent-message-actions">
+                            {item.role === "assistant" && item.branchFrom && onBranch ? (
+                                <button type="button" className="agent-message-action" title="从这条答复开始独立对话" onClick={() => onBranch(item.branchFrom!)}>
+                                    <GitBranch className="size-3" aria-hidden="true" />
+                                    从此处分支
+                                </button>
+                            ) : null}
+                            <AgentMessageCopyButton text={agentCopyText(item.text, references)} />
+                        </div>
                     </div>
                 ) : null}
             </div>
@@ -638,24 +653,22 @@ function AgentMessageCopyButton({ text }: { text: string }) {
         return () => window.clearTimeout(timer);
     }, [state]);
     return (
-        <div className="agent-message-actions">
-            <button
-                type="button"
-                className="agent-message-action"
-                aria-label="复制这条消息"
-                onClick={(event) => {
-                    const trigger = event.currentTarget;
-                    void writeClipboardText(text).then((copied) => {
-                        setState(copied ? "copied" : "failed");
-                        // 旧方法会把焦点移到临时文本框，复制完放回按钮，键盘用户不丢位置。
-                        if (document.activeElement !== trigger) trigger.focus({ preventScroll: true });
-                    });
-                }}
-            >
-                {state === "copied" ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
-                <span aria-live="polite">{state === "copied" ? "已复制" : state === "failed" ? "复制失败" : "复制"}</span>
-            </button>
-        </div>
+        <button
+            type="button"
+            className="agent-message-action"
+            aria-label="复制这条消息"
+            onClick={(event) => {
+                const trigger = event.currentTarget;
+                void writeClipboardText(text).then((copied) => {
+                    setState(copied ? "copied" : "failed");
+                    // 旧方法会把焦点移到临时文本框，复制完放回按钮，键盘用户不丢位置。
+                    if (document.activeElement !== trigger) trigger.focus({ preventScroll: true });
+                });
+            }}
+        >
+            {state === "copied" ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
+            <span aria-live="polite">{state === "copied" ? "已复制" : state === "failed" ? "复制失败" : "复制"}</span>
+        </button>
     );
 }
 
@@ -890,6 +903,74 @@ function agentImpactFromDetail(detail: unknown) {
     } satisfies CloudAgentOperationImpact;
 }
 
+function SkillScriptResult({ detail }: { detail: unknown }) {
+    const { t } = useTranslation();
+    const admin = useUserStore((state) => state.user?.role === "admin");
+    const result = objectField(detail, "result");
+    const completed = objectField(detail, "eventType") === "tool_completed" && objectField(result, "completed") === true;
+    const status = objectField(result, "status");
+    const inspected = completed && (status === "ok" || status === "warning" || status === "failed");
+    const raw = admin && (completed || status === "error") ? objectField(detail, "scriptOutputJson") : undefined;
+    const issues = inspected ? objectField(result, "issues") : undefined;
+    const visible = Array.isArray(issues)
+        ? issues.slice(0, 20).flatMap((item: unknown) => {
+              const message = objectField(item, "message");
+              const severity = objectField(item, "severity");
+              if (typeof message !== "string" || !message.trim() || (severity !== "error" && severity !== "warning" && severity !== "info")) return [];
+              const label = severity === "error" ? t("canvasC.skillScript.failCount") : severity === "warning" ? t("canvasC.skillScript.warnCount") : t("canvasC.skillScript.info");
+              return [{ label, message }];
+          })
+        : [];
+    const count = objectField(result, "issueCount");
+    const total = typeof count === "number" && Number.isSafeInteger(count) && count >= visible.length ? count : visible.length;
+    const metrics = inspected ? objectField(result, "metrics") : undefined;
+    const values = [
+        ["fail", t("canvasC.skillScript.failCount")],
+        ["warn", t("canvasC.skillScript.warnCount")],
+        ["segments", t("canvasC.skillScript.segments")],
+        ["reported", t("canvasC.skillScript.reported")],
+    ].flatMap(([name, label]) => {
+        const value = objectField(metrics, name);
+        return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? [{ label, value }] : [];
+    });
+    return (
+        <>
+            {values.length > 0 && (
+                <dl aria-label={t("canvasC.skillScript.metrics")} className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+                    {values.map(({ label, value }) => (
+                        <div key={label} className="flex gap-1">
+                            <dt>{label}</dt>
+                            <dd>{value}</dd>
+                        </div>
+                    ))}
+                </dl>
+            )}
+            {visible.length > 0 && (
+                <details className="agent-tool-note">
+                    <summary className="cursor-pointer">
+                        {t("canvasC.skillScript.issues")} · {total > visible.length ? `${visible.length} / ${total}` : t("canvasC.skillScript.count", { count: total })}
+                    </summary>
+                    <ol className="max-h-60 space-y-1 overflow-auto whitespace-pre-wrap break-words select-text text-[var(--agent-activity-ink)]" data-canvas-wheel-scroll>
+                        {visible.map(({ label, message }, index) => (
+                            <li key={index}>
+                                {label} · {message}
+                            </li>
+                        ))}
+                    </ol>
+                </details>
+            )}
+            {typeof raw === "string" && (
+                <details className="agent-tool-note">
+                    <summary className="cursor-pointer">{t("canvasC.skillScript.raw")}</summary>
+                    <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all select-text" data-canvas-wheel-scroll>
+                        {raw}
+                    </pre>
+                </details>
+            )}
+        </>
+    );
+}
+
 export function AgentToolCard({
     title,
     text,
@@ -914,6 +995,7 @@ export function AgentToolCard({
     const category = agentToolCategory(toolName, detail);
     const categoryLabel = agentToolCategoryLabel(toolName, category);
     const summary = friendlyAgentToolSummary(toolName, text, detail);
+    const recoveryNote = state.isError ? agentToolRecoveryNote(detail) : undefined;
     const actions = agentCanvasActions(toolName, detail, references);
     const undoTarget = agentCanvasUndoTarget(detail);
     const undoState: AgentCanvasUndoState | undefined = objectField(detail, "undoStatus") === "undone" ? { status: "done" } : undoTarget ? undoStates?.[agentCanvasUndoKey(undoTarget)] : undefined;
@@ -921,7 +1003,9 @@ export function AgentToolCard({
     const [readExpanded, setReadExpanded] = useState(false);
     const visibleActions = actions.slice(0, isNodeRead && !readExpanded ? 1 : 8);
     const collapsedReadNodeCount = isNodeRead ? Math.max(0, actions.length - visibleActions.length) : 0;
-    const isPlain = !actions.length && !state.isError;
+    const scriptResult = toolName === "skill_script" && ["tool_completed", "tool_failed"].includes(String(objectField(detail, "eventType")));
+    const isPlain = !actions.length && !state.isError && !scriptResult;
+    const showError = state.isError && toolName !== "skill_read_file" && AGENT_TOOL_NAMES.some((name) => name === toolName);
     const conciseError = text.length > 180 ? `${text.slice(0, 180)}…` : text;
     const retry = agentToolRetry(detail);
     const categoryIcon = agentToolCategoryIcon(toolName, category, Boolean(retry));
@@ -950,7 +1034,8 @@ export function AgentToolCard({
             </details>
         );
     }
-    const tone = state.isError ? "error" : state.label === "未生效" ? "warning" : category;
+    const scriptStatus = scriptResult ? objectField(objectField(detail, "result"), "status") : undefined;
+    const tone = state.isError || scriptStatus === "error" ? "error" : state.label === "未生效" || scriptStatus === "warning" || scriptStatus === "failed" ? "warning" : category;
     return (
         <div data-agent-tool-card data-agent-tone={tone} className={`agent-tool-row agent-tool-row--${category}${isPlain ? " agent-tool-row--plain" : ""}${state.isError ? " is-error" : ""}`}>
             <div className="agent-tool-step">
@@ -962,6 +1047,7 @@ export function AgentToolCard({
                 {state.label !== "已完成" ? <span className="agent-tool-label">{state.label}</span> : null}
             </div>
             <div className="agent-tool-extra min-w-0 break-words">
+                {scriptResult && <SkillScriptResult detail={detail} />}
                 {actions.length ? (
                     <div className="agent-tool-action-list">
                         {visibleActions.map((action) => (
@@ -984,8 +1070,9 @@ export function AgentToolCard({
                         ) : null}
                     </div>
                 ) : null}
-                {state.isError && text && text !== summary ? <span className="agent-tool-note whitespace-pre-wrap">{conciseError}</span> : null}
-                {state.isError && text.length > 180 ? (
+                {showError && text && text !== summary ? <span className="agent-tool-note whitespace-pre-wrap">{conciseError}</span> : null}
+                {recoveryNote ? <span className="agent-tool-note">{recoveryNote}</span> : null}
+                {showError && text.length > 180 ? (
                     <details className="agent-tool-note">
                         <summary className="cursor-pointer">查看完整错误详情</summary>
                         <p className="whitespace-pre-wrap break-words">{text}</p>
@@ -1124,6 +1211,8 @@ export function AgentWorkingMessage({ theme, label = WORKING_TEXT }: { theme: (t
 
 export function AgentPlanBar({
     items,
+    planRevision,
+    replanRequired = false,
     theme,
     minimized,
     onToggle,
@@ -1131,6 +1220,8 @@ export function AgentPlanBar({
     waitingUser = false,
 }: {
     items: CloudAgentPlanItem[];
+    planRevision?: number;
+    replanRequired?: boolean;
     theme: (typeof canvasThemes)[keyof typeof canvasThemes];
     minimized: boolean;
     onToggle: () => void;
@@ -1141,16 +1232,19 @@ export function AgentPlanBar({
     const doneCount = items.filter((entry) => entry.status === "done").length;
     const allDone = doneCount === items.length;
     const terminal = runEnded && !waitingUser;
+    const paused = terminal || waitingUser || replanRequired;
+    const notice = terminal ? "本轮已结束，未完成项已停止" : waitingUser ? "等待你确认后继续" : replanRequired ? "等待按新要求调整计划" : "";
+    const titles = new Map(items.map((item) => [item.id, item.title]));
     return (
         <div className="agent-plan-bar mx-3 mb-2 overflow-hidden rounded-xl" style={{ color: theme.node.text }}>
             <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left focus-visible:outline focus-visible:outline-2" aria-expanded={!minimized} onClick={onToggle}>
-                <ListChecks className="size-3.5 shrink-0" style={{ color: allDone ? "#429477" : theme.node.muted }} />
-                <span className="text-xs font-semibold">本轮待办</span>
+                <ListChecks aria-hidden="true" className="size-3.5 shrink-0" style={{ color: allDone ? "var(--status-success)" : theme.node.muted }} />
+                <span className="shrink-0 text-xs font-semibold">本轮待办</span>
+                {planRevision !== undefined && planRevision > 0 ? <span className="shrink-0 text-[var(--fs-label)] tabular-nums opacity-60">第 {planRevision} 版</span> : null}
                 <span className="text-[var(--fs-label)] tabular-nums opacity-50">
                     {doneCount}/{items.length}
                 </span>
-                {waitingUser && !allDone ? <span className="shrink-0 text-[var(--fs-label)] opacity-55">等待你确认后继续</span> : null}
-                {terminal && !allDone ? <span className="shrink-0 text-[var(--fs-label)] opacity-55">本轮已结束，未完成项已停止</span> : null}
+                {notice && !allDone ? <span className="min-w-0 text-[var(--fs-label)] opacity-65">{notice}</span> : null}
                 <span className="min-w-0 flex-1" />
                 <span className="shrink-0 text-[var(--fs-label)] opacity-50">{minimized ? "展开" : "收起"}</span>
                 {minimized ? <ChevronDown className="size-3.5 shrink-0 opacity-50" /> : <ChevronUp className="size-3.5 shrink-0 opacity-50" />}
@@ -1159,15 +1253,24 @@ export function AgentPlanBar({
                 <ul className="thin-scrollbar max-h-40 space-y-1 overflow-y-auto px-3 pb-2">
                     {items.map((entry) => {
                         const done = entry.status === "done";
-                        const doing = entry.status === "doing";
-                        const Icon = done ? CheckCircle2 : terminal ? CircleAlert : doing ? LoaderCircle : CircleDot;
+                        const doing = !paused && !entry.blockedReason && entry.status === "doing";
+                        const Icon = done ? CheckCircle2 : terminal || entry.blockedReason ? CircleAlert : doing ? LoaderCircle : CircleDot;
+                        const dependencies = entry.dependsOn?.map((id) => titles.get(id) || id).join("、");
+                        const evidence = done && entry.verification === "verified" ? "回执已核验" : done && entry.verification === "reported" ? "已报告完成" : "";
+                        const action = terminal || replanRequired ? "" : entry.blockedReason || (!paused && entry.status === "pending" && entry.ready ? "可开始" : "");
+                        const detail = [entry.delegate ? agentDelegationLabel(entry.role) : undefined, action, dependencies && `依赖「${dependencies}」`, evidence].filter(Boolean).join(" · ");
                         return (
                             <li key={entry.id} className="flex min-w-0 items-start gap-2 text-xs">
-                                <Icon
-                                    className={doing && !terminal && !waitingUser ? "mt-1 size-3 shrink-0 animate-spin" : "mt-1 size-3 shrink-0"}
-                                    style={{ color: done ? "#429477" : terminal ? theme.node.muted : doing ? theme.accent.primary : theme.node.muted }}
-                                />
-                                <span className={done ? "min-w-0 break-words line-through opacity-50" : terminal ? "min-w-0 break-words opacity-55" : "min-w-0 break-words"}>{entry.title}</span>
+                                <Icon aria-hidden="true" className={doing ? "mt-1 size-3 shrink-0 motion-safe:animate-spin" : "mt-1 size-3 shrink-0"} style={{ color: done ? "var(--status-success)" : doing ? theme.accent.primary : theme.node.muted }} />
+                                <span className="min-w-0 break-words">
+                                    <span className="sr-only">{done ? "已完成" : terminal ? "已停止" : doing ? "进行中" : "待处理"}</span>
+                                    <span className={done ? "line-through opacity-50" : terminal ? "opacity-55" : undefined}>{entry.title}</span>
+                                    {detail ? (
+                                        <span className="block text-[var(--fs-label)]" style={{ color: theme.node.muted }}>
+                                            {detail}
+                                        </span>
+                                    ) : null}
+                                </span>
                             </li>
                         );
                     })}

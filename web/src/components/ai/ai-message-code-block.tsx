@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 
@@ -108,6 +109,7 @@ function detectLanguage(children: ReactNode, ownClassName?: string): string {
  * 由 .dark 类切换），流式期间保持单色避免逐帧闪烁。
  */
 export function AiMessageCodeBlock({ children, className, isStreaming = false, ...props }: AiMessageCodeBlockProps) {
+    const { t } = useTranslation();
     const [copied, setCopied] = useState(false);
     const [highlightHtml, setHighlightHtml] = useState<string | null>(null);
     const timerRef = useRef<number | undefined>(undefined);
@@ -153,10 +155,10 @@ export function AiMessageCodeBlock({ children, className, isStreaming = false, .
     return (
         <div className="ai-message-codeblock">
             <div className="ai-message-codeblock-header">
-                <span className="ai-message-codeblock-lang">{language || "code"}</span>
-                <button type="button" className="ai-message-codeblock-copy" aria-label={copied ? "已复制" : "复制代码"} onClick={handleCopy}>
+                <span className="ai-message-codeblock-lang">{language || t("create.thread.code")}</span>
+                <button type="button" className="ai-message-codeblock-copy" aria-label={copied ? t("canvasB.common.copied") : t("create.thread.copyCode")} onClick={handleCopy}>
                     {copied ? <Check /> : <Copy />}
-                    <span>{copied ? "已复制" : "复制"}</span>
+                    <span>{copied ? t("canvasB.common.copied") : t("canvasB.common.copy")}</span>
                 </button>
             </div>
             {highlightHtml ? (

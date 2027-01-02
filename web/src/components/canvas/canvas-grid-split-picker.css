@@ -132,7 +132,7 @@
    固定宽度避免 truncate 标签的 max-content 把弹层撑宽；
    背景对齐九宫格菜单：spatial 页用 --workspace-overlay-bg-strong（antd 菜单
    被 body.app-spatial-overlays 全局覆盖为同一 token），画布编辑器等非 spatial
-   页回退 --popover（皮肤注入，与 antd colorBgElevated 同源） */
+   页回退 --popover（跟随明暗配色） */
 .canvas-node-toolbar-menu-style .canvas-node-toolbar-menu-stack {
     width: min(40rem, calc(100vw - 32px));
     overflow: hidden;

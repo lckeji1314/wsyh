@@ -47,19 +47,20 @@ type TaskSummary struct {
 }
 
 type TaskClientContext struct {
-	NodeID           string `json:"nodeId,omitempty"`
-	AssetTitle       string `json:"assetTitle,omitempty"`
-	ConversationID   string `json:"conversationId,omitempty"`
-	MessageID        string `json:"messageId,omitempty"`
-	BatchID          string `json:"batchId,omitempty"`
-	BatchIndex       int    `json:"batchIndex,omitempty"`
-	BatchCount       int    `json:"batchCount,omitempty"`
-	DomainProjectID  string `json:"domainProjectId,omitempty"`
-	ChapterID        string `json:"chapterId,omitempty"`
-	ChapterOperation string `json:"chapterOperation,omitempty"`
-	ShotID           string `json:"shotId,omitempty"`
-	WorkflowStepID   string `json:"workflowStepId,omitempty"`
-	ArtifactType     string `json:"artifactType,omitempty"`
+	EcommerceVideoBinding *workbench.EcommerceVideoBinding `json:"ecommerceVideoBinding,omitempty"`
+	NodeID                string                           `json:"nodeId,omitempty"`
+	AssetTitle            string                           `json:"assetTitle,omitempty"`
+	ConversationID        string                           `json:"conversationId,omitempty"`
+	MessageID             string                           `json:"messageId,omitempty"`
+	BatchID               string                           `json:"batchId,omitempty"`
+	BatchIndex            int                              `json:"batchIndex,omitempty"`
+	BatchCount            int                              `json:"batchCount,omitempty"`
+	DomainProjectID       string                           `json:"domainProjectId,omitempty"`
+	ChapterID             string                           `json:"chapterId,omitempty"`
+	ChapterOperation      string                           `json:"chapterOperation,omitempty"`
+	ShotID                string                           `json:"shotId,omitempty"`
+	WorkflowStepID        string                           `json:"workflowStepId,omitempty"`
+	ArtifactType          string                           `json:"artifactType,omitempty"`
 }
 
 // TaskDetail 保持单条任务原有的扁平响应，订单只暴露与任务列表一致的金额和状态。
@@ -168,20 +169,22 @@ func taskSummaryForOutput(task model.Task) TaskSummary {
 func taskClientContext(raw string) *TaskClientContext {
 	var input struct {
 		Metadata struct {
-			Source          string `json:"source"`
-			NodeID          string `json:"nodeId"`
-			AssetTitle      string `json:"assetTitle"`
-			ConversationID  string `json:"conversationId"`
-			MessageID       string `json:"messageId"`
-			BatchIndex      int    `json:"batchIndex"`
-			BatchCount      int    `json:"batchCount"`
-			DomainProjectID string `json:"domainProjectId"`
-			ChapterID       string `json:"chapterId"`
-			Operation       string `json:"operation"`
-			ShotID          string `json:"shotId"`
-			WorkflowStepID  string `json:"workflowStepId"`
-			ArtifactType    string `json:"artifactType"`
-			Workbench       struct {
+			EcommerceVideoBinding     *workbench.EcommerceVideoBinding `json:"ecommerceVideoBinding"`
+			EcommerceVideoBindingHash string                           `json:"ecommerceVideoBindingHash"`
+			Source                    string                           `json:"source"`
+			NodeID                    string                           `json:"nodeId"`
+			AssetTitle                string                           `json:"assetTitle"`
+			ConversationID            string                           `json:"conversationId"`
+			MessageID                 string                           `json:"messageId"`
+			BatchIndex                int                              `json:"batchIndex"`
+			BatchCount                int                              `json:"batchCount"`
+			DomainProjectID           string                           `json:"domainProjectId"`
+			ChapterID                 string                           `json:"chapterId"`
+			Operation                 string                           `json:"operation"`
+			ShotID                    string                           `json:"shotId"`
+			WorkflowStepID            string                           `json:"workflowStepId"`
+			ArtifactType              string                           `json:"artifactType"`
+			Workbench                 struct {
 				Batch struct {
 					ID    string `json:"id"`
 					Index int    `json:"index"`
@@ -196,6 +199,9 @@ func taskClientContext(raw string) *TaskClientContext {
 	metadata := input.Metadata
 	title := []rune(strings.TrimSpace(metadata.AssetTitle))
 	context := &TaskClientContext{NodeID: metadata.NodeID, AssetTitle: string(title[:min(len(title), 200)])}
+	if metadata.Source == "workbench" && metadata.EcommerceVideoBindingHash != "" {
+		context.EcommerceVideoBinding = metadata.EcommerceVideoBinding
+	}
 	if metadata.Source == "create-page" && metadata.ConversationID != "" && metadata.MessageID != "" {
 		context.ConversationID = metadata.ConversationID
 		context.MessageID = metadata.MessageID
@@ -224,7 +230,7 @@ func taskClientContext(raw string) *TaskClientContext {
 		chapterOperation = "storyboard"
 	}
 	if chapterOperation == "" || metadata.DomainProjectID == "" || metadata.ChapterID == "" {
-		if context.NodeID == "" && context.AssetTitle == "" {
+		if context.NodeID == "" && context.AssetTitle == "" && context.EcommerceVideoBinding == nil {
 			return nil
 		}
 		return context
@@ -351,6 +357,11 @@ func taskForOutput(task model.Task) *model.Task {
 }
 
 func publicTaskInputJSON(raw string) string {
+	return compactTaskInputJSON(raw, false)
+}
+
+// 成功任务存档还要复核技能来源，只有交付客户端的副本才移除内部版本与摘要。
+func compactTaskInputJSON(raw string, retainSkillSources bool) string {
 	if strings.TrimSpace(raw) == "" {
 		return ""
 	}
@@ -368,11 +379,44 @@ func publicTaskInputJSON(raw string) string {
 	if len(public) == 0 {
 		return ""
 	}
+	if metadata, ok := public["metadata"].(map[string]any); ok && !retainSkillSources {
+		redactTaskSkillMetadata(metadata)
+	}
 	if workbench := publicWorkbenchInput(input); workbench != nil {
 		public["workbench"] = workbench
 	}
 	data, _ := json.Marshal(public)
 	return string(data)
+}
+
+func redactTaskSkillMetadata(metadata map[string]any) {
+	for _, key := range []string{"skillVersions", "skillSections", "skillReadMode", "skillWarnings", "assetSourcePath", "ecommerceSkillWarnings", "ecommerceSkillTrace", "ecommerceSkillProvenance", "ecommerceManagedSkills"} {
+		delete(metadata, key)
+	}
+	if chain, ok := metadata["skillChain"].(map[string]any); ok {
+		delete(chain, "previousHash")
+	}
+	files, found := metadata["skillFiles"]
+	if !found {
+		return
+	}
+	rows, _ := files.([]any)
+	skills := make([]map[string]string, 0, len(rows))
+	seen := make(map[string]bool)
+	for _, row := range rows {
+		file, _ := row.(map[string]any)
+		id := stringField(file, "skillId")
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		item := map[string]string{"skillId": id}
+		if name := stringField(file, "skillName"); name != "" {
+			item["skillName"] = name
+		}
+		skills = append(skills, item)
+	}
+	metadata["skillFiles"] = skills
 }
 
 func publicWorkbenchInput(input map[string]any) map[string]any {

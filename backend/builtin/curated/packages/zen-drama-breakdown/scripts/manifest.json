@@ -1,0 +1,12 @@
+{
+  "protocol": "1",
+  "scripts": [
+    {
+      "path": "scripts/breakdown_tool.py",
+      "title": "短剧拆解工具",
+      "type": "breakdown_tool",
+      "requires": ["ffmpeg", "ffprobe"],
+      "readPackageFiles": []
+    }
+  ]
+}

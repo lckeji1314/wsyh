@@ -6,7 +6,7 @@
     min-width: 0;
     min-height: 0;
     height: 100%;
-    padding: var(--space-3) var(--ecs-gutter) 0;
+    padding: 0 var(--ecs-gutter);
     color: var(--user-ink);
 }
 .commerce-output-gallery-header {
@@ -17,7 +17,14 @@
     justify-content: space-between;
     gap: var(--space-2) var(--space-3);
     min-height: 44px;
-    padding: 0 var(--space-1) var(--space-3);
+    margin-inline: calc(var(--ecs-gutter) * -1);
+    margin-bottom: var(--space-3);
+    padding: 6px var(--ecs-gutter);
+    border: 0;
+    border-bottom: 1px solid var(--user-border);
+    border-radius: 0;
+    background: var(--user-surface);
+    box-shadow: none;
 }
 .commerce-output-title {
     display: flex;
@@ -28,7 +35,7 @@
 }
 .commerce-output-title h2 {
     margin: 0;
-    font-size: var(--fs-heading);
+    font-size: var(--fs-ui);
     font-weight: 600;
     letter-spacing: var(--ls-title, 0);
 }
@@ -53,49 +60,10 @@
     min-width: 0;
     font-size: var(--fs-ui);
 }
-.ecs-region-edit,
 .ecs-batch-edit {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
-}
-.ecs-region-edit {
-    margin-block: var(--space-3);
-    font-size: var(--fs-caption);
-    color: var(--user-ink-muted);
-}
-.ecs-region-edit .ecs-edit-shortcuts button[aria-pressed="true"] {
-    border-color: var(--control-selected-border);
-    background: var(--control-selected-bg);
-    color: var(--control-selected-fg);
-}
-.ecs-region-edit label {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-}
-.ecs-region-surface {
-    position: relative;
-    justify-self: center;
-    max-width: 100%;
-    overflow: hidden;
-    border-radius: var(--r-lg);
-    background: var(--user-surface-muted);
-}
-.ecs-region-surface img {
-    display: block;
-    max-width: 100%;
-    max-height: min(42dvh, 420px);
-    user-select: none;
-}
-.ecs-region-surface canvas {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    opacity: 0.65;
-    touch-action: none;
-    cursor: crosshair;
 }
 .ecs-batch-edit-list {
     max-height: min(32dvh, 300px);
@@ -173,22 +141,27 @@
     display: inline-flex;
     flex-wrap: wrap;
     gap: 2px;
-    padding: 3px;
-    border-radius: var(--r-lg);
+    padding: 2px;
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-md);
     background: var(--user-surface-muted);
 }
 .commerce-output-filters button {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    min-height: 32px;
-    padding: 0 var(--space-3);
+    min-height: 30px;
+    padding: 0 11px;
     border: 0;
-    border-radius: var(--r-md);
+    border-radius: calc(var(--r-md) - 2px);
     background: transparent;
     color: var(--user-ink-muted);
     font-size: var(--fs-ui);
+    font-weight: 500;
     cursor: pointer;
+    transition:
+        background-color 0.16s ease,
+        color 0.16s ease;
 }
 .commerce-output-filters button:hover {
     color: var(--user-ink);
@@ -224,8 +197,11 @@
     align-content: center;
     justify-items: center;
     gap: var(--space-2);
-    min-height: min(32dvh, 280px);
+    min-height: clamp(280px, 48dvh, 460px);
     padding: var(--space-6);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
     text-align: center;
 }
 .commerce-output-empty-mark {
@@ -234,9 +210,10 @@
     width: 44px;
     height: 44px;
     margin-bottom: var(--space-1);
-    border-radius: var(--r-lg);
-    background: var(--user-surface-muted);
-    color: var(--user-ink-muted);
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
+    background: var(--user-surface);
+    color: var(--user-ink);
 }
 .commerce-output-empty strong {
     font-size: var(--fs-body);
@@ -334,19 +311,35 @@
 .commerce-output-card {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
+    gap: 10px;
     min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-2xl, 16px);
+    background: var(--user-surface);
+    transition:
+        border-color 0.18s ease,
+        box-shadow 0.18s ease,
+        transform 0.18s ease;
+}
+.commerce-output-card:hover {
+    border-color: var(--user-border-strong);
+    box-shadow: var(--shadow-xs, 0 4px 12px rgba(15, 23, 42, 0.05));
+}
+.commerce-output-card.is-selected {
+    border-color: var(--user-ink);
+    box-shadow: 0 0 0 1px var(--user-ink);
 }
 .commerce-output-card-frame {
     position: relative;
     min-width: 0;
     overflow: hidden;
-    border-radius: var(--r-lg);
+    border-radius: var(--r-lg, 10px);
+    border: 1px solid color-mix(in srgb, var(--user-border) 65%, transparent);
     background: var(--ecs-frame);
 }
 .commerce-output-card.is-selected .commerce-output-card-frame {
-    outline: 2px solid var(--control-selected-border);
-    outline-offset: 1px;
+    border-color: var(--control-selected-border);
 }
 .commerce-output-card-media {
     display: grid;
@@ -425,13 +418,33 @@
     white-space: nowrap;
 }
 .commerce-output-status {
-    max-width: 46%;
+    display: inline-flex;
+    align-items: center;
+    max-width: 48%;
+    height: 22px;
+    padding: 0 8px;
     flex: 0 0 auto;
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-full);
+    background: var(--user-surface-muted);
     color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
+    font-size: 11px;
+    font-weight: 500;
     text-align: end;
 }
+.commerce-output-card[data-status="done"] .commerce-output-status {
+    border-color: color-mix(in srgb, var(--status-success) 28%, var(--user-border));
+    background: color-mix(in srgb, var(--status-success) 10%, var(--user-surface));
+    color: var(--status-success);
+}
+.commerce-output-card[data-status="working"] .commerce-output-status {
+    border-color: var(--user-border-strong);
+    background: color-mix(in srgb, var(--user-ink) 7%, var(--user-surface));
+    color: var(--user-ink);
+}
 .commerce-output-card[data-status="failed"] .commerce-output-status {
+    border-color: color-mix(in srgb, var(--status-error) 32%, var(--user-border));
+    background: color-mix(in srgb, var(--status-error) 10%, var(--user-surface));
     color: var(--status-error);
 }
 .commerce-output-card-copy {
@@ -454,10 +467,11 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 2px;
-    margin-left: calc(var(--space-2) * -1);
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--user-border) 68%, transparent);
 }
 .commerce-output-card .ecs-make-video.ant-btn {
-    color: var(--user-studio-accent);
+    color: var(--user-ink);
     font-weight: 500;
 }
 .commerce-output-delivery,
@@ -472,8 +486,25 @@
 .commerce-output-delivery {
     flex: 0 0 auto;
     justify-content: space-between;
-    padding: var(--space-3) var(--space-1) max(var(--space-3), env(safe-area-inset-bottom, 0px));
+    margin-inline: calc(var(--ecs-gutter) * -1);
+    padding: 12px var(--ecs-gutter) max(12px, env(safe-area-inset-bottom, 0px));
     border-block-start: 1px solid var(--user-border);
+    background: var(--user-surface);
+    box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.03);
+}
+.commerce-output-delivery-actions .ant-btn {
+    border-radius: var(--r-md, 8px);
+}
+.commerce-output-delivery-actions .ant-btn-primary:not(:disabled) {
+    background: var(--button-primary-bg, #18181b);
+    border-color: var(--button-primary-bg, #18181b);
+    color: var(--button-primary-fg, #ffffff);
+    font-weight: 600;
+}
+.commerce-output-delivery-actions .ant-btn-primary:not(:disabled):hover {
+    background: var(--button-primary-hover-bg, #27272a);
+    border-color: var(--button-primary-hover-bg, #27272a);
+    color: var(--button-primary-fg, #ffffff);
 }
 .commerce-output-selection {
     color: var(--user-ink);
@@ -721,18 +752,18 @@
     color: var(--user-ink-muted);
 }
 .commerce-flow-step.is-done .commerce-flow-dot {
-    border-color: transparent;
-    background: var(--user-surface-muted);
-    color: var(--user-ink);
+    border-color: color-mix(in srgb, var(--status-success) 32%, var(--user-border));
+    background: color-mix(in srgb, var(--status-success) 10%, var(--user-surface));
+    color: var(--status-success);
 }
 .commerce-flow-step.is-current {
     color: var(--user-ink);
     font-weight: 600;
 }
 .commerce-flow-step.is-current .commerce-flow-dot {
-    border-color: var(--user-ink);
-    background: var(--user-ink);
-    color: var(--user-surface);
+    border-color: var(--button-primary-bg, #18181b);
+    background: var(--button-primary-bg, #18181b);
+    color: var(--button-primary-fg, #ffffff);
 }
 .commerce-flow-detail {
     margin: 0;
@@ -746,14 +777,15 @@
     }
 }
 
-:root:not([data-skin="longying-ink"]) .commerce-output-filters button[aria-pressed="true"] {
-    border-color: color-mix(in srgb, var(--workspace-accent) 30%, var(--user-border));
-    background: color-mix(in srgb, var(--workspace-accent) 12%, var(--user-surface));
-    color: var(--workspace-accent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--workspace-accent) 18%, transparent);
-}
-html.dark:not([data-skin="longying-ink"]) .commerce-output-filters button[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--workspace-accent) 18%, var(--user-surface));
+:root .app-user-workspace .commerce-output-filters button[aria-pressed="true"] {
+    border-color: var(--user-border);
+    background: var(--user-surface);
     color: var(--user-ink);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--workspace-accent) 24%, transparent);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+html.dark .app-user-workspace .commerce-output-filters button[aria-pressed="true"] {
+    background: var(--user-surface);
+    color: var(--user-ink);
+    box-shadow: inset 0 0 0 1px var(--user-border-strong);
 }

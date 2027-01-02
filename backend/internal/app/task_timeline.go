@@ -103,12 +103,18 @@ func (w *taskWorkerCoordinator) processTimelineTranscription(task *model.Task, c
 
 func (w *taskWorkerCoordinator) failTimelineTask(task *model.Task, stage string, message string) error {
 	s := w.service
-	done, err := s.repo.UpdateTaskTerminalState(task.ID, task.LeaseOwner, model.TaskStatusRunning, model.TaskStatusFailed, stage, message, time.Now())
+	completedAt := time.Now()
+	done, err := s.repo.UpdateTaskTerminalState(task.ID, task.LeaseOwner, model.TaskStatusRunning, model.TaskStatusFailed, stage, message, completedAt)
 	if err != nil {
 		return fmt.Errorf("写入时间线任务失败态失败: %w", err)
 	}
 	if !done {
 		return fmt.Errorf("时间线任务状态或租约已变化：%w", repository.ErrTaskStateConflict)
+	}
+	if task.Operation == dramaRenderOperation || task.Operation == dramaRetakeRenderOperation {
+		failed := *task
+		failed.Status, failed.CompletedAt = model.TaskStatusFailed, &completedAt
+		s.observeTaskQuality(&failed, failed.InputJSON)
 	}
 	s.logInfo(task.UserID, task.ID, fmt.Sprintf("%s: %s", stage, message), "")
 	return nil

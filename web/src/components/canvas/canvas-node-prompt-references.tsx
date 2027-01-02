@@ -7,8 +7,9 @@ import { type CanvasResourceReference } from "@/lib/canvas/canvas-resource-refer
 import { referenceReorderPreviewIds, referenceReorderShift, referenceReorderTargetIndex } from "@/lib/canvas/canvas-reference-reorder";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { usePopoverAnchorAlign } from "@/hooks/use-popover-anchor-align";
-import { CanvasNodeType } from "@/types/canvas";
+import { CanvasNodeType, type CanvasVideoReferenceMode } from "@/types/canvas";
 import type { CanvasTheme } from "./canvas-node-prompt-panel";
+import { canvasReferenceOriginalUrl, reportResourcePreviewFailure } from "./use-resolved-canvas-resource-references";
 
 export function ReferenceToolsPopover({
     canAutoMention,
@@ -85,6 +86,8 @@ export function ReferenceToolsPopover({
 
 export function ConnectedReferenceShelf({
     targetNodeId,
+    usedReferenceIds,
+    videoMode,
     references,
     theme,
     onInsert,
@@ -95,6 +98,8 @@ export function ConnectedReferenceShelf({
     onReplaceReferenceFiles,
 }: {
     targetNodeId?: string;
+    usedReferenceIds?: ReadonlySet<string>;
+    videoMode?: CanvasVideoReferenceMode;
     references: CanvasResourceReference[];
     theme: CanvasTheme;
     onInsert: (reference: CanvasResourceReference) => void;
@@ -263,6 +268,10 @@ export function ConnectedReferenceShelf({
             <div className="canvas-node-composer-references" role="group" aria-label="已连接素材">
                 <div ref={trackRef} className="canvas-node-composer-references-track thin-scrollbar" data-reordering={reorderDrag ? "true" : undefined}>
                     {activeReferences.map((reference, index) => {
+                        const used = !reference.pendingGeneration && (!usedReferenceIds || usedReferenceIds.has(reference.id));
+                        const excludedMedia = reference.kind !== "text" && (videoMode === "frames" || videoMode === "text") && !used;
+                        const action = `插入 @${reference.label}`;
+                        const hint = reference.pendingGeneration ? "素材未就绪" : used ? `已用于本次生成，点击${action}` : excludedMedia ? "仅连线，切换到全能参考后可使用" : "仅连线，点击插入 @引用 参与本次生成";
                         const canPreview = Boolean(reference.previewUrl) && (reference.kind === "image" || reference.kind === "character" || reference.kind === "video");
                         const isDropTarget = dropTargetReferenceId === reference.id;
                         const isDraggedChip = reorderDrag?.nodeId === reference.nodeId;
@@ -273,6 +282,7 @@ export function ConnectedReferenceShelf({
                                 key={reference.id}
                                 className="canvas-node-reference-chip relative"
                                 data-reference-chip="true"
+                                data-reference-state={reference.pendingGeneration ? "pending" : used ? "used" : "connected"}
                                 data-reference-id={reference.id}
                                 data-reference-node-id={reference.nodeId}
                                 data-reference-label={reference.label}
@@ -354,8 +364,9 @@ export function ConnectedReferenceShelf({
                                     type="button"
                                     className="canvas-node-reference-preview"
                                     style={{ background: theme.toolbar.itemHover, color: theme.node.text, outlineColor: theme.node.activeStroke }}
-                                    title={canPreview ? `预览 ${reference.title}` : `插入 @${reference.label}`}
-                                    aria-label={canPreview ? `预览 ${reference.title}` : `插入 @${reference.label}`}
+                                    title={canPreview ? `预览 ${reference.title} · ${hint.split("，点击")[0]}` : hint}
+                                    aria-label={canPreview ? `预览 ${reference.title}` : `${action}，${hint}`}
+                                    disabled={!canPreview && excludedMedia}
                                     onClick={() => (canPreview ? setImagePreview(reference) : onInsert(reference))}
                                 >
                                     <ReferenceThumbnail reference={reference} />
@@ -365,7 +376,7 @@ export function ConnectedReferenceShelf({
                                         </span>
                                     ) : null}
                                 </button>
-                                <button type="button" className="canvas-node-reference-label" aria-label={`插入 @${reference.label}`} title={`插入 @${reference.label}`} onClick={() => onInsert(reference)}>
+                                <button type="button" className="canvas-node-reference-label" aria-label={`${action}，${hint}`} title={hint} disabled={excludedMedia} onClick={() => onInsert(reference)}>
                                     <span className="opacity-55">@</span>
                                     <span className="truncate">
                                         {reference.pendingGeneration
@@ -405,6 +416,7 @@ export function ConnectedReferenceShelf({
                     alt={imagePreview.title || imagePreview.label}
                     style={{ display: "none" }}
                     preview={{
+                        src: canvasReferenceOriginalUrl(imagePreview),
                         open: true,
                         movable: true,
                         minScale: 0.5,
@@ -425,9 +437,11 @@ export function ReferenceThumbnail({ reference }: { reference: CanvasResourceRef
                 {reference.generationState === "generating" ? "生成中" : "未生成"}
             </span>
         );
-    if (reference.kind === "image" && reference.previewUrl) return <img src={reference.previewUrl} alt="" draggable={false} className="size-full object-cover" />;
-    if (reference.kind === "video" && reference.previewUrl) return <img src={reference.previewUrl} alt="" draggable={false} className="size-full bg-black object-cover" loading="lazy" decoding="async" />;
-    if (reference.kind === "character" && reference.previewUrl) return <img src={reference.previewUrl} alt="" draggable={false} className="size-full bg-black/5 object-contain" />;
+    const { previewUrl, kind } = reference;
+    if (previewUrl && (kind === "image" || kind === "video" || kind === "character")) {
+        const fit = kind === "character" ? "bg-black/5 object-contain" : kind === "video" ? "bg-black object-cover" : "object-cover";
+        return <img src={previewUrl} alt="" draggable={false} className={`size-full ${fit}`} loading="lazy" decoding="async" onError={() => reportResourcePreviewFailure(previewUrl)} />;
+    }
 
     const Icon = reference.sourceType === CanvasNodeType.Drawing ? Pencil : reference.kind === "character" ? UserRound : reference.kind === "audio" ? Music2 : reference.kind === "video" ? Video : reference.kind === "image" ? ImageIcon : FileText;
     return (

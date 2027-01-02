@@ -1,10 +1,12 @@
 import { App } from "antd";
 import { useCallback } from "react";
+import { useTranslation } from "react-i18next";
 
 import { catalogIdOf, type CreationInspiration } from "@/lib/inspirations/catalog";
 import { useInspirationStore } from "@/stores/use-inspiration-store";
 
 export function useInspirationActions() {
+    const { t } = useTranslation();
     const { message } = App.useApp();
     const favorites = useInspirationStore((state) => state.favorites);
     const toggleFavorite = useInspirationStore((state) => state.toggleFavorite);
@@ -15,12 +17,12 @@ export function useInspirationActions() {
             const url = `${window.location.origin}/inspirations/${encodeURIComponent(catalogIdOf(item))}`;
             try {
                 await navigator.clipboard.writeText(url);
-                message.success("分享链接已复制");
+                message.success(t("create.hall.shared.linkCopied"));
             } catch {
-                message.error("复制失败，请重试");
+                message.error(t("create.hall.shared.copyFailed"));
             }
         },
-        [message],
+        [message, t],
     );
 
     const toggle = useCallback(
@@ -28,9 +30,9 @@ export function useInspirationActions() {
             const id = catalogIdOf(item);
             const willFavorite = !favorites.includes(id);
             toggleFavorite(id);
-            if (willFavorite) message.success("点赞成功");
+            if (willFavorite) message.success(t("create.hall.liked"));
         },
-        [favorites, message, toggleFavorite],
+        [favorites, message, toggleFavorite, t],
     );
 
     return { share, toggleFavorite: toggle };

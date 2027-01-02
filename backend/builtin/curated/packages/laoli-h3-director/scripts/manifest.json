@@ -1,0 +1,13 @@
+{
+  "protocol": "1",
+  "scripts": [
+    {
+      "path": "scripts/h3_lint.py",
+      "title": "H3 提示词质检",
+      "type": "h3_lint",
+      "requires": [],
+      "readPackageFiles": [],
+      "adapter": "h3_lint"
+    }
+  ]
+}

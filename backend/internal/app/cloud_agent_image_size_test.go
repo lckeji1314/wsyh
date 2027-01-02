@@ -274,13 +274,17 @@ func TestCloudAgentImageApprovalAcceptsTierSelectorForRatioPresets(t *testing.T)
 			s, db, a := agentPixelImageFixture(t)
 			profile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceOpenAIImage), "ratio-image")
 			// 与线上 qwen 图片线路一致：比例参数、仅 1K 像素预设、不声明质量和分辨率。
+			ratios := []string{"1:1", "16:9", "9:16"}
 			presets := []ImageSizePreset{}
 			for _, preset := range kemeiSeedreamImagePresets() {
-				if preset.Tier == "1k" {
+				if preset.Tier == "1k" && containsCapabilityString(ratios, preset.Ratio) {
 					presets = append(presets, preset)
 				}
 			}
-			profile.Image.Size = ImageSizeConfig{Parameter: "aspect_ratio", Values: []string{"1:1", "16:9", "9:16"}, Default: "16:9", Presets: presets}
+			if len(presets) != len(ratios) {
+				t.Fatalf("expected a 1k preset for each supported ratio, got %d", len(presets))
+			}
+			profile.Image.Size = ImageSizeConfig{Parameter: "aspect_ratio", Values: ratios, Default: "16:9", Presets: presets}
 			profile.Image.Quality = ImageQualityConfig{Supported: false, Default: "auto"}
 			profile.Image.Resolution = ImageResolutionConfig{Supported: false, Default: "auto"}
 			profile.Image.Parameters = nil
@@ -303,6 +307,11 @@ func TestCloudAgentImageApprovalAcceptsTierSelectorForRatioPresets(t *testing.T)
 				t.Fatalf("agent proposal did not reach approval: %s %s", run.Status, run.FailureMessage)
 			}
 			settings := CloudAgentMediaSettings{ChannelID: "channel", ChannelModelKey: "pixel-image", Size: tc.size, Quality: tc.quality}
+			unsupported := settings
+			unsupported.Quality = "4k"
+			if err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", "", &unsupported); err == nil {
+				t.Fatal("accepted a tier absent from this model's ratio presets")
+			}
 			if err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", "", &settings); err != nil {
 				t.Fatalf("edited size rejected: %v", err)
 			}

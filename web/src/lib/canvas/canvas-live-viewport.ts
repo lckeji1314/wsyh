@@ -4,6 +4,8 @@ export const CANVAS_VIEWPORT_PREVIEW_EVENT = "canvas:viewport-preview";
 export const CANVAS_GRAPHICS_VIEWPORT_PREVIEW_EVENT = "canvas:graphics-viewport-preview";
 export const CANVAS_NAVIGATION_START_EVENT = "canvas:navigation-start";
 export const CANVAS_SELECTION_PREVIEW_EVENT = "canvas:selection-preview";
+const edgeSelectionPreviews = new WeakMap<HTMLDivElement, ReadonlySet<string>>();
+const EDGE_SELECTION_PREVIEW_EVENT = "canvas:edge-selection-preview";
 export const CANVAS_NODE_DRAG_PREVIEW_EVENT = "canvas:node-drag-preview";
 const CANVAS_INTERACTION_CHANGE_EVENT = "canvas:interaction-change";
 const SCREEN_CONTROL_INVERSE_SCALE = "--canvas-control-inverse-scale";
@@ -49,6 +51,7 @@ type NodeSelectionPreviewDomState = {
 };
 
 type LiveViewportDomState = {
+    applied?: ViewportTransform;
     worldLayer: HTMLElement | null;
     gridLayer: HTMLElement | null;
     controlInverseScale?: string;
@@ -58,6 +61,7 @@ type LiveViewportDomState = {
     titles: Set<HTMLElement>;
     activeTitles: Set<HTMLElement>;
     updateMs: number;
+    pendingInput?: () => "frame" | "wheel" | "backlog" | null;
 };
 
 export type CanvasNodeSelectionPreview = {
@@ -76,6 +80,19 @@ function liveViewportDomState(container: HTMLDivElement) {
         liveViewportElements.set(container, state);
     }
     return state;
+}
+
+// 读取原有输入队列，不为每个滚轮事件另发通知或修改继承样式。
+export function registerCanvasPendingInput(container: HTMLDivElement, read: () => "frame" | "wheel" | "backlog" | null) {
+    const state = liveViewportDomState(container);
+    state.pendingInput = read;
+    return () => {
+        if (state.pendingInput === read) delete state.pendingInput;
+    };
+}
+
+export function pendingCanvasInput(container: HTMLDivElement) {
+    return liveViewportElements.get(container)?.pendingInput?.();
 }
 
 export function registerCanvasScreenControl(element: HTMLElement | SVGElement | null) {
@@ -178,6 +195,7 @@ export function applyCanvasLiveViewport(container: HTMLDivElement | null, viewpo
     const started = interacting ? performance.now() : 0;
     const committedScale = Number(container.style.getPropertyValue("--canvas-committed-scale")) || viewport.k;
     const elements = liveViewportDomState(container);
+    elements.applied = viewport;
     if (!elements.worldLayer?.isConnected) elements.worldLayer = container.querySelector<HTMLElement>("[data-canvas-world-layer]");
     // 网格层会随“点/线/空白”切换挂载与卸载，失联后重新查找。
     if (!elements.gridLayer?.isConnected) elements.gridLayer = container.querySelector<HTMLElement>("[data-canvas-grid-layer]");
@@ -236,6 +254,10 @@ export function subscribeCanvasViewportPreview(container: HTMLDivElement, listen
 }
 
 // 只缓存已挂载且正在移动的节点。世界层补入新节点时再扫描，不逐帧寻找屏外成员。
+export function readCanvasMotion(container: HTMLDivElement) {
+    return { viewport: liveViewportElements.get(container)?.applied, drag: nodeDragPreviewDomStates.get(container)?.preview };
+}
+
 export function refreshCanvasNodeDragPreview(container: HTMLDivElement | null) {
     if (!container) return;
     const state = nodeDragPreviewDomStates.get(container);
@@ -320,8 +342,36 @@ export function applyCanvasNodeSelectionPreview(container: HTMLDivElement | null
     if (!preview) state.elementsById.clear();
 }
 
+// 补入的真实节点可能晚于首帧框选。只在挂载集合改变后同步，指针移动仍按差异更新。
+export function refreshCanvasSelectionElements(container: HTMLDivElement | null) {
+    const state = container && nodeSelectionPreviewDomStates.get(container);
+    if (!container || !state) return;
+    state.elementsById.clear();
+    for (const element of container.querySelectorAll<HTMLElement>("[data-node-id]")) {
+        const id = element.dataset.nodeId;
+        if (!id) continue;
+        state.elementsById.set(id, element);
+        const mark = state.previousStates.get(id);
+        if (mark) element.dataset.canvasSelectionPreview = mark;
+    }
+}
+
 export function applyCanvasSelectionPreview(container: HTMLDivElement | null, selection: SelectionBox) {
     container?.dispatchEvent(new CustomEvent<SelectionBox>(CANVAS_SELECTION_PREVIEW_EVENT, { detail: selection }));
+}
+
+// 预览只属于当前视口。边缘平移新挂载的图形层也能读到本次框选。
+export function applyCanvasEdgeSelectionPreview(container: HTMLDivElement, ids: ReadonlySet<string> | null) {
+    if (ids) edgeSelectionPreviews.set(container, ids);
+    else if (!edgeSelectionPreviews.delete(container)) return;
+    container.dispatchEvent(new CustomEvent(EDGE_SELECTION_PREVIEW_EVENT));
+}
+
+export function subscribeCanvasEdgeSelectionPreview(container: HTMLDivElement, listener: (ids: ReadonlySet<string> | null) => void) {
+    const update = () => listener(edgeSelectionPreviews.get(container) ?? null);
+    container.addEventListener(EDGE_SELECTION_PREVIEW_EVENT, update);
+    if (edgeSelectionPreviews.has(container)) update();
+    return () => container.removeEventListener(EDGE_SELECTION_PREVIEW_EVENT, update);
 }
 
 export function subscribeCanvasSelectionPreview(container: HTMLDivElement, listener: (selection: SelectionBox) => void) {

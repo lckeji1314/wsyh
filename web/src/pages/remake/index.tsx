@@ -4,18 +4,22 @@ import { ArrowLeft, ArrowRight, BookmarkPlus, Check, ChevronDown, Clock3, FileTe
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
-import { CollectionGrid, PageHeader, WorkspacePage } from "@/components/layout/workspace-page";
+import { CollectionGrid, WorkspacePage } from "@/components/layout/workspace-page";
 import { CollectionToolbar } from "@/components/layout/collection-toolbar";
 import { WorkspaceLoadingState } from "@/components/layout/workspace-state";
 import { ListSearchInput } from "@/components/ui/base/list-search-input";
+import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { EmptyState } from "@/components/ui/product/empty-state";
 import { StatusBadge } from "@/components/ui/base/badges";
 import { AssetLibraryCard, AssetLibraryCardMedia } from "@/components/assets/asset-library-card";
+import { MediaTools } from "@/components/creative-tools/media-tools";
+import { AnalysisOutcome, ImageEvidenceSlot, SourceEvidence } from "@/components/remake/analysis-controls";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { formatAbsoluteDateTime, formatRelativeTime } from "@/lib/relative-time";
 import { useCreativeRecord } from "@/hooks/use-creative-record";
 import { assertCurrentUserSession, captureUserSession, getActiveUserScope, subscribeUserSessionInvalidation } from "@/lib/user-scope";
 import type { RemakeDraft, RemakeSource } from "@/lib/remake/types";
+import { validRecovery, type AnalysisData, type AnalysisRecord } from "@/lib/remake/analysis-recovery";
 import type { ProductBatch, ProductionData } from "@/lib/remake/production";
 import { deleteCreativeRecord, listCreativeRecords, saveCreativeRecord, type CreativeRecord } from "@/services/api/creative-library";
 import { resourceStorageKey } from "@/services/api/resources";
@@ -31,7 +35,8 @@ const Production = lazy(() => import("./production").then((m) => ({ default: m.R
 
 type Screen = "analyze" | "edit" | "generate" | "templates" | "records";
 type DraftData = { type: "draft"; draft: RemakeDraft; pendingAnalysis?: { workId: string; version: number } };
-type RecordItem = CreativeRecord<DraftData | ProductionData>;
+type RecordData = DraftData | ProductionData | AnalysisData;
+type RecordItem = CreativeRecord<RecordData>;
 type Launch = { shotId?: string; batch?: ProductBatch; resumeId?: string; originalModel?: string };
 const historyKey = (scope: string) => ["remake-library", scope];
 const errors = (e: unknown) => (e instanceof Error ? e.message : "操作失败，请稍后重试");
@@ -45,7 +50,19 @@ function validRecord(record: RecordItem) {
     const { source, original, plan } = data?.draft ?? {};
     return (
         record.kind === "remake" &&
-        (data?.type === "draft" || data?.type === "production") &&
+        (data?.type === "draft" ||
+            data?.type === "production" ||
+            (data?.type === "analysis" &&
+                validRecovery(data.recovery) &&
+                source?.kind === "video" &&
+                !!source.resourceId &&
+                typeof source.name === "string" &&
+                data.draft.evidence?.resourceId === source.resourceId &&
+                Array.isArray(data.draft.evidence.shots) &&
+                data.recovery.total <= data.draft.evidence.shots.length &&
+                !!data.draft.options?.model &&
+                typeof data.draft.options.goal === "string" &&
+                Array.isArray(data.draft.options.modules))) &&
         source &&
         Object.hasOwn(sourceLabel, source.kind) &&
         [original, plan].every(
@@ -63,7 +80,7 @@ function Records({ scope, onOpen, onDeleted }: { scope: string; onOpen: (r: Reco
     const { message } = App.useApp();
     const query = useQuery({
         queryKey: historyKey(scope),
-        queryFn: ({ signal }) => listCreativeRecords<DraftData | ProductionData>("remake", signal),
+        queryFn: ({ signal }) => listCreativeRecords<RecordData>("remake", signal),
         staleTime: 0,
         refetchOnWindowFocus: true,
         refetchInterval: ({ state }) => (state.status === "success" && state.data?.some(waitingForResult) ? 10_000 : false),
@@ -108,11 +125,25 @@ function Records({ scope, onOpen, onDeleted }: { scope: string; onOpen: (r: Reco
                         const outputs = production && Array.isArray(data.rows) ? data.rows : [];
                         const failed = outputs.some((v) => v?.state === "failed");
                         const complete = outputs.length > 0 && outputs.every((v) => v?.state === "done");
-                        const status = !draft ? "记录异常" : pending ? (production ? "待同步" : "分析中") : failed ? "有失败项" : complete ? "已生成" : production ? "生成记录" : "分析方案";
+                        const status = !draft
+                            ? "记录异常"
+                            : data.type === "analysis"
+                              ? `继续分析 ${data.recovery.completed.length}/${data.recovery.total}`
+                              : pending
+                                ? production
+                                    ? "待同步"
+                                    : "分析中"
+                                : failed
+                                  ? "有失败项"
+                                  : complete
+                                    ? "已生成"
+                                    : production
+                                      ? "生成记录"
+                                      : "分析方案";
                         const Icon = kind === "video" ? Film : kind === "image" ? ImageIcon : FileText;
                         const first = draft?.original.shots[0];
                         const image = outputs.find((v) => v?.state === "done" && v.job?.kind === "image" && v.resourceId)?.resourceId;
-                        const thumb = image || (draft?.source.kind === "image" ? draft.source.resourceId : first?.middleResourceId || first?.firstResourceId);
+                        const thumb = image || (draft?.source.kind === "image" ? draft.source.resourceId : first?.middleResourceId || first?.firstResourceId || draft?.evidence?.shots?.[0]?.middle?.resourceId);
                         const excerpt = kind === "text" ? outputs.find((v) => v?.state === "done" && v.job?.kind === "text" && v.text)?.text || draft?.source.text || draft?.plan.prompt : undefined;
                         const placeholder = (
                             <span className="rm-record-placeholder">
@@ -156,7 +187,7 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
     const { message, modal } = App.useApp();
     const navigate = useNavigate();
     const client = useQueryClient();
-    const { search, state } = useLocation();
+    const { search, state, key } = useLocation();
     const params = useMemo(() => new URLSearchParams(search), [search]);
     const canvasId = params.get("canvasId") || undefined;
     const incoming = useMemo<RemakeSource | undefined>(() => {
@@ -165,6 +196,8 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
         if (!resourceId || !["video", "image"].includes(kind ?? "") || !/^[\w-]+$/.test(resourceId)) return;
         return { kind: kind === "video" ? "video" : "image", resourceId, name: (canvasId ? "画布" : "参考") + (kind === "video" ? "视频" : "图片") };
     }, [params, canvasId]);
+    const origin = state?.remakeOrigin;
+    const sourceCanvas = canvasId && incoming && origin?.scope === scope && origin.canvasId === canvasId && origin.resourceId === incoming.resourceId && origin.kind === incoming.kind ? canvasId : undefined;
     const initial = useMemo(() => {
         const id = params.get("templateId");
         if (!id) return;
@@ -178,8 +211,29 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
         return { templateIds: [id], products: product && !request ? [{ resourceId: product, name: "" }] : [] };
     }, [state, params, scope]);
     const [tab, setTab] = useState<Screen>(initial ? "templates" : "analyze");
-    const [requested, setRequested] = useState(() => params.get("recordId") || undefined);
+    // 刷新同一页时只恢复档案入口。进度以服务端版本为准，恢复页面不会自行提交任务。
+    const resumeKey = `yingce:remake-analysis:${scope}:${key}`;
+    const [requested, setRequested] = useState(() => {
+        try {
+            const id = sessionStorage.getItem(resumeKey);
+            if (id && /^[\w-]{1,64}$/.test(id)) return id;
+        } catch {
+            // 浏览器禁用会话存储时仍可从创作记录继续。
+        }
+        return params.get("recordId") || undefined;
+    });
     const [source, setSource] = useState(incoming);
+    const [resume, setResume] = useState<AnalysisRecord>();
+    useEffect(() => {
+        if (requested) return;
+        try {
+            if (resume) sessionStorage.setItem(resumeKey, resume.id);
+            else sessionStorage.removeItem(resumeKey);
+        } catch {
+            // 不影响已保存的服务端档案。
+        }
+    }, [resumeKey, requested, resume]);
+    const [analysisKey, setAnalysisKey] = useState(0);
     const [draft, setDraft] = useState<RemakeDraft>();
     const [record, setRecord] = useState<CreativeRecord<DraftData>>();
     const [name, setName] = useState("");
@@ -194,7 +248,7 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
     const active = useRef(false);
     const host = useRef<HTMLDivElement>(null);
     const disabled = locked || !!pending || !!requested;
-    const latest = useCreativeRecord<DraftData | ProductionData>(requested ?? (tab === "edit" ? record?.id : undefined), waitingForResult);
+    const latest = useCreativeRecord<RecordData>(requested ?? (tab === "edit" ? record?.id : undefined), waitingForResult);
     const update = record && latest.data?.id === record.id && latest.data.version > record.version && latest.data.data?.type === "draft" && validRecord(latest.data) ? latest.data : undefined;
     const analyzing = !!record && waitingForResult(update ?? record);
     const saveCopy = dirty && (analyzing || !!update);
@@ -226,6 +280,7 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
         replaceCurrent(() => {
             setRecord(undefined);
             setDraft(undefined);
+            setResume(undefined);
             setSource(undefined);
             setName("");
             setDirty(false);
@@ -236,7 +291,7 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
             if (search) navigate("/remake", { replace: true });
         });
     }
-    async function save(next: RemakeDraft, title: string, current?: CreativeRecord<DraftData>) {
+    async function save(next: RemakeDraft, title: string, current?: Pick<RecordItem, "id" | "version">) {
         if (active.current) return;
         if (!title.trim()) {
             setNaming(true);
@@ -263,6 +318,17 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
         }
     }
     const open = useCallback((next: RemakeDraft, row?: RecordItem) => {
+        if (row?.data.type === "analysis") {
+            setSource(next.source);
+            setResume({ ...row, data: row.data });
+            setAnalysisKey((value) => value + 1);
+            setDraft(undefined);
+            setRecord(undefined);
+            setDirty(false);
+            setTab("analyze");
+            return;
+        }
+        setResume(undefined);
         const title = (row?.name || next.source.name || sourceLabel[next.source.kind] + "复刻").slice(0, 100);
         setDraft(next);
         setName(title);
@@ -290,9 +356,9 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
         // 改编面板里尚未应用的替换词和素材也属于本地编辑。
         if (update && !dirty && !editing && !naming && !disabled) open(update.data.draft, update);
     }, [requested, latest.data, latest.isPending, latest.error, update, dirty, editing, naming, disabled, message, open]);
-    function fromAnalysis(next: RemakeDraft) {
+    function fromAnalysis(next: RemakeDraft, analysis?: AnalysisRecord) {
         open(next);
-        void save(next, (next.source.name || sourceLabel[next.source.kind] + "复刻").slice(0, 100));
+        void save(next, (analysis?.name || next.source.name || sourceLabel[next.source.kind] + "复刻").slice(0, 100), analysis);
     }
     function change(next: RemakeDraft) {
         setDraft(next);
@@ -361,39 +427,42 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
     return (
         <WorkspacePage className="studio-collection-page rm-workspace">
             <div className="rm-studio" ref={host}>
-                <PageHeader
-                    title={t("nav.sidebar.remake")}
-                    actions={
-                        <nav className="collection-header-actions rm-tools" aria-label="复刻工具">
-                            {(tab === "templates" || tab === "records") && (
-                                <Button type="text" disabled={disabled} icon={<ArrowLeft size={16} />} onClick={() => setTab(home)}>
-                                    回到创作
-                                </Button>
-                            )}
-                            <Button disabled={disabled} aria-pressed={tab === "templates"} icon={<LayoutGrid size={16} />} onClick={() => templates(false)}>
-                                模板库
+                <header className="rm-topbar">
+                    <h1 className="sr-only">{t("nav.sidebar.remake")}</h1>
+                    <div className="rm-topbar-left">
+                        {tab !== "templates" && tab !== "records" ? (
+                            <ol className="rm-steps" aria-label="创作进度">
+                                {["素材与解析", "分镜与改编", "生成与交付"].map((item, index) => (
+                                    <li key={item} aria-current={step === index ? "step" : undefined} data-past={step > index}>
+                                        <span className="rm-step-badge">{step > index ? <Check size={11} strokeWidth={2.5} /> : index + 1}</span>
+                                        <span className="rm-step-label">{item}</span>
+                                    </li>
+                                ))}
+                            </ol>
+                        ) : (
+                            <span className="rm-subview-title">{tab === "templates" ? "复刻模板库" : "创作记录"}</span>
+                        )}
+                    </div>
+
+                    <nav className="collection-header-actions rm-tools" aria-label="复刻工具">
+                        {(tab === "templates" || tab === "records") && (
+                            <Button type="text" disabled={disabled} icon={<ArrowLeft size={15} />} onClick={() => setTab(home)}>
+                                回到创作
                             </Button>
-                            <Button disabled={disabled} aria-pressed={tab === "records"} icon={<History size={16} />} onClick={() => setTab("records")}>
-                                创作记录
+                        )}
+                        <Button disabled={disabled} aria-pressed={tab === "templates"} icon={<LayoutGrid size={15} />} onClick={() => templates(false)}>
+                            模板库
+                        </Button>
+                        <Button disabled={disabled} aria-pressed={tab === "records"} icon={<History size={15} />} onClick={() => setTab("records")}>
+                            创作记录
+                        </Button>
+                        {draft && (
+                            <Button disabled={disabled} onClick={reset} icon={linkResult ? <ArrowLeft size={15} /> : <Plus size={15} />}>
+                                {linkResult ? "返回解析结果" : "新建复刻"}
                             </Button>
-                            {draft && (
-                                <Button disabled={disabled} onClick={reset} icon={linkResult ? <ArrowLeft size={16} /> : <Plus size={16} />}>
-                                    {linkResult ? "返回解析结果" : "新建复刻"}
-                                </Button>
-                            )}
-                        </nav>
-                    }
-                />
-                {tab !== "templates" && tab !== "records" && (
-                    <ol className="rm-steps" aria-label="创作进度">
-                        {["参考分析", "查看与改编", "生成同款"].map((item, index) => (
-                            <li key={item} aria-current={step === index ? "step" : undefined} data-past={step > index}>
-                                <span>{step > index ? <Check size={14} /> : index + 1}</span>
-                                {item}
-                            </li>
-                        ))}
-                    </ol>
-                )}
+                        )}
+                    </nav>
+                </header>
                 <Suspense
                     fallback={
                         <div className="rm-quiet">
@@ -401,10 +470,31 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
                         </div>
                     }
                 >
-                    {requested && <Spin />}
+                    {requested && (
+                        <div className="rm-quiet">
+                            <Spin />
+                        </div>
+                    )}
                     {!draft && !requested && (
                         <div hidden={tab !== "analyze"}>
-                            <AnalysisPanel linkResult={linkResult} onLinkResult={onLinkResult} active={tab === "analyze"} initial={source} onLock={setLocked} onResult={fromAnalysis} />
+                            <ImageEvidenceSlot.Provider
+                                value={({ resourceId, canvasId }) => (
+                                    <MediaTools page="remake" kind="image" resourceId={resourceId} canvasId={canvasId} disabled={disabled} onReference={(id) => setSource({ kind: "image", resourceId: id, name: "编辑后的参考图" })} />
+                                )}
+                            >
+                                <AnalysisPanel
+                                    key={JSON.stringify([source?.resourceId, analysisKey])}
+                                    resume={resume}
+                                    onArchiveChange={setResume}
+                                    linkResult={linkResult}
+                                    onLinkResult={onLinkResult}
+                                    active={tab === "analyze"}
+                                    initial={source}
+                                    canvasId={source === incoming ? sourceCanvas : undefined}
+                                    onLock={setLocked}
+                                    onResult={fromAnalysis}
+                                />
+                            </ImageEvidenceSlot.Provider>
                         </div>
                     )}
                     {tab === "templates" && <TemplateLibrary draft={draft} startSaving={savingTemplate} initial={savingTemplate ? undefined : initial} onUse={(next) => replaceCurrent(() => open(next))} onBatch={batch} />}
@@ -413,6 +503,10 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
                             scope={scope}
                             onOpen={(r) => replaceCurrent(() => open(r.data.draft, r))}
                             onDeleted={(id) => {
+                                if (resume?.id === id) {
+                                    setResume(undefined);
+                                    setAnalysisKey((value) => value + 1);
+                                }
                                 if (record?.id === id) {
                                     setRecord(undefined);
                                     setDirty(true);
@@ -422,7 +516,7 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
                         />
                     )}
                     {tab === "edit" && draft && (
-                        <>
+                        <div className="rm-stage-stack">
                             <div className="rm-toolbar">
                                 <div className="rm-name">
                                     {naming ? (
@@ -439,13 +533,28 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
                                             onBlur={() => setNaming(false)}
                                         />
                                     ) : (
-                                        <button type="button" title="重命名" onClick={() => setNaming(true)} disabled={disabled}>
+                                        <button type="button" className="rm-name-trigger" title="重命名" onClick={() => setNaming(true)} disabled={disabled}>
                                             <strong>{name || "未命名方案"}</strong>
-                                            <Pencil size={14} />
+                                            <Pencil size={13} />
                                         </button>
                                     )}
-                                    <small>{pending === "save" ? "保存中…" : dirty ? "有未保存修改" : record ? "已保存" : ""}</small>
+                                    {(pending === "save" || dirty || record) && (
+                                        <span className="rm-save-pill" data-dirty={dirty || undefined}>
+                                            {pending === "save" ? "保存中…" : dirty ? "未保存修改" : "已保存"}
+                                        </span>
+                                    )}
                                 </div>
+
+                                <SegmentedControl<"plan" | "adapt">
+                                    ariaLabel="方案工作视图"
+                                    value={editing ? "adapt" : "plan"}
+                                    onChange={(next) => setEditing(next === "adapt")}
+                                    options={[
+                                        { value: "plan", label: "分析与分镜" },
+                                        { value: "adapt", label: "替换与改编" },
+                                    ]}
+                                />
+
                                 <div className="rm-actions">
                                     <Button icon={<Save size={15} />} loading={pending === "save"} disabled={disabled || (!dirty && !!record)} onClick={() => void save(draft, name, saveCopy ? undefined : record)}>
                                         {saveCopy ? "另存为新方案" : "保存方案"}
@@ -465,13 +574,13 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
                                                 onClick: ({ key }) => void transfer(key === "same" ? canvasId : undefined),
                                             }}
                                         >
-                                            <Button icon={<PanelsTopLeft size={16} />}>
+                                            <Button icon={<PanelsTopLeft size={15} />}>
                                                 送入画布
                                                 <ChevronDown size={14} />
                                             </Button>
                                         </Dropdown>
                                     ) : (
-                                        <Button disabled={disabled} loading={pending === "transfer"} icon={<PanelsTopLeft size={16} />} onClick={() => void transfer()}>
+                                        <Button disabled={disabled} loading={pending === "transfer"} icon={<PanelsTopLeft size={15} />} onClick={() => void transfer()}>
                                             送入画布
                                         </Button>
                                     )}
@@ -503,16 +612,20 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
                                     }
                                 />
                             )}
-                            <div className="rm-choice">
-                                <button type="button" aria-pressed={!editing} onClick={() => setEditing(false)}>
-                                    分析与分镜
-                                </button>
-                                <button type="button" aria-pressed={editing} onClick={() => setEditing(true)}>
-                                    替换与改编
-                                </button>
-                            </div>
                             <div hidden={editing}>
-                                <PlanEditor draft={draft} disabled={disabled} onChange={(plan) => change({ ...draft, plan, ...(plan === draft.original ? { persona: undefined, replacements: undefined } : {}) })} onGenerateShot={generate} />
+                                {draft.source.kind === "video" && draft.evidence?.resourceId === draft.source.resourceId && draft.evidence && (
+                                    <>
+                                        <AnalysisOutcome media={draft.evidence} />
+                                        <SourceEvidence
+                                            kind="video"
+                                            resourceId={draft.evidence.resourceId}
+                                            media={draft.evidence}
+                                            context={sourceCanvas && draft.source.resourceId === incoming?.resourceId ? "canvas" : "remake"}
+                                            canvasId={draft.source.resourceId === incoming?.resourceId ? sourceCanvas : undefined}
+                                        />
+                                    </>
+                                )}
+                                <PlanEditor draft={draft} disabled={disabled || editing} onChange={(plan) => change({ ...draft, plan, ...(plan === draft.original ? { persona: undefined, replacements: undefined } : {}) })} onGenerateShot={generate} />
                             </div>
                             {editing && (
                                 <AdaptPanel
@@ -524,21 +637,21 @@ function Studio({ scope, linkResult, onLinkResult }: LinkSession & { scope: stri
                                     }}
                                 />
                             )}
-                        </>
+                        </div>
                     )}
                     {tab === "generate" && draft && (
-                        <>
-                            <div className="rm-heading">
+                        <div className="rm-stage-stack">
+                            <div className="rm-subbar">
                                 <Button type="text" icon={<ArrowLeft size={15} />} onClick={() => setTab(launch.batch ? "templates" : "edit")}>
-                                    {launch.batch ? "返回模板库" : "返回方案"}
+                                    {launch.batch ? "返回模板库" : "返回分镜与改编"}
                                 </Button>
                                 <span className="rm-hint">
                                     <Clock3 size={14} />
-                                    离开生成页会暂停后续提交
+                                    离开生成页会暂停后续批次提交
                                 </span>
                             </div>
                             <Production draft={draft} {...launch} onHistoryChange={refresh} />
-                        </>
+                        </div>
                     )}
                 </Suspense>
             </div>

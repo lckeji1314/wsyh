@@ -1,5 +1,6 @@
 import { CanvasNodeType, type CanvasNodeData, type ConnectionHandle, type Position } from "@/types/canvas";
-import { batchReferenceHandleAtY } from "./canvas-batch-table";
+import { BATCH_REFERENCE_HANDLE_GAP, BATCH_REFERENCE_HANDLE_TOP, MAX_BATCH_REFERENCE_COLUMNS, batchReferenceHandleAtY } from "./canvas-batch-table";
+import { canvasNodeLookup } from "./canvas-spatial-index";
 import type { BatchScroll } from "./canvas-batch-references";
 import { getConnectionTargetAnchor, isHiddenBatchChild, storyboardHandleAtY } from "./canvas-project-domain";
 import { isFrameNode, isNodeHiddenByCollapsedFrame } from "./canvas-frame";
@@ -54,7 +55,7 @@ export function resolveCanvasConnectionTarget({
     const empty = { nodeId: null, isNearNode: false };
     // 前景主体优先，连不上也不穿透。无主体时才找反向端口，距离相同取后绘制的节点。
     if (bodyNodeId) {
-        const body = nodes.find((node) => node.id === bodyNodeId);
+        const body = canvasNodeLookup(nodes).findNode(bodyNodeId);
         return body && eligible(body) ? targetFor(body) : empty;
     }
     if (!allowPortSnap || !Number.isFinite(radius) || radius < 0 || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return empty;
@@ -62,8 +63,15 @@ export function resolveCanvasConnectionTarget({
     let rejected: CanvasConnectionDropTarget | undefined;
     let bestDistance = radius;
     let rejectedDistance = radius;
-    for (const node of nodes) {
-        if (node.id === current.nodeId) continue;
+    // 网格用严格相交，粗筛外扩 1 个世界单位以包含半径边界。旧批量表的末尾端口可能低于表框。
+    const lookup = canvasNodeLookup(nodes);
+    const pad = radius + 1;
+    const maxPinY = BATCH_REFERENCE_HANDLE_TOP + (MAX_BATCH_REFERENCE_COLUMNS - 1) * BATCH_REFERENCE_HANDLE_GAP;
+    const candidates = lookup.canQueryPorts ? lookup.index.query({ left: point.x - pad, right: point.x + pad, top: point.y - pad - maxPinY, bottom: point.y + pad }) : nodes;
+    // 查询结果保持原节点顺序，实际端口仍按滚动位置和圆形半径精确判定。
+    for (const entry of candidates) {
+        const node = typeof entry === "string" ? lookup.byId.get(entry) : entry;
+        if (!node || node.id === current.nodeId) continue;
         const handleId = handleFor(node);
         const anchor = getConnectionTargetAnchor(node, current, handleId, scriptScrollTopById[node.id] || 0, batchScrollById?.[node.id]);
         const distance = canvasConnectionPortDistance(point, anchor);

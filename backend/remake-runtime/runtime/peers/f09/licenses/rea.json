@@ -1,0 +1,95 @@
+{
+  "repository": "JuneYaooo/rea-video",
+  "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+  "files": {
+    "LICENSE": {
+      "sha256": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458",
+      "git_blob": "48d71e69dd25a513cdf96663c666cc3385cf0743",
+      "retained": {}
+    },
+    "NOTICE": {
+      "sha256": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b",
+      "git_blob": "e0d50aa90756bae258da59540b35e41c9bfe2ec4",
+      "retained": {}
+    },
+    "rea_video/features.py": {
+      "sha256": "c4cbaa73a8436fd900afd5ea3819e8bd5cc085c73671b29a7ee78cb775d4c2e8",
+      "git_blob": "d2d9e18e28f9c26af95c51538562021b8997a1d7",
+      "retained": {
+        "DETAIL": {
+          "lines": [
+            54,
+            54
+          ],
+          "sha256": "e28c0a792f3b8d49564c6ac57f24764b44d4af45a335a6574304e06569b5e9b2"
+        },
+        "halo_blur": {
+          "lines": [
+            57,
+            65
+          ],
+          "sha256": "41e2176620c66b7b45903894ab6d80a8523dbadd5c34c0a323721d4e619eed94"
+        }
+      }
+    },
+    "rea_video/layers.py": {
+      "sha256": "ebe265cb795be2aeebd6553f59d60a7c4e653860c3f2f885329738b9888222cb",
+      "git_blob": "e76ed23445993f4c4e0a39ecaea5d2a12a205c9b",
+      "retained": {
+        "GRID": {
+          "lines": [
+            31,
+            31
+          ],
+          "sha256": "40e732d23a560f90d1bf55034d502fcd6c39e5fa3e35a2a16d2ff464e72eb24c"
+        },
+        "ground": {
+          "lines": [
+            43,
+            46
+          ],
+          "sha256": "d892c4c941c9f584960a3fd8e07579c285b38eb55a3b469bf42b2c5058e0c2ec"
+        },
+        "contrast": {
+          "lines": [
+            49,
+            56
+          ],
+          "sha256": "563e41929a717c991aead4d2cb9b4cc0a305c75bfb93bd59a89d9e030055f83f"
+        },
+        "layer_mask": {
+          "lines": [
+            59,
+            68
+          ],
+          "sha256": "efb0baa3a1fa41ec0b585eab49eaf54a3966843a95fcbdf9ebe826b7f428ed1e"
+        },
+        "layout": {
+          "lines": [
+            71,
+            75
+          ],
+          "sha256": "72b7695cf1ccad2ffa73d2f2e52fe62e96b88d64b4ea412e5e54521a3055a950"
+        }
+      }
+    },
+    "rea_video/overlay.py": {
+      "sha256": "ff5cb09a19811b75f7a55d8a8268c1740f242dd1e116c44523436d6f03de5e5d",
+      "git_blob": "38532ac302f17a160e49c333bd50f9f3d3a74529",
+      "retained": {
+        "_boxes_from_mask": {
+          "lines": [
+            137,
+            146
+          ],
+          "sha256": "024ad4754e46360de2f2e84171c947d6081d03f4fb79236b6d66f4133750d64c"
+        }
+      }
+    }
+  },
+  "outputs": {
+    "licenses/rea.LICENSE": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458",
+    "licenses/rea.NOTICE": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b",
+    "vendor10/rea.py": "6c5d9ecf52489c9b2765f77505adb573e5d70f261007a0b5e7e6e3b65a21f4a8"
+  }
+}

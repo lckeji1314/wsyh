@@ -75,6 +75,9 @@ func (s *Service) prepareDramaCreation(userID string, projectID string, req Crea
 			episodes[i].Passthrough = passthrough
 		}
 	}
+	if err := s.bindCreationQuote(userID, req, settings, produced, len(episodes), &productionRow); err != nil {
+		return nil, err
+	}
 	draftJSON, err := encodeDramaDraft(req)
 	if err != nil {
 		return nil, err
@@ -216,6 +219,9 @@ func encodeDramaDraft(req CreateDramaRequest) (string, error) {
 		return "", nil
 	}
 	form := *req.Draft
+	if req.BudgetMode != "" {
+		form.BudgetMode = req.BudgetMode
+	}
 	form.SourceText = strings.TrimSpace(form.SourceText)
 	if utf8.RuneCountInString(form.SourceText) > dramaMaxNovelRunes*2 {
 		return "", BadAuthRequest("草稿原文过长")
@@ -231,59 +237,6 @@ func encodeDramaDraft(req CreateDramaRequest) (string, error) {
 // CreateDrama 一次性写入项目、小说章节与制作控制面；start=true 时立即进入自动制作，否则保存为草稿。
 func (s *Service) CreateDrama(userID string, req CreateDramaRequest) (DramaSummary, error) {
 	return s.createDrama(userID, req, nil)
-}
-
-func (s *Service) createApprovedDrama(userID, operationID string, req CreateDramaRequest, cap int64) (DramaSummary, error) {
-	if !req.Start || strings.TrimSpace(userID) == "" {
-		return DramaSummary{}, BadAuthRequest("短剧开工审批缺少有效用户或开工指令")
-	}
-	grant, err := newDramaApproval(operationID, cap, req.BudgetMicrocredits, 0)
-	if err != nil {
-		return DramaSummary{}, err
-	}
-	return s.createDrama(userID, req, grant)
-}
-
-func (s *Service) createDrama(userID string, req CreateDramaRequest, grant *dramaApproval) (DramaSummary, error) {
-	creation, err := s.prepareDramaCreation(userID, newID(), req)
-	if err != nil {
-		return DramaSummary{}, err
-	}
-	persist := func(repo *repository.Repository) error {
-		return repo.CreateDramaProject(&creation.project, creation.chapters, &creation.production, creation.episodes...)
-	}
-	if grant != nil {
-		// 写入运行状态之前把授权与作品绑定，调度器看不到无预算的中间态。
-		stored, readErr := readStoredDramaSettings(creation.production.SettingsJSON)
-		if readErr != nil {
-			return DramaSummary{}, readErr
-		}
-		stored.Approval = grant
-		creation.production.SettingsJSON, err = stored.encode()
-		if err != nil {
-			return DramaSummary{}, err
-		}
-		err = s.repo.Transaction(func(tx *repository.Repository) error {
-			work, err := s.lockApprovedDramaWork(tx, userID, grant.ID, "", "drama_create", "", grant.Cap)
-			if err != nil {
-				return err
-			}
-			if err := persist(tx); err != nil {
-				return err
-			}
-			return persistDramaWorkReceipt(tx, work, dramaWorkResult(&creation.project, &creation.production))
-		})
-	} else {
-		err = persist(s.repo)
-	}
-	if err != nil {
-		if errors.Is(err, repository.ErrProjectNameConflict) {
-			return DramaSummary{}, dramaNameConflict()
-		}
-		return DramaSummary{}, err
-	}
-	s.wakeDramaScheduler()
-	return s.DramaSummary(userID, creation.project.ID)
 }
 
 // SaveDramaDraft 用创建页的完整表单整体替换一个从未开工的草稿：名称、原文章节、选章、设置与预算；
@@ -620,7 +573,7 @@ func buildDramaEpisodeSummary(episodes []model.DramaEpisode, stats map[string]re
 		stat := stats[episode.ID]
 		scan.failedSegments += int(stat.Failed)
 		scan.videoRetries += int(stat.FailedVideos)
-		held := !episode.RewriteReviewRequired && dramaMediaHeld(settings, &episode) && (stat.VideoRequestable > 0 || stat.Total > 0 && stat.PromptReady == stat.Total) && (settings.ReviewMode != DramaReviewSample || productionRow.SampleApproved || episode.Number == 1)
+		held := !episode.RewriteReviewRequired && dramaMediaHeld(settings, &episode) && stat.VideoRequestable > 0 && (settings.ReviewMode != DramaReviewSample || productionRow.SampleApproved || episode.Number == 1)
 		if held {
 			scan.awaiting++
 		}
@@ -738,7 +691,7 @@ func (s *Service) DramaEpisodeDetail(userID string, projectID string, episodeID 
 		sourceIssue = sourceErr.Error()
 	}
 	for _, chapter := range chapters {
-		ref := DramaChapterRef{ID: chapter.ID, Title: chapter.Title, Position: chapter.Position, WordCount: chapter.WordCount}
+		ref := DramaChapterRef{ID: chapter.ID, Title: chapter.Title, Position: chapter.Position, WordCount: chapter.WordCount, UpdatedAt: chapter.UpdatedAt}
 		if window, bounded := windows[chapter.ID]; bounded {
 			ref.SourceExcerpt = &chapter.SourceText
 			ref.RevisitReason = strings.TrimSpace(window.RevisitReason)
@@ -805,6 +758,7 @@ func (s *Service) DramaEpisodeDetail(userID string, projectID string, episodeID 
 
 func dramaJobView(job model.DramaJob) DramaJobView {
 	view := DramaJobView{ID: job.ID, Kind: job.Kind, Status: job.Status, Label: job.Label, Error: job.Error, EpisodeID: job.EpisodeID, ShotID: job.ShotID, TaskID: job.TaskID, CostMicrocredits: job.CostMicrocredits, Attempt: job.Attempt, Cancelable: job.Status == model.DramaJobQueued, CreatedAt: job.CreatedAt.Format(time.RFC3339), UpdatedAt: job.UpdatedAt.Format(time.RFC3339)}
+	view.RunWhilePaused = job.RunWhilePaused
 	view.AutoRetry, view.RetryLimit, view.NextRetryAt = job.AutoRetry, job.RetryLimit, job.NextRetryAt
 	if job.StartedAt != nil {
 		view.StartedAt = job.StartedAt.Format(time.RFC3339)
@@ -1064,13 +1018,8 @@ func (s *Service) DeleteDrama(userID string, projectID string) error {
 	if _, _, err := s.dramaForUser(userID, projectID); err != nil {
 		return err
 	}
-	// 项目行与 drama_* 行必须同一事务提交：先删项目再清作品数据，一旦清理失败就会留下孤儿作品行。
-	return s.repo.Transaction(func(tx *repository.Repository) error {
-		if err := (&Service{repo: tx}).DeleteProject(userID, projectID); err != nil {
-			return err
-		}
-		return tx.DeleteDramaProductionData(projectID)
-	})
+	// 通用项目删除事务统一锁定并清理短剧工作记录。
+	return s.DeleteProject(userID, projectID)
 }
 
 func decodeStringList(raw string) []string {
@@ -1098,6 +1047,7 @@ func (s *Service) fillDramaSegmentViews(projectID string, p *model.DramaProducti
 	if err != nil {
 		return err
 	}
+	detail.ReviewSnapshot = dramaEpisodeReviewSnapshot(p, &detail.Episode, rows, detail.Shots, casts)
 	drafts := buildDramaSegmentDrafts(settings, parseDramaBibleMeta(p.BibleJSON), detail.Shots, castByID, rows)
 	detail.Segments = buildDramaSegmentViews(settings, drafts, rows)
 	speakers := dramaSpeakerIndex(castByID)
@@ -1503,6 +1453,9 @@ func buildDramaSegmentViews(settings DramaSettings, drafts []dramaSegmentDraft, 
 
 // RequestDramaSegmentPrompts 让文本模型（重新）撰写指定剧情段的完整视频提示词；不影响已有的手动改写。
 func (s *Service) RequestDramaSegmentPrompts(userID string, projectID string, episodeID string, req GenerateDramaSegmentsRequest) (map[string]any, error) {
+	if req.RetryFailed {
+		return nil, BadAuthRequest("仅视频生成支持按失败段恢复原任务")
+	}
 	project, productionRow, err := s.dramaForUser(userID, projectID)
 	if err != nil {
 		return nil, err
@@ -1528,7 +1481,7 @@ func (s *Service) RequestDramaSegmentPrompts(userID string, projectID string, ep
 			return nil, BadAuthRequest("剧情段不存在")
 		}
 	}
-	return s.queueDramaSegmentWork(productionRow, episode, indexes, model.DramaJobSegmentPrompt, nil, false)
+	return s.queueDramaSegmentWork(productionRow, episode, indexes, dramaSegmentWork{kind: model.DramaJobSegmentPrompt})
 }
 
 // UpdateDramaSegment 保存或清除一个剧情段的整段视频提示词改写。
@@ -1756,4 +1709,60 @@ func dramaInboxSegmentListLimit(existing, limit int) int {
 		return 0
 	}
 	return limit - existing
+}
+
+func (s *Service) createApprovedDrama(userID, operationID string, req CreateDramaRequest, cap int64, quote ...DramaEstimate) (DramaSummary, error) {
+	if !req.Start || strings.TrimSpace(userID) == "" {
+		return DramaSummary{}, BadAuthRequest("短剧开工审批缺少有效用户或开工指令")
+	}
+	grant, err := newDramaApproval(operationID, cap, req.BudgetMicrocredits, 0)
+	if err != nil {
+		return DramaSummary{}, err
+	}
+	return s.createDrama(userID, req, grant, quote...)
+}
+
+func (s *Service) createDrama(userID string, req CreateDramaRequest, grant *dramaApproval, quote ...DramaEstimate) (DramaSummary, error) {
+	creation, err := s.prepareDramaCreation(userID, newID(), req)
+	if err != nil {
+		return DramaSummary{}, err
+	}
+	persist := func(repo *repository.Repository) error {
+		return repo.CreateDramaProject(&creation.project, creation.chapters, &creation.production, creation.episodes...)
+	}
+	if grant != nil {
+		// 写入运行状态之前把授权与作品绑定，调度器看不到无预算的中间态。
+		stored, readErr := readStoredDramaSettings(creation.production.SettingsJSON)
+		if readErr != nil {
+			return DramaSummary{}, readErr
+		}
+		stored.Approval = grant
+		if len(quote) == 1 {
+			creation.production.PriceSnapshotJSON = quote[0].priceSnapshot()
+		}
+		creation.production.SettingsJSON, err = stored.encode()
+		if err != nil {
+			return DramaSummary{}, err
+		}
+		err = s.repo.Transaction(func(tx *repository.Repository) error {
+			work, err := s.lockApprovedDramaWork(tx, userID, grant.ID, "", "drama_create", "", grant.Cap)
+			if err != nil {
+				return err
+			}
+			if err := persist(tx); err != nil {
+				return err
+			}
+			return persistDramaWorkReceipt(tx, work, dramaWorkResult(&creation.project, &creation.production))
+		})
+	} else {
+		err = persist(s.repo)
+	}
+	if err != nil {
+		if errors.Is(err, repository.ErrProjectNameConflict) {
+			return DramaSummary{}, dramaNameConflict()
+		}
+		return DramaSummary{}, err
+	}
+	s.wakeDramaScheduler()
+	return s.DramaSummary(userID, creation.project.ID)
 }

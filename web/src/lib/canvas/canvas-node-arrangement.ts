@@ -628,16 +628,22 @@ export function arrangeCanvasGraphWithChildren(nodes: readonly ArrangementGraphR
 }
 
 /**
- * 整理后的取景：倍率按全部边界与 padding=0.12 计算，位移让左上角距容器各边 48。
+ * 整理后的取景：倍率按全部边界与 padding=0.12 计算，位移让左上角距安全区各边留出边距（默认 48）。
+ * 支持按四边分别传入安全内边距，以避让左侧导演工具坞/抽屉、顶部悬浮岛与底部胶囊。
  * 与适屏（居中）不同；由页面以 300ms 动画应用到视口。
  */
-export function arrangeViewportForBounds(bounds: CanvasBounds, viewportSize: CanvasViewportSize, options: { padding?: number; inset?: number } = {}): ViewportTransform {
+export function arrangeViewportForBounds(bounds: CanvasBounds, viewportSize: CanvasViewportSize, options: { padding?: number; inset?: number; insetLeft?: number; insetTop?: number; insetRight?: number; insetBottom?: number } = {}): ViewportTransform {
     const padding = options.padding ?? 0.12;
-    const inset = options.inset ?? 48;
+    const baseInset = options.inset ?? 48;
+    const insetLeft = options.insetLeft ?? baseInset;
+    const insetTop = options.insetTop ?? baseInset;
+    const insetRight = options.insetRight ?? baseInset;
+    const insetBottom = options.insetBottom ?? baseInset;
+    const hasCustomInsets = options.insetLeft !== undefined || options.insetTop !== undefined || options.insetRight !== undefined || options.insetBottom !== undefined;
     const boundsWidth = Math.max(bounds.right - bounds.left, 1);
     const boundsHeight = Math.max(bounds.bottom - bounds.top, 1);
-    const availableWidth = Math.max(viewportSize.width, 1);
-    const availableHeight = Math.max(viewportSize.height, 1);
+    const availableWidth = hasCustomInsets ? Math.max(viewportSize.width - Math.max(0, insetLeft - baseInset) - Math.max(0, insetRight - baseInset), 1) : Math.max(viewportSize.width, 1);
+    const availableHeight = hasCustomInsets ? Math.max(viewportSize.height - Math.max(0, insetTop - baseInset) - Math.max(0, insetBottom - baseInset), 1) : Math.max(viewportSize.height, 1);
     const scale = clampCanvasScale(Math.min(availableWidth / (boundsWidth * (1 + padding * 2)), availableHeight / (boundsHeight * (1 + padding * 2))));
-    return { x: inset - bounds.left * scale, y: inset - bounds.top * scale, k: scale };
+    return { x: insetLeft - bounds.left * scale, y: insetTop - bounds.top * scale, k: scale };
 }

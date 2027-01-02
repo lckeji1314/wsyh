@@ -1,0 +1,61 @@
+{
+ "api": {
+  "02": {
+   "call": "transitions41.reconcile",
+   "compatible": [
+    "analyze",
+    "analyze_windowed",
+    "may_link",
+    "link_policy",
+    "project_masks"
+   ],
+   "conditions": "Window geometry only: [{core:[a,b],context:[x,y]}]; contiguous sorted cores, left pair context, max 192 frames. Do not pass old reports. No extra decode.",
+   "consumers": "Check audit.eligible_for_joint_motion first. Pass report to B/D/E as parent. projections[i].core_masks includes incoming pair. context_masks excludes its first pair. Preserve raw evidence separately. Never union.",
+   "entry": "reconcile(result,refs,pixels,*,binding,windows=None,core_size=96,overlap=48,candidates=(),discover=False,cancel=None)",
+   "example": "from transitions41 import reconcile; z=reconcile(one,refs,frames,binding=proof,core_size=44,overlap=32,discover=True)",
+   "input": "Parent 01 exact display order, global source_frame, original PTS. Binding = result_digest,index_digest,pixel_digest.",
+   "output": "a02.reconcile.4.1: report (draft-02.1), audit, observations, projections.",
+   "source": "transitions41/__init__.py"
+  }
+ },
+ "artifacts": [],
+ "base_sources": {
+  "transitions/__init__.py": "6b9377522a47ae805fca6da078de201abab98f3534cdf2dd065446ed38e01bec",
+  "transitions/analysis.py": "7649bfa1c7b22eb2876ac991b31a2d041eb1a5837860bc52b64408d95f223ba5",
+  "transitions/continuity.py": "c0666fd92a0a76b6d358dcbeee2152301c2ece471170e170f199dee95ebaa1a5",
+  "transitions/contracts.py": "389d5a7446267349e3ed993e41aee8f05eca4d2c2f00d2431e9d65ade85cb5e2",
+  "transitions/effects.py": "5fdbfa132f43a9d3c3f6665d71ce09765ec627cd614a9eeaa5accdbe6c7ea707",
+  "transitions/masks.py": "6f0ee75bfbd195056a8f87f0310042f327faeefa524ba02eb27a43e8b62d218e",
+  "transitions/ramp.py": "93b5075d7b64839fdfe02cd71508d47143357bbec0d18290c2324a5580cba63b",
+  "transitions/rea_math.py": "209b2e50a16b14a598dacfba65fa99825cebd5fd3a6281830d1187625b78dabf",
+  "transitions/validate.py": "bae410e1c76a8e2c5208dd0f76c0a6cf4811f2cbdf257fce94122ad6da4b88c1",
+  "transitions/windows.py": "f1f511bf9eb83b6212f9df7af1d343354528d9b38df98236acf0e99418ad01ca"
+ },
+ "branch": "A",
+ "derived_from": {
+  "base_sources_sha256": "ad7d95ac0ce83d9ce9a873ecd3aaf6c00e238bdca2917688f2bc7a60a2a16c51",
+  "exchange_v41_sha256": "e3a3d3069bdcc3d1420d7fb627c7697f08453cc30d6f7ed07ca2d7f69d45cabf"
+ },
+ "limitations": [
+  "Runtime files only. Validate local receipts before use."
+ ],
+ "modules": [
+  "02"
+ ],
+ "schema_version": "wsyh.exchange.v41",
+ "sources": {
+  "transitions41/__init__.py": "ef53ab1e3f2609eac1d9e253d63467d11ff9876d8d10a4ddab426dd66c83beeb",
+  "transitions41/analysis.py": "d01917e54f6c6f385528b7d2216e2b7efd6e8cac1250868acefc96cee9f1fe87",
+  "transitions41/continuity.py": "ea086e90ea5132721deb92f73831df30e4dc2dae974ea9a030b62fcea65d9050",
+  "transitions41/contracts.py": "e3ae485e2657c429949469b1d680fc4a8c66bdbc8e94fb599db8f7a2a8eaf0a9",
+  "transitions41/effects.py": "5fdbfa132f43a9d3c3f6665d71ce09765ec627cd614a9eeaa5accdbe6c7ea707",
+  "transitions41/masks.py": "6f0ee75bfbd195056a8f87f0310042f327faeefa524ba02eb27a43e8b62d218e",
+  "transitions41/ramp.py": "93b5075d7b64839fdfe02cd71508d47143357bbec0d18290c2324a5580cba63b",
+  "transitions41/rea_math.py": "209b2e50a16b14a598dacfba65fa99825cebd5fd3a6281830d1187625b78dabf",
+  "transitions41/reconcile.py": "f3c94ff3561db2e214d41e7e8e7cd6ba85ffebb881a67232d2e9af8c91a88d2a",
+  "transitions41/validate.py": "bae410e1c76a8e2c5208dd0f76c0a6cf4811f2cbdf257fce94122ad6da4b88c1",
+  "transitions41/windows.py": "ecf0617aa96571bd281fb66aa8d3a9885ceb53d32b26213096dc9889cc3137cc"
+ },
+ "status": "ready",
+ "tests": []
+}

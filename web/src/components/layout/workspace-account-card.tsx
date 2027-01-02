@@ -12,7 +12,7 @@ import { UserAvatar } from "./user-avatar";
 import { UserGroupAvatarRing, UserGroupBadge } from "./user-group-badge";
 import "./workspace-account-card.css";
 
-/** 顶部账户菜单的账户操作与存储用量。 */
+/** 账户菜单的个人设置、存储用量与常用操作。 */
 export function WorkspaceAccountCard({ onNavigate, onOpenFeedback }: { onNavigate: () => void; onOpenFeedback?: () => void }) {
     const user = useUserStore((state) => state.user);
     const referralAvailable = useUserStore((state) => state.referralAvailable);
@@ -56,24 +56,21 @@ export function WorkspaceAccountCard({ onNavigate, onOpenFeedback }: { onNavigat
 
     return (
         <section className="workspace-account-card" aria-label={t("shell.account.region")}>
-            <header className="workspace-account-card-identity">
+            <Link to={settingsPath("profile")} onClick={onNavigate} className="workspace-account-card-profile" title={t("shell.account.profileHome")} aria-label={`${t("shell.account.profileHome")} · ${name}`}>
                 <UserGroupAvatarRing>
                     <UserAvatar user={user} className="workspace-account-card-avatar" />
                 </UserGroupAvatarRing>
-                <div className="workspace-account-card-copy">
-                    <div className="workspace-account-card-name">
+                <span className="workspace-account-card-copy">
+                    <span className="workspace-account-card-name">
                         <strong title={name}>{name}</strong>
-                        <UserGroupBadge />
-                    </div>
+                        <UserGroupBadge compact />
+                    </span>
                     <span className="workspace-account-card-meta" title={accountLabel}>
                         {accountLabel}
                     </span>
-                </div>
-                <Link to={settingsPath("profile")} onClick={onNavigate} className="workspace-account-card-profile" title={t("shell.account.profileHome")}>
-                    <span>{t("shell.account.profileHome")}</span>
-                    <ArrowUpRight aria-hidden />
-                </Link>
-            </header>
+                </span>
+                <ArrowUpRight aria-hidden />
+            </Link>
             <div className="workspace-account-card-storage" aria-busy={query.isFetching}>
                 <span className="workspace-account-card-storage-label">{t("account.wallet.storage")}</span>
                 {query.data ? (
@@ -98,7 +95,7 @@ export function WorkspaceAccountCard({ onNavigate, onOpenFeedback }: { onNavigat
                         to="/teams"
                         onClick={onNavigate}
                         className="workspace-account-card-team"
-                        aria-label={pendingInvitationCount ? `${t("shell.account.teamCreation")}，${pendingInvitationCount} 个待处理邀请` : undefined}
+                        aria-label={pendingInvitationCount ? t("create.shell.teamInvitations", { label: t("shell.account.teamCreation"), count: pendingInvitationCount }) : undefined}
                         aria-busy={creditsEnabled && overview.isFetching}
                     >
                         <span className="relative shrink-0">

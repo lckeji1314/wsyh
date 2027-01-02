@@ -45,6 +45,10 @@ export function commerceInputSignature(draft: EcommerceDraft): string {
     ] as const;
     return JSON.stringify({
         fields: fields.map((key) => draft[key] || ""),
+        ...(draft.brandText && { brandText: draft.brandText }),
+        ...(draft.modelNumber && { modelNumber: draft.modelNumber }),
+        ...(draft.forbiddenContent && { forbiddenContent: draft.forbiddenContent }),
+        ...(draft.expectedQuantity && { expectedQuantity: draft.expectedQuantity }),
         creativeDirectionId: draft.creativeDirectionId || "",
         creativeRecommendationId: draft.creativeRecommendationId || "",
         count: draft.count,
@@ -59,8 +63,19 @@ export function commerceInputSignature(draft: EcommerceDraft): string {
         creativeOptions: normalizeCreativeOptions(draft),
         skillIds: draft.skillIds || [],
         ...(draft.referenceMode && draft.referenceMode !== "product" ? { referenceMode: draft.referenceMode, layoutReferences: commerceLayoutReferences(draft).map(({ resourceId, role }) => [resourceId, role]) } : {}),
-        references: draft.references.map(({ resourceId, role, catalogId }) => [resourceId, role, catalogId || ""]),
-        skus: draft.skus.map((sku) => [sku.id, sku.name, sku.color || "", sku.spec || "", sku.packaging || "", sku.claims || "", sku.price || "", sku.resourceId || "", sku.count]),
+        references: draft.references.map(({ resourceId, role, catalogId, view }) => [resourceId, role, catalogId || "", ...(view ? [view] : [])]),
+        skus: draft.skus.map((sku) => [
+            sku.id,
+            sku.name,
+            sku.color || "",
+            sku.spec || "",
+            sku.packaging || "",
+            sku.claims || "",
+            sku.price || "",
+            sku.resourceId || "",
+            sku.count,
+            ...(sku.modelNumber || sku.expectedQuantity ? [sku.modelNumber || "", sku.expectedQuantity || 0] : []),
+        ]),
     });
 }
 
@@ -455,6 +470,11 @@ export function plannerPrompt(draft: EcommerceDraft, skillPrompt = "", random: (
         productName: draft.productName,
         category: draft.category,
         brand: draft.brand,
+        brandText: draft.brandText,
+        modelNumber: draft.modelNumber,
+        forbiddenContent: draft.forbiddenContent,
+        expectedQuantity: draft.expectedQuantity,
+        identityRule: "品牌原文按实物保留，型号和画面商品件数以当前 SKU 优先，其次使用商品档案。expectedQuantity 是商品件数，count 是制图张数。其他 SKU 和借鉴图不能提供商品事实或可移用的文字。禁止项不作为正向卖点。",
         description: draft.description,
         confirmedClaims: draft.claims,
         userConfirmedMaterials: draft.materials,
@@ -484,11 +504,24 @@ export function plannerPrompt(draft: EcommerceDraft, skillPrompt = "", random: (
         instruction: draft.instruction,
         creationRequirements: selectedCreationRequirements(draft),
         cloneRequirements: draft.cloneOptions,
-        skus: draft.skus.map(({ id, name, color, spec, packaging, claims, price, count, resourceId }) => ({ id, name, color, spec, packaging, claims, price, count, hasReference: Boolean(resourceId) })),
+        skus: draft.skus.map(({ id, name, color, spec, modelNumber, expectedQuantity, packaging, claims, price, count, resourceId }) => ({
+            id,
+            name,
+            color,
+            spec,
+            modelNumber,
+            expectedQuantity,
+            packaging,
+            claims,
+            price,
+            count,
+            hasReference: Boolean(resourceId),
+        })),
         references: activeCommerceReferences(draft).map((reference, index) => ({
             order: index + 1,
             group: reference.role === "style" || reference.role === "competitor" ? "借鉴图片" : "商品素材",
             role: reference.role,
+            view: reference.view,
             resourceId: reference.resourceId,
             name: reference.name || "参考图",
             isMainModel: reference.role === "model" && reference.resourceId === draft.primaryModelResourceId,
@@ -505,7 +538,12 @@ export function plannerPrompt(draft: EcommerceDraft, skillPrompt = "", random: (
           : groupRules?.length
             ? "严格按清单分组与顺序连续输出，各组张数、比例、文字、人物及独立要求以清单为准。分组要求仅作创作指令，禁止据此补造商品事实。\n" + groupRules.join("\n")
             : typeStrategy[draft.imageType] || typeStrategy.main;
+    const detailDraft = commerceGroupDraft(draft, { groupId: "detail" });
+    const detailText = commerceAllowsText(detailDraft);
     const mainAlternatives = [
+        hasDetails && detailText && !detailReference && detailDraft.count === 9
+            ? "普通有字九屏详情组的 informationComponent 必须至少使用四种不同的信息组件版式。分类写在每项开头，以全角竖线分隔，例如标题导语、卖点总览、细节放大窗和场景注释。无文字陈列不计入四类。"
+            : "",
         "在 visualStrategy 说明目标买家、核心顾虑和整套说服顺序，区分人群推测与商品事实。每张 goal 写清解决哪个购买问题、带来什么新信息，mainVisual 和 composition 指明用什么可见细节或已核实资料支撑。相同商品的多种备选图可用不同角度回答同一问题。保持所选张数、SKU、平台与逐屏参考约束。",
         displayAssignment ? displayAssignment + (noText ? "" : "每张 copy 的主标题和说明应对应各自画面，不重复同一句口号。") : "",
     ]
@@ -514,7 +552,7 @@ export function plannerPrompt(draft: EcommerceDraft, skillPrompt = "", random: (
     const referenceSchema = detailReference ? ', "referenceScreen": { "sourceResourceId": string, "screenIndex": number, "top": number, "bottom": number, "content": string, "layout": string, "visual": string, "sourceCopy": string }' : "";
     const countInstruction = `${detailReference ? "images 数量必须等于参考长图实际识别的屏数，范围1到30；每屏独立一项，不使用旧count凑数" : `images 必须恰好 ${draft.count} 项`}${draft.imageType === "detail" ? "；每项还必须输出 informationComponent 字符串，写清本页信息组件类型与版式" : ""}`;
     const performanceBrief = hasDetails
-        ? !commerceAllowsText(commerceGroupDraft(draft, { groupId: "detail" }))
+        ? !detailText
             ? "每个 image 的 performanceAngle 必须以可见设计｜、实际操作｜或场景体验｜开头，写清依据。informationComponent 以无文字陈列｜开头，说明主体位置、留白与安全边距，至少 12 字。九张模式至少两种说服角度、三种购买目标、两张局部特写，机位和景别须有变化。"
             : "每个 image 还必须输出 performanceAngle 字符串，作为内部策划字段，写本页性能/体验利益角度与依据，并以“已证实性能｜”“可见设计｜”“实际操作｜”“场景体验｜”或“选购决策｜”之一开头；每张还必须输出 informationComponent 字符串，以“卖点总览｜”“标题导语｜”“细节放大窗｜”“场景注释｜”“侧栏目录｜”“规格卡｜”“步骤编号｜”“双栏对照｜”“图标组｜”“留白收束｜”或“无文字陈列｜”之一开头，具体写清位置、层级、间距和移动端可读性，相邻页面避免重复。每张允许文字的图都必须由 Agent 主动写可直接上图的成品文案，不能等待用户提供文案。至少两页从不同购买问题策划性能/体验表达。已确认功能参数据实写成收益；无性能资料时仍主动创作，改用可见结构、实际操作、场景与选择标准，不得把未知性能写成事实。九张模式要有至少三种不同购买目标、至少两张包含微距/近景/局部特写的画面、每张机位互不相同，并按知识库使用差异化移动端信息组件。"
         : "";
@@ -575,6 +613,7 @@ export function parsePlannerOutput(text: string, draft: EcommerceDraft, config?:
         delete image.assetId;
         delete image.deliveryStatus;
         delete image.manualPrompt;
+        delete image.layoutMode;
         // 只从提交时的案例顺序绑定，模型没有权限指定资源。
         delete image.layoutReferenceId;
         if (draft.cloneOptions && !detailReference) image.layoutReferenceId = draft.layoutReferences?.[draft.cloneOptions.kind === "single" ? 0 : index]?.resourceId;

@@ -19,12 +19,12 @@ export async function requestStreamingResponse(config: AiConfig, body: Record<st
     const response = await fetch(request.url, {
         method: "POST",
         headers: request.headers,
-        body: JSON.stringify({ ...body, stream: true }),
+        body: JSON.stringify({ ...body, stream: options?.stream !== false }),
         signal: options?.signal,
         credentials: request.credentials,
     });
     if (!response.ok) throw new Error(await readFetchError(response, "请求失败"));
-    if (!response.body) {
+    if (!response.body || options?.stream === false || response.headers.get("content-type")?.includes("application/json")) {
         const payload = (await response.json()) as ResponseApiPayload;
         validateResponsePayload(payload);
         return parseToolResponse(payload);
@@ -36,10 +36,10 @@ export async function requestStreamingResponse(config: AiConfig, body: Record<st
     for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        consumeResponseStreamText(state, decoder.decode(value, { stream: true }), onDelta, options?.onReasoning);
+        consumeResponseStreamText(state, decoder.decode(value, { stream: true }), onDelta, options?.onReasoning, false, options?.onToolArgumentsDelta);
         if (state.error) throw new Error(state.error);
     }
-    consumeResponseStreamText(state, decoder.decode(), onDelta, options?.onReasoning, true);
+    consumeResponseStreamText(state, decoder.decode(), onDelta, options?.onReasoning, true, options?.onToolArgumentsDelta);
     if (state.error) throw new Error(state.error);
     if (!state.payload) return { content: state.text, toolCalls: [], ...(state.reasoning ? { reasoning: state.reasoning } : {}) };
     validateResponsePayload(state.payload);
@@ -52,7 +52,7 @@ export async function requestStreamingChatCompletion(config: AiConfig, body: Rec
     const response = await fetch(request.url, {
         method: "POST",
         headers: request.headers,
-        body: JSON.stringify({ ...body, stream: true }),
+        body: JSON.stringify({ ...body, stream: options?.stream !== false }),
         signal: options?.signal,
         credentials: request.credentials,
     });
@@ -70,10 +70,10 @@ export async function requestStreamingChatCompletion(config: AiConfig, body: Rec
     for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        consumeChatCompletionStreamText(state, decoder.decode(value, { stream: true }), onDelta, options?.onReasoning);
+        consumeChatCompletionStreamText(state, decoder.decode(value, { stream: true }), onDelta, options?.onReasoning, false, options?.onToolArgumentsDelta);
         if (state.error) throw new Error(state.error);
     }
-    consumeChatCompletionStreamText(state, decoder.decode(), onDelta, options?.onReasoning, true);
+    consumeChatCompletionStreamText(state, decoder.decode(), onDelta, options?.onReasoning, true, options?.onToolArgumentsDelta);
     if (state.error) throw new Error(state.error);
     const toolCalls = Array.from(state.toolCalls.entries())
         .sort(([left], [right]) => left - right)
@@ -87,7 +87,7 @@ export async function requestStreamingClaude(config: AiConfig, body: Record<stri
     const response = await fetch(request.url, {
         method: "POST",
         headers: request.headers,
-        body: JSON.stringify({ ...body, stream: true }),
+        body: JSON.stringify({ ...body, stream: options?.stream !== false }),
         signal: options?.signal,
         credentials: request.credentials,
     });
@@ -111,7 +111,11 @@ export async function requestStreamingClaude(config: AiConfig, body: Record<stri
             const raw = frame.match(/^data:\s*(.+)$/m)?.[1]?.trim() || "";
             if (!raw || raw === "[DONE]") continue;
             let payload: Record<string, unknown>;
-            try { payload = JSON.parse(raw) as Record<string, unknown>; } catch { throw new Error("Claude 流式响应格式无效"); }
+            try {
+                payload = JSON.parse(raw) as Record<string, unknown>;
+            } catch {
+                throw new Error("Claude 流式响应格式无效");
+            }
             if (event === "error" || payload.type === "error") throw new Error(String((payload.error as Record<string, unknown> | undefined)?.message || "Claude 上游返回失败"));
             if (payload.type === "content_block_start") {
                 const contentBlock = payload.content_block as Record<string, unknown> | undefined;
@@ -121,8 +125,17 @@ export async function requestStreamingClaude(config: AiConfig, body: Record<stri
                 }
             } else if (payload.type === "content_block_delta") {
                 const delta = payload.delta as Record<string, unknown> | undefined;
-                if (delta?.type === "text_delta" && typeof delta.text === "string") { text += delta.text; onDelta?.(delta.text); }
-                if (delta?.type === "input_json_delta" && blockIndex >= 0) toolCalls.get(blockIndex)!.arguments += String(delta.partial_json || "");
+                if (delta?.type === "text_delta" && typeof delta.text === "string") {
+                    text += delta.text;
+                    onDelta?.(text);
+                }
+                if (delta?.type === "input_json_delta" && typeof delta.partial_json === "string") {
+                    const index = Number(payload.index ?? blockIndex);
+                    const call = toolCalls.get(index);
+                    if (!call) continue;
+                    call.arguments += delta.partial_json;
+                    if (index === toolCalls.keys().next().value) options?.onToolArgumentsDelta?.(call.arguments);
+                }
             }
         }
     };
@@ -132,7 +145,12 @@ export async function requestStreamingClaude(config: AiConfig, body: Record<stri
         consume(decoder.decode(value, { stream: true }));
     }
     consume(decoder.decode(), true);
-    return { content: text, toolCalls: Array.from(toolCalls.values()).filter((call) => call.id && call.name).map((call) => ({ id: call.id, type: "function", function: { name: call.name, arguments: call.arguments || "{}" } })) };
+    return {
+        content: text,
+        toolCalls: Array.from(toolCalls.values())
+            .filter((call) => call.id && call.name)
+            .map((call) => ({ id: call.id, type: "function", function: { name: call.name, arguments: call.arguments || "{}" } })),
+    };
 }
 
 function parseClaudeResult(payload: Record<string, unknown>): ToolResponseResult {
@@ -149,7 +167,8 @@ function parseClaudeResult(payload: Record<string, unknown>): ToolResponseResult
 }
 
 export async function requestGeminiStreamingResponse(config: AiConfig, body: Record<string, unknown>, onDelta?: (text: string) => void, options?: RequestOptions): Promise<ToolResponseResult> {
-    const request = channelRequest(config, `${geminiApiUrl(config, "streamGenerateContent")}?alt=sse`, geminiHeaders(config));
+    const url = options?.stream === false ? geminiApiUrl(config, "generateContent") : `${geminiApiUrl(config, "streamGenerateContent")}?alt=sse`;
+    const request = channelRequest(config, url, geminiHeaders(config));
     const response = await fetch(request.url, {
         method: "POST",
         headers: request.headers,
@@ -158,7 +177,7 @@ export async function requestGeminiStreamingResponse(config: AiConfig, body: Rec
         credentials: request.credentials,
     });
     if (!response.ok) throw new Error(await readFetchError(response, "请求失败"));
-    if (!response.body) {
+    if (!response.body || options?.stream === false || response.headers.get("content-type")?.includes("application/json")) {
         const payload = (await response.json()) as GeminiPayload;
         const result = parseGeminiToolResponse(payload);
         if (result.reasoning) options?.onReasoning?.(result.reasoning);

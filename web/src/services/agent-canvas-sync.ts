@@ -1,10 +1,11 @@
-import { agentEventCanvasId, agentEventCanvasPatch, agentEventToolName, type AgentEvent } from "@/services/api/agent";
+import { agentEventCanvasId, agentEventCanvasPatch, agentEventPayload, agentEventToolName, type AgentEvent } from "@/services/api/agent";
 import type { AgentCanvasPatch } from "@/lib/canvas/agent-canvas-patch";
 
 type Options = {
     canvasId: string;
-    applyPatches: (patches: AgentCanvasPatch[]) => Promise<unknown>;
-    refresh: () => Promise<unknown>;
+    applyPatches: (patches: AgentCanvasPatch[], preserveViewport: boolean) => Promise<unknown>;
+    refresh: (preserveViewport: boolean) => Promise<unknown>;
+    preserveViewport?: boolean;
     onError: (error: unknown) => void;
     batchMs?: number;
     refreshIntervalMs?: number;
@@ -14,6 +15,7 @@ type Options = {
 export function createAgentCanvasSync(options: Options) {
     let patches: AgentCanvasPatch[] = [];
     let needsRefresh = false;
+    let keepViewport = Boolean(options.preserveViewport);
     let disposed = false;
     let running = false;
     let lastRefresh = -Infinity;
@@ -34,7 +36,7 @@ export function createAgentCanvasSync(options: Options) {
         try {
             if (batch.length) {
                 try {
-                    await options.applyPatches(batch);
+                    await options.applyPatches(batch, keepViewport);
                 } catch {
                     needsRefresh = true;
                 }
@@ -42,7 +44,7 @@ export function createAgentCanvasSync(options: Options) {
             if (!disposed && needsRefresh && Date.now() - lastRefresh >= (options.refreshIntervalMs ?? 1000)) {
                 needsRefresh = false;
                 lastRefresh = Date.now();
-                await options.refresh();
+                await options.refresh(keepViewport);
             }
         } catch (error) {
             if (!disposed) options.onError(error);
@@ -55,6 +57,7 @@ export function createAgentCanvasSync(options: Options) {
         receive(event: AgentEvent) {
             const eventCanvasId = agentEventCanvasId(event);
             if (disposed || (eventCanvasId && eventCanvasId !== options.canvasId)) return;
+            if (agentEventPayload(event).preserveViewport === true) keepViewport = true;
             const patch = agentEventCanvasPatch(event);
             if (patch && patch.canvasId === options.canvasId) {
                 patches.push(patch);

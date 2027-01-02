@@ -225,3 +225,105 @@ func TestDramaSegmentCaptionsStayInsideAvailableClip(t *testing.T) {
 		t.Fatal("captions not serializable")
 	}
 }
+
+func TestDramaAssetPackagePreviewAndConfirmedDownload(t *testing.T) {
+	svc, db := jianyingExportFixture(t)
+	if err := db.AutoMigrate(&model.DramaCast{}, &model.DramaTake{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.DramaCast{ID: "cast", ProjectID: "project", Name: "主角", Kind: "character", VoiceSampleResourceID: "private-sample"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Resource{ID: "private-sample", UserID: "other", Kind: "audio", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "r0.mp4", Size: 7}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.DramaEpisode{}).Where("id = ?", "episode").Updates(map[string]any{"final_resource_id": "r0", "final_stale": true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	req := DramaAssetPackageRequest{EpisodeIDs: []string{"episode"}, Media: true, Prompts: true}
+	preview, err := svc.PreviewDramaAssetPackage("owner", "project", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.TotalSegments != 4 || preview.AvailableSegments != 3 || preview.MediaBytes != 28 || preview.MissingCount != 2 || preview.StaleCount != 2 || len(preview.Issues) != 4 {
+		t.Fatalf("unexpected package preview: %+v", preview)
+	}
+	reject := func(status int) {
+		t.Helper()
+		_, err := svc.PrepareDramaAssetPackage("owner", "project", req)
+		var appErr *AppError
+		if !errors.As(err, &appErr) || appErr.Status != status {
+			t.Fatalf("expected %d, got %v", status, err)
+		}
+	}
+	reject(409)
+	req.Revision = preview.Revision
+	reject(400)
+	req.AllowIncomplete = true
+	reject(400)
+	req.AllowStale = true
+	archive, err := svc.PrepareDramaAssetPackage("owner", "project", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := svc.WriteDramaArchive(context.Background(), "owner", archive, &out); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reader.File) == 0 || !strings.HasSuffix(reader.File[0].Name, "/资产清单.json") {
+		t.Fatal("manifest must be the first ZIP entry")
+	}
+	body, err := reader.File[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(body)
+	_ = body.Close()
+	if err != nil || bytes.Contains(raw, []byte("private-sample")) {
+		t.Fatalf("manifest unreadable or exposes private identifiers: %v", err)
+	}
+	var manifest dramaAssetManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Issues) != 4 || manifest.Cast[0].VoiceSample != "" || !manifest.Episodes[0].FinalStale || !manifest.Episodes[0].Segments[2].VideoStale || manifest.Episodes[0].Segments[1].Video != "" {
+		t.Fatalf("manifest and preview differ: %s", raw)
+	}
+	if err := os.WriteFile(filepath.Join(svc.dataDir, "resources/r0.mp4"), []byte("short"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reject(409)
+	if err := svc.WriteDramaArchive(context.Background(), "owner", archive, io.Discard); err == nil {
+		t.Fatal("expected a size mismatch when a file changed after confirmation")
+	}
+}
+
+func TestDramaAssetPackageOnlyPromptsAndQueryErrors(t *testing.T) {
+	svc, db := jianyingExportFixture(t)
+	if err := db.AutoMigrate(&model.DramaCast{}); err != nil {
+		t.Fatal(err)
+	}
+	req := DramaAssetPackageRequest{EpisodeIDs: []string{"episode"}, Prompts: true}
+	if _, err := svc.PreviewDramaAssetPackage("other", "project", req); err == nil {
+		t.Fatal("foreign project accepted")
+	}
+	if err := db.Migrator().DropTable(&model.Resource{}); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := svc.PreviewDramaAssetPackage("owner", "project", req)
+	if err != nil || preview.MediaBytes != 0 || len(preview.Issues) != 0 {
+		t.Fatalf("prompts require no media: %+v, %v", preview, err)
+	}
+	req.Revision = preview.Revision
+	if _, err := svc.PrepareDramaAssetPackage("owner", "project", req); err != nil {
+		t.Fatal(err)
+	}
+	req.Media = true
+	if _, err := svc.PreviewDramaAssetPackage("owner", "project", req); err == nil {
+		t.Fatal("storage query failure must not silently omit media")
+	}
+}

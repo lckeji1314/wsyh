@@ -20,7 +20,7 @@ type Submission = { taskId?: string; error?: string; pending?: string };
 /** 交付允许空选择时导出整轮。改稿必须逐一核对用户实际勾选的作品。 */
 export function batchEditIssue(items: EcommerceExportItem[], selected: Set<string>) {
     if (!selected.size) return "请先勾选要修改的作品";
-    const ids = new Set(items.map(({ image }) => image.taskId));
+    const ids = new Set(items.map(({ image, selectionKey }) => selectionKey ?? image.taskId));
     if (ids.size !== selected.size || ids.size !== items.length || [...selected].some((id) => !id || !ids.has(id))) return "已选作品已变化，请重新勾选";
     if (items.some(({ resourceId, assetId }) => !resourceId || !assetId)) return "部分已选作品缺少原图，请取消勾选后再批量修改";
     return "";
@@ -174,7 +174,7 @@ export function BatchEdit({
                         const taskId = submissions[index]?.taskId;
                         const group = items[index].groupId;
                         return (
-                            <div key={next.taskId} className="ecs-batch-edit-row">
+                            <div key={items[index].selectionKey ?? next.taskId} className="ecs-batch-edit-row">
                                 {resourceId && <img src={resolveResourceVariantUrl(resourceStorageKey(resourceId), "thumbnail")} alt={`已选第 ${index + 1} 张${group ? commerceGroupLabels[group] : ""}`} />}
                                 <div>
                                     <strong>

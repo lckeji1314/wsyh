@@ -1,7 +1,8 @@
 import { translate } from "@/i18n";
 import { audioCapabilityForConfig } from "@/lib/audio-generation";
 import { canvasAudioTaskInput } from "./canvas-media-generation-executors";
-import { hasSkillLibraryAccess } from "@/lib/skill-access";
+import { runCanvasTextGenerationTask } from "./canvas-text-generation-executor";
+import { hasSkillAdministrationAccess, hasSkillLibraryAccess } from "@/lib/skill-access";
 import { useCallback, type Dispatch, type SetStateAction } from "react";
 import { App } from "antd";
 
@@ -55,7 +56,11 @@ import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import type { Asset } from "@/stores/use-asset-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeTypeId } from "@/types/canvas";
 
+import type { ReferenceImage } from "@/types/image";
+import { verifyVideoRemakeSubmission } from "./use-canvas-remake-analysis";
+
 type UseCanvasGenerationRetryOptions = {
+    onReverseResult?: (id: string, inputs: ReferenceImage[]) => void;
     projectId: string;
     domainProjectId?: string;
     addedSkills: Skill[];
@@ -87,6 +92,7 @@ export function useCanvasGenerationRetry({
     finishGenerationRequest,
     bindGenerationTask,
     applyGenerationTaskResult,
+    onReverseResult,
 }: UseCanvasGenerationRetryOptions) {
     const { message } = App.useApp();
     const effectiveConfig = useEffectiveConfig();
@@ -338,12 +344,13 @@ export function useCanvasGenerationRetry({
                 message.warning(translate("canvasPage.retry.notRetryable"));
                 return;
             }
-            const sourceNode = node.type === CanvasNodeType.Model || (node.type === CanvasNodeType.Video && node.metadata?.videoReferenceMode) ? node : findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
+            const sourceNode =
+                node.metadata?.imageReverseSourceId || node.type === CanvasNodeType.Model || (node.type === CanvasNodeType.Video && node.metadata?.videoReferenceMode) ? node : findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
             const batchRoot = node.metadata?.batchRootId ? nodesRef.current.find((item) => item.id === node.metadata?.batchRootId) : null;
             const savedImageMetadata = node.type === CanvasNodeType.Image ? { ...batchRoot?.metadata, ...node.metadata } : undefined;
             const hasSavedImageMetadata = Boolean(savedImageMetadata?.generationType);
             const generationSourceNode = retryMode === "audio" || retryMode === "model" || (node.type === CanvasNodeType.Config && isCanvasWorkflowProvider(node.metadata)) || node.metadata?.workflowProvider === "model" ? node : sourceNode;
-            const sourceGenerationConfig = buildGenerationConfig(effectiveConfig, generationSourceNode, retryMode);
+            const sourceGenerationConfig = buildGenerationConfig(effectiveConfig, retryMode === "text" && node.metadata?.model ? node : generationSourceNode, retryMode);
             let generationConfig =
                 hasSavedImageMetadata && savedImageMetadata
                     ? {
@@ -401,8 +408,9 @@ export function useCanvasGenerationRetry({
             let skillMetadata: SkillRuntimeMetadata = hasSkillLibraryAccess()
                 ? {
                       skillIds: node.metadata?.skillIds || [],
-                      skillVersions: node.metadata?.skillVersions || [],
-                      skillFiles: node.metadata?.skillFiles || [],
+                      ...(hasSkillAdministrationAccess()
+                          ? { skillVersions: node.metadata?.skillVersions, skillFiles: node.metadata?.skillFiles }
+                          : { skillFiles: node.metadata?.skillFiles?.flatMap((file) => ("skillName" in file ? [{ skillId: file.skillId, skillName: file.skillName }] : [])) }),
                   }
                 : {};
             let context = rawContext;
@@ -531,20 +539,28 @@ export function useCanvasGenerationRetry({
             try {
                 if (retryMode === "text") {
                     if (!context) return;
-                    await runAndConsumeRetry({
-                        projectId,
-                        nodeId: node.id,
-                        mode: "text",
-                        prompt,
-                        config: generationConfig,
-                        referenceImages: context.referenceImages,
-                        referenceVideos: context.referenceVideos,
-                        signal: controller.signal,
-                        metadata: { retry: true, sourceNodeId: sourceNode.id, resolvedCharacterVersions: context.resolvedCharacterVersions },
-                    });
+                    await runCanvasTextGenerationTask(
+                        {
+                            ...retryContext,
+                            projectId,
+                            nodeId: node.id,
+                            mode: "text",
+                            prompt,
+                            config: generationConfig,
+                            referenceImages: context.referenceImages,
+                            referenceVideos: context.referenceVideos,
+                            signal: controller.signal,
+                            metadata: { retry: true, sourceNodeId: sourceNode.id, resolvedCharacterVersions: context.resolvedCharacterVersions },
+                        },
+                        { setNodes, bindGenerationTask, applyGenerationTaskResult },
+                        node.metadata?.content,
+                    );
+                    if (node.metadata?.imageReverseSourceId && !controller.signal.aborted) onReverseResult?.(node.id, context.referenceImages);
                     return;
                 }
                 if (node.type === CanvasNodeType.Video) {
+                    if (node.metadata?.videoRemake) await verifyVideoRemakeSubmission(node, videoContext?.referenceVideos || [], nodesRef, connectionsRef);
+                    controller.signal.throwIfAborted();
                     const videoGenerationMetadata = buildVideoGenerationMetadata(node, videoContext, generationConfig);
                     setNodes((current) =>
                         current.map((item) =>
@@ -735,7 +751,24 @@ export function useCanvasGenerationRetry({
                 setRunningNodeId(null);
             }
         },
-        [addedSkills, applyGenerationTaskResult, assets, bindGenerationTask, connectionsRef, domainProjectId, effectiveConfig, finishGenerationRequest, isAiConfigReady, message, nodesRef, projectId, setNodes, setRunningNodeId, startGenerationRequest],
+        [
+            addedSkills,
+            applyGenerationTaskResult,
+            onReverseResult,
+            assets,
+            bindGenerationTask,
+            connectionsRef,
+            domainProjectId,
+            effectiveConfig,
+            finishGenerationRequest,
+            isAiConfigReady,
+            message,
+            nodesRef,
+            projectId,
+            setNodes,
+            setRunningNodeId,
+            startGenerationRequest,
+        ],
     );
 }
 

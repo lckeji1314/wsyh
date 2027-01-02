@@ -1,6 +1,6 @@
 /* ============================================================
    世界引擎 · 全屏世界视口 + 悬浮面板（浅色）
-   视口铺满整屏，顶部三组胶囊、左侧工具条、右侧属性卡、底部时间轴卡都悬浮在世界上。
+   视口铺满整屏，顶部三组控件、左侧工具条、右侧属性卡、底部时间轴卡都悬浮在世界上。
    颜色只用 --pd-* token（浅色值由工作台根节点注入）；窄屏（≤860px）沿用原抽屉布局。
    ============================================================ */
 
@@ -26,7 +26,7 @@
     -webkit-backdrop-filter: var(--pf-blur);
 }
 
-/* ── 顶栏：三组胶囊，悬浮在视口上 ─────────────────────────────────────── */
+/* ── 顶栏：三组控件，悬浮在视口上 ─────────────────────────────────────── */
 .previs-desk.is-floating .previs-desk-header {
     position: absolute;
     z-index: 30;
@@ -55,9 +55,25 @@
     pointer-events: auto;
 }
 .previs-desk.is-floating .pv-float-group--center {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
+    position: relative;
+    left: auto;
+    transform: none;
+    flex: 0 1 auto;
+}
+.previs-desk.is-floating .pv-float-group--right {
+    flex: 0 1 auto;
+    scrollbar-width: thin;
+}
+.previs-desk.is-floating .pv-float-group--right > * {
+    flex-shrink: 0;
+}
+@media (min-width: 861px) and (max-width: 1100px) {
+    .previs-desk.is-floating .pv-world-status {
+        display: none;
+    }
+    .previs-desk.is-floating .pv-float-group--left .previs-desk-scene-title {
+        width: 100px;
+    }
 }
 .previs-desk.is-floating .pv-float-divider,
 .previs-desk.is-floating .previs-desk-divider {
@@ -70,7 +86,7 @@
     width: 32px;
     height: 32px;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--pd-r-md);
     background: transparent;
     color: var(--pd-t1);
 }
@@ -83,7 +99,7 @@
     height: 32px;
     padding: 0 8px;
     border: 1px solid transparent;
-    border-radius: 9px;
+    border-radius: var(--pd-r-md);
     background: transparent;
     color: var(--pd-t0);
     font-size: 13px;
@@ -106,7 +122,7 @@
 .previs-desk.is-floating .previs-desk-history button {
     width: 30px;
     height: 30px;
-    border-radius: 9px;
+    border-radius: var(--pd-r-md);
     color: var(--pd-t1);
 }
 .previs-desk.is-floating .previs-desk-history button:hover:not(:disabled) {
@@ -123,14 +139,14 @@
     white-space: nowrap;
 }
 
-/* 世界状态胶囊：时间 + 天气，点开世界设置。 */
+/* 世界状态按钮：时间 + 天气，点开世界设置。 */
 .pv-world-status {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     height: 32px;
     padding: 0 12px;
-    border-radius: 10px;
+    border-radius: var(--pd-r-md);
     color: var(--pd-t0);
     font-size: 13px;
     font-weight: 600;
@@ -158,14 +174,14 @@
     gap: 2px;
     padding: 3px;
     border: 0;
-    border-radius: 11px;
+    border-radius: 10px;
     background: var(--pd-s3);
 }
 .previs-desk.is-floating .previs-mode-switch-button {
     height: 28px;
     padding: 0 14px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 7px;
     background: transparent;
     color: var(--pd-t1);
     font-size: 12px;
@@ -185,7 +201,7 @@
     height: 32px;
     padding: 0 10px;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--pd-r-md);
     background: transparent;
     color: var(--pd-t1);
     font-size: 12px;
@@ -216,6 +232,10 @@
 }
 .previs-desk.is-floating .previs-desk-header-select {
     width: 92px;
+    min-width: 0;
+    height: var(--user-control-height-sm, 28px);
+    min-height: 0;
+    border-radius: var(--pd-r-md);
 }
 /* 白膜与深度已在左侧「出片」组，顶栏不再重复。 */
 .previs-desk.is-floating .pv-float-group--right .previs-desk-header-action:has(.lucide-video),
@@ -282,7 +302,7 @@
     align-items: center;
     gap: 3px;
     padding: 7px 0 6px;
-    border-radius: 11px;
+    border-radius: var(--pd-r-md);
     color: var(--pd-t1);
     font-size: 11px;
     line-height: 1;
@@ -497,7 +517,7 @@
     --pd-a-bd: rgba(29, 32, 38, 0.55);
     --pd-a-on: #ffffff;
     --pd-r-sm: 6px;
-    --pd-r-md: 10px;
+    --pd-r-md: 8px;
     --pd-ts-xs: 10px;
     --pd-ts-sm: 11px;
     --pd-ts-lg: 13px;
@@ -563,6 +583,63 @@
 }
 .previs-desk.is-floating .pv-detail-block {
     padding-top: 0;
+}
+.previs-desk.is-floating .pv-production-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+}
+.previs-desk.is-floating .pv-camera-assignment {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin: var(--space-2) var(--space-3) 0;
+    padding: var(--space-2);
+    background: var(--pd-s2);
+    color: var(--pd-t1);
+    font-size: var(--text-xs);
+    border-radius: var(--radius-md);
+    overflow-wrap: anywhere;
+}
+.previs-desk.is-floating .pv-camera-assignment > div {
+    font-weight: 600;
+    flex: 1 0 100%;
+}
+.previs-desk.is-floating .pv-camera-assignment > span {
+    color: var(--pd-t2);
+}
+.previs-desk.is-floating .previs-focal-chips {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--space-1);
+    margin-block: var(--space-2);
+}
+.previs-desk.is-floating .previs-focal-chip {
+    min-height: 28px;
+    font-size: var(--pd-ts-sm);
+    font-variant-numeric: tabular-nums;
+    border-radius: var(--pd-r-sm);
+    background: var(--pd-s2);
+    border: 1px solid var(--pd-b0);
+    color: var(--pd-t1);
+}
+.previs-desk.is-floating .previs-focal-chip:hover:not(:disabled) {
+    border-color: var(--pd-b2);
+}
+.previs-desk.is-floating .previs-focal-chip[aria-pressed="true"] {
+    color: var(--pd-t0);
+    border-color: var(--pd-t1);
+    background: var(--pd-s1);
+    font-weight: 600;
+}
+.previs-desk.is-floating .previs-focal-chip:focus-visible {
+    outline: 2px solid var(--pd-a0);
+    outline-offset: 1px;
+}
+.previs-desk.is-floating .previs-focal-chip:disabled {
+    opacity: 0.55;
 }
 .previs-desk.is-floating .pv-inspector-tabs {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -956,7 +1033,7 @@
     min-width: 46px;
     height: 42px;
     padding: 0 9px;
-    border-radius: 10px;
+    border-radius: var(--pd-r-md, 8px);
     color: #4b5260;
     font-size: 11px;
     font-weight: 500;
@@ -1014,7 +1091,7 @@
     gap: 4px;
     height: 36px;
     padding: 0 12px;
-    border-radius: 9px;
+    border-radius: var(--pd-r-md, 8px);
     color: #4b5260;
     font-size: 12px;
     letter-spacing: 0.02em;
@@ -1325,7 +1402,7 @@
 .pv-height-label,
 .pv-sketch-label {
     padding: 1px 6px;
-    border-radius: 999px;
+    border-radius: var(--pd-r-sm, 6px);
     background: rgba(17, 24, 39, 0.82);
     color: #fff;
     font-size: 11px;
@@ -1333,7 +1410,8 @@
     white-space: nowrap;
 }
 .pv-sketch-label {
-    background: #7c5cff;
+    background: var(--pd-a0, #1d2026);
+    color: var(--pd-a-on, #fff);
 }
 
 /* ── 检查器里的 A→B 位移 ─────────────────────────────────────────────── */
@@ -1436,7 +1514,7 @@
     display: inline-grid;
     place-items: center;
     height: 20px;
-    border-radius: 999px;
+    border-radius: var(--pd-r-sm);
     background: var(--pd-s3);
     color: var(--pd-t1);
     font-size: 11px;

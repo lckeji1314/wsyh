@@ -196,37 +196,37 @@
     }
 }
 
-:root:not([data-skin="longying-ink"]) .team-space-head .space-directory-icon {
+:root .app-user-workspace .team-space-head .space-directory-icon {
     border-color: color-mix(in srgb, #818cf8 30%, var(--user-border));
     background: color-mix(in srgb, #5b7fe8 13%, var(--user-surface));
     color: color-mix(in srgb, #2563eb 72%, var(--user-ink));
 }
-:root:not([data-skin="longying-ink"]) .team-role-pill.is-owner {
+:root .app-user-workspace .team-role-pill.is-owner {
     background: color-mix(in srgb, #6366f1 13%, var(--user-surface));
     color: color-mix(in srgb, #4f46e5 78%, var(--user-ink));
 }
-:root:not([data-skin="longying-ink"]) .team-stat-label svg {
+:root .app-user-workspace .team-stat-label svg {
     color: color-mix(in srgb, #6366f1 70%, var(--user-ink-soft));
 }
 
-:root:not([data-skin="longying-ink"]) .teams-page .teams-studio-band {
+:root .app-user-workspace .teams-page .teams-studio-band {
     margin-bottom: var(--space-5);
 }
-:root:not([data-skin="longying-ink"]) .teams-page .team-space-card {
+:root .app-user-workspace .teams-page .team-space-card {
     min-height: 156px;
     padding: var(--space-3);
 }
-:root:not([data-skin="longying-ink"]) .teams-page .team-group-list {
+:root .app-user-workspace .teams-page .team-group-list {
     margin-top: var(--space-3);
     padding-left: 0;
 }
-:root:not([data-skin="longying-ink"]) .teams-page .team-group-link {
+:root .app-user-workspace .teams-page .team-group-link {
     min-height: 36px;
     background: var(--user-surface-muted);
 }
-:root:not([data-skin="longying-ink"]) .teams-page .team-group-link:hover {
+:root .app-user-workspace .teams-page .team-group-link:hover {
     background: var(--user-surface-hover);
 }
-:root:not([data-skin="longying-ink"]) .teams-page .team-create-group {
+:root .app-user-workspace .teams-page .team-create-group {
     margin: var(--space-3) 8px 0;
 }

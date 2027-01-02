@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,199 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
+
+func approvePersonaTest(t *testing.T, s *Service, a productionAction, quote productionResult) productionAction {
+	t.Helper()
+	p := productionPayload{Action: a, Prepared: quote, AuthorizationRevision: 1}
+	body, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Binding = &model.AgentProductionBinding{ID: "approved-" + a.StepID, UserID: a.UserID, ProductionID: a.ProductionID, RunID: a.RunID, OperationKey: a.OperationKey, ApprovalID: "approve-" + a.StepID, StepID: a.StepID, Domain: a.Domain, Action: a.Action, NativeJobID: quote.NativeJobID, InputDigest: productionInputDigest(p), ObjectID: a.ObjectID, ProjectID: a.ProjectID, ObjectVersion: quote.Version, PayloadJSON: string(body), AuthorizedMicrocredits: quote.QuoteMicrocredits}
+	a.ApprovalID, a.Mode = a.Binding.ApprovalID, "execute"
+	if err = s.repo.Transaction(func(tx *repository.Repository) error { return reserveProductionAction(tx, a.Binding) }); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestAgentProductionPersonaSpeech(t *testing.T) {
+	s, db, head := budgetProductionFixture(t, 1000)
+	for _, item := range []any{
+		&model.ChannelModel{ID: "voice-model", ChannelID: "channel", ModelKey: "voice-test", Capability: "audio", Protocol: model.ChannelInterfaceOpenAIAudio, BillingMode: "fixed_request", UnitPriceMicrocredits: 100, PriceConfigured: true, Enabled: true},
+		&model.ChannelModelPriceTier{ID: "voice-tier", ChannelModelID: "voice-model", SelectorKey: "{}", SelectorJSON: "{}", BillingMode: "fixed_request", UnitPriceMicrocredits: 100, PriceConfigured: true, Enabled: true},
+	} {
+		if err := db.Create(item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	person, err := s.SaveCreativeRecord("user", "", CreativeRecordInput{Kind: "persona", Name: "小美", Data: json.RawMessage(`{"source":"authorized","consent":true,"voiceModel":"channel::voice-test","presetVoice":"alloy","voiceLocked":true,"outfits":[]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := CloudAgentRequest{ProfessionalSources: []AgentMemorySource{{Type: "persona", ID: person.ID}}}
+	if err = s.validateAgentProfessionalSources("user", &req); err != nil {
+		t.Fatal(err)
+	}
+	i := 0
+	a := productionAction{Mode: "read", UserID: "user", Domain: "persona", Action: "voice", State: &cloudAgentRuntime{Request: req}, SourceIndex: &i, ProductionID: head.ID, StepID: "speech", RunID: head.RootRunID, OperationKey: "speech-first"}
+	read, err := s.productionPersona(t.Context(), a)
+	if err != nil || read.Data.(map[string]any)["available"] != true {
+		t.Fatalf("voice read: %+v, %v", read, err)
+	}
+	a.Action, a.Mode, a.Params = "speech", "prepare", json.RawMessage(`{"text":"请看瓶身设计。"}`)
+	quote, err := s.productionPersona(t.Context(), a)
+	if err != nil || quote.QuoteMicrocredits != 100 {
+		t.Fatalf("voice quote: %+v %v", quote, err)
+	}
+	a = approvePersonaTest(t, s, a, quote)
+	for range 2 {
+		accepted, err := s.productionPersona(t.Context(), a)
+		if err != nil || accepted.TaskID != quote.NativeJobID || !accepted.Pending || accepted.OrderID == "" {
+			t.Fatalf("voice receipt: %+v %v", accepted, err)
+		}
+	}
+	var count int64
+	if err := db.Model(&model.BillingOrder{}).Where("task_id = ?", quote.NativeJobID).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("wrong order count: %d %v", count, err)
+	}
+}
+
+func TestAgentProductionPersonaSeries(t *testing.T) {
+	s, db, _ := agentMediaFixture(t)
+	s.legacyCloudAgentRootTask = false
+	if err := db.AutoMigrate(&model.AgentProduction{}, &model.AgentProductionBinding{}, &model.VideoSeries{}, &model.VideoSeriesResource{}); err != nil {
+		t.Fatal(err)
+	}
+	actor, err := s.SaveCreativeRecord("user", "", CreativeRecordInput{Kind: "persona", Name: "林一", Data: json.RawMessage(`{"source":"authorized","consent":true,"imageResourceId":"ref-one","outfits":[{"id":"look","name":"雨衣","imageResourceId":"ref-one"}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := agentTestRequest()
+	req.PermissionMode = "request_approval"
+	req.ProfessionalSources = []AgentMemorySource{{Type: "persona", ID: actor.ID, SubID: "look"}}
+	root, err := s.CreateCloudAgentRun("user", req, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, st := agentInterjectionState(t, s, root.ID)
+	index := 0
+	head := &model.AgentProduction{ID: "prod-actor", UserID: "user", RootRunID: root.ID, ConversationID: root.ID, Kind: "test", ScopeDigest: "scope", GoalJSON: "{}", WindowJSON: "{}", BudgetLimitMicrocredits: 10000}
+	if err := s.repo.CreateAgentProduction(head); err != nil {
+		t.Fatal(err)
+	}
+	params := productionPersonaParams{Plan: &VideoSeriesPlan{
+		Source: "digital-human", Title: "雨衣展示", Mode: "independent", Model: "seedance-test", ChannelID: "channel", Ratio: "9:16", PersonaID: actor.ID, PersonaVersion: actor.Version, TotalSeconds: 12, Merge: true,
+		Parts: []VideoSeriesPart{{Prompt: "展示衣领上的雨滴", Seconds: 12, UseMs: 12000, References: []VideoSeriesReference{{Kind: "image", ResourceID: "ref-one"}}}},
+	}}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := productionAction{Domain: "persona", Action: "series", StepID: "clip-1", SourceIndex: &index, Params: raw, Mode: "prepare", UserID: "user", RunID: root.ID, ProductionID: head.ID, OperationKey: "direct-1", State: &st}
+	quote, err := s.productionPersona(t.Context(), a)
+	if err != nil || quote.NativeJobID == "" || quote.QuoteMicrocredits <= 0 {
+		t.Fatalf("quote=%+v err=%v", quote, err)
+	}
+	again, err := s.productionPersona(t.Context(), a)
+	if err != nil || again.Version != quote.Version || again.NativeJobID != quote.NativeJobID {
+		t.Fatalf("non-deterministic quote: %v", err)
+	}
+	var count int64
+	if err := db.Model(&model.VideoSeries{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("quote submitted native job %d: %v", count, err)
+	}
+	invalid := a
+	invalid.Mode = "execute"
+	if _, err := s.productionPersona(t.Context(), invalid); err == nil {
+		t.Fatal("accepted missing approval")
+	}
+	invalid = a
+	invalid.UserID = "other"
+	if _, err := s.productionPersona(t.Context(), invalid); err == nil {
+		t.Fatal("cross-user quote")
+	}
+	a = approvePersonaTest(t, s, a, quote)
+	for range 2 {
+		started, err := s.productionPersona(t.Context(), a)
+		if err != nil || !started.Pending || started.NativeJobID != quote.NativeJobID {
+			t.Fatalf("submit or replay %+v %v", started, err)
+		}
+	}
+	row, err := s.repo.VideoSeries("user", quote.NativeJobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(head).Update("pause_requested", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.tickVideoSeries(row); err != nil {
+		t.Fatal(err)
+	}
+	paused, err := s.GetVideoSeries("user", row.ID)
+	if err != nil || paused.Status != "running" || paused.State.Parts[0].TaskID != "" {
+		t.Fatalf("pause invalidated the series or submitted a task: %+v %v", paused, err)
+	}
+	if err := db.Model(head).Update("pause_requested", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(row).Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	row, err = s.repo.VideoSeries("user", row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.tickVideoSeries(row); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.GetVideoSeries("user", row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Status != "running" || view.State.Parts[0].TaskID == "" {
+		t.Fatalf("no dispatch: %s / %s", view.Status, view.State.Error)
+	}
+	task, order, err := s.repo.TaskWithBillingForUser("user", view.State.Parts[0].TaskID)
+	if err != nil || order == nil || task.BillingOrderID != order.ID || order.AmountMicrocredits != quote.QuoteMicrocredits {
+		t.Fatalf("wrong series billing: %v", err)
+	}
+	if err := db.Model(&model.VideoSeries{}).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("duplicated native jobs: %d, %v", count, err)
+	}
+	if err := db.Model(&model.Resource{}).Where("id = ?", "ref-one").Update("ETag", "changed").Error; err != nil {
+		t.Fatal(err)
+	}
+	a.Mode = "prepare"
+	if _, err := s.productionPersona(t.Context(), a); err == nil {
+		t.Fatal("stale portrait accepted")
+	}
+}
+
+func TestAgentProductionPersonaBoundInputs(t *testing.T) {
+	index := 0
+	a := productionAction{UserID: "user", State: &cloudAgentRuntime{}, Mode: "prepare", Domain: "persona", Action: "series", SourceIndex: &index}
+	for _, raw := range []string{`{"plan":{"narration":{"consent":true}}}`, `{"consent":true,"plan":{}}`, `{"plan":{"baseResourceId":"unbound"}}`} {
+		a.Params = json.RawMessage(raw)
+		if _, err := parseProductionPersona(a); err == nil {
+			t.Errorf("untrusted source accepted: %s", raw)
+		}
+	}
+	refs := productionSeriesSources{actor: &professionalBinding{source: AgentMemorySource{ID: "actor", ResourceID: "portrait"}, version: "2"}, product: &professionalBinding{source: AgentMemorySource{ID: "product", ResourceID: "shampoo"}}}
+	p := VideoSeriesPlan{ProjectID: "product", Source: "ecommerce", PersonaID: "actor", PersonaVersion: 2, Parts: []VideoSeriesPart{{References: []VideoSeriesReference{{Kind: "image", ResourceID: "portrait"}, {Kind: "image", ResourceID: "shampoo"}}}}}
+	if err := refs.checkPlan(&p, false); err != nil {
+		t.Fatal(err)
+	}
+	p.Parts[0].References[1].ResourceID = "wrong-sku"
+	if err := refs.checkPlan(&p, false); err == nil {
+		t.Fatal("a different SKU was accepted")
+	}
+	p.Parts[0].References[1].ResourceID = "shampoo"
+	p.PersonaVersion = 1
+	if err := refs.checkPlan(&p, false); err == nil {
+		t.Fatal("stale actor was accepted")
+	}
+}
 
 func TestIsSupportedVoiceSampleMimeType(t *testing.T) {
 	for _, mime := range []string{
@@ -242,5 +436,189 @@ func TestMCPPersonaSegmentsAndFormats(t *testing.T) {
 		if got := mcpPersonaDriveSeconds(span, ms); got != want {
 			t.Errorf("%d ms got %d, want %d", ms, got, want)
 		}
+	}
+}
+
+func narrationTestJSON(t *testing.T, value any) string {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// 模拟用户在另一窗口撤回了刚完成核价的源计划，旧窗口不得再写入派生报价。
+func TestNarrationRetakeRejectsWithdrawalBeforeSave(t *testing.T) {
+	s, db := newNarrationTestService(t)
+	const user = "narration-user"
+	p := narrationTestPlan(5, 5)
+	bindNarrationTestMaster(t, s, user, p)
+	state := VideoSeriesState{Parts: []VideoSeriesPartState{{Status: "done", TaskID: "original"}}}
+	source := &model.VideoSeries{ID: newID(), UserID: user, Source: p.Source, Version: 1, Status: "done",
+		PlanJSON: narrationTestJSON(t, p), StateJSON: narrationTestJSON(t, state)}
+	if err := s.repo.CreateVideoSeries(source); err != nil {
+		t.Fatal(err)
+	}
+	quote := *source
+	quote.ID, quote.Status = newID(), "quoted"
+	quote.StateJSON = narrationTestJSON(t, VideoSeriesState{Parts: []VideoSeriesPartState{{Status: "waiting"}}})
+	after, err := s.ControlVideoSeries(user, source.ID, "revoke", source.Version)
+	if err != nil || !after.State.ConsentWithdrawn || after.Version == source.Version {
+		t.Fatalf("revoke: %+v, %v", after, err)
+	}
+	for _, version := range []int64{source.Version, after.Version} {
+		if err := s.createNarrationRetakeQuote(source.ID, version, &quote); err == nil {
+			t.Fatalf("retake accepted after withdrawal, version %d", version)
+		}
+	}
+	var count int64
+	if err := db.Model(&model.VideoSeries{}).Where("user_id = ?", user).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("expected only the source, got %d rows: %v", count, err)
+	}
+}
+
+// 同一份排队任务在 worker 领取、取得渠道槽位、发起新请求时均需有效授权。
+// 不使用真实网络，也不依靠等待调度 tick 模拟过期。
+func TestNarrationDispatchAfterPause(t *testing.T) {
+	requireFFmpegTools(t)
+	s, db := newNarrationTestService(t)
+	const user = "narration-user"
+	if err := db.Create(&model.User{ID: user, Username: user, Status: model.UserStatusActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"expire", "revoke"} {
+		t.Run(action, func(t *testing.T) {
+			p := narrationTestPlan(5, 5)
+			p.Narration.ValidUntil = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+			bindNarrationTestMaster(t, s, user, p)
+			row := &model.VideoSeries{ID: newID(), UserID: user, Source: p.Source, Version: 1, Status: "running", PlanJSON: narrationTestJSON(t, p)}
+			task := model.Task{ID: newID(), UserID: user, Type: "canvas_video", Model: p.Model, Status: model.TaskStatusQueued, ApprovalID: narrationTaskPrefix + row.ID}
+			if err := db.Create(&task).Error; err != nil {
+				t.Fatal(err)
+			}
+			row.StateJSON = narrationTestJSON(t, VideoSeriesState{BatchEnds: []int{1}, Parts: []VideoSeriesPartState{{
+				Status: "running", TaskID: task.ID, ModelBinding: videoSeriesBinding(&task, nil),
+			}}})
+			if err := s.repo.CreateVideoSeries(row); err != nil {
+				t.Fatal(err)
+			}
+			paused, err := s.ControlVideoSeries(user, row.ID, "pause", row.Version)
+			if err != nil || paused.Status != "paused" {
+				t.Fatalf("pause: %v, %v", paused, err)
+			}
+			if err := s.authorizeNarrationDispatch(&task); err != nil {
+				t.Fatalf("paused but still authorized: %v", err)
+			}
+			req, err := http.NewRequestWithContext(s.withNarrationDispatch(t.Context(), &task), http.MethodPost, "https://example.invalid/create", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := checkNarrationOutbound(req, "upload"); err != nil {
+				t.Fatalf("authorized upload: %v", err)
+			}
+			if action == "expire" {
+				// 只回拨截止时间并同步绑定，确保拒绝原因不是媒体指纹不匹配。
+				p.Narration.ValidUntil = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+				p.Narration.Binding, err = s.narrationBinding(user, p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = db.Model(row).Update("plan_json", narrationTestJSON(t, p)).Error; err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				view, err := s.ControlVideoSeries(user, row.ID, "revoke", paused.Version)
+				if err != nil || !view.State.ConsentWithdrawn {
+					t.Fatalf("revoke: %v, %v", view, err)
+				}
+				if _, err := s.ControlVideoSeries(user, row.ID, "requote", view.Version); err == nil {
+					t.Fatal("withdrawn plan was repriced")
+				}
+			}
+			if s.authorizeNarrationDispatch(&task) == nil {
+				t.Fatal("worker accepted an unauthorized queued task")
+			}
+			for _, kind := range []string{"upload", "create"} {
+				if err := checkNarrationOutbound(req, kind); err == nil {
+					t.Fatalf("external %s allowed after %s", kind, action)
+				}
+			}
+			if err := checkNarrationOutbound(req, "poll"); err != nil {
+				t.Fatalf("receipt reconciliation must remain possible: %v", err)
+			}
+		})
+	}
+}
+
+func TestNarrationRetryRequiresConfirmedFailureAndFullRefund(t *testing.T) {
+	s, db := newNarrationTestService(t)
+	const user = "narration-user"
+	p := narrationTestPlan(10, 5)
+	bindNarrationTestMaster(t, s, user, p)
+	row := &model.VideoSeries{ID: newID(), UserID: user, Source: p.Source, Version: 1, Status: "failed", PlanJSON: narrationTestJSON(t, p)}
+	task := model.Task{ID: newID(), UserID: user, Type: "canvas_video", Status: model.TaskStatusFailed,
+		ApprovalID: narrationTaskPrefix + row.ID, ProviderRequestID: "remote", BillingOrderID: newID(), AuthorizedChargeMicrocredits: 5}
+	order := model.BillingOrder{ID: task.BillingOrderID, UserID: user, TaskID: task.ID, IdempotencyKey: newID(),
+		ProviderRequestID: task.ProviderRequestID, Capability: "video", ChannelID: p.ChannelID, Status: model.BillingStatusRefunded,
+		AmountMicrocredits: 5, ReservedAmountMicrocredits: 5, RefundedAmountMicrocredits: 5}
+	log := model.ApiCallLog{ID: newID(), UserID: user, TaskID: task.ID, ChannelID: order.ChannelID, BillingOrderID: order.ID,
+		Source: "backend-task", Capability: "video", RequestKind: "create", Method: http.MethodPost, StatusCode: 200,
+		Status: model.ApiCallStatusFailed, ProviderRequestID: task.ProviderRequestID, ProviderStatus: "failed", PollCount: 1}
+	for _, item := range []any{&task, &order, &log} {
+		if err := db.Create(item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := VideoSeriesState{Parts: []VideoSeriesPartState{{Status: "done", TaskID: "retained"}, {Status: "failed", TaskID: task.ID}}}
+	row.StateJSON = narrationTestJSON(t, state)
+	if err := s.repo.CreateVideoSeries(row); err != nil {
+		t.Fatal(err)
+	}
+	check := func(label string, allow bool) {
+		t.Helper()
+		ok, err := s.seriesPartRetryable(row, &task)
+		if err != nil || ok != allow {
+			t.Fatalf("%s: retryable=%v, err=%v", label, ok, err)
+		}
+	}
+	check("confirmed failure with refund", true)
+	for _, status := range []string{"processing", "succeeded", "unknown"} {
+		if err := db.Model(&log).Update("provider_status", status).Error; err != nil {
+			t.Fatal(err)
+		}
+		check(status, false)
+	}
+	if err := db.Model(&log).Update("provider_status", "failed").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&order).Update("refunded_amount_microcredits", 4).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("partial refund", false)
+	if err := db.Model(&order).Update("refunded_amount_microcredits", 5).Error; err != nil {
+		t.Fatal(err)
+	}
+	task.MediaRecoveryJSON = "{}"
+	check("recoverable media", false)
+	task.MediaRecoveryJSON = ""
+	task.ProviderRequestID = "different"
+	check("wrong receipt", false)
+	task.ProviderRequestID = log.ProviderRequestID
+	if _, err := s.RetryTask(user, task.ID); err == nil || !strings.Contains(err.Error(), "数字人长视频记录") {
+		t.Fatalf("ordinary retry must point back to the plan, got %v", err)
+	}
+	if err := s.reconcileSeriesRetry(row, &state); err != nil || state.Parts[1].TaskID != "" || state.Parts[0].TaskID != "retained" {
+		t.Fatalf("only the failed part can be released: %+v, %v", state, err)
+	}
+	// 旧版任务没有服务端 ApprovalID，重核后仍需阻止通用入口重试原回执。
+	state.PreviousTaskIDs = []string{task.ID}
+	if err := writeVideoSeries(s.repo, row, state); err != nil {
+		t.Fatal(err)
+	}
+	task.ApprovalID = ""
+	task.InputJSON = narrationTestJSON(t, map[string]any{"metadata": map[string]any{"source": p.Source, "clientOperationId": task.ID}})
+	if managed, err := s.isNarrationTask(&task); err != nil || !managed {
+		t.Fatalf("lost old receipt: %v, %v", managed, err)
 	}
 }

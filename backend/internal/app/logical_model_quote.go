@@ -10,6 +10,8 @@ import (
 // LogicalModelQuote 是创作端当前参数命中的实际供应线路报价。
 // Token 视频在上游返回真实 usage 前只能预估，创建任务仍以账务预留逻辑为准。
 type LogicalModelQuote struct {
+	// 仅用于服务端锁定单价。客户端不接收渠道、成本及内部计价规则。
+	rateOrder          *model.BillingOrder
 	ImageUsage         *ImageQuote         `json:"imageUsage,omitempty"`
 	LogicalModelID     string              `json:"logicalModelId"`
 	BillingMode        string              `json:"billingMode"`
@@ -146,6 +148,7 @@ func quoteFromOrder(logicalModelID string, order *model.BillingOrder, estimate t
 		}
 	}
 	quote.ReferenceVideo = quoteReferenceVideo(order, estimate)
+	quote.rateOrder = order
 	if quote.ReferenceVideo != nil && quote.ReferenceVideo.Estimated {
 		quote.Estimated = true
 	}
@@ -275,6 +278,17 @@ func (s *Service) QuoteLogicalModel(userID string, logicalModelID string, intent
 		return nil, err
 	}
 	quote.AmountMicrocredits = order.AmountMicrocredits
+	order.Model = routed.LogicalModel.Code
+	order.BillingMode = routed.LogicalModel.BillingMode
+	order.UnitPriceMicrocredits = routed.LogicalModel.UnitPriceMicrocredits
+	order.InputTokenPriceMicrocredits = routed.LogicalModel.InputPriceMicrocredits
+	order.OutputTokenPriceMicrocredits = routed.LogicalModel.OutputPriceMicrocredits
+	order.CachedTokenPriceMicrocredits = routed.LogicalModel.CachedPriceMicrocredits
+	order.CacheWriteTokenPriceMicrocredits = routed.LogicalModel.CacheWritePriceMicrocredits
+	if routed.LogicalModel.BillingMode == imagebilling.Mode {
+		order.ImagePricing = routed.LogicalModel.ImagePricing
+	}
+	quote.rateOrder = order
 	if quote.Estimated && capability == "video" {
 		quote.VideoTokenEstimate = tokenEstimate.Video
 	}

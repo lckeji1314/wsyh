@@ -129,7 +129,9 @@ func finishProtocolResult(ctx context.Context, config providerConfig, mode strin
 			item["dataUrl"], item["mimeType"] = dataURL(mimeType, data), mimeType
 			item["fileName"] = protocolModelFileName(reference, mimeType)
 		}
-		if len(reference.Metadata) > 0 {
+		if mode == "image" {
+			appendImageGridResultMetadata(item, mediaCheckpointItem{Reference: checkpointMediaReference(reference)}, &mediaCheckpoint{})
+		} else if len(reference.Metadata) > 0 {
 			item["metadata"] = reference.Metadata
 		}
 		if reference.Name != "" {

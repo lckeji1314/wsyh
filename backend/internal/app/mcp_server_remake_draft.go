@@ -57,29 +57,30 @@ type mcpRemakePlan struct {
 }
 
 type mcpRemakeShot struct {
-	ID               string `json:"id"`
-	StartMs          int64  `json:"startMs"`
-	EndMs            int64  `json:"endMs"`
-	DurationMs       *int64 `json:"durationMs,omitempty"`
-	Title            string `json:"title"`
-	Prompt           string `json:"prompt"`
-	Facts            string `json:"facts,omitempty"`
-	AnalysisEvidence string `json:"analysisEvidence,omitempty"`
-	Uncertainty      string `json:"uncertainty,omitempty"`
-	Motion           string `json:"motion,omitempty"`
-	Action           string `json:"action,omitempty"`
-	Subject          string `json:"subject,omitempty"`
-	Scene            string `json:"scene,omitempty"`
-	Props            string `json:"props,omitempty"`
-	Light            string `json:"light,omitempty"`
-	Sound            string `json:"sound,omitempty"`
-	Copy             string `json:"copy,omitempty"`
-	Rhythm           string `json:"rhythm,omitempty"`
-	FirstPrompt      string `json:"firstPrompt,omitempty"`
-	LastPrompt       string `json:"lastPrompt,omitempty"`
-	FirstResourceID  string `json:"firstResourceId,omitempty"`
-	MiddleResourceID string `json:"middleResourceId,omitempty"`
-	LastResourceID   string `json:"lastResourceId,omitempty"`
+	EditedFrames     *RemakeMediaShot `json:"editedFrames,omitempty"`
+	ID               string           `json:"id"`
+	StartMs          int64            `json:"startMs"`
+	EndMs            int64            `json:"endMs"`
+	DurationMs       *int64           `json:"durationMs,omitempty"`
+	Title            string           `json:"title"`
+	Prompt           string           `json:"prompt"`
+	Facts            string           `json:"facts,omitempty"`
+	AnalysisEvidence string           `json:"analysisEvidence,omitempty"`
+	Uncertainty      string           `json:"uncertainty,omitempty"`
+	Motion           string           `json:"motion,omitempty"`
+	Action           string           `json:"action,omitempty"`
+	Subject          string           `json:"subject,omitempty"`
+	Scene            string           `json:"scene,omitempty"`
+	Props            string           `json:"props,omitempty"`
+	Light            string           `json:"light,omitempty"`
+	Sound            string           `json:"sound,omitempty"`
+	Copy             string           `json:"copy,omitempty"`
+	Rhythm           string           `json:"rhythm,omitempty"`
+	FirstPrompt      string           `json:"firstPrompt,omitempty"`
+	LastPrompt       string           `json:"lastPrompt,omitempty"`
+	FirstResourceID  string           `json:"firstResourceId,omitempty"`
+	MiddleResourceID string           `json:"middleResourceId,omitempty"`
+	LastResourceID   string           `json:"lastResourceId,omitempty"`
 }
 
 func (p *mcpRemakePlan) valid() bool {

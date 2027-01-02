@@ -1,0 +1,41 @@
+.dh-nc {
+    min-width: 0;
+}
+.dh-nc .dh-line {
+    flex-wrap: wrap;
+}
+.dh-nc .dh-form-stack > .ant-select {
+    min-width: 0;
+    width: 100%;
+}
+.dh-nc-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(116px, 100%), 1fr));
+    gap: 8px;
+}
+.dh-nc-fields label {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    color: var(--dh-muted);
+    font-size: var(--fs-caption);
+}
+.dh-nc-fields :is(.ant-input-number, .ant-select) {
+    min-width: 0;
+    width: 100%;
+}
+.dh-nc-list {
+    display: grid;
+    gap: 6px;
+    max-height: 14rem;
+    overflow-y: auto;
+    scrollbar-width: thin;
+}
+.dh-nc-list:empty {
+    display: none;
+}
+.dh-nc-list .dh-grow {
+    flex-basis: 9rem;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}

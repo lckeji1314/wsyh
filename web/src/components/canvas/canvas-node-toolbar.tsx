@@ -14,6 +14,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { resolveNodeToolbarPlacement, resolveToolbarTools, type NodeToolbarGroup, type ToolContext, type ToolbarHandlers } from "@/lib/canvas/tool-registry";
 import { subscribeCanvasGraphicsViewportPreview, subscribeCanvasNodeDragPreview } from "@/lib/canvas/canvas-live-viewport";
 import { canvasNodeAssetCategory } from "@/lib/canvas/canvas-node-asset";
+import { currentMediaVersion } from "@/lib/canvas/canvas-media-versions";
 import type { ImageSplitParams } from "@/lib/canvas/canvas-image-data";
 import { formatBytes, getDataUrlByteSize } from "@/lib/image-utils";
 import { generationErrorMessage } from "@/lib/generation-error";
@@ -46,6 +47,7 @@ type CanvasNodeToolbarProps = {
     onAnnotationEdit: (node: CanvasNodeData) => void;
     onTextEdit: (node: CanvasNodeData) => void;
     onGenerateImage: (node: CanvasNodeData) => void;
+    onGenerateImageWithSource?: (node: CanvasNodeData) => void;
     onUpload: (node: CanvasNodeData) => void;
     onDownload: (node: CanvasNodeData) => void;
     onDownloadSubtitles?: (node: CanvasNodeData) => void;
@@ -73,7 +75,7 @@ type CanvasNodeToolbarProps = {
     onUpgradeVideoDraft?: (node: CanvasNodeData) => void;
     onRemakeVideo?: (node: CanvasNodeData) => void;
     onRemakeImage?: (node: CanvasNodeData) => void;
-    onAnalyzeReference?: (node: CanvasNodeData) => void;
+    onAnalyzeReference?: ToolbarHandlers["onNodeAnalyzeReference"];
     onTrimVideoSegments: (node: CanvasNodeData) => void;
     onEnhanceVideo?: (node: CanvasNodeData) => void;
     onDepthVideo?: (node: CanvasNodeData) => void;
@@ -125,6 +127,7 @@ export function CanvasNodeToolbar({
     onAnnotationEdit,
     onTextEdit,
     onGenerateImage,
+    onGenerateImageWithSource,
     onUpload,
     onDownload,
     onDownloadSubtitles,
@@ -306,9 +309,10 @@ export function CanvasNodeToolbar({
     const isImage = node.type === CanvasNodeType.Image;
     const isVideo = node.type === CanvasNodeType.Video;
     const isAudio = node.type === CanvasNodeType.Audio;
-    const hasImage = isImage && Boolean(node.metadata?.content);
+    const hasImage = isImage && Boolean(node.metadata?.content || node.metadata?.storageKey);
     const copyImagePrompt = (target: CanvasNodeData) => {
-        const prompt = nodeGenerationPrompt(target).trim();
+        const version = currentMediaVersion(target);
+        const prompt = version?.generation?.prompt?.trim() || (typeof target.metadata?.prompt === "string" ? target.metadata.prompt.trim() : "") || nodeGenerationPrompt(target).trim();
         if (!prompt) {
             message.warning("暂无可复制的提示词");
             return;
@@ -349,6 +353,7 @@ export function CanvasNodeToolbar({
         onNodeToggleDialog: onToggleDialog,
         onNodeAnnotate: onAnnotate,
         onNodeGenerateImage: onGenerateImage,
+        onNodeGenerateImageWithSource: onGenerateImageWithSource,
         onNodeUpload: onUpload,
         onNodeDownload: onDownload,
         onNodeSaveAsset: onSaveAsset,
@@ -429,7 +434,18 @@ export function CanvasNodeToolbar({
     const narrow = layoutLevel >= 2;
     const inGroup = (group: NodeToolbarGroup) => allTools.filter((tool) => tool.group === group).sort(compareToolbarTools);
     const primary = inGroup("primary");
-    const primaryTools = narrow ? primary.filter((tool, index) => index === 0 || tool.id === "rotateClockwise" || tool.id === "rotateCounterclockwise" || tool.id === "remakeVideo" || tool.id === "remakeImage" || tool.id === "trimRegenerate") : primary;
+    const primaryTools = narrow
+        ? primary.filter(
+              (tool, index) =>
+                  index === 0 ||
+                  tool.id === "rotateClockwise" ||
+                  tool.id === "rotateCounterclockwise" ||
+                  tool.id === "remakeVideo" ||
+                  tool.id === "remakeImage" ||
+                  tool.id === "trimRegenerate" ||
+                  (onGenerateImageWithSource && (tool.id === "generateImage" || tool.id === "generateImageWithSource")),
+          )
+        : primary;
     const adjustTools = compact ? [] : inGroup("adjust");
     const cameraTools = compact ? [] : inGroup("camera");
     const showImagePresets = hasImage && !simpleMode;

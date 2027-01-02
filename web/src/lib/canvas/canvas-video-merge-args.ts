@@ -12,7 +12,10 @@ export type RecordingTranscodeTiming = { fps?: number; duration?: number };
 export function buildRecordingTranscodeArgs(inputName: string, outputName: string, timing: RecordingTranscodeTiming = {}): string[] {
     const fps = timing.fps !== undefined && Number.isFinite(timing.fps) && timing.fps >= 1 && timing.fps <= 60 ? Math.round(timing.fps) : undefined;
     const duration = timing.duration !== undefined && Number.isFinite(timing.duration) && timing.duration > 0 && timing.duration <= 600 ? timing.duration : undefined;
-    const filter = fps ? `fps=${fps},scale=trunc(iw/2)*2:trunc(ih/2)*2` : "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+    // MediaRecorder 会合并静止帧，WebM 的末包可能早于镜头终点。只在已知目标时长时延展末帧，
+    // 由 -t 截止，不拉伸时间轴。逐帧 IVF 已有完整帧序，无需补帧。
+    const pad = fps && duration && inputName.endsWith(".webm") ? `,tpad=stop_mode=clone:stop=${Math.ceil(fps * duration)}` : "";
+    const filter = fps ? `fps=${fps},scale=trunc(iw/2)*2:trunc(ih/2)*2${pad}` : "scale=trunc(iw/2)*2:trunc(ih/2)*2";
     return ["-i", inputName, "-an", "-vf", filter, ...(duration ? ["-t", String(Number(duration.toFixed(3)))] : []), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-threads", "1", outputName];
 }
 

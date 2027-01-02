@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -30,7 +31,15 @@ func (r *Repository) ClaimRemakeMedia(job, previous *model.RemakeMediaJob) (bool
 	var claimed bool
 	err := r.Transaction(func(tx *Repository) error {
 		// 与删除事务锁定同一原片，防止初次校验通过后原片已被删除。
-		ready, err := tx.CreativeResourcesReady(job.UserID, []string{job.ResourceID})
+		ids := []string{job.ResourceID}
+		if job.ResultJSON != "" {
+			var rendered string
+			if json.Unmarshal([]byte(job.ResultJSON), &rendered) != nil || rendered == "" {
+				return gorm.ErrRecordNotFound
+			}
+			ids = append(ids, rendered)
+		}
+		ready, err := tx.CreativeResourcesReady(job.UserID, ids)
 		if err != nil {
 			return err
 		}
@@ -46,7 +55,7 @@ func (r *Repository) ClaimRemakeMedia(job, previous *model.RemakeMediaJob) (bool
 			if previous.Status == "running" {
 				query = query.Where("lease_until <= ?", time.Now())
 			}
-			result = query.Updates(map[string]any{"id": job.ID, "status": "running", "stage": job.Stage, "lease_until": job.LeaseUntil, "result_json": "", "created_at": time.Now()})
+			result = query.Updates(map[string]any{"id": job.ID, "status": "running", "stage": job.Stage, "lease_until": job.LeaseUntil, "result_json": job.ResultJSON, "created_at": time.Now()})
 		}
 		claimed = result.RowsAffected == 1
 		return result.Error
@@ -56,11 +65,11 @@ func (r *Repository) ClaimRemakeMedia(job, previous *model.RemakeMediaJob) (bool
 
 func (r *Repository) UpdateRemakeMedia(userID, id, status, stage string, until time.Time, data string) (bool, error) {
 	values := map[string]any{"status": status, "stage": stage, "lease_until": until}
-	if status == "completed" {
+	if status != "running" {
 		values["result_json"] = data
 	}
 	query := r.db.Model(&model.RemakeMediaJob{}).Where("user_id = ? AND id = ? AND status = ?", userID, id, "running")
-	if status == "running" {
+	if status == "running" || status == "completed" {
 		// 过期租约已不再保护原片，须重新认领，旧心跳不能恢复它。
 		query = query.Where("lease_until > ?", time.Now())
 	}

@@ -13,6 +13,7 @@ import (
 	"yingce/backend/internal/bridge"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 type BridgeDeviceView struct {
@@ -240,6 +241,22 @@ func (s *Service) RevokeBridgeDevice(userID, deviceID string) error {
 }
 
 func (s *Service) CreateBridgeJob(userID string, req BridgeJobCreateRequest) (*BridgeJobView, error) {
+	return s.createBridgeJob(s.repo, userID, req)
+}
+
+func agentShellCommand(command string) bool {
+	switch strings.TrimSpace(command) {
+	case bridge.CmdShellExec, bridge.CmdShellPreset:
+		return true
+	}
+	return false
+}
+
+func blockedAgentShellJob(command, runID, operationID string) bool {
+	return agentShellCommand(command) && (strings.TrimSpace(runID) != "" || strings.HasPrefix(strings.TrimSpace(operationID), "agent:"))
+}
+
+func (s *Service) createBridgeJob(repo *repository.Repository, userID string, req BridgeJobCreateRequest) (*BridgeJobView, error) {
 	if err := s.requireLocalBridgeEnabled(); err != nil {
 		return nil, err
 	}
@@ -247,6 +264,9 @@ func (s *Service) CreateBridgeJob(userID string, req BridgeJobCreateRequest) (*B
 		return nil, kernel.Unauthorized("请先登录")
 	}
 	cmd := strings.TrimSpace(req.Command)
+	if blockedAgentShellJob(cmd, req.AgentRunID, req.OperationID) {
+		return nil, kernel.Forbidden("已暂停助手命令执行")
+	}
 	if !bridge.IsAllowedCommand(cmd) {
 		return nil, kernel.BadAuthRequest("不支持的本地执行命令类型")
 	}
@@ -407,11 +427,13 @@ func (s *Service) CreateBridgeJob(userID string, req BridgeJobCreateRequest) (*B
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
-	if err := s.repo.CreateBridgeJobWithOutbox(job, attempt, outbox, eventType, map[string]any{
-		"deviceId": dev.ID,
-		"command":  cmd,
-		"summary":  summary,
-		"queued":   phase == bridge.PhaseQueued,
+	if err := withCloudAgentToolWrite(repo, userID, job.AgentRunID, func(tx *repository.Repository) error {
+		return tx.CreateBridgeJobWithOutbox(job, attempt, outbox, eventType, map[string]any{
+			"deviceId": dev.ID,
+			"command":  cmd,
+			"summary":  summary,
+			"queued":   phase == bridge.PhaseQueued,
+		})
 	}); err != nil {
 		return nil, err
 	}
@@ -632,12 +654,16 @@ func (s *Service) BridgeJobEvents(userID, jobID string, after int64) ([]model.Br
 }
 
 func (s *Service) CancelBridgeJob(userID, jobID, reason string) (*BridgeJobView, error) {
+	return s.cancelBridgeJob(s.repo, userID, jobID, reason, "")
+}
+
+func (s *Service) cancelBridgeJob(repo *repository.Repository, userID, jobID, reason, runID string) (*BridgeJobView, error) {
 	if err := s.requireLocalBridgeEnabled(); err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
 	var notifyDevice string
-	err := s.repo.WithBridgeTx(func(tx *gorm.DB) error {
+	cancel := func(tx *gorm.DB) error {
 		var job model.BridgeJob
 		if err := tx.First(&job, "id = ? AND user_id = ?", jobID, userID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -686,6 +712,9 @@ func (s *Service) CancelBridgeJob(userID, jobID, reason string) (*BridgeJobView,
 		return s.repo.AppendBridgeJobEventTx(tx, job.ID, job.UserID, job.ActiveAttemptID, "cancel_requested", map[string]any{
 			"reason": sanitizeBridgeText(reason, 120, "user_cancelled"),
 		}, now)
+	}
+	err := withCloudAgentToolWrite(repo, userID, runID, func(tx *repository.Repository) error {
+		return tx.WithBridgeTx(cancel)
 	})
 	if err != nil {
 		return nil, err
@@ -876,6 +905,9 @@ func (s *Service) handleBridgeJobPrepared(sess *BridgeSession, p bridge.JobPrepa
 		}
 		if !bridge.CanTransitionPhase(attempt.ExecutionPhase, bridge.PhasePrepared) {
 			return nil
+		}
+		if blockedAgentShellJob(job.Command, job.AgentRunID, job.OperationID) {
+			return kernel.Forbidden("已暂停助手命令执行")
 		}
 		permitID := "brp_" + newID()
 		notAfter := now.Add(bridge.MaxStartPermitWindow)

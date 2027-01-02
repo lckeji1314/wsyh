@@ -229,7 +229,7 @@ func (s *Service) DramaChapterOutline(userID, projectID string) ([]DramaChapterR
 	}
 	result := make([]DramaChapterRef, 0, len(units))
 	for _, unit := range units {
-		result = append(result, DramaChapterRef{ID: unit.ID, Title: unit.Title, Position: unit.Position, WordCount: unit.WordCount, Reserved: unit.Status == model.ProjectUnitStatusReserved, EpisodeNumber: episodeByChapter[unit.ID]})
+		result = append(result, DramaChapterRef{ID: unit.ID, Title: unit.Title, Position: unit.Position, WordCount: unit.WordCount, UpdatedAt: unit.UpdatedAt, Reserved: unit.Status == model.ProjectUnitStatusReserved, EpisodeNumber: episodeByChapter[unit.ID]})
 	}
 	return result, nil
 }
@@ -335,6 +335,12 @@ func (s *Service) UpdateDramaChapter(userID, projectID, chapterID string, req Up
 	if unit.Kind != model.ProjectUnitKindChapter {
 		return model.ProjectUnit{}, BadAuthRequest("只能修改原文章节")
 	}
+	if req.ExpectedUpdatedAt == nil || req.ExpectedUpdatedAt.IsZero() {
+		return model.ProjectUnit{}, BadAuthRequest("请提供正在编辑的章节版本")
+	}
+	if !unit.UpdatedAt.Equal(*req.ExpectedUpdatedAt) {
+		return model.ProjectUnit{}, NewAppError(http.StatusConflict, "章节已被其他修改更新，请重新读取后再提交")
+	}
 	fields := map[string]any{}
 	if req.Title != nil {
 		title := strings.TrimSpace(*req.Title)
@@ -372,14 +378,18 @@ func (s *Service) UpdateDramaChapter(userID, projectID, chapterID string, req Up
 	if len(fields) == 0 {
 		return *unit, nil
 	}
-	if err := s.repo.UpdateDramaChapterSource(project.ID, unit.ID, req.ExpectedUpdatedAt, fields); err != nil {
+	if err := s.repo.UpdateDramaChapterSource(project.ID, unit.ID, &unit.UpdatedAt, fields); err != nil {
 		if errors.Is(err, repository.ErrTaskStateConflict) {
 			return model.ProjectUnit{}, NewAppError(http.StatusConflict, "章节已被其他修改更新，请重新读取后再提交")
 		}
 		return model.ProjectUnit{}, err
 	}
-	unit.UpdatedAt = time.Now()
-	return *unit, nil
+	// 数据库可能规范时间精度，回传实际已保存的版本供连续编辑。
+	saved, err := s.repo.ProjectUnit(project.ID, unit.ID)
+	if err != nil {
+		return model.ProjectUnit{}, err
+	}
+	return *saved, nil
 }
 
 // UpdateDramaEpisode 修改集标题或素材类型；素材类型在下次重新改编时生效。

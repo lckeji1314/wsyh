@@ -56,6 +56,8 @@ type renderProject struct {
 	Height int `json:"height,omitempty"`
 	// Fit 是画面适配输出画幅的方式：auto（默认，见 renderSegmentFit）、pad（留边）、crop（裁切铺满）。
 	Fit string `json:"fit,omitempty"`
+	// 仅由数字人长配音计划生成，避免通用时间线逐段处理声音和取整帧。
+	Narration *narrationRenderClock `json:"narration,omitempty"`
 }
 
 type renderSource struct {
@@ -63,6 +65,8 @@ type renderSource struct {
 	Clip       renderClip
 	Path       string
 	Ext        string
+	// Actual container duration from the one probe made during materialization.
+	DurationMs int64
 	// HasAudio 由 ffprobe 探测得到；无音轨的媒体改为静音源，避免 map 失败。
 	HasAudio bool
 	// Width/Height 是来源画面的显示尺寸（探测优先，其次资源记录）；0 表示未知，按留边处理。

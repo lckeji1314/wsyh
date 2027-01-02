@@ -563,6 +563,7 @@ function parseFeatureAvailability(value: unknown): FeatureAvailability {
         pluginCenterEnabled: record.pluginCenterEnabled as boolean,
         systemPluginsVisibleToUsers: record.systemPluginsVisibleToUsers as boolean,
         localBridgeEnabled: record.localBridgeEnabled as boolean,
+        skillScriptEnabled: false,
         configured: typeof record.configured === "boolean" ? record.configured : undefined,
         updatedBy: typeof record.updatedBy === "string" ? record.updatedBy : undefined,
         updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : undefined,

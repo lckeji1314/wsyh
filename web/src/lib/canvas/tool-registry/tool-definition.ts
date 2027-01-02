@@ -45,6 +45,7 @@ export type ToolbarHandlers = {
     onOpenWorkspace?: () => void;
     onOpenMyAssets: () => void;
     onOpenProjectCharacters: () => void;
+    onOpenDigitalHuman?: () => void;
     /** 站点姿势库；只读分享页等不提供时入口自动隐藏。 */
     onOpenPoseLibrary?: () => void;
     // 主工具栏——外观
@@ -77,6 +78,7 @@ export type ToolbarHandlers = {
     onNodeToggleDialog: (node: CanvasNodeData) => void;
     onNodeAnnotate: (node: CanvasNodeData) => void;
     onNodeGenerateImage: (node: CanvasNodeData) => void;
+    onNodeGenerateImageWithSource?: (node: CanvasNodeData) => void;
     onNodeUpload: (node: CanvasNodeData) => void;
     onNodeDownload: (node: CanvasNodeData) => void;
     onNodeSaveAsset: (node: CanvasNodeData) => void;
@@ -169,6 +171,7 @@ export type AddNodeMenuContext = {
         | "onUpload"
         | "onOpenMyAssets"
         | "onOpenProjectCharacters"
+        | "onOpenDigitalHuman"
         | "onOpenPoseLibrary"
     >;
 };

@@ -1,19 +1,51 @@
 // 复刻交付区使用工作区的表面、选中和状态色。文件核验与创作者复核分开展示。
 import { useEffect, useRef, useState } from "react";
 import { App, Button, Checkbox, Image, Input } from "antd";
-import { ArrowDown, ArrowUp, Check, ClipboardCheck, Download, FileArchive, Film, ListChecks, RotateCw } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ClipboardCheck, Download, FileArchive, Film, RotateCw } from "lucide-react";
 import { saveAs } from "file-saver";
 
-import { combineResults, inspectResult, missingResult, packageResults, readResultFile, resultFileName, reviewReport, technicalNotes, type DeliveryRow, type RemakeResultItem, type ResultInspection } from "@/lib/remake/results";
+import {
+    combineResults,
+    inspectResult,
+    missingResult,
+    packageResults,
+    readResultFile,
+    resultFileName,
+    reviewFeedback,
+    reviewForVersion,
+    reviewReport,
+    reviewVersionKey as rowKey,
+    technicalNotes,
+    type DeliveryRow,
+    type RemakeResultItem,
+    type RemakeReview,
+    type RemakeReviewMap,
+    type ResultInspection,
+} from "@/lib/remake/results";
 import type { RemakeDraft, RemakeShot } from "@/lib/remake/types";
 import { assertCurrentUserSession, captureUserSession } from "@/lib/user-scope";
-import { resourceFileUrl, resourceStorageKey, resolveResourceVariantUrl } from "@/services/api/resources";
+import { workspaceTeamId } from "@/lib/workspace-routes";
+import { analyzeRemakeMedia } from "@/services/api/remake-media";
+import { resourceIdFromStorageKey, resourceFileUrl, resourceStorageKey, resolveResourceVariantUrl } from "@/services/api/resources";
 import { resolveBrowserMediaDownloadHref, startBrowserDownload } from "@/services/browser-download";
+import { VideoReview } from "./video-review";
 import "./results.css";
 
 export type { RemakeResultItem } from "@/lib/remake/results";
-type Review = { concerns: string[]; note: string; reviewed: boolean };
-type Props = { draft: RemakeDraft; items: RemakeResultItem[]; onRepair?: (id: string, feedback: string) => void; disabled?: boolean };
+type Props = {
+    draft: RemakeDraft;
+    items: RemakeResultItem[];
+    onRepair?: (id: string, feedback: string) => void;
+    onLocalRepair?: (id: string) => void;
+    onAdoptVersion?: (id: string, taskId: string) => void;
+    disabled?: boolean;
+    reviews: RemakeReviewMap;
+    onReviewsChange: (reviews: RemakeReviewMap) => void;
+    reviewStatus?: string;
+    reviewDisabled?: boolean;
+    reviewConflict?: boolean;
+    onRetryReviewSave?: () => void;
+};
 
 function ReviewPreview({ title, kind, resourceId, text, shot }: { title: string; kind: RemakeResultItem["kind"]; resourceId?: string; text?: string; shot?: RemakeShot }) {
     const [error, setError] = useState(false);
@@ -54,11 +86,6 @@ function ReviewPreview({ title, kind, resourceId, text, shot }: { title: string;
     );
 }
 
-// 每次返修都按实际产物隔离备注，不将上个版本的人工确认继承给新文件。
-function rowKey(item: RemakeResultItem) {
-    return JSON.stringify([item.id, item.resourceId, item.text]);
-}
-
 function manualOptions(item: RemakeResultItem) {
     if (item.kind === "text") return ["信息与原稿不符", "卖点缺少依据", "语气或节奏偏离"];
     const fields = [item.sourceResourceId ? "商品外观或细节不符" : "主体或道具不一致", "构图或光影偏离", "画面文字有误"];
@@ -76,12 +103,63 @@ function status(row: DeliveryRow) {
     return technicalNotes(row).length ? "请核对规格" : "待复核";
 }
 
-export function RemakeResults({ draft, items, onRepair, disabled }: Props) {
+// 只比较一对完整作品。换版本即停止订阅，不动人工勾选和返修提示词。
+function CompareVideos({ source, rendered }: { source: string; rendered: string }) {
+    const job = useRef<AbortController | null>(null);
+    const [stage, setStage] = useState("");
+    const [note, setNote] = useState("");
+    useEffect(
+        () => () => {
+            job.current?.abort();
+            job.current = null;
+        },
+        [],
+    );
+    async function compare() {
+        if (job.current) return;
+        const controller = new AbortController();
+        job.current = controller;
+        setStage("正在核对两侧视频");
+        setNote("");
+        try {
+            const result = await analyzeRemakeMedia(source, { renderedResourceId: rendered, signal: controller.signal, cancelOnAbort: false, onProgress: setStage });
+            controller.signal.throwIfAborted();
+            const extra = result.enhancement;
+            const pair = extra?.comparison;
+            if (extra?.actualMode !== "professional") setNote("本次仅完成基础拆镜，暂时无法对照成片。");
+            else if (pair?.status === "measured" && pair.summary?.trim()) setNote(["双片测量（待人工核对）", pair.summary, extra.reason].filter(Boolean).join(" · "));
+            else setNote(["无法确定两片差异", pair?.summary, extra.reason].filter(Boolean).join(" · "));
+        } catch (error) {
+            if (job.current === controller) setNote(controller.signal.aborted ? "已停止本页等待" : error instanceof Error ? error.message : "成片对照失败");
+        } finally {
+            if (job.current === controller) {
+                job.current = null;
+                setStage("");
+            }
+        }
+    }
+    return (
+        <div className="rm-result-line">
+            {stage ? (
+                <Button size="small" onClick={() => job.current?.abort()}>
+                    停止等待
+                </Button>
+            ) : (
+                <Button size="small" onClick={() => void compare()}>
+                    对照原片与成片
+                </Button>
+            )}
+            <span role="status">{stage || note || "仅比较当前两条完整视频，不提交生成任务"}</span>
+        </div>
+    );
+}
+
+export function RemakeResults({ draft, items, onRepair, onLocalRepair, onAdoptVersion, disabled, reviews, onReviewsChange, reviewStatus, reviewDisabled, reviewConflict, onRetryReviewSave }: Props) {
     const { message } = App.useApp();
     const [active, setActive] = useState("");
     const [order, setOrder] = useState<string[]>([]);
     const [selected, setSelected] = useState<string[]>([]);
-    const [reviews, setReviews] = useState<Record<string, Review>>({});
+    const [markSelection, setMarkSelection] = useState<{ key: string; ids: Set<string> }>();
     const [checks, setChecks] = useState<Record<string, ResultInspection>>({});
     const [progress, setProgress] = useState("");
     const job = useRef<AbortController | null>(null);
@@ -106,9 +184,9 @@ export function RemakeResults({ draft, items, onRepair, disabled }: Props) {
         .sort((a, b) => (ranks.get(a.id) ?? order.length) - (ranks.get(b.id) ?? order.length))
         .map((item) => {
             const shot = shots.get(item.shotId || "");
-            const review = reviews[rowKey(item)];
+            const review = reviewForVersion(reviews[rowKey(item)]);
             const targetMs = item.kind === "video" ? item.expectedDurationMs || shot?.durationMs || (shot && shot.endMs > shot.startMs ? shot.endMs - shot.startMs : undefined) : undefined;
-            return { item, targetMs, inspection: checks[rowKey(item)], notes: review ? [...review.concerns, review.note.trim()].filter(Boolean) : [], reviewed: !!review?.reviewed };
+            return { item, targetMs, inspection: checks[rowKey(item)], notes: reviewFeedback(review), reviewed: review.reviewed, annotations: review.annotations };
         });
     const available = rows.filter((row) => !missingResult(row.item) && (row.item.kind === "text" || (!!row.inspection && !row.inspection.error)));
     const accessible = new Set(available);
@@ -119,15 +197,28 @@ export function RemakeResults({ draft, items, onRepair, disabled }: Props) {
     const { item, inspection } = current;
     const key = rowKey(item);
     const shot = shots.get(item.shotId || "");
-    const review = reviews[key] || { concerns: [], note: "", reviewed: false };
+    const review = reviewForVersion(reviews[key]);
+    const marks = markSelection?.key === key ? markSelection.ids : new Set<string>();
+    const feedback = reviewFeedback(review, marks);
     const issue = missingResult(item) || inspection?.error;
     const notes = technicalNotes(current);
     const allVideo = picked.length > 1 && picked.every((row) => row.item.kind === "video");
     const busy = !!progress;
     const referenceId = item.sourceResourceId || draft.source.resourceId;
     const referenceKind = item.sourceResourceId ? "image" : draft.source.kind;
-    function updateReview(patch: Partial<Review>) {
-        setReviews((prev) => ({ ...prev, [key]: { ...review, reviewed: false, ...patch } }));
+    const reference = (
+        <ReviewPreview
+            title={item.sourceResourceId ? "商品参考" : referenceId || referenceKind === "text" ? "原始参考" : "模板说明"}
+            kind={referenceId ? referenceKind : "text"}
+            resourceId={referenceId}
+            text={draft.source.text || draft.original.copy || draft.original.prompt}
+            shot={referenceKind === "video" ? shot : undefined}
+        />
+    );
+    function updateReview(patch: Partial<RemakeReview>) {
+        if (reviewDisabled) return;
+        setActive(item.id);
+        onReviewsChange({ ...reviews, [key]: { ...review, reviewed: false, ...patch } });
     }
     function move(index: number, delta: number) {
         const ids = rows.map((row) => row.item.id);
@@ -181,11 +272,8 @@ export function RemakeResults({ draft, items, onRepair, disabled }: Props) {
 
     return (
         <section className="rm-result-panel" aria-label="作品复核与下载">
-            <header className="rm-result-line">
-                <h3>
-                    <ListChecks size={18} />
-                    作品复核
-                </h3>
+            <header className="rm-result-line rm-result-head">
+                <h3>作品复核与交付</h3>
                 <span>
                     {available.length} / {rows.length} 可用 · {rows.filter((row) => row.reviewed).length} 已人工确认
                 </span>
@@ -248,23 +336,32 @@ export function RemakeResults({ draft, items, onRepair, disabled }: Props) {
                     </ol>
                 </div>
                 <div className="rm-result-review" key={key}>
-                    <div className="rm-result-pair">
-                        <ReviewPreview
-                            title={item.sourceResourceId ? "商品参考" : referenceId || referenceKind === "text" ? "原始参考" : "模板说明"}
-                            kind={referenceId ? referenceKind : "text"}
-                            resourceId={referenceId}
-                            text={draft.source.text || draft.original.copy || draft.original.prompt}
-                            shot={referenceKind === "video" ? shot : undefined}
+                    {!issue && item.kind === "video" && item.resourceId ? (
+                        <VideoReview
+                            source={referenceKind === "video" ? referenceId : undefined}
+                            shot={shot}
+                            rendered={item.resourceId}
+                            reference={reference}
+                            annotations={review.annotations ?? []}
+                            selected={marks}
+                            onSelect={(ids) => setMarkSelection({ key, ids })}
+                            disabled={reviewDisabled}
+                            options={manualOptions(item)}
+                            onChange={(annotations) => updateReview({ annotations })}
                         />
-                        {issue ? (
-                            <figure className="rm-result-preview">
-                                <figcaption>本轮作品</figcaption>
-                                <span role="status">{issue}</span>
-                            </figure>
-                        ) : (
-                            <ReviewPreview key={inspection ? "checked" : "waiting"} title="本轮作品" kind={item.kind} resourceId={item.resourceId} text={item.text} />
-                        )}
-                    </div>
+                    ) : (
+                        <div className="rm-result-pair">
+                            {reference}
+                            {issue ? (
+                                <figure className="rm-result-preview">
+                                    <figcaption>本轮作品</figcaption>
+                                    <span role="status">{issue}</span>
+                                </figure>
+                            ) : (
+                                <ReviewPreview key={inspection ? "checked" : "waiting"} title="本轮作品" kind={item.kind} resourceId={item.resourceId} text={item.text} />
+                            )}
+                        </div>
+                    )}
                     <div className="rm-result-line">
                         <strong>{item.title}</strong>
                         {!!inspection?.width && !!inspection?.height && (
@@ -276,7 +373,33 @@ export function RemakeResults({ draft, items, onRepair, disabled }: Props) {
                         <Button size="small" disabled={busy || !accessible.has(current)} icon={<Download size={14} />} onClick={() => void deliver("current")}>
                             下载当前作品
                         </Button>
+                        {item.kind === "image" && onLocalRepair && (
+                            <Button size="small" disabled={busy || disabled || !accessible.has(current)} onClick={() => onLocalRepair(item.id)}>
+                                局部返修
+                            </Button>
+                        )}
                     </div>
+                    {onAdoptVersion && !!item.versions?.length && (
+                        <div className="rm-result-line">
+                            <span>之前的成品</span>
+                            {item.versions.map((v, index) => (
+                                <Button key={v.taskId} size="small" disabled={busy || disabled || reviewDisabled} onClick={() => onAdoptVersion(item.id, v.taskId)}>
+                                    采用版本 {index + 1}
+                                </Button>
+                            ))}
+                        </div>
+                    )}
+                    {!workspaceTeamId &&
+                        !item.shotId &&
+                        !issue &&
+                        inspection &&
+                        referenceKind === "video" &&
+                        item.kind === "video" &&
+                        referenceId &&
+                        item.resourceId &&
+                        referenceId !== item.resourceId &&
+                        resourceIdFromStorageKey(referenceId) === referenceId &&
+                        resourceIdFromStorageKey(item.resourceId) === item.resourceId && <CompareVideos key={referenceId} source={referenceId} rendered={item.resourceId} />}
                     {!issue && notes.length > 0 && inspection && (
                         <span role="status" className="rm-result-caution">
                             {notes.join(" · ")}
@@ -290,15 +413,28 @@ export function RemakeResults({ draft, items, onRepair, disabled }: Props) {
                             </details>
                             <div className="rm-result-manual">
                                 <strong>需要调整的地方</strong>
-                                <Checkbox.Group options={manualOptions(item)} value={review.concerns} onChange={(values) => updateReview({ concerns: values.map(String) })} />
-                                <Input.TextArea aria-label="局部返修要求" value={review.note} onChange={(e) => updateReview({ note: e.target.value })} autoSize={{ minRows: 1, maxRows: 5 }} placeholder="补充这个镜头要修改和保留的细节" />
+                                <Checkbox.Group disabled={reviewDisabled} options={manualOptions(item)} value={review.concerns} onChange={(values) => updateReview({ concerns: values.map(String) })} />
+                                <Input.TextArea
+                                    disabled={reviewDisabled}
+                                    aria-label="局部返修要求"
+                                    value={review.note}
+                                    onChange={(e) => updateReview({ note: e.target.value })}
+                                    autoSize={{ minRows: 1, maxRows: 5 }}
+                                    placeholder="补充这个镜头要修改和保留的细节"
+                                />
                                 <div className="rm-result-line">
-                                    <Button size="small" icon={<Check size={14} />} aria-pressed={review.reviewed} disabled={!accessible.has(current) || !!current.notes.length} onClick={() => updateReview({ reviewed: !review.reviewed })}>
+                                    <Button
+                                        size="small"
+                                        icon={<Check size={14} />}
+                                        aria-pressed={review.reviewed}
+                                        disabled={reviewDisabled || !accessible.has(current) || !!current.notes.length}
+                                        onClick={() => updateReview({ reviewed: !review.reviewed })}
+                                    >
                                         {review.reviewed ? "已确认，撤销" : "人工确认无误"}
                                     </Button>
                                     {onRepair && (
-                                        <Button size="small" disabled={busy || disabled || current.notes.length === 0} onClick={() => onRepair(item.id, current.notes.join("。"))}>
-                                            查看返修报价
+                                        <Button size="small" disabled={busy || disabled || feedback.length === 0} onClick={() => onRepair(item.id, feedback.join("。"))}>
+                                            查看返修报价{marks.size > 0 && " · " + marks.size + " 条批注"}
                                         </Button>
                                     )}
                                 </div>
@@ -308,7 +444,17 @@ export function RemakeResults({ draft, items, onRepair, disabled }: Props) {
                 </div>
             </div>
             <footer className="rm-result-line">
-                <span role="status">{progress || `已选 ${picked.length} 份，按列表顺序导出。质检备注仅在本次页面保留。`}</span>
+                <span role="status">{progress || `已选 ${picked.length} 份，按列表顺序导出。`}</span>
+                {reviewStatus && (
+                    <span role={reviewConflict ? "alert" : "status"} className={reviewConflict ? "rm-result-caution" : undefined}>
+                        {reviewStatus}
+                    </span>
+                )}
+                {onRetryReviewSave && (
+                    <Button size="small" disabled={reviewDisabled} onClick={onRetryReviewSave}>
+                        重试保存复核
+                    </Button>
+                )}
                 <Button disabled={!picked.length || busy} onClick={() => void deliver("archive")} icon={<FileArchive size={15} />}>
                     打包所选
                 </Button>

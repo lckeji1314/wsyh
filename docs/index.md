@@ -1,4 +1,4 @@
-# 影策 · 文档权威层级与 AI 索引
+# 万世映画（wsyh）· 文档权威层级与 AI 索引
 
 本索引用于**防止不同 AI 模型与协作者在接手时因文档杂乱而失真**。查阅时严格按 **Tier 0 → Tier 1 → Tier 2 → Tier 3** 优先级采信，低层级文档绝不能覆盖高层级事实。
 
@@ -19,6 +19,7 @@
 | 文档 | 职责 |
 | --- | --- |
 | [AGENTS.md](../AGENTS.md) | AI 协作总纲、红线、部署边界与工作流入口 |
+| [DESIGN.md](../DESIGN.md) | 全站唯一权威视觉、色彩、排版、UI 布局版心与首屏范围控制规范（Editorial Cinema Studio） |
 | [目录职责和依赖方向](../AGENTS.md#3-目录职责和依赖方向) | 前后端模块职责与调用链 |
 | [验证纪律](../AGENTS.md#8-验证纪律) | 前端、后端、文档与推送前验证 |
 | [画布、UI 和设计系统](../AGENTS.md#6-画布ui-和设计系统) | 交互、主题、组件与设计规范 |
@@ -58,8 +59,12 @@
 - [团队空间、积分划拨与素材共享](design/team-workspace-design.md)
 - [资源访问与 OSS/CDN 分发架构重构](design/resource-delivery-architecture.md)
 - [画布批量生成一致性治理](design/canvas-consistency-repair.mdx) · [画布节点可读性](design/canvas-node-visual-contrast.mdx) · [画布浮动控件](design/canvas-floating-controls.mdx)
-- [站点及外观与皮肤主题设计合同](design/site-appearance-and-skins.mdx) · [UI 皮肤库架构设计](design/ui-skin-library.mdx) · [工作区外壳设计沉淀](design/workspace-shell-design.mdx)
+- [工作区外壳设计沉淀](design/workspace-shell-design.mdx)
 - [用户诊断包设计](design/user-diagnostic-bundle.mdx) · [创作连接器多设备本地执行架构](design/yingce-bridge-architecture.md)
+
+### 已退场的设计档案
+
+- [旧版站点外观设计](design/site-appearance-and-skins.mdx) · [原 UI 皮肤库设计](design/ui-skin-library.mdx)。当前配置见 [站点及外观](content/docs/overview/features.mdx#站点及外观) 和 [外观接口](content/docs/backend/http-api.mdx#站点外观与搜索引擎元数据)。
 
 ### 现行架构决策（`docs/adr/`）与自研组件计划（`docs/plans/`）
 - [ADR-0008：自研 UI 组件层与 AntD 替换](adr/0008-ui-component-layer-antd-replacement.md)（实施计划见 [ui-kit-rollout-plan.mdx](plans/ui-kit-rollout-plan.mdx)，组件规范见 [ui-design-system.mdx](plans/ui-design-system.mdx)）

@@ -11,15 +11,8 @@ import (
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
+	"yingce/backend/internal/repository"
 )
-
-type dramaCastExtractPayload struct {
-	CastIDs          []string `json:"castIds"`
-	InvalidOutput    string   `json:"invalidOutput,omitempty"`
-	JSONRepaired     int      `json:"jsonRepaired,omitempty"`
-	ForceThinkingOff bool     `json:"forceThinkingOff,omitempty"`
-	UseFallbackModel bool     `json:"useFallbackModel,omitempty"`
-}
 
 // dramaCastHasImageBrief 表示参考图已有可依据的外貌或外形描述；角色身份（role）本身不能用来编造形象。
 func dramaCastHasImageBrief(cast model.DramaCast) bool {
@@ -30,7 +23,7 @@ func lateAssetExtractJob(episode *model.DramaEpisode, created []model.DramaCast)
 	ids := make([]string, 0, len(created))
 	names := make([]string, 0, len(created))
 	for _, cast := range created {
-		if strings.TrimSpace(cast.ParentID) != "" || dramaCastHasImageBrief(cast) {
+		if cast.Locked || strings.TrimSpace(cast.ParentID) != "" || dramaCastHasImageBrief(cast) {
 			continue
 		}
 		ids = append(ids, cast.ID)
@@ -40,7 +33,7 @@ func lateAssetExtractJob(episode *model.DramaEpisode, created []model.DramaCast)
 		return nil
 	}
 	label := "补全新设定：" + truncateRunes(strings.Join(names, "、"), 80)
-	payload, _ := json.Marshal(dramaCastExtractPayload{CastIDs: ids})
+	payload, _ := json.Marshal(dramaTextJobPayload{CastIDs: ids})
 	now := time.Now()
 	return &model.DramaJob{ID: newID(), ProjectID: episode.ProjectID, EpisodeID: episode.ID, CastID: ids[0], Kind: model.DramaJobCastExtract, Priority: dramaPriorityCastExtract, Status: model.DramaJobQueued, Label: label, PayloadJSON: string(payload), CreatedAt: now, UpdatedAt: now}
 }
@@ -53,11 +46,12 @@ func (r *dramaRun) submitCastExtract(job *model.DramaJob, reading *dramaSkillRea
 		}
 		return nil, false, err
 	}
-	var payload dramaCastExtractPayload
+	var payload dramaTextJobPayload
 	if err := json.Unmarshal([]byte(job.PayloadJSON), &payload); err != nil {
-		return nil, false, err
+		return nil, false, dramaReject(fmt.Errorf("读取新设定补全作业失败：%w", err))
 	}
 	assets := make([]production.LateAsset, 0, len(payload.CastIDs))
+	targets := make([]string, 0, len(payload.CastIDs))
 	for _, id := range payload.CastIDs {
 		cast, err := r.s.repo.DramaCast(r.project.ID, id)
 		if err != nil {
@@ -66,13 +60,23 @@ func (r *dramaRun) submitCastExtract(job *model.DramaJob, reading *dramaSkillRea
 			}
 			return nil, false, err
 		}
-		if dramaCastHasImageBrief(*cast) {
+		if cast.Locked || cast.ParentID != "" || dramaCastHasImageBrief(*cast) {
 			continue
 		}
+		targets = append(targets, id)
 		assets = append(assets, production.LateAsset{Kind: cast.Kind, Name: cast.Name})
 	}
 	if len(assets) == 0 {
 		return nil, true, nil
+	}
+	// 缩小回写范围。被人工补齐或锁定的资产即使被模型顺带提及，解锁后也不能收到这次结果。
+	if len(targets) != len(payload.CastIDs) {
+		payload.CastIDs = targets
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return nil, false, err
+		}
+		job.PayloadJSON = string(encoded)
 	}
 	chapters, err := r.loadEpisodeSources(episode)
 	if err != nil {
@@ -139,9 +143,9 @@ func (r *dramaRun) applyCastExtract(job *model.DramaJob, task *model.Task) error
 	if err != nil {
 		return &dramaTextOutputIssue{message: "新设定解析失败：" + err.Error(), rawText: text, jsonMalformed: true}
 	}
-	var payload dramaCastExtractPayload
+	var payload dramaTextJobPayload
 	if err := json.Unmarshal([]byte(job.PayloadJSON), &payload); err != nil {
-		return err
+		return &dramaResultIssue{message: "读取新设定补全作业失败：" + err.Error()}
 	}
 	characters := map[string]production.BibleCharacter{}
 	for _, item := range bible.Characters {
@@ -158,60 +162,57 @@ func (r *dramaRun) applyCastExtract(job *model.DramaJob, task *model.Task) error
 
 	now := time.Now()
 	for _, id := range payload.CastIDs {
-		cast, err := r.s.repo.DramaCast(r.project.ID, id)
-		if err != nil {
+		// 结果到达时重新读取并锁定当前行。人工刚填的字段、已锁定的角色均受保护。
+		err := r.s.repo.Transaction(func(tx *repository.Repository) error {
+			cast, err := tx.DramaCastForUpdate(r.project.ID, id)
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				continue
+				return nil
 			}
+			if err != nil {
+				return err
+			}
+			if cast.Locked || cast.ParentID != "" {
+				return nil
+			}
+			key := production.NormalizeName(cast.Name)
+			var fields map[string]any
+			var looks production.BibleLooks
+			switch cast.Kind {
+			case "character":
+				item, ok := characters[key]
+				if !ok {
+					return nil
+				}
+				fields = lateAssetFields(cast, item.Description, dramaCharacterAppearance(item), dramaCharacterVoice(item))
+				if strings.TrimSpace(cast.Role) == "" && strings.TrimSpace(item.Role) != "" {
+					fields["role"] = truncateRunes(item.Role, 60)
+				}
+				if aliases := strings.TrimSpace(cast.AliasesJSON); len(item.Aliases) > 0 && (aliases == "" || aliases == "[]") {
+					fields["aliases_json"] = encodeStringList(item.Aliases)
+				}
+				looks = item.Looks
+			case "prop":
+				item := props[key]
+				fields = lateAssetFields(cast, item.Description, item.Appearance, "")
+			case "scene":
+				item := scenes[key]
+				fields = lateAssetFields(cast, item.Description, item.Appearance, "")
+			}
+			if len(fields) > 0 {
+				if appearance, ok := fields["appearance"].(string); ok {
+					cast.Appearance = appearance
+				}
+				if err := tx.UpdateDramaCastFields(cast.ID, fields); err != nil {
+					return err
+				}
+			}
+			return r.createLateLooks(tx, cast, looks, now)
+		})
+		if err != nil {
 			return err
-		}
-		switch cast.Kind {
-		case "character":
-			item, ok := characters[production.NormalizeName(cast.Name)]
-			if !ok {
-				continue
-			}
-			if err := r.fillLateCharacter(cast, item, now); err != nil {
-				return err
-			}
-		case "prop":
-			item, ok := props[production.NormalizeName(cast.Name)]
-			if !ok {
-				continue
-			}
-			if err := r.fillLateAssetFields(cast, item.Description, item.Appearance, ""); err != nil {
-				return err
-			}
-		case "scene":
-			item, ok := scenes[production.NormalizeName(cast.Name)]
-			if !ok {
-				continue
-			}
-			if err := r.fillLateAssetFields(cast, item.Description, item.Appearance, ""); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
-}
-
-// fillLateCharacter 只填写空着的外貌、简介、声线与身份，不覆盖已有内容，也不改已生成的参考图。
-func (r *dramaRun) fillLateCharacter(cast *model.DramaCast, item production.BibleCharacter, now time.Time) error {
-	if err := r.fillLateAssetFields(cast, item.Description, dramaCharacterAppearance(item), dramaCharacterVoice(item)); err != nil {
-		return err
-	}
-	if strings.TrimSpace(cast.Role) == "" && strings.TrimSpace(item.Role) != "" {
-		if err := r.s.repo.UpdateDramaCastFields(cast.ID, map[string]any{"role": truncateRunes(item.Role, 60)}); err != nil {
-			return err
-		}
-		cast.Role = truncateRunes(item.Role, 60)
-	}
-	if aliases := encodeStringList(item.Aliases); len(item.Aliases) > 0 && (strings.TrimSpace(cast.AliasesJSON) == "" || cast.AliasesJSON == "[]") {
-		if err := r.s.repo.UpdateDramaCastFields(cast.ID, map[string]any{"aliases_json": aliases}); err != nil {
-			return err
-		}
-	}
-	return r.createLateLooks(cast, item.Looks, now)
 }
 
 func dramaCharacterAppearance(item production.BibleCharacter) string {
@@ -228,28 +229,11 @@ func dramaCharacterVoice(item production.BibleCharacter) string {
 	return strings.Join(nonEmpty(item.Gender, item.Age, item.Voice), "，")
 }
 
-func (r *dramaRun) fillLateAssetFields(cast *model.DramaCast, description, appearance, voice string) error {
-	fields := map[string]any{}
-	if strings.TrimSpace(cast.Description) == "" && strings.TrimSpace(description) != "" {
-		fields["description"] = truncateRunes(description, 1000)
-	}
-	if strings.TrimSpace(cast.Appearance) == "" && strings.TrimSpace(appearance) != "" && production.NormalizeName(appearance) != production.NormalizeName(cast.Name) {
-		fields["appearance"] = truncateRunes(appearance, 1000)
-	}
-	if cast.Kind == "character" && strings.TrimSpace(cast.VoiceInstructions) == "" && strings.TrimSpace(voice) != "" {
-		fields["voice_instructions"] = truncateRunes(voice, 500)
-	}
-	if len(fields) == 0 {
-		return nil
-	}
-	return r.s.repo.UpdateDramaCastFields(cast.ID, fields)
-}
-
-func (r *dramaRun) createLateLooks(character *model.DramaCast, looks production.BibleLooks, now time.Time) error {
+func (r *dramaRun) createLateLooks(repo *repository.Repository, character *model.DramaCast, looks production.BibleLooks, now time.Time) error {
 	if character == nil || len(looks) == 0 {
 		return nil
 	}
-	casts, err := r.s.repo.DramaCasts(r.project.ID)
+	casts, err := repo.DramaCasts(r.project.ID)
 	if err != nil {
 		return err
 	}
@@ -257,6 +241,9 @@ func (r *dramaRun) createLateLooks(character *model.DramaCast, looks production.
 	position := len(casts)
 	created := make([]model.DramaCast, 0, len(looks))
 	for _, look := range looks {
+		if len(existing)+len(created) >= production.MaxCharacterLooks {
+			break
+		}
 		name := strings.TrimSpace(look.Name)
 		appearance := strings.TrimSpace(look.Appearance)
 		if name == "" || appearance == "" || production.IsBaseLookName(name) {
@@ -288,7 +275,7 @@ func (r *dramaRun) createLateLooks(character *model.DramaCast, looks production.
 	if len(created) == 0 {
 		return nil
 	}
-	return r.s.repo.CreateDramaCasts(created)
+	return repo.CreateDramaCasts(created)
 }
 
 func (r *dramaRun) episodeCastExtractPending(episodeID string) bool {
@@ -311,4 +298,18 @@ func dramaJobListExtractPending(jobs []DramaJobView, episodeID string) bool {
 		}
 	}
 	return false
+}
+
+func lateAssetFields(cast *model.DramaCast, description, appearance, voice string) map[string]any {
+	fields := map[string]any{}
+	if strings.TrimSpace(cast.Description) == "" && strings.TrimSpace(description) != "" {
+		fields["description"] = truncateRunes(description, 1000)
+	}
+	if strings.TrimSpace(cast.Appearance) == "" && strings.TrimSpace(appearance) != "" && production.NormalizeName(appearance) != production.NormalizeName(cast.Name) {
+		fields["appearance"] = truncateRunes(appearance, 1000)
+	}
+	if cast.Kind == "character" && strings.TrimSpace(cast.VoiceInstructions) == "" && strings.TrimSpace(voice) != "" {
+		fields["voice_instructions"] = truncateRunes(voice, 500)
+	}
+	return fields
 }

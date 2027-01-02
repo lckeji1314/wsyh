@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/production"
 	"yingce/backend/internal/repository"
 )
 
@@ -535,5 +536,106 @@ func TestDramaOrdinaryPromptCondensationWaitsForResume(t *testing.T) {
 	continued, err := service.repo.DramaJob(projectID, promptJob.ID)
 	if err != nil || continued.TaskID == promptJob.TaskID || continued.Status != model.DramaJobRunning {
 		t.Fatalf("automatic condensation did not continue from the saved result: %+v, %v", continued, err)
+	}
+}
+
+func TestDramaPromptCheckRespectsSelectionAndStage(t *testing.T) {
+	input := production.SegmentPromptInput{GenerateAudio: true, Shots: []production.SegmentShot{{Dialogue: "等一下。"}}}
+	r := &dramaRun{}
+	r.settings.Models.Video.ModelKey = "minimax/h3"
+	for _, method := range []dramaWritingMethod{
+		{step: DramaStepPrompt},
+		{step: DramaStepScript, ref: &DramaSkillRef{SkillID: laoliH3Skill}, skill: &dramaWritingSkill{WritingSkill: production.WritingSkill{VersionID: "version"}}},
+	} {
+		if check, err := r.selectPromptCheck(method, input); err != nil || check != nil {
+			t.Fatal("video model or a storyboard selection implicitly selected the H3 prompt checker")
+		}
+	}
+	if dramaCheckApplies(businessSkillRef{ScriptType: "h3_lint", SkillID: "other"}, input) ||
+		!dramaCheckApplies(businessSkillRef{ScriptType: "h3_lint", SkillID: laoliH3Skill}, input) {
+		t.Fatal("H3 check must be bound to the selected director skill")
+	}
+	for when, want := range map[string]bool{"dialogue": true, "silent": false, "first_frame": false, "references": false, "multi_shot": false, "unknown": false} {
+		if dramaCheckApplies(businessSkillRef{When: when}, input) != want {
+			t.Errorf("incorrect check decision for %q", when)
+		}
+	}
+}
+
+func TestDramaPromptCheckBoundsTextRevisions(t *testing.T) {
+	f := newTimelineEditFixture(t, DramaContinuityParallel)
+	r := timelineDispatchRun(t, f)
+	r.settings.PromptSkill = &DramaSkillRef{SkillID: laoliH3Skill}
+	seg := f.addMedia(t)[0]
+	job := &model.DramaJob{ProjectID: seg.ProjectID, EpisodeID: seg.EpisodeID, ShotID: seg.ID, Kind: model.DramaJobSegmentPrompt, Status: model.DramaJobRunning}
+	check := &dramaPromptCheck{Model: fakeDramaModels.Text, Refs: []businessSkillRef{{SkillID: laoliH3Skill, VersionID: "v1", ScriptType: "h3_lint"}}}
+	payload := dramaRevisionPayload{Revision: seg.Revision, MaxChars: 1000, Seconds: 5, PromptCheck: check}
+	task := &model.Task{ID: newID()}
+	job.ID, job.TaskID = newID(), task.ID
+	if err := r.s.repo.CreateDramaJobs([]model.DramaJob{*job}); err != nil {
+		t.Fatal(err)
+	}
+	attempt := func(prompt string, count int, revise bool) {
+		t.Helper()
+		before := len(f.fake.requests)
+		result, err := r.applyPromptCheck(job, task, payload, prompt, businessCheckResult{Status: "failed", Count: count, Message: "补齐镜头切点"})
+		var next *dramaJobContinued
+		if !revise {
+			if err != nil || result.Status != "failed" || result.Message == "" || len(f.fake.requests) != before {
+				t.Fatalf("unnecessary revision: %v, %v", result, err)
+			}
+			return
+		}
+		if !errors.As(err, &next) || len(f.fake.requests) != before+1 {
+			t.Fatalf("missing automatic text revision: %v, %v", result, err)
+		}
+		req := f.fake.requests[before]
+		if req.Type != "canvas_text" || req.Model != fakeDramaModels.Text.ModelKey || !strings.Contains(req.Prompt, prompt) || !strings.Contains(req.Prompt, "补齐镜头切点") {
+			t.Fatal("revision lost its original model, draft or findings")
+		}
+		payload = dramaRevisionPayload{}
+		if err := json.Unmarshal([]byte(job.PayloadJSON), &payload); err != nil || payload.PromptCheck == nil ||
+			payload.PromptCheck.PreviousTask != task.ID || payload.PromptCheck.Refs[0].VersionID != "v1" {
+			t.Fatalf("revision could not resume from persisted state: %v", err)
+		}
+		stored, err := r.s.repo.DramaJob(job.ProjectID, job.ID)
+		if err != nil || stored.TaskID != next.taskID || stored.PayloadJSON != job.PayloadJSON || stored.Status != model.DramaJobRunning {
+			t.Fatalf("text revision lost its persisted job binding: %+v, %v", stored, err)
+		}
+		task = &model.Task{ID: next.taskID}
+	}
+	attempt("初稿", 3, true)
+	if result, err := r.checkSegmentPrompt(job, task, payload, "初稿"); err != nil || result.Status != "failed" || !strings.Contains(result.Message, "相同") {
+		t.Fatalf("identical draft was rechecked: %v, %v", result, err)
+	}
+	attempt("问题数量未减少", 3, false)
+	attempt("第一轮修正", 2, true)
+	attempt("第二轮仍有问题", 1, false)
+	if len(f.fake.requests) != 2 {
+		t.Fatal("exceeded the two-revision budget")
+	}
+}
+
+func TestDramaPromptCheckPreservesUnverifiedDraft(t *testing.T) {
+	f := newTimelineEditFixture(t, DramaContinuityParallel)
+	r := timelineDispatchRun(t, f)
+	seg := f.addMedia(t)[0]
+	job, task, order := timelinePromptOrder(t, f, seg)
+	previous := "保留原来的镜头和定稿台词。"
+	ref := businessSkillRef{SkillID: laoliH3Skill, VersionID: "v1", ScriptType: "h3_lint"}
+	check := &dramaPromptCheck{Model: fakeDramaModels.Text, Refs: []businessSkillRef{ref}, PreviousTask: newID(), Drafts: []string{dramaDigest(previous)}}
+	raw, _ := json.Marshal(dramaRevisionPayload{Revision: seg.Revision, Seconds: 5, PromptCheck: check})
+	job.PayloadJSON = string(raw)
+	if _, err := f.service.persistDramaTask(job, task, order); err == nil {
+		t.Fatal("created an extra paid revision without a budget")
+	}
+	assertDramaGuardRejected(t, f.service, task, order)
+	task.ResultJSON = `{"text":"等待用户核对的新稿"}`
+	if err := r.applySegmentPrompt(job, task); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := r.s.repo.DramaSegment(job.ProjectID, job.ShotID)
+	if err != nil || saved.VideoPrompt != "等待用户核对的新稿" || saved.PromptStatus != model.DramaPromptReview || dramaPromptReady(*saved) || len(f.fake.requests) != 0 {
+		t.Fatalf("a changed skill released the draft to video generation: %v, %v", saved, err)
 	}
 }

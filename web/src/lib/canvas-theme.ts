@@ -39,11 +39,11 @@ export const canvasThemes = {
         },
         toolbar: {
             panel: "rgba(255,255,255,.94)",
-            border: "rgba(17,24,39,.10)",
-            item: "#4b5563",
-            itemHover: "rgba(17,24,39,.06)",
-            activeBg: "rgba(17,24,39,.10)",
-            activeText: "#111827",
+            border: "rgba(20,21,24,.09)",
+            item: "#52525b",
+            itemHover: "rgba(20,21,24,.06)",
+            activeBg: "rgba(20,21,24,.10)",
+            activeText: "#141518",
         },
         spatial: {
             surface: "rgba(255,255,255,.72)",
@@ -111,10 +111,10 @@ export const canvasThemes = {
         toolbar: {
             panel: "rgba(20,20,20,.97)",
             border: "rgba(255,255,255,.1)",
-            item: "#d4d4d4",
+            item: "#d4d4d8",
             itemHover: "rgba(255,255,255,.07)",
-            activeBg: "rgba(255,255,255,.10)",
-            activeText: "#f5f6f8",
+            activeBg: "rgba(255,255,255,.11)",
+            activeText: "#f4f4f6",
         },
         spatial: {
             surface: "rgba(22,22,22,.82)",

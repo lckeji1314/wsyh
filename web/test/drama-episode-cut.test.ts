@@ -3,7 +3,8 @@ import { cutAudioMix, needsCutMixdown } from "../src/lib/drama/cut-audio";
 import { arrangedVoiceIds, remapVoiceDraft, voiceScript, voiceAnchor, positionVoices } from "../src/lib/drama/voice-room";
 import { initialArrangement, mergeShots, splitShot } from "../src/lib/drama/shot-arrange";
 import type { DramaCast, DramaEpisodeDetail, DramaShot, DramaSegment } from "../src/services/api/drama";
-import { cutCaptionFrames, cutCaptionTrack, cutSrt, editedCueTrack, importCutSrt } from "../src/lib/drama/cut-captions";
+import { cutCaptionFrames, cutCaptionTrack, cutSrt, editedCueTrack, importCutSrt, inspectCutCaptions } from "../src/lib/drama/cut-captions";
+import { layoutCutCaption } from "../src/lib/drama/cut-caption";
 import {
     applyCutEdit,
     canSplitClip,
@@ -241,6 +242,44 @@ test("换版时素材容得下原片段但不够原出点，平移运镜和淡�
         expect(cutFadeWindow(updated)).toEqual(cutFadeWindow(clip));
         expect(cutLayout(after.clips)[1].start).toBe(cutLayout(before.clips)[1].start);
     }
+});
+
+test("换版保留批注证据并重新待审，旧稿和未替换镜头的结论不变", () => {
+    const asset = { id: "old", origin: "episode" as const, name: "院外", durationMs: 6000, segmentId: "yard" };
+    const note = { id: "coat", sourceMs: 3200, text: "袖口有污渍", resolved: true };
+    const clip = { ...wholeClip(asset, "clip"), inMs: 2000, notes: [note] };
+    const start = { clips: [clip, { ...clip, id: "other" }], music: null };
+    for (const durationMs of [6000, 5000]) {
+        const next = applyCutEdit(start, { type: "take", id: clip.id, asset: { ...asset, id: "new", durationMs } });
+        expect(next.clips[0].notes).toEqual([{ ...note, sourceMs: note.sourceMs - (6000 - durationMs), resolved: false }]);
+        expect(next.clips[1].notes?.[0].resolved).toBe(true);
+        expect(start.clips[0].notes[0].resolved).toBe(true);
+    }
+});
+
+test("字幕使用实际画幅测宽，保留完整单词与字素并核对安全区", () => {
+    const measure = { font: "", measureText: (text: string) => ({ width: Array.from(text).length * 15 }) as TextMetrics };
+    const portrait = layoutCutCaption(measure, "Hi Alex", 100, 180);
+    expect(portrait.lines).toEqual(["Hi", "Alex"]);
+    expect(portrait.overflow).toBe(false);
+    expect(layoutCutCaption(measure, "Hi Alex", 180, 100).lines).toEqual(["Hi Alex"]);
+    expect(layoutCutCaption(measure, "一二三👩‍🚀", 100, 180).lines).toEqual(["一二三", "👩‍🚀"]);
+    expect(layoutCutCaption(measure, "太长\n".repeat(24), 1080, 1920, "cinema_bar").overflow).toBe(true);
+});
+
+test("剪辑后定位重复台词、重叠与越界，无法测量时明确标为未检查", () => {
+    const cues = [
+        { id: "a", startMs: 0, endMs: 1000, text: "等一下！" },
+        { id: "b", startMs: 1000, endMs: 1800, text: "等 一 下" },
+        { id: "c", startMs: 1700, endMs: 3000, text: "转身。" },
+    ];
+    expect(inspectCutCaptions(cues, 2700, "16:9", "classic", null).map(({ cue, kind }) => [cue.id, kind])).toEqual([
+        ["a", "unmeasured"],
+        ["b", "duplicate"],
+        ["c", "time"],
+        ["c", "overlap"],
+    ]);
+    expect(cues[2].endMs).toBe(3000);
 });
 
 test("审阅批注跟随拆分、换版和变速；剪掉的批注保留，复制不重复，原片只按合成时的记录定位", () => {

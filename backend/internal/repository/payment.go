@@ -36,7 +36,8 @@ type PaymentEvidence struct {
 
 func (r *Repository) TopupProducts(includeDisabled bool) ([]model.TopupProduct, error) {
 	var products []model.TopupProduct
-	query := r.db.Order("sort_order asc, amount_fen asc, created_at asc")
+	query := r.db.Where("kind IN ?", []model.TopupProductKind{model.TopupProductKindCredits, model.TopupProductKindStorage}).
+		Order("sort_order asc, amount_fen asc, created_at asc")
 	if !includeDisabled {
 		query = query.Where("enabled = ?", true)
 	}
@@ -94,9 +95,45 @@ func (r *Repository) ActivePeriodicProductOrderCounts(userID string, products []
 	return counts, nil
 }
 
+// 主推切换会更新两行。后台保存先串行化，再锁定具体商品，避免并发切换时交叉持锁。
+// 下单和关单仍只锁定自己的商品。
+func (r *Repository) writeTopupProduct(save func(*gorm.DB) error) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		switch tx.Dialector.Name() {
+		case "postgres":
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?)::bigint)", "topup-products:featured").Error; err != nil {
+				return err
+			}
+		case "sqlite":
+			if err := tx.Exec("UPDATE topup_products SET featured = featured WHERE 1 = 0").Error; err != nil {
+				return err
+			}
+		}
+		return save(tx)
+	})
+}
+
+func clearOtherFeaturedProducts(tx *gorm.DB, product *model.TopupProduct) error {
+	if !product.Featured {
+		return nil
+	}
+	// 旧主推也要递增版本，防止另一个编辑窗口用旧配置重新覆盖。
+	return tx.Model(&model.TopupProduct{}).
+		Where("kind = ? AND id <> ? AND featured = ?", product.Kind, product.ID, true).
+		Updates(map[string]any{
+			"featured": false, "revision": gorm.Expr("revision + 1"),
+			"updated_by": product.UpdatedBy, "updated_at": time.Now(),
+		}).Error
+}
+
 func (r *Repository) CreateTopupProduct(product *model.TopupProduct) error {
 	product.Revision = 1
-	return r.db.Create(product).Error
+	return r.writeTopupProduct(func(tx *gorm.DB) error {
+		if err := clearOtherFeaturedProducts(tx, product); err != nil {
+			return err
+		}
+		return tx.Create(product).Error
+	})
 }
 
 // UpdateTopupProduct locks the product row and derives the new values from the
@@ -104,7 +141,7 @@ func (r *Repository) CreateTopupProduct(product *model.TopupProduct) error {
 // same row, so computing the remaining stock outside the lock would overwrite a
 // concurrent reservation or release.
 func (r *Repository) UpdateTopupProduct(id string, build func(existing *model.TopupProduct) (*model.TopupProduct, error)) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
+	return r.writeTopupProduct(func(tx *gorm.DB) error {
 		var existing model.TopupProduct
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&existing, "id = ?", strings.TrimSpace(id)).Error; err != nil {
 			return err
@@ -118,11 +155,14 @@ func (r *Repository) UpdateTopupProduct(id string, build func(existing *model.To
 			return ErrPaymentProductChanged
 		}
 		product.Revision = revision + 1
+		if err := clearOtherFeaturedProducts(tx, product); err != nil {
+			return err
+		}
 		return tx.Model(&model.TopupProduct{}).Where("id = ?", existing.ID).Updates(map[string]any{
-			"revision": product.Revision, "reference_amount_fen": product.ReferenceAmountFen, "promotion_display": product.PromotionDisplay,
-			"badge_text": product.BadgeText, "badge_color": product.BadgeColor, "featured": product.Featured,
-			"card_theme": product.CardTheme, "subtitle": product.Subtitle, "perks_json": product.PerksJSON,
-			"urgency_text": product.UrgencyText, "show_unit_value": product.ShowUnitValue,
+			"revision": product.Revision, "reference_amount_fen": product.ReferenceAmountFen,
+			"badge_text": product.BadgeText, "card_theme": product.CardTheme, "featured": product.Featured,
+			"subtitle": product.Subtitle, "usage_estimate": product.UsageEstimate,
+			"urgency_text": product.UrgencyText, "show_unit_value": product.ShowUnitValue, "perks_json": product.PerksJSON,
 			"bonus_credits_microcredits": product.BonusCreditsMicrocredits, "bonus_storage_bytes": product.BonusStorageBytes,
 			"name": product.Name, "amount_fen": product.AmountFen, "currency": product.Currency,
 			"kind": product.Kind, "storage_bytes": product.StorageBytes, "storage_duration_days": product.StorageDurationDays,
@@ -192,21 +232,8 @@ func (r *Repository) CreatePaymentOrderWithProductReservation(order *model.Payme
 			return ErrPaymentProductChanged
 		}
 		now := time.Now()
-		if !product.Enabled {
+		if !product.Enabled || product.Kind != order.ProductKind || (product.Kind != model.TopupProductKindCredits && product.Kind != model.TopupProductKindStorage) {
 			return ErrTopupUnavailable
-		}
-		if order.ProductKind == model.TopupProductKindMembership {
-			var sales model.SystemSetting
-			err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("key = ?", model.MembershipSalesKey).Take(&sales).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrTopupUnavailable
-			}
-			if err != nil {
-				return err
-			}
-			if sales.ValueJSON != "true" || product.MembershipTerms != order.MembershipTerms || product.AmountFen != order.AmountFen || product.Currency != order.Currency || product.CreditsMicrocredits != order.CreditsMicrocredits {
-				return ErrTopupUnavailable
-			}
 		}
 		if strategy == model.TopupSaleStrategyTimed && ((product.SaleStartAt != nil && now.Before(*product.SaleStartAt)) || (product.SaleEndAt != nil && !now.Before(*product.SaleEndAt))) {
 			return ErrTopupUnavailable
@@ -406,15 +433,11 @@ func (r *Repository) CompletePaymentOrder(providerID, merchantOrderNo string, ev
 		}
 		switch order.ProductKind {
 		case model.TopupProductKindStorage:
-			if order.StorageBytes <= 0 || order.BonusStorageBytes < 0 || order.BonusStorageBytes >= order.StorageBytes || order.BonusCreditsMicrocredits != 0 {
+			if order.CreditsMicrocredits != 0 || order.StorageBytes <= 0 || order.BonusStorageBytes < 0 || order.BonusStorageBytes >= order.StorageBytes || order.BonusCreditsMicrocredits != 0 {
 				return ErrPaymentOrderStateConflict
 			}
-		case "", model.TopupProductKindCredits:
-			if order.CreditsMicrocredits <= 0 || order.BonusCreditsMicrocredits < 0 || order.BonusCreditsMicrocredits >= order.CreditsMicrocredits || order.BonusStorageBytes != 0 {
-				return ErrPaymentOrderStateConflict
-			}
-		case model.TopupProductKindMembership:
-			if order.CreditsMicrocredits < 0 || order.StorageBytes != 0 || order.BonusCreditsMicrocredits != 0 || order.BonusStorageBytes != 0 {
+		case model.TopupProductKindCredits:
+			if order.StorageBytes != 0 || order.StorageDurationDays != 0 || order.CreditsMicrocredits <= 0 || order.BonusCreditsMicrocredits < 0 || order.BonusCreditsMicrocredits >= order.CreditsMicrocredits || order.BonusStorageBytes != 0 {
 				return ErrPaymentOrderStateConflict
 			}
 		default:
@@ -439,15 +462,6 @@ func (r *Repository) CompletePaymentOrder(providerID, merchantOrderNo string, ev
 		case model.TopupProductKindStorage:
 			if err := grantPaymentStorage(tx, &order, referenceKey, now); err != nil {
 				return err
-			}
-		case model.TopupProductKindMembership:
-			if err := grantMembership(tx, &order, now); err != nil {
-				return err
-			}
-			if order.CreditsMicrocredits > 0 {
-				if err := creditPaymentTopup(tx, &order, referenceKey, now); err != nil {
-					return err
-				}
 			}
 		default:
 			if err := creditPaymentTopup(tx, &order, referenceKey, now); err != nil {
@@ -511,10 +525,6 @@ func creditPaymentTopup(tx *gorm.DB, order *model.PaymentOrder, referenceKey str
 		AmountMicrocredits: order.CreditsMicrocredits, PaymentOrderID: order.ID,
 		ReferenceKey: &referenceKey, Note: order.ProductName + " · 在线支付充值",
 	}
-	if order.ProductKind == model.TopupProductKindMembership {
-		entry.Type = model.CreditLedgerMembershipBonus
-		entry.Note = order.ProductName + " · 购买会员赠送"
-	}
 	created := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "reference_key"}}, DoNothing: true}).Create(&entry)
 	if created.Error != nil {
 		return created.Error
@@ -531,9 +541,6 @@ func creditPaymentTopup(tx *gorm.DB, order *model.PaymentOrder, referenceKey str
 	}
 	// 订单总额已含赠送。只在账户上拆来源，支付和开票仍对应同一笔入账流水。
 	gift := order.BonusCreditsMicrocredits
-	if order.ProductKind == model.TopupProductKindMembership {
-		gift = order.CreditsMicrocredits
-	}
 	topup := order.CreditsMicrocredits - gift
 	accountUpdate := tx.Model(&model.CreditAccount{}).
 		Where("user_id = ? AND available_microcredits <= ?", order.UserID, maxPaymentCreditBalance-order.CreditsMicrocredits).

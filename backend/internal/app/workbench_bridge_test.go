@@ -16,7 +16,7 @@ func TestWorkbenchEcommerceSampleChecksBeforeCharging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := model.EcommercePlan{Sample: &model.EcommerceSample{TaskID: "sample", ImageID: "slot", ResourceID: "original"}, Images: []model.EcommercePlanTask{{ID: "slot", TaskID: "sample"}}}
+	plan := model.EcommercePlan{Sample: &model.EcommerceSample{TaskID: "sample", ImageID: "slot", ResourceID: "original"}, Images: []model.EcommercePlanTask{{ID: "slot", TaskID: "sample", Language: "zh-CN"}, {ID: "target", Language: "zh-CN"}}}
 	raw, err := json.Marshal(plan)
 	if err != nil {
 		t.Fatal(err)
@@ -30,8 +30,13 @@ func TestWorkbenchEcommerceSampleChecksBeforeCharging(t *testing.T) {
 	if err := db.Create(&model.Resource{ID: "original", UserID: "user", Kind: "image", Status: model.ResourceStatusReady}).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ task, issue string }{{"outdated", "样稿已更换"}, {"sample", "未引用"}} {
-		req := WorkbenchTaskInput{Kind: WorkbenchKindImage, EcommerceProjectID: project.ID, EcommerceSampleTaskID: tc.task, References: []workbench.TaskReference{{Kind: "image", ResourceID: "different"}}}
+	for _, tc := range []struct{ round, task, issue string }{
+		{"", "sample", "商品轮次已变化"},
+		{"stale-round", "sample", "商品轮次已变化"},
+		{project.ActiveRoundID, "outdated", "样稿已更换"},
+		{project.ActiveRoundID, "sample", "未引用"},
+	} {
+		req := WorkbenchTaskInput{Kind: WorkbenchKindImage, EcommerceProjectID: project.ID, EcommerceRoundID: tc.round, EcommerceImageID: "target", EcommerceSampleTaskID: tc.task, References: []workbench.TaskReference{{Kind: "image", ResourceID: "different"}}}
 		if _, err := s.CreateWorkbenchTask("user", req, "", ""); err == nil || !strings.Contains(err.Error(), tc.issue) {
 			t.Fatalf("missing sample validation: %v", err)
 		}

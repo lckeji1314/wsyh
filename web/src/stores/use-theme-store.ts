@@ -8,22 +8,22 @@ type ThemeStore = {
     setTheme: (theme: ThemeName) => void;
 };
 
+const DEFAULT_THEME: ThemeName = "dark";
 const VALID_THEMES: ThemeName[] = ["light", "dark"];
 
 export const useThemeStore = create<ThemeStore>()(
     persist(
         (set) => ({
-            theme: "light",
+            theme: DEFAULT_THEME,
             // 写入前校验：非法 theme 直接忽略，防止远端同步等路径绕过 merge 写入坏值
             setTheme: (next) => set((state) => (VALID_THEMES.includes(next) ? { theme: next } : state)),
         }),
         {
             name: "yingce:theme_store",
-            // 持久化恢复校验：旧版本/坏 session 写入的非法值回退到 light（当前默认主题），
-            // 避免 canvasThemes[非法值] = undefined 触发 "reading 'node'" 崩溃
+            // 与 index.html 首屏脚本一致，保留有效的明暗偏好，损坏或缺失时使用深色。
             merge: (persisted, current) => {
                 const stored = (persisted || {}) as Partial<ThemeStore>;
-                const theme = VALID_THEMES.includes(stored.theme as ThemeName) ? (stored.theme as ThemeName) : "light";
+                const theme = VALID_THEMES.includes(stored.theme as ThemeName) ? (stored.theme as ThemeName) : DEFAULT_THEME;
                 return { ...current, theme };
             },
         },

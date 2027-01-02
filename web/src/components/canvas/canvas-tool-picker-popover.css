@@ -1,0 +1,359 @@
+.canvas-tool-trigger {
+    display: inline-flex;
+    min-width: 0;
+    align-items: center;
+}
+
+.canvas-tool-clear {
+    display: grid;
+    place-items: center;
+    width: var(--space-6);
+    height: var(--space-7);
+    flex-shrink: 0;
+    border-radius: var(--r-md);
+}
+
+.canvas-tool-clear svg,
+.canvas-tool-picker svg {
+    width: var(--space-4);
+    height: var(--space-4);
+    flex-shrink: 0;
+    stroke-width: 1.75;
+}
+
+.canvas-tool-picker {
+    color: var(--user-ink, var(--popover-foreground));
+    font-size: var(--fs-ui);
+    line-height: 1.5;
+}
+
+.canvas-tool-picker :where(button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: var(--space-7);
+    padding-inline: var(--space-2);
+    gap: var(--space-1);
+    border-radius: var(--r-md);
+    white-space: nowrap;
+    color: var(--user-ink-muted);
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+        background-color 130ms ease-out,
+        color 130ms ease-out;
+}
+
+.canvas-tool-picker :where(button:enabled:hover, button[aria-pressed="true"]) {
+    color: var(--user-ink);
+    background: var(--surface-hover);
+}
+
+.canvas-tool-picker :where(button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible) {
+    outline: 2px solid var(--user-ink);
+    outline-offset: 1px;
+}
+
+.canvas-tool-picker :disabled {
+    cursor: not-allowed;
+    opacity: var(--button-disabled-opacity);
+}
+
+.canvas-tool-heading,
+.canvas-tool-tags,
+.canvas-tool-actions,
+.canvas-tool-feeds,
+.canvas-tool-search {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.canvas-tool-heading {
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-bottom: var(--stroke-1) solid var(--user-border);
+}
+
+.canvas-tool-feeds,
+.canvas-tool-tags {
+    flex-wrap: wrap;
+}
+
+.canvas-tool-feeds button[aria-pressed="true"] {
+    background: var(--surface-active);
+    color: var(--user-ink);
+    font-weight: 600;
+}
+
+.canvas-tool-tags {
+    padding: var(--space-2) var(--space-3) 0;
+    font-size: var(--fs-caption);
+}
+
+.canvas-tool-tags button {
+    min-height: var(--space-6);
+}
+
+.canvas-tool-search {
+    min-width: 0;
+    height: var(--space-7);
+    padding-inline-start: var(--space-2);
+    flex: 1;
+    border-radius: var(--r-md);
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
+}
+
+.canvas-tool-search:focus-within {
+    outline: var(--stroke-1) solid var(--user-ink);
+}
+
+.canvas-tool-search input {
+    width: 100%;
+    min-width: 0;
+    outline: 0;
+    font-size: var(--fs-caption);
+    color: var(--user-ink);
+    background: transparent;
+}
+
+.canvas-tool-search input::placeholder {
+    color: var(--user-ink-muted);
+}
+
+.canvas-tool-search button,
+.canvas-tool-heading .canvas-tool-add {
+    width: var(--space-7);
+    flex-shrink: 0;
+    padding: 0;
+}
+
+.canvas-tool-scroll {
+    overflow-y: auto;
+    max-height: min(21rem, 51dvh);
+    overscroll-behavior: contain;
+    padding: var(--space-3);
+}
+
+.canvas-tool-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-2);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.canvas-tool-grid li {
+    position: relative;
+    min-width: 0;
+}
+
+.canvas-tool-choice {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    text-align: center;
+    padding: 0;
+    font-size: var(--fs-caption);
+}
+
+.canvas-tool-picker .canvas-tool-choice {
+    background: transparent;
+}
+
+.canvas-tool-preview {
+    position: relative;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border-radius: var(--r-md);
+    background: var(--user-surface-muted);
+}
+
+.canvas-tool-preview img,
+.canvas-tool-preview video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.canvas-tool-choice:where(:enabled:hover) .canvas-tool-preview {
+    outline: var(--stroke-1) solid var(--user-ink-muted);
+}
+
+.canvas-tool-choice[aria-pressed="true"] .canvas-tool-preview {
+    outline: 1.5px solid var(--user-ink);
+    outline-offset: 1px;
+}
+
+.canvas-tool-grid :is(.canvas-tool-star, .canvas-tool-delete) {
+    position: absolute;
+    top: var(--space-1);
+    width: var(--space-6);
+    min-height: var(--space-6);
+    padding: 0;
+    color: var(--canvas-node-media-label-ink);
+    background: var(--canvas-node-media-label-bg);
+    transition: opacity 130ms ease-out;
+}
+
+.canvas-tool-grid :is(.canvas-tool-star, .canvas-tool-delete):focus-visible {
+    outline-color: var(--canvas-node-media-label-ink);
+}
+
+.canvas-tool-grid :is(.canvas-tool-star, .canvas-tool-delete):hover {
+    background: var(--color-neutral-950);
+}
+
+.canvas-tool-star {
+    inset-inline-end: var(--space-1);
+}
+
+.canvas-tool-star[aria-pressed="true"] svg {
+    fill: var(--user-studio-accent);
+}
+
+.canvas-tool-delete {
+    inset-inline-start: var(--space-1);
+}
+
+.canvas-tool-state {
+    display: flex;
+    align-items: center;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-8) var(--space-4);
+    color: var(--user-ink-muted);
+}
+
+.canvas-tool-state button {
+    color: var(--user-ink);
+    border: var(--stroke-1) solid var(--user-border);
+}
+
+.canvas-tool-more {
+    width: 100%;
+    margin-top: var(--space-2);
+}
+
+.canvas-tool-editor,
+.canvas-tool-review {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-3);
+}
+
+.canvas-tool-editor label {
+    display: grid;
+    gap: var(--space-1);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+
+.canvas-tool-editor :is(input, select, textarea) {
+    width: 100%;
+    min-width: 0;
+    min-height: var(--space-8);
+    padding: var(--space-1) var(--space-2);
+    background: var(--user-surface);
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    border: var(--stroke-1) solid var(--user-border);
+    border-radius: var(--r-md);
+}
+
+.canvas-tool-editor textarea {
+    max-height: 35dvh;
+    resize: vertical;
+    overscroll-behavior: contain;
+}
+
+.canvas-tool-review {
+    overflow-wrap: anywhere;
+}
+
+.canvas-tool-review p {
+    color: var(--user-ink-muted);
+}
+
+.canvas-tool-review .canvas-tool-actions {
+    justify-content: flex-end;
+}
+
+.canvas-tool-editor .canvas-tool-primary {
+    margin-inline-start: auto;
+}
+
+.canvas-tool-actions .canvas-tool-primary {
+    flex-shrink: 0;
+    background: var(--button-primary-bg);
+    color: var(--button-primary-fg);
+    padding-inline: var(--space-4);
+    min-height: var(--space-8);
+    font-weight: 600;
+}
+
+.canvas-tool-actions .canvas-tool-primary:enabled:hover {
+    background: var(--button-primary-hover-bg);
+}
+
+.canvas-tool-actions .canvas-tool-danger {
+    flex-shrink: 0;
+    background: var(--destructive);
+    color: var(--destructive-foreground);
+    padding-inline: var(--space-4);
+    min-height: var(--space-8);
+    font-weight: 600;
+}
+
+.canvas-tool-actions .canvas-tool-danger:enabled:hover {
+    background: var(--destructive-hover);
+}
+
+.canvas-tool-error {
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--fs-caption);
+    color: var(--status-error);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .canvas-tool-grid li:not(:hover, :focus-within) :is(.canvas-tool-star[aria-pressed="false"], .canvas-tool-delete) {
+        opacity: 0;
+        pointer-events: none;
+    }
+}
+
+@media (max-width: 520px) {
+    .canvas-tool-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .canvas-tool-heading {
+        flex-wrap: wrap;
+    }
+
+    .canvas-tool-add {
+        margin-inline-start: auto;
+    }
+
+    .canvas-tool-search {
+        flex-basis: 100%;
+        order: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .canvas-tool-picker .canvas-tool-grid button,
+    .canvas-tool-picker button,
+    .canvas-tool-trigger button {
+        transition: none;
+    }
+}

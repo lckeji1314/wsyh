@@ -17,6 +17,7 @@ type SkillListFilter struct {
 	PlatformUncategorized bool
 	UserID                string
 	Scope                 string
+	PricingFilter         string
 	Search                string
 	Tag                   string
 	LibraryCategoryID     string
@@ -60,6 +61,18 @@ func readableSkills(query *gorm.DB) *gorm.DB {
 	return query.Where("skills.status IN (?, ?)", model.SkillStatusEnabled, model.SkillStatusRetired)
 }
 
+func filterSkillPricing(query *gorm.DB, pricing string) *gorm.DB {
+	const paid = "(skills.is_paid = TRUE AND skills.price_microcredits > 0)"
+	switch pricing {
+	case "free":
+		return query.Where("NOT " + paid)
+	case "paid", "unlocked":
+		return query.Where(paid)
+	default:
+		return query
+	}
+}
+
 func (r *Repository) Skills(filter SkillListFilter) ([]model.Skill, int64, error) {
 	query := r.db.Model(&model.Skill{})
 	switch filter.Scope {
@@ -67,8 +80,7 @@ func (r *Repository) Skills(filter SkillListFilter) ([]model.Skill, int64, error
 		query = query.Scopes(readableSkills).Joins("LEFT JOIN user_skill_states ON user_skill_states.skill_id = skills.id AND user_skill_states.user_id = ?", filter.UserID).
 			Where("skills.owner_id = ? OR (skills.is_private = ? AND (skills.status = ? OR user_skill_states.added = ?))", filter.UserID, false, model.SkillStatusEnabled, true)
 	case "mine":
-		query = query.Scopes(readableSkills).Joins("LEFT JOIN user_skill_states ON user_skill_states.skill_id = skills.id AND user_skill_states.user_id = ?", filter.UserID).
-			Where("skills.owner_id = ? OR (user_skill_states.added = ? AND skills.is_private = ?)", filter.UserID, true, false)
+		query = r.installedAgentSkills(filter.UserID)
 	case "created":
 		query = query.Scopes(readableSkills).Where("skills.owner_id = ?", filter.UserID)
 		if filter.LibraryCategoryID != "" || filter.LibraryUncategorized {
@@ -80,10 +92,18 @@ func (r *Repository) Skills(filter SkillListFilter) ([]model.Skill, int64, error
 	default:
 		query = query.Where("skills.status = ? AND skills.is_private = ?", model.SkillStatusEnabled, false)
 	}
+	query = filterSkillPricing(query, filter.PricingFilter)
+	if filter.PricingFilter == "unlocked" {
+		query = query.Where("EXISTS (SELECT 1 FROM skill_entitlements WHERE skill_id = skills.id AND user_id = ? AND source IN (?, ?))",
+			filter.UserID, model.SkillEntitlementPurchase, model.SkillEntitlementAdminGrant)
+	}
 	if filter.Search != "" {
 		pattern := "%" + strings.ToLower(filter.Search) + "%"
+		// 未解锁时只检索展示信息，避免根据匹配结果反查技能正文。
+		locked, args := skillPurchaseRequiredSQL(filter.UserID)
 		query = query.Joins("LEFT JOIN users skill_owners ON skill_owners.id = skills.owner_id").
-			Where("lower(skills.name) LIKE ? OR lower(skills.description) LIKE ? OR lower(skills.instruction) LIKE ? OR lower(skills.extra_info) LIKE ? OR lower(skills.author_name) LIKE ? OR lower(skill_owners.display_name) LIKE ? OR lower(skill_owners.username) LIKE ?", pattern, pattern, pattern, pattern, pattern, pattern, pattern)
+			Where("lower(skills.name) LIKE ? OR lower(skills.description) LIKE ? OR lower(skills.extra_info) LIKE ? OR lower(skills.custom_author_name) LIKE ? OR lower(skills.author_name) LIKE ? OR lower(skill_owners.display_name) LIKE ? OR lower(skill_owners.username) LIKE ? OR (lower(skills.instruction) LIKE ? AND NOT "+locked+")",
+				append([]any{pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern}, args...)...)
 	}
 	if filter.Tag != "" {
 		query = query.Where("skills.tag = ?", filter.Tag)
@@ -149,6 +169,7 @@ type AdminSkillListFilter struct {
 	Keyword    string
 	Status     string
 	SourceType string
+	Pricing    string
 	Tag        string
 	Limit      int
 	Offset     int
@@ -156,7 +177,7 @@ type AdminSkillListFilter struct {
 
 // AdminSkills 列出全部技能（含私有和已下架），按最近更新排序。
 func (r *Repository) AdminSkills(filter AdminSkillListFilter) ([]model.Skill, int64, error) {
-	query := r.db.Model(&model.Skill{})
+	query := filterSkillPricing(r.db.Model(&model.Skill{}), filter.Pricing)
 	switch filter.Status {
 	case "enabled":
 		query = query.Where("skills.status = ?", model.SkillStatusEnabled)
@@ -178,8 +199,8 @@ func (r *Repository) AdminSkills(filter AdminSkillListFilter) ([]model.Skill, in
 	if filter.Keyword != "" {
 		pattern := "%" + strings.ToLower(filter.Keyword) + "%"
 		query = query.Joins("LEFT JOIN users skill_owners ON skill_owners.id = skills.owner_id").
-			Where("skills.id = ? OR lower(skills.name) LIKE ? OR lower(skills.description) LIKE ? OR lower(skills.author_name) LIKE ? OR lower(skill_owners.display_name) LIKE ? OR lower(skill_owners.username) LIKE ? OR lower(skills.source_url) LIKE ?",
-				filter.Keyword, pattern, pattern, pattern, pattern, pattern, pattern)
+			Where("skills.id = ? OR lower(skills.name) LIKE ? OR lower(skills.description) LIKE ? OR lower(skills.custom_author_name) LIKE ? OR lower(skills.author_name) LIKE ? OR lower(skill_owners.display_name) LIKE ? OR lower(skill_owners.username) LIKE ? OR lower(skills.source_url) LIKE ?",
+				filter.Keyword, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
 	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -208,14 +229,19 @@ type SkillInfoUpdate struct {
 	Name, Description, Tag                    string
 	MarkdownURL, ShowcaseMediaJSON, ExtraInfo string
 	IsPrivate                                 bool
+	PriceMicrocredits                         *int64
 }
 
 func (info SkillInfoUpdate) columns() map[string]any {
-	return map[string]any{
+	updates := map[string]any{
 		"name": info.Name, "description": info.Description, "tag": info.Tag,
 		"markdown_url": info.MarkdownURL, "showcase_media_json": info.ShowcaseMediaJSON,
 		"extra_info": info.ExtraInfo, "is_private": info.IsPrivate,
 	}
+	if price := info.PriceMicrocredits; price != nil {
+		updates["is_paid"], updates["price_microcredits"] = *price > 0, *price
+	}
+	return updates
 }
 
 func (r *Repository) UpdateSkillInfo(base *model.Skill, info SkillInfoUpdate) error {

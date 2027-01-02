@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { ComponentProps, ReactNode } from "react";
 import type { CloudAgentChatMessage, CloudAgentUserQuestion } from "@/components/canvas/canvas-cloud-agent-chat-ui";
@@ -48,7 +48,7 @@ const { MotionConfig } = await import("motion/react");
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const { MemoryRouter } = await import("react-router");
 const { AgentConversation, AgentHeader, AgentHistory, ComposerControls } = await import("@/components/canvas/canvas-cloud-agent-panel-parts");
-const { AgentChatComposer, AgentSceneCapsules } = await import("@/components/canvas/canvas-cloud-agent-chat-ui");
+const { AgentChatComposer, AgentPlanBar, AgentSceneCapsules } = await import("@/components/canvas/canvas-cloud-agent-chat-ui");
 const { AgentChoiceQuestionCard } = await import("@/components/canvas/canvas-agent-choice-question-card");
 const { CanvasAgentSkillLibraryModal } = await import("@/components/canvas/canvas-agent-skill-library-modal");
 const { useAgentPanelDock } = await import("@/components/canvas/use-agent-panel-dock");
@@ -206,7 +206,7 @@ function liveIndicators() {
 }
 
 // 这里只持有生产组件要求的受控值；开合与停靠使用真实全局 store/hook，输入区是真实编辑器。
-function SidebarFixture() {
+function SidebarFixture({ usageRunId }: { usageRunId?: string } = {}) {
     const dock = useAgentPanelDock();
     const open = useGlobalAgentStore((state) => state.open);
     const [prompt, setPrompt] = useState("");
@@ -267,6 +267,8 @@ function SidebarFixture() {
                 </aside>
             )}
             <CanvasAgentSkillLibraryModal
+                userId="sidebar-user"
+                usageRunId={usageRunId}
                 open={skillsOpen}
                 curationState={curationState}
                 platformCategory=""
@@ -292,6 +294,34 @@ function SidebarFixture() {
         </>
     );
 }
+
+test("计划栏在明暗主题展示版本、依赖与核验，重排时不把阻塞项显示为执行中", async () => {
+    const items: ComponentProps<typeof AgentPlanBar>["items"] = [
+        { id: "a", title: "确认角色", status: "done", verification: "verified", approvalId: "private-approval" },
+        { id: "b", title: "生成样片", status: "doing", dependsOn: ["a"] },
+        { id: "c", title: "检查样片", status: "pending", blockedReason: "等待前置步骤", dependsOn: ["b"] },
+    ];
+    function Plan() {
+        const [minimized, setMinimized] = useState(false);
+        return <AgentPlanBar items={items} theme={theme} planRevision={3} minimized={minimized} onToggle={() => setMinimized((value) => !value)} />;
+    }
+    await render(<Plan />);
+    const bar = host.querySelector(".agent-plan-bar")!;
+    expect(bar.textContent).toContain("第 3 版");
+    expect(bar.textContent).toContain("回执已核验");
+    expect(bar.textContent).not.toContain("private-approval");
+    expect(bar.textContent).toContain("依赖「确认角色」");
+    expect(bar.textContent).toContain("等待前置步骤");
+    expect(bar.textContent).toContain("进行中");
+    const toggle = bar.querySelector("button")!;
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(bar.querySelector("ul")).toBeNull();
+    await render(<AgentPlanBar items={items} theme={canvasThemes.dark} planRevision={4} replanRequired minimized={false} onToggle={() => {}} />);
+    expect(host.textContent).toContain("等待按新要求调整计划");
+    expect(host.textContent).not.toContain("进行中");
+    expect(host.textContent).toContain("1/3");
+});
 
 test("空会话显示助手头像、居中欢迎文案和三个入口，输入仍可操作", async () => {
     await render(<SidebarFixture />);
@@ -459,6 +489,90 @@ test("标题历史、新建、更多停靠与关闭均可点击，切换和开�
     expect(host.querySelector('[aria-label="Agent 输入"]')).toBeNull();
     await click("重新打开 Agent");
     expect(editorText()).toBe("第二行镜头还没发送");
+});
+
+test("管理员按版本查看技能评测，普通用户仅看当前范围的汇总", async () => {
+    const { http } = await import("@/services/api/request");
+    const { getActiveUserScope, setActiveUserScope } = await import("@/lib/user-scope");
+    const previousScope = getActiveUserScope();
+    setActiveUserScope("sidebar-user");
+    useUserStore.setState({ user: { ...useUserStore.getState().user!, role: "admin" } });
+    const base = {
+        skillId: "story",
+        skillName: "分镜创作",
+        source: "platform",
+        taskKind: "drama",
+        runs: 3,
+        readAttempts: 4,
+        readSuccesses: 3,
+        toolAttempts: 0,
+        toolSuccesses: 0,
+        structureChecks: 2,
+        structurePassed: 1,
+        qualityChecks: 1,
+        qualityPassed: 0,
+        usageKnown: true,
+        costKnown: true,
+        inputTokens: 221,
+        outputTokens: 19,
+        settledMicrocredits: 125000,
+        sharedRuns: 0,
+    };
+    const request = spyOn(http, "get").mockResolvedValue({
+        scannedRuns: 9,
+        searchCalls: 1,
+        skills: [],
+        unattributedRuns: 1,
+        evaluations: [
+            { ...base, versionId: "v1", flags: ["insufficient_samples"] },
+            { ...base, versionId: "v2", flags: ["conflict"], usageKnown: false, costKnown: false, settledMicrocredits: 0 },
+            { ...base, versionId: "v3", flags: [], sharedRuns: 1 },
+        ],
+    });
+    try {
+        await render(<SidebarFixture usageRunId="run-a" />);
+        await click("选择技能，开始创作");
+        await eventually(() => expect(document.querySelector(".canvas-agent-skill-library-categories")).not.toBeNull());
+        expect(request).not.toHaveBeenCalled();
+        await click("技能评测", document);
+        await eventually(() => expect(document.querySelector('[aria-label="分镜创作版本对比"] table')).not.toBeNull());
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(request.mock.calls[0][0]).toBe("/agent/skills/usage");
+        expect(request.mock.calls[0][1]?.params).toEqual({ runId: "run-a" });
+        const report = document.querySelector('[aria-label="分镜创作版本对比"] table')!;
+        expect(Array.from(report.querySelectorAll("thead th")).map((cell) => cell.textContent)).toEqual(["版本", "v1", "v2", "v3"]);
+        const cells = (label: string) =>
+            Array.from(
+                Array.from(report.querySelectorAll("tbody tr"))
+                    .find((row) => row.querySelector("th")?.textContent === label)!
+                    .querySelectorAll("td"),
+            ).map((cell) => cell.textContent);
+        expect(cells("技能读取成功率")[0]).toBe("75%（3/4）");
+        expect(cells("工具执行成功率")[0]).toBe("未知");
+        expect(cells("结构合规率")[0]).toBe("50%（1/2）");
+        expect(cells("交付核验通过率")[0]).toBe("0%（0/1）");
+        expect(cells("整轮已结积分")).toEqual(["0.125", "未知", "共同参与，未分摊"]);
+        expect(cells("输入 / 输出 Token")).toEqual(["221 / 19", "未知", "共同参与，未分摊"]);
+        expect(cells("需关注")[0]).toBe("样本不足");
+        expect(cells("需关注")[1]).toContain("冲突");
+        request.mockResolvedValue({ scannedRuns: 3, searchCalls: 1, skills: [], unattributedRuns: 0, evaluations: [base] });
+        await act(async () => useUserStore.setState({ user: { ...useUserStore.getState().user!, role: "user" } }));
+        await eventually(() => expect(document.querySelector('[aria-label="分镜创作 评测结果"] table')).not.toBeNull());
+        const summary = document.querySelector('[aria-label="分镜创作 评测结果"] table')!;
+        expect(summary.textContent).toContain("75%（3/4）");
+        expect(summary.textContent).not.toContain("Token");
+        expect(summary.textContent).not.toContain("积分");
+        expect(summary.textContent).not.toContain("版本");
+        expect(summary.textContent).not.toContain("需关注");
+        await render(<SidebarFixture />);
+        expect(document.querySelector('[aria-label="分镜创作版本对比"]')).toBeNull();
+        expect(request).toHaveBeenCalledTimes(2);
+        await click("返回技能库", document);
+        expect(document.querySelector(".canvas-agent-skill-library-categories")).not.toBeNull();
+    } finally {
+        request.mockRestore();
+        setActiveUserScope(previousScope);
+    }
 });
 
 test("原欢迎页选择技能打开技能库，预设仅在主动打开后展示", async () => {
@@ -784,4 +898,43 @@ test("批量结果卡在时间线里展开后可在卡内播放：真实播放�
     // 再点一次收回播放，收起后网格卸载。
     await act(async () => host.querySelector<HTMLButtonElement>(".agent-media-result-open")!.click());
     expect(host.querySelector(".agent-media-result video")).toBeNull();
+});
+
+test("协作状态沿用系统行，明暗主题下仅标出实际委派的职责，不额外创建审批或操作卡", async () => {
+    const { applyAgentEvent } = await import("@/lib/canvas/cloud-agent-events");
+    let messages: CloudAgentChatMessage[] = [];
+    for (const [index, type] of ["subagent_started", "subagent_completed"].entries()) {
+        applyAgentEvent(
+            { runId: "r", eventId: "r:" + index, seq: index + 1, createdAt: "", type, payload: { childId: "hidden-child", role: "visual", title: "颜色核对", text: "已核对色彩", inputTokens: 52, outputTokens: 3 } },
+            (update) => {
+                messages = typeof update === "function" ? update(messages) : update;
+            },
+            noop,
+            noop,
+        );
+    }
+    for (const activeTheme of [canvasThemes.light, canvasThemes.dark]) {
+        await render(conversation({ messages, theme: activeTheme }));
+        expect(host.querySelectorAll(".agent-status-message--system")).toHaveLength(1);
+        expect(host.textContent).toContain("视觉分析");
+        expect(host.textContent).toContain("颜色核对");
+        expect(host.textContent).toContain("已完成");
+        expect(host.textContent).not.toContain("hidden-child");
+        expect(host.textContent).toContain("输入 52 / 输出 3 Token");
+        expect(host.querySelector(".agent-operation-toggle")).toBeNull();
+        expect(liveIndicators()).toHaveLength(0);
+        await render(
+            <AgentPlanBar
+                items={[
+                    { id: "a", status: "doing", role: "visual", delegate: true, title: "对照参考" },
+                    { id: "b", status: "pending", role: "reviewer", title: "预备" },
+                ]}
+                minimized={false}
+                onToggle={noop}
+                theme={activeTheme}
+            />,
+        );
+        expect(host.textContent).toContain("视觉分析");
+        expect(host.textContent).not.toContain("核验助手");
+    }
 });

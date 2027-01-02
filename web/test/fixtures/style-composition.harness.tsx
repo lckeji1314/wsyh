@@ -218,7 +218,21 @@ function savedDraft(styleId: string): DramaDraft {
 }
 async function renderDraft(draft: DramaDraft) {
     client.setQueryData(["drama-draft", useUserStore.getState().user?.id, draft.projectId], draft);
-    spyOn(api, "estimateDrama").mockResolvedValue({ episodes: 1, shots: 6, images: 0, videos: 0, textCalls: 1, minMicrocredits: 0, maxMicrocredits: 0, sampleMicrocredits: 0, priced: false, note: "", durationMinutes: 1 });
+    spyOn(api, "estimateDrama").mockResolvedValue({
+        episodes: 1,
+        shots: 6,
+        images: 0,
+        videos: 0,
+        textCalls: 1,
+        minMicrocredits: 0,
+        maxMicrocredits: 0,
+        sampleMicrocredits: 0,
+        priced: true,
+        quoteStatus: "free",
+        quoteRevision: "free-1",
+        note: "",
+        durationMinutes: 1,
+    });
     await act(async () =>
         root.render(
             <QueryClientProvider client={client}>

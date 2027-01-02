@@ -107,7 +107,13 @@ func RegisterFinanceRoutes(r *gin.RouterGroup, svc *service.Service) {
 	}))
 	r.PATCH("/admin/settings/registration", withUser(svc, func(c *gin.Context, user *model.User) {
 		var req service.RegistrationSettingRequest
-		if !bindFinanceJSON(c, &req, 16<<10) {
+		if err := decodeStrictJSON(c, &req, 16<<10); err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				fail(c, http.StatusRequestEntityTooLarge, errors.New("请求体超过大小限制"))
+			} else {
+				failBind(c, err)
+			}
 			return
 		}
 		setting, err := svc.UpdateRegistrationSetting(user, req)

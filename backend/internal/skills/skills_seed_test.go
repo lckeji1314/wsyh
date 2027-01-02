@@ -92,9 +92,13 @@ func TestInstalledDramaWorkflowUpgradeExposesStudioMethods(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader, err := svc.OpenWritingSkill("studio-reader", workflowID, previous.VersionID)
+	reader, err := svc.OpenWritingSkill("studio-reader", workflowID, "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	oldVersion := reader.VersionID
+	if previous.ReadRef == "" || previous.VersionID != "" {
+		t.Fatalf("expected an opaque version reference: %+v", previous)
 	}
 	selected, err := reader.ReadText(segmentPath)
 	if err != nil || selected != oldSegment {
@@ -103,11 +107,26 @@ func TestInstalledDramaWorkflowUpgradeExposesStudioMethods(t *testing.T) {
 	if err := svc.EnsureBuiltinSkills(); err != nil {
 		t.Fatal(err)
 	}
+	pending, err := svc.repo.PendingSkillUpdateCandidates(workflowID, model.SkillUpdateSourceBuiltin)
+	if err != nil || len(pending) != 1 || pending[0].CurrentVersionID != oldVersion {
+		t.Fatalf("pending workflow update: %+v, %v", pending, err)
+	}
+	before, err := svc.SkillDetail("studio-reader", workflowID)
+	if err != nil || before.ReadRef != previous.ReadRef {
+		t.Fatalf("unreviewed update changed the public skill: %+v, %v", before, err)
+	}
+	admin, err := svc.repo.User("owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ApplySkillUpdateCandidate(admin, &pending[0]); err != nil {
+		t.Fatal(err)
+	}
 	installed, err := svc.AddedSkills("studio-reader")
-	if err != nil || len(installed) != 1 || installed[0].SkillID != workflowID || installed[0].VersionID == previous.VersionID || installed[0].Version == previous.Version {
+	if err != nil || len(installed) != 1 || installed[0].SkillID != workflowID || installed[0].ReadRef == "" || installed[0].ReadRef == previous.ReadRef || installed[0].VersionID != "" {
 		t.Fatalf("installed workflow after upgrade: %+v, %v", installed, err)
 	}
-	version, err := svc.repo.SkillVersion(previous.VersionID)
+	version, err := svc.repo.SkillVersion(oldVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +151,7 @@ func TestInstalledDramaWorkflowUpgradeExposesStudioMethods(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader, err = svc.OpenWritingSkill("studio-reader", workflowID, installed[0].VersionID)
+	reader, err = svc.OpenWritingSkill("studio-reader", workflowID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

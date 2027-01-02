@@ -1,0 +1,11 @@
+.creation-entry-tabs:has(.creation-tool-trigger) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: min(318px, 100%);
+}
+
+.creation-entry-tabs .creation-tool-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+}

@@ -2,7 +2,7 @@ import type { Dispatch, SetStateAction } from "react";
 
 import type { NodeGenerationContext } from "@/components/canvas/canvas-node-generation";
 import type { GenerationTask } from "@/services/api/task-center";
-import type { AiConfig } from "@/stores/use-config-store";
+import type { CanvasGenerationConfig } from "@/lib/canvas/canvas-project-generation";
 import type { StyleExecutionPlan } from "@/lib/canvas/style-profile";
 import type { SkillRuntimeMetadata } from "@/services/skill-runtime";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
@@ -28,7 +28,7 @@ export type CanvasGenerationExecution = CanvasGenerationExecutorDependencies & {
     canvasConnections: CanvasConnection[];
     prompt: string;
     effectivePrompt: string;
-    generationConfig: AiConfig;
+    generationConfig: CanvasGenerationConfig;
     generationContext: NodeGenerationContext;
     controller: AbortController;
     editingTextNode: boolean;

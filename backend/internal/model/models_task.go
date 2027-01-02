@@ -6,7 +6,13 @@ import (
 	"gorm.io/gorm"
 )
 
+func (status TaskStatus) IsTerminal() bool {
+	return status == TaskStatusSucceeded || status == TaskStatusFailed || status == TaskStatusCancelled
+}
+
 type Task struct {
+	// 创建时冻结费用归属。nil 是迁移前的任务，空串表示当时没有关联短剧。
+	DramaBillingProjectID *string `json:"-" gorm:"size:36;index;<-:create"`
 	// Only EnsureCloudAgent sets this after creating the execution in the same
 	// transaction. Ordinary task saves must not reset it from a stale snapshot.
 	AgentExecutionReady          bool                     `json:"-" gorm:"not null;default:false;<-:create"`

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Button, Checkbox, Input, Skeleton } from "antd";
-import { Info, TriangleAlert } from "lucide-react";
+import { Button, Skeleton } from "antd";
+import { Info, Mail, Ticket, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { REFERRAL_CODE_LENGTH, authPageURL, clearReferralCode, formatReferralCodeInput, isValidReferralCode, readReferralCode, safeAuthNext } from "@/lib/auth-entry";
@@ -10,12 +10,14 @@ import { cancelWechatRegistration, completeWechatRegistration, getWechatRegistra
 import { emptyVerification, registrationVerificationRequired, verificationMethods, type VerificationMethod } from "@/services/api/verification";
 import { VerificationFields } from "./verification-fields";
 import { CaptchaCancelledError, useAuthCaptcha } from "./use-auth-captcha";
-import { AuthAgreementDialog, AuthNotice, AuthTabs, useAuthAgreement } from "./auth-form-parts";
+import { useAuthDialogStore } from "@/stores/use-auth-dialog-store";
+import { AuthForm, AuthInput } from "./auth-fields";
+import { AuthAgreement, AuthNotice, AuthTabs, useAuthAgreement } from "./auth-form-parts";
 
 export function WechatRegistrationForm({ settings, settingsFailed, onReloadSettings, next }: { settings: AuthSettings | null; settingsFailed: boolean; onReloadSettings: () => void; next: string }) {
     const { t } = useTranslation();
     const navigate = useNavigate();
-    const agreement = useAuthAgreement(settings);
+    const closeDialog = useAuthDialogStore((state) => state.closeDialog);
     const [info, setInfo] = useState<WechatRegistrationInfo | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
@@ -30,7 +32,7 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
     const normalizedReferralCode = formatReferralCodeInput(referralCode);
     const referralCodeInvalid = Boolean(normalizedReferralCode && !isValidReferralCode(normalizedReferralCode));
     const [accepted, setAccepted] = useState(false);
-    const [agreementOpen, setAgreementOpen] = useState(false);
+    const agreement = useAuthAgreement(settings);
     const required = settings ? registrationVerificationRequired(settings) : true;
     const methods = settings && required ? verificationMethods(settings, "register") : [];
     const method = chosenMethod && methods.includes(chosenMethod) ? chosenMethod : methods[0];
@@ -58,6 +60,7 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
     const cancel = async () => {
         if (submittingRef.current) return;
         if (createdAccount) {
+            closeDialog();
             navigate(authPageURL("login", createdAccount.next), { replace: true });
             return;
         }
@@ -65,6 +68,7 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
         setSubmitting(true);
         try {
             await cancelWechatRegistration();
+            closeDialog();
             navigate(authPageURL("login", next), { replace: true });
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : "退出微信注册失败");
@@ -75,7 +79,15 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
     };
     const submit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
-        if (submittingRef.current || (!createdAccount && (blocked || !info || !accepted || captcha.blocked || captcha.busy))) return;
+        if (submittingRef.current || (!createdAccount && (blocked || !info || captcha.blocked || captcha.busy))) return;
+        if (!createdAccount && !accepted) {
+            setError(t("auth.register.agreeFirst", { title: agreement.title }));
+            return;
+        }
+        if (!createdAccount && required && !verification.ticket) {
+            setError(t("auth.register.needCode"));
+            return;
+        }
         submittingRef.current = true;
         setSubmitting(true);
         setError("");
@@ -89,6 +101,7 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
                 // The registration ticket and captcha proof are consumed; only restore this confirmed account.
                 clearReferralCode();
                 if ("totp" in result) {
+                    closeDialog();
                     navigate(`/login?${new URLSearchParams({ totp: "1", next: safeAuthNext(result.next) })}`, { replace: true });
                     return;
                 }
@@ -96,6 +109,7 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
                 setCreatedAccount(account);
             }
             await restoreLoginSession(account.userId);
+            closeDialog();
             navigate(account.next, { replace: true });
         } catch (cause) {
             if (cause instanceof CaptchaCancelledError) return;
@@ -108,7 +122,7 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
     if (loading) return <Skeleton active paragraph={{ rows: 3 }} />;
     if (createdAccount) {
         return (
-            <form className="auth-form" onSubmit={submit}>
+            <AuthForm className="auth-form" onSubmit={submit}>
                 <AuthNotice icon={<Info className="size-3.5" />} tone="blue">
                     <span ref={recoveryNoticeRef} role="status" tabIndex={-1}>
                         {t("auth.login.registrationSessionPending")}
@@ -125,11 +139,11 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
                 <Button size="large" block disabled={submitting} onClick={() => void cancel()}>
                     {t("auth.register.toLogin")}
                 </Button>
-            </form>
+            </AuthForm>
         );
     }
     return (
-        <form className="auth-form" onSubmit={submit}>
+        <AuthForm className="auth-form" onSubmit={submit}>
             <AuthNotice icon={<Info className="size-3.5" />} tone="blue">
                 {t("auth.wechat.newAccount", { defaultValue: "首次使用微信登录，请完成本站注册。已有账号请先登录，再在个人设置中绑定微信。" })}
             </AuthNotice>
@@ -158,9 +172,11 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
             ) : null}
             {required && method ? <VerificationFields key={method} purpose="register" method={method} value={verification} onChange={setVerification} disabled={submitting} captcha={captcha} /> : null}
             {method !== "email" && method !== "sms_email" ? (
-                <Input
+                <AuthInput
                     size="large"
                     type="email"
+                    prefix={<Mail aria-hidden />}
+                    autoComplete="email"
                     aria-label={t("auth.verification.email")}
                     placeholder={settings?.emailRequired ? t("auth.login.emailRequired") : t("auth.verification.emailPlaceholder")}
                     required={Boolean(settings?.emailRequired)}
@@ -170,8 +186,9 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
                 />
             ) : null}
             <div className="flex flex-col gap-1">
-                <Input
+                <AuthInput
                     size="large"
+                    prefix={<Ticket aria-hidden />}
                     allowClear
                     value={referralCode}
                     maxLength={REFERRAL_CODE_LENGTH}
@@ -189,23 +206,13 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
                 ) : null}
             </div>
             {captcha.widget}
-            {settings && !settingsFailed ? (
-                <div className="auth-agreement-row" data-accepted={accepted ? "true" : "false"}>
-                    <Checkbox checked={accepted} disabled={submitting} onChange={(event) => setAccepted(event.target.checked)}>
-                        {t("auth.register.agree")}
-                    </Checkbox>
-                    <button type="button" className="auth-agreement-link" onClick={() => setAgreementOpen(true)}>
-                        《{agreement.title}》
-                    </button>
-                </div>
-            ) : null}
-            <Button type="primary" htmlType="submit" size="large" block loading={submitting} disabled={blocked || !info || !accepted || (required && !verification.ticket) || captcha.blocked || captcha.busy}>
+            {settings && !settingsFailed ? <AuthAgreement settings={settings} checked={accepted} onChange={setAccepted} disabled={submitting} /> : null}
+            <Button type="primary" htmlType="submit" size="large" block loading={submitting} disabled={blocked || !info || submitting || captcha.blocked || captcha.busy}>
                 {t("auth.wechat.submit", { defaultValue: "完成注册并登录" })}
             </Button>
             <Button size="large" block disabled={submitting} onClick={() => void cancel()}>
                 {t("auth.wechat.existingAccount", { defaultValue: "使用已有账号登录" })}
             </Button>
-            <AuthAgreementDialog open={agreementOpen} title={agreement.title} paragraphs={agreement.paragraphs} onClose={() => setAgreementOpen(false)} />
-        </form>
+        </AuthForm>
     );
 }

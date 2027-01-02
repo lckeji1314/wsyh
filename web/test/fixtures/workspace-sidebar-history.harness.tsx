@@ -84,8 +84,8 @@ mock.module("@/services/api/user-data", () => ({
         if (failPage === options.page) throw new Error("offline");
         const start = (options.page - 1) * options.pageSize;
         const pageProjects = projects.slice(start, start + options.pageSize);
-        if (overlapping && options.page === 2) pageProjects[0] = projects[4];
-        return { projects: pageProjects, page: options.page, pageSize: options.pageSize, total: projects.length, hasMore: options.page < 3 };
+        if (overlapping && options.page === 2) pageProjects[0] = projects[2];
+        return { projects: pageProjects, page: options.page, pageSize: options.pageSize, total: projects.length, hasMore: options.page < 4 };
     },
 }));
 
@@ -208,11 +208,11 @@ afterEach(async () => {
 });
 afterAll(() => dom.happyDOM.abort());
 
-test("两组首屏最多五条，创作对话用视频、图片、Agent 图标并链接到首页", async () => {
+test("两组首屏最多三条，创作对话用视频、图片、Agent 图标并链接到首页", async () => {
     await render();
-    await eventually(() => expect(rows("画布项目")).toHaveLength(5));
-    expect(rows("创作记录")).toHaveLength(5);
-    expect(calls.map(({ page, pageSize }) => [page, pageSize])).toEqual([[1, 5]]);
+    await eventually(() => expect(rows("画布项目")).toHaveLength(3));
+    expect(rows("创作记录")).toHaveLength(3);
+    expect(calls.map(({ page, pageSize }) => [page, pageSize])).toEqual([[1, 3]]);
     expect(calls[0].signal).toBeInstanceOf(AbortSignal);
     expect([...section("创作记录").querySelectorAll('.workspace-history-thumb[role="img"]')].slice(0, 3).map((node) => node.getAttribute("aria-label"))).toEqual(["视频", "图片", "Agent"]);
     await act(async () => section("创作记录").querySelectorAll<HTMLAnchorElement>("li a")[1].click());
@@ -220,54 +220,56 @@ test("两组首屏最多五条，创作对话用视频、图片、Agent 图标�
     expect(navigated).toBe(1);
 });
 
-test("每次追加五条，末页停止，收起后重新展开复用缓存", async () => {
+test("每次追加三条，末页停止，收起后重新展开复用缓存", async () => {
     await render();
-    await eventually(() => expect(rows("画布项目")).toHaveLength(5));
+    await eventually(() => expect(rows("画布项目")).toHaveLength(3));
     await click("加载更多", "创作记录");
-    expect(rows("创作记录")).toHaveLength(10);
+    expect(rows("创作记录")).toHaveLength(6);
     await click("加载更多", "画布项目");
-    await eventually(() => expect(rows("画布项目")).toHaveLength(10));
+    await eventually(() => expect(rows("画布项目")).toHaveLength(6));
+    await click("加载更多", "画布项目");
+    await eventually(() => expect(rows("画布项目")).toHaveLength(9));
     await click("加载更多", "画布项目");
     await eventually(() => expect(rows("画布项目")).toHaveLength(12));
     expect([...section("画布项目").querySelectorAll("button")].some((node) => node.textContent?.includes("加载更多"))).toBe(false);
     await click("收起", "画布项目");
-    expect(rows("画布项目")).toHaveLength(5);
+    expect(rows("画布项目")).toHaveLength(3);
     await click("加载更多", "画布项目");
-    expect(rows("画布项目")).toHaveLength(10);
-    expect(calls.map((call) => call.page)).toEqual([1, 2, 3]);
+    expect(rows("画布项目")).toHaveLength(6);
+    expect(calls.map((call) => call.page)).toEqual([1, 2, 3, 4]);
 });
 
 test("下一页失败保留已加载记录，重试同一页且不重复条目", async () => {
     await render();
-    await eventually(() => expect(rows("画布项目")).toHaveLength(5));
+    await eventually(() => expect(rows("画布项目")).toHaveLength(3));
     failPage = 2;
     await click("加载更多", "画布项目");
     await eventually(() => expect(section("画布项目").querySelector('[role="alert"]')).not.toBeNull());
-    expect(rows("画布项目")).toHaveLength(5);
+    expect(rows("画布项目")).toHaveLength(3);
     failPage = 0;
     overlapping = true;
     await click("重试", "画布项目");
-    await eventually(() => expect(rows("画布项目")).toHaveLength(9));
-    expect(new Set([...rows("画布项目")].map((row) => row.textContent)).size).toBe(9);
+    await eventually(() => expect(rows("画布项目")).toHaveLength(5));
+    expect(new Set([...rows("画布项目")].map((row) => row.textContent)).size).toBe(5);
     expect(calls.map((call) => call.page)).toEqual([1, 2, 2]);
 });
 
 test("加载中禁止重复点击，完成后只追加一页", async () => {
     await render();
-    await eventually(() => expect(rows("画布项目")).toHaveLength(5));
+    await eventually(() => expect(rows("画布项目")).toHaveLength(3));
     holdPage = 2;
     await click("加载更多", "画布项目");
     await eventually(() => expect(button("加载中…", "画布项目").disabled).toBe(true));
     await click("加载中…", "画布项目");
     expect(calls.map((call) => call.page)).toEqual([1, 2]);
     await act(async () => releasePage?.());
-    await eventually(() => expect(rows("画布项目")).toHaveLength(10));
+    await eventually(() => expect(rows("画布项目")).toHaveLength(6));
 });
 
-test("创作中阻止切换和新建，账号切换将两组重置为五条", async () => {
+test("创作中阻止切换和新建，账号切换将两组重置为三条", async () => {
     canSelect = false;
     await render();
-    await eventually(() => expect(rows("画布项目")).toHaveLength(5));
+    await eventually(() => expect(rows("画布项目")).toHaveLength(3));
     const second = section("创作记录").querySelectorAll<HTMLAnchorElement>("li a")[1];
     expect(second.getAttribute("aria-disabled")).toBe("true");
     await act(async () => second.click());
@@ -276,10 +278,10 @@ test("创作中阻止切换和新建，账号切换将两组重置为五条", as
     expect(navigated).toBe(0);
     await click("加载更多", "创作记录");
     await click("加载更多", "画布项目");
-    await eventually(() => expect(rows("画布项目")).toHaveLength(10));
+    await eventually(() => expect(rows("画布项目")).toHaveLength(6));
     await render("user-b");
-    await eventually(() => expect(rows("画布项目")).toHaveLength(5));
-    expect(rows("创作记录")).toHaveLength(5);
+    await eventually(() => expect(rows("画布项目")).toHaveLength(3));
+    expect(rows("创作记录")).toHaveLength(3);
     expect(calls.map((call) => call.page)).toEqual([1, 2, 1]);
 });
 
@@ -288,9 +290,9 @@ test("侧边栏创作记录不渲染对话搜索框，新建对话重置分页�
     expect(section("创作记录").querySelector('input[aria-label="搜索历史对话"]')).toBeNull();
     expect(section("创作记录").querySelector(".workspace-history-search")).toBeNull();
     await click("加载更多", "创作记录");
-    expect(rows("创作记录")).toHaveLength(10);
+    expect(rows("创作记录")).toHaveLength(6);
     await act(async () => section("创作记录").querySelector<HTMLAnchorElement>('a[aria-label="新建对话"]')!.click());
-    expect(rows("创作记录")).toHaveLength(5);
+    expect(rows("创作记录")).toHaveLength(3);
 });
 
 test("对话更多菜单按记录 ID 调用置顶、取消置顶、导出和删除，不触发导航", async () => {
@@ -329,7 +331,7 @@ test("铅笔入口重命名：输入法 Enter 不提交，普通 Enter 提交一
 
 test("画布铅笔入口失焦保存到对应画布，不切换页面", async () => {
     await render();
-    await eventually(() => expect(rows("画布项目")).toHaveLength(5));
+    await eventually(() => expect(rows("画布项目")).toHaveLength(3));
     const input = await startRename("画布项目", 2);
     expect(input.getAttribute("aria-label")).toBe("画布名称");
     await type(input, "重命名画布");
@@ -341,7 +343,7 @@ test("画布铅笔入口失焦保存到对应画布，不切换页面", async ()
 
 test("画布菜单导出与删除使用画布文案，并传递正确 ID", async () => {
     await render();
-    await eventually(() => expect(rows("画布项目")).toHaveLength(5));
+    await eventually(() => expect(rows("画布项目")).toHaveLength(3));
     await menuAction("画布项目", 2, "导出画布");
     expect(exportProject).toHaveBeenCalledWith("canvas-3");
     await menuAction("画布项目", 2, "删除");

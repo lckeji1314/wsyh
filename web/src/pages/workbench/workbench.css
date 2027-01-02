@@ -173,7 +173,7 @@
     height: 28px;
     padding: 0 var(--space-3);
     border: 1px solid var(--wb-line);
-    border-radius: var(--r-full);
+    border-radius: 6px;
     background: transparent;
     color: var(--wb-ink-2);
     font-size: var(--fs-caption);
@@ -234,8 +234,9 @@
     font-weight: 500;
 }
 .wb-badge.is-required {
-    background: color-mix(in srgb, var(--product-accent-orange) 14%, transparent);
-    color: var(--product-accent-orange);
+    border: 1px solid var(--wb-line-strong);
+    background: var(--wb-panel);
+    color: var(--wb-ink);
 }
 .wb-inline-error {
     display: flex;
@@ -276,7 +277,7 @@
 .wb-skeleton-chip {
     width: 76px;
     height: 28px;
-    border-radius: var(--r-full);
+    border-radius: 6px;
 }
 .wb-skeleton-line {
     width: 64%;
@@ -410,38 +411,39 @@
     display: flex;
     flex: 0 0 auto;
     align-items: center;
+    gap: 4px;
 }
 
 /* 场景 */
 .wb-scene-glyph {
-    --wb-tone: var(--wb-ink-2);
     display: grid;
     flex: 0 0 auto;
     place-items: center;
     width: 36px;
     height: 36px;
     overflow: hidden;
+    border: 1px solid var(--wb-line);
     border-radius: var(--r-md);
-    background: color-mix(in srgb, var(--wb-tone) 14%, var(--wb-panel));
-    color: var(--wb-tone);
+    background: var(--wb-muted);
+    color: var(--wb-ink);
 }
 .wb-scene-glyph.is-lg {
-    width: 44px;
-    height: 44px;
-    border-radius: var(--r-lg);
+    width: 40px;
+    height: 40px;
+    border-radius: var(--r-md);
 }
 .wb-scene-glyph.is-sm {
     width: 26px;
     height: 26px;
 }
 .wb-scene-glyph svg {
-    width: 18px;
-    height: 18px;
+    width: 17px;
+    height: 17px;
     stroke-width: 1.75;
 }
 .wb-scene-glyph.is-lg svg {
-    width: 20px;
-    height: 20px;
+    width: 19px;
+    height: 19px;
 }
 .wb-scene-glyph.is-sm svg {
     width: 14px;
@@ -451,24 +453,6 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-}
-.wb-scene-glyph[data-tone="product"] {
-    --wb-tone: var(--product-accent-orange);
-}
-.wb-scene-glyph[data-tone="people"] {
-    --wb-tone: var(--product-accent-violet);
-}
-.wb-scene-glyph[data-tone="scene"] {
-    --wb-tone: var(--product-accent-green);
-}
-.wb-scene-glyph[data-tone="detail"] {
-    --wb-tone: var(--product-accent-cyan);
-}
-.wb-scene-glyph[data-tone="marketing"] {
-    --wb-tone: var(--product-accent-pink);
-}
-.wb-scene-glyph:is([data-tone="video"], [data-tone="creative"]) {
-    --wb-tone: var(--product-accent-blue);
 }
 .wb-scene-current {
     display: grid;
@@ -514,7 +498,7 @@
 }
 .wb-scene-current-switch {
     padding: 4px var(--space-3);
-    border-radius: var(--r-full);
+    border-radius: 6px;
     background: var(--wb-panel);
     color: var(--wb-ink-2);
     font-size: var(--fs-caption);
@@ -695,7 +679,7 @@
     width: 20px;
     height: 20px;
     padding: 0;
-    border-radius: var(--r-full);
+    border-radius: 6px;
     opacity: 0;
     transition:
         opacity var(--wb-motion),
@@ -720,7 +704,7 @@
     gap: 2px;
     height: 20px;
     padding: 0 4px 0 6px;
-    border-radius: var(--r-full);
+    border-radius: 6px;
     font-size: var(--fs-label);
     line-height: 1;
 }
@@ -738,17 +722,19 @@
     width: 72px;
     height: 72px;
     padding: 0;
-    border: 0;
+    border: 1px solid var(--wb-line);
     border-radius: var(--r-md);
-    background: var(--wb-muted);
+    background: var(--wb-panel);
     color: var(--wb-ink-2);
     cursor: pointer;
     transition:
         background-color var(--wb-motion),
+        border-color var(--wb-motion),
         color var(--wb-motion);
 }
 .wb-ref-add:hover:not(:disabled),
 .wb-ref-library:hover:not(:disabled) {
+    border-color: var(--wb-line-strong);
     background: var(--wb-hover);
     color: var(--wb-ink);
 }
@@ -771,36 +757,84 @@
     align-items: center;
     gap: var(--space-3);
     min-width: 0;
-    height: 72px;
-    padding: 0 var(--space-4) 0 var(--space-3);
-    border: 0;
+    height: 68px;
+    padding: 0 var(--space-3);
+    border: 1px dashed var(--wb-line-strong);
     border-radius: var(--r-md);
-    background: var(--wb-muted);
+    background: var(--wb-panel);
     color: inherit;
     text-align: left;
     cursor: pointer;
-    transition: background-color var(--wb-motion);
+    transition:
+        background-color var(--wb-motion),
+        border-color var(--wb-motion);
 }
 .wb-drop:hover {
+    border-color: var(--wb-ink);
     background: var(--wb-hover);
+}
+.wb-ref-row.is-compact-empty {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2);
+}
+.wb-ref-row.is-compact-empty .wb-drop {
+    flex: 1 1 auto;
+    height: 36px;
+    gap: 8px;
+    padding: 0 var(--space-3);
+    border-style: solid;
+    border-color: var(--wb-line);
+}
+.wb-ref-row.is-compact-empty .wb-drop:hover {
+    border-color: var(--wb-line-strong);
+}
+.wb-ref-row.is-compact-empty .wb-drop-icon {
+    width: 22px;
+    height: 22px;
+    border: 0;
+    background: transparent;
+}
+.wb-ref-row.is-compact-empty .wb-drop-icon svg {
+    width: 15px;
+    height: 15px;
+}
+.wb-ref-row.is-compact-empty .wb-ref-library {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: auto;
+    height: 36px;
+    padding: 0 var(--space-3);
+}
+.wb-ref-row.is-compact-empty .wb-ref-library svg {
+    width: 15px;
+    height: 15px;
+}
+.wb-ref-row.is-compact-empty .wb-ref-library small {
+    font-size: var(--fs-ui);
+    font-weight: 500;
 }
 .wb-drop-icon {
     display: grid;
     flex: 0 0 auto;
     place-items: center;
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--wb-line);
     border-radius: var(--r-md);
-    background: var(--wb-panel);
+    background: var(--wb-muted);
     color: var(--wb-ink-2);
 }
 .wb-drop-icon svg {
-    width: 18px;
-    height: 18px;
+    width: 17px;
+    height: 17px;
     stroke-width: 1.75;
 }
 .wb-slot.is-missing .wb-drop-icon {
-    color: var(--product-accent-orange);
+    color: var(--wb-ink);
 }
 .wb-drop-copy {
     display: grid;
@@ -864,16 +898,21 @@
     flex-direction: column;
     min-width: 0;
     padding: var(--space-3) var(--space-3) var(--space-2);
-    border-radius: var(--r-lg);
-    background: var(--wb-muted);
-    box-shadow: inset 0 0 0 1px transparent;
+    border: 1px solid var(--wb-line);
+    border-radius: var(--r-xl, 14px);
+    background: var(--wb-panel);
     transition:
         background-color var(--wb-motion),
+        border-color var(--wb-motion),
         box-shadow var(--wb-motion);
+}
+.wb-prompt:hover:not(:focus-within) {
+    border-color: var(--wb-line-strong);
 }
 .wb-prompt:focus-within {
     background: var(--wb-panel);
-    box-shadow: inset 0 0 0 1px var(--wb-line-strong);
+    border-color: var(--wb-line-strong);
+    box-shadow: 0 0 0 2px var(--control-focus-ring);
 }
 .wb-prompt-editor {
     height: 132px;
@@ -942,7 +981,7 @@
     bottom: -1px;
     left: 0;
     height: 2px;
-    border-radius: var(--r-full);
+    border-radius: 2px;
     background: var(--wb-ink);
     content: "";
 }
@@ -956,14 +995,15 @@
 .wb-composer .creation-model-picker.canvas-composer-model-picker {
     width: 100%;
     min-width: 0;
-    height: 44px;
-    border: 0;
-    border-radius: var(--r-lg);
-    background: var(--wb-muted);
+    height: 38px;
+    border: 1px solid var(--wb-line);
+    border-radius: var(--r-md);
+    background: var(--wb-panel);
     color: var(--wb-ink);
     box-shadow: none;
 }
 .wb-composer .creation-model-picker.canvas-composer-model-picker:is(:hover, [aria-expanded="true"]) {
+    border-color: var(--wb-line-strong);
     background: var(--wb-hover);
 }
 /* 共享尺寸选择器沿用自己的结构，这里只把它的表面 token 对齐到面板。 */
@@ -1007,44 +1047,82 @@
     gap: var(--space-2);
 }
 .wb-series-history {
-    display: flex;
+    display: inline-flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: var(--space-2);
-    padding-block-end: var(--space-3);
 }
 .wb-choice-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
-    gap: var(--space-2);
+    gap: 6px;
+}
+.wb-choice-grid:not(:has(.wb-ratio-icon)):not(.has-caption) {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: unset;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--wb-muted);
+    box-shadow: inset 0 0 0 1px var(--wb-line);
 }
 .wb-choice {
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 5px;
     min-width: 0;
-    min-height: 36px;
+    min-height: 50px;
     padding: 6px var(--space-2);
     border: 0;
     border-radius: var(--r-md);
     background: var(--wb-muted);
+    box-shadow: inset 0 0 0 1px transparent;
     color: var(--wb-ink-2);
-    font-size: var(--fs-caption);
+    font-size: 11.5px;
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
     cursor: pointer;
     transition:
         background-color var(--wb-motion),
+        box-shadow var(--wb-motion),
         color var(--wb-motion);
+}
+.wb-choice-grid:not(:has(.wb-ratio-icon)):not(.has-caption) .wb-choice {
+    min-height: 28px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6.5px;
+    background: transparent;
+    font-size: 12px;
 }
 .wb-choice:hover {
     background: var(--wb-hover);
     color: var(--wb-ink);
 }
+.wb-choice-grid:not(:has(.wb-ratio-icon)):not(.has-caption) .wb-choice:hover {
+    background: transparent;
+}
 .wb-choice.is-active {
     background: var(--wb-selected-bg);
+    box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--wb-ink) 32%, transparent);
     color: var(--wb-selected-fg);
-    box-shadow: inset 0 0 0 1px var(--wb-selected-line);
+    font-weight: 600;
+}
+.wb-choice-grid:not(:has(.wb-ratio-icon)):not(.has-caption) .wb-choice.is-active {
+    background: var(--wb-panel);
+    box-shadow:
+        0 1px 2px rgba(15, 23, 42, 0.08),
+        inset 0 0 0 1px var(--wb-line-strong);
+    color: var(--wb-ink);
+}
+.dark .wb-choice-grid:not(:has(.wb-ratio-icon)):not(.has-caption) .wb-choice.is-active {
+    background: #262934;
+    box-shadow:
+        0 1px 2px rgba(0, 0, 0, 0.36),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 .wb-choice-grid.has-caption .wb-choice {
     min-height: 66px;
@@ -1059,9 +1137,16 @@
 }
 .wb-ratio-icon {
     display: block;
-    border: 1.5px solid currentColor;
+    border: 1.25px solid currentColor;
     border-radius: 3px;
-    opacity: 0.7;
+    opacity: 0.68;
+    transition:
+        opacity var(--wb-motion),
+        background-color var(--wb-motion);
+}
+.wb-choice.is-active .wb-ratio-icon {
+    opacity: 1;
+    background: color-mix(in srgb, currentColor 10%, transparent);
 }
 .wb-switches {
     display: grid;
@@ -1091,38 +1176,52 @@
     font-size: var(--fs-label);
 }
 
-/* 数量：全站“[1][2][3][4▲▼]”四格规范 */
+/* 数量：全站“[1][2][3][4▲▼]”四格凹槽托盘规范 */
 .wb-count {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: var(--space-2);
+    gap: 3px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--wb-muted);
+    box-shadow: inset 0 0 0 1px var(--wb-line);
 }
 .wb-count-cell {
     display: flex;
     align-items: center;
     justify-content: center;
     min-width: 0;
-    height: 36px;
+    height: 28px;
     padding: 0;
     border: 0;
-    border-radius: var(--r-md);
-    background: var(--wb-muted);
-    color: var(--wb-ink);
-    font-size: var(--fs-body);
+    border-radius: 6.5px;
+    background: transparent;
+    color: var(--wb-ink-2);
+    font-size: 12px;
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     cursor: pointer;
     transition:
         background-color var(--wb-motion),
+        box-shadow var(--wb-motion),
         color var(--wb-motion);
 }
 .wb-count-cell:hover {
-    background: var(--wb-hover);
+    color: var(--wb-ink);
 }
 .wb-count-cell.is-active {
-    background: var(--wb-selected-bg);
-    color: var(--wb-selected-fg);
-    box-shadow: inset 0 0 0 1px var(--wb-selected-line);
+    background: var(--wb-panel);
+    box-shadow:
+        0 1px 2px rgba(15, 23, 42, 0.08),
+        inset 0 0 0 1px var(--wb-line-strong);
+    color: var(--wb-ink);
+    font-weight: 600;
+}
+.dark .wb-count-cell.is-active {
+    background: #262934;
+    box-shadow:
+        0 1px 2px rgba(0, 0, 0, 0.36),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 .wb-count-stepper {
     align-items: stretch;
@@ -1410,7 +1509,7 @@
     place-items: center;
     width: 26px;
     height: 26px;
-    border-radius: var(--r-full);
+    border-radius: 6px;
     background: var(--wb-glass);
     color: var(--wb-on-media);
     box-shadow: inset 0 0 0 1px var(--wb-glass-line);
@@ -1478,7 +1577,7 @@
     z-index: 1;
     height: 3px;
     overflow: hidden;
-    border-radius: var(--r-full);
+    border-radius: 2px;
     background: color-mix(in srgb, var(--wb-ink) 10%, transparent);
 }
 .wb-tile-progress > span {
@@ -1535,10 +1634,10 @@
 /* 首次使用时的常用场景入口，与共用空态一起显示。 */
 .wb-empty-scenes {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 232px));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 228px), 272px));
     justify-content: center;
     gap: var(--space-3);
-    width: 100%;
+    width: min(100%, 864px);
 }
 .wb-empty-scene {
     display: grid;
@@ -1546,21 +1645,26 @@
     align-items: center;
     gap: var(--space-3);
     min-width: 0;
-    padding: var(--space-3);
-    border: 0;
-    border-radius: var(--r-lg);
+    padding: 12px 14px;
+    border: 1px solid var(--wb-line);
+    border-radius: var(--r-lg, 12px);
     background: var(--wb-panel);
     color: var(--wb-ink);
     text-align: left;
     cursor: pointer;
-    transition: background-color var(--wb-motion);
+    transition:
+        background-color var(--wb-motion),
+        border-color var(--wb-motion),
+        transform var(--wb-motion);
 }
 .wb-empty-scene:hover {
+    border-color: var(--wb-line-strong);
     background: var(--wb-hover);
+    transform: translateY(-1px);
 }
 .wb-empty-scene-copy {
     display: grid;
-    gap: 2px;
+    gap: 3px;
     min-width: 0;
 }
 .wb-empty-scene-copy strong {
@@ -1571,11 +1675,13 @@
     white-space: nowrap;
 }
 .wb-empty-scene-copy small {
+    display: -webkit-box;
     overflow: hidden;
-    color: var(--wb-ink-3);
-    font-size: var(--fs-label);
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    line-height: 1.45;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
 }
 .wb-empty-scene > svg {
     width: 14px;
@@ -1816,7 +1922,7 @@
     left: var(--space-4);
     height: 26px;
     padding: 0 var(--space-3);
-    border-radius: var(--r-full);
+    border-radius: 6px;
     background: var(--wb-glass);
     color: var(--wb-on-media);
     box-shadow: inset 0 0 0 1px var(--wb-glass-line);
@@ -1833,7 +1939,7 @@
     height: 40px;
     padding: 0;
     border: 0;
-    border-radius: var(--r-full);
+    border-radius: var(--r-md);
     background: var(--wb-glass);
     color: var(--wb-on-media);
     box-shadow: inset 0 0 0 1px var(--wb-glass-line);
@@ -2100,45 +2206,100 @@
     }
 }
 
-:root:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb-preset[aria-pressed="true"], .wb-choice.is-active, .wb-count-cell.is-active, .wb-rail-item.is-active) {
-    border-color: color-mix(in srgb, var(--workspace-accent) 30%, var(--wb-line));
-    background: color-mix(in srgb, var(--workspace-accent) 12%, var(--wb-panel));
-    color: var(--workspace-accent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--workspace-accent) 18%, transparent);
-}
-html.dark:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb-preset[aria-pressed="true"], .wb-choice.is-active, .wb-count-cell.is-active, .wb-rail-item.is-active) {
-    border-color: color-mix(in srgb, var(--workspace-accent) 36%, var(--wb-line));
-    background: color-mix(in srgb, var(--workspace-accent) 18%, var(--wb-panel));
+:root :is(.app-user-workspace, .app-user-overlays) :is(.wb-chip[aria-pressed="true"], .wb-preset[aria-pressed="true"], .wb-choice.is-active, .wb-count-cell.is-active, .wb-rail-item.is-active) {
+    border-color: color-mix(in srgb, var(--wb-ink) 56%, var(--wb-line));
+    background: color-mix(in srgb, var(--wb-ink) 6%, var(--wb-panel));
     color: var(--wb-ink);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--workspace-accent) 24%, transparent);
+    box-shadow: none;
 }
-.wb-prompt:focus-within {
-    box-shadow:
-        inset 0 0 0 1px color-mix(in srgb, #3b82f6 52%, transparent),
-        0 0 0 3px color-mix(in srgb, #3b82f6 12%, transparent);
+html.dark :is(.app-user-workspace, .app-user-overlays) :is(.wb-chip[aria-pressed="true"], .wb-preset[aria-pressed="true"], .wb-choice.is-active, .wb-count-cell.is-active, .wb-rail-item.is-active) {
+    border-color: color-mix(in srgb, var(--wb-ink) 52%, var(--wb-line));
+    background: color-mix(in srgb, var(--wb-ink) 11%, var(--wb-panel));
+    color: var(--wb-ink);
+    box-shadow: none;
 }
 .wb-empty-scene > svg {
-    transition: color var(--user-motion);
+    flex: 0 0 auto;
+    transition:
+        color var(--user-motion),
+        transform var(--user-motion);
 }
 .wb-empty-scene:hover > svg {
     color: var(--user-ink);
+    transform: translate(1.5px, -1.5px);
 }
-/* 电商页共用顶部切换，素材与创作设置分别滚动，作品独占可用空间。 */
+/* 电商页共用顶部切换，主舞台与右侧创作面板采用 T 字建筑分栏，作品视图独占可用空间。 */
 .wb-product-studio {
     grid-template-columns: minmax(0, 1fr) var(--ecs-inspector);
     gap: 0;
+    padding: 0;
+    background: var(--wb-panel);
+}
+.wb-product-studio .wb-product-main {
+    display: flex;
+    flex-direction: column;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--wb-page);
+    padding: var(--space-5);
+}
+.wb-product-studio .wb-product-main:has(.wb-product-preview[data-empty="true"]) {
+    justify-content: center;
+    gap: var(--space-3);
+}
+.wb-product-studio .wb-product-main:has(.wb-product-preview[data-empty="true"]) > .wb-product-materials {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    width: min(100%, 740px);
+    margin-inline: auto;
+    min-height: 0;
+}
+.wb-product-studio .wb-product-main > .wb-product-persona {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
+    width: 100%;
+    padding: 12px 16px;
+    margin-top: var(--space-2);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-xl, 14px);
+    background: var(--user-surface);
+    box-sizing: border-box;
+}
+.wb-product-studio .wb-product-main:has(.wb-product-preview[data-empty="true"]) > .wb-product-persona {
+    width: min(100%, 740px);
+    margin: 0 auto;
+}
+.wb-product-studio .wb-product-main > .wb-product-persona .wb-section-head {
+    flex: 0 0 auto;
+    min-height: 0;
+}
+.wb-product-studio .wb-product-main > .wb-product-persona .ant-select {
+    flex: 1 1 240px;
+    max-width: 340px;
+    min-width: 180px;
 }
 .wb-product-studio .wb-composer {
     border: 0;
-    border-inline-start: var(--ecs-divider);
+    border-left: 1px solid var(--wb-line);
     border-radius: 0;
+    box-shadow: none;
 }
-.wb-product-studio .wb-composer-head,
+.wb-product-studio .wb-composer-head {
+    padding: var(--space-3) var(--ecs-gutter);
+    border-bottom: 1px solid color-mix(in srgb, var(--wb-line) 72%, transparent);
+}
 .wb-product-studio .wb-composer-scroll,
 .wb-product-studio .wb-footer {
     padding-inline: var(--ecs-gutter);
 }
 .wb-product-studio .wb-composer-scroll {
+    padding-bottom: var(--space-5);
     scrollbar-gutter: auto;
 }
 .wb-product-studio .wb-section {
@@ -2147,8 +2308,52 @@ html.dark:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb
 .wb-product-studio[data-works="true"] {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-3) var(--ecs-gutter);
+    gap: 0;
+    padding: 0;
+    background: var(--wb-page);
+}
+.wb-product-studio[data-works="true"] .wb-gallery {
+    border: 0;
+    border-radius: 0;
+    background: var(--wb-page);
+    padding: 0;
+    box-shadow: none;
+}
+.ecommerce-mode-panel :is(.wb-chip[aria-pressed="true"], .wb-preset[aria-pressed="true"], .wb-choice.is-active, .wb-count-cell.is-active, .wb-rail-item.is-active, .wb-product-strip button[aria-pressed="true"]) {
+    border-color: color-mix(in srgb, var(--wb-ink) 56%, var(--wb-line));
+    background: color-mix(in srgb, var(--wb-ink) 6%, var(--wb-panel));
+    color: var(--wb-ink);
+    box-shadow: none;
+}
+html.dark .ecommerce-mode-panel :is(.wb-chip[aria-pressed="true"], .wb-preset[aria-pressed="true"], .wb-choice.is-active, .wb-count-cell.is-active, .wb-rail-item.is-active, .wb-product-strip button[aria-pressed="true"]) {
+    border-color: color-mix(in srgb, var(--wb-ink) 52%, var(--wb-line));
+    background: color-mix(in srgb, var(--wb-ink) 11%, var(--wb-panel));
+    color: var(--wb-ink);
+}
+.ecommerce-mode-panel .wb-scene-current {
+    border: 1px solid var(--wb-line);
+    background: color-mix(in srgb, var(--wb-muted) 68%, var(--wb-panel));
+}
+.ecommerce-mode-panel .wb-scene-current:hover {
+    border-color: var(--wb-line-strong);
+    background: var(--wb-hover);
+}
+.ecommerce-mode-panel .wb-footer {
+    background: color-mix(in srgb, var(--wb-muted) 34%, var(--wb-panel));
+}
+.ecommerce-mode-panel .wb-submit.ant-btn-primary:not(:disabled) {
+    min-height: 40px;
+    border-radius: var(--r-md);
+    border-color: var(--button-primary-bg, #18181b);
+    background: var(--button-primary-bg, #18181b);
+    color: var(--button-primary-fg, #ffffff);
+    font-weight: 600;
+    box-shadow: 0 2px 6px rgba(24, 24, 27, 0.16);
+}
+.ecommerce-mode-panel .wb-submit.ant-btn-primary:not(:disabled):hover {
+    border-color: var(--button-primary-hover-bg, #27272a);
+    background: var(--button-primary-hover-bg, #27272a);
+    color: var(--button-primary-fg, #ffffff);
 }
 .wb-product-studio .wb-composer[hidden] {
     display: none;
@@ -2191,6 +2396,10 @@ html.dark:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb
 .wb-product-actions {
     flex-wrap: wrap;
 }
+.wb-product-materials > .wb-product-heading {
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid color-mix(in srgb, var(--wb-line) 72%, transparent);
+}
 .wb-product-import {
     display: flex;
     gap: var(--space-2);
@@ -2200,7 +2409,9 @@ html.dark:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb
     justify-content: flex-start;
 }
 .wb-product-shot {
-    padding: var(--space-2) var(--space-4);
+    padding: 8px 12px;
+    border: 1px solid var(--wb-line);
+    border-radius: var(--r-lg, 10px);
     color: var(--wb-ink-2);
     background: var(--wb-muted);
 }
@@ -2245,46 +2456,147 @@ html.dark:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb
     font-size: var(--fs-caption);
     height: clamp(200px, calc(100dvh - 435px), 640px);
     overflow: hidden;
-    border-radius: var(--r-lg);
+    border: 1px solid color-mix(in srgb, var(--wb-line) 72%, transparent);
+    border-radius: var(--r-xl, 14px);
     text-align: center;
 }
 .wb-product-preview[data-empty="true"] {
-    height: clamp(220px, 32dvh, 360px);
-    border: 1px dashed var(--user-border-strong);
-    border-radius: var(--user-radius-card, var(--r-lg));
+    --wb-slot-corner-color: color-mix(in srgb, var(--user-ink) 20%, transparent);
+    position: relative;
+    width: min(100%, 740px);
+    height: auto;
+    min-height: clamp(232px, 34dvh, 320px);
+    max-height: 360px;
+    margin: 0 auto;
+    border: 1px solid color-mix(in srgb, var(--user-border) 72%, var(--user-border-strong) 28%);
+    border-radius: var(--r-xl, 14px);
     background: var(--user-surface);
-    padding: var(--space-4);
+    padding: clamp(24px, 3.2vw, 36px) var(--space-6);
+    box-shadow: none;
+    box-sizing: border-box;
+    transition:
+        border-color var(--wb-motion),
+        background-color var(--wb-motion);
+}
+.dark .wb-product-preview[data-empty="true"] {
+    background: radial-gradient(92% 72% at 50% 0%, rgb(255 255 255 / 0.042), transparent 66%), var(--user-surface);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+.wb-product-preview[data-empty="true"]::before {
+    content: "";
+    position: absolute;
+    inset: 12px;
+    pointer-events: none;
+    opacity: 0.72;
+    background:
+        linear-gradient(var(--wb-slot-corner-color), var(--wb-slot-corner-color)) left top / 12px 1px no-repeat,
+        linear-gradient(var(--wb-slot-corner-color), var(--wb-slot-corner-color)) left top / 1px 12px no-repeat,
+        linear-gradient(var(--wb-slot-corner-color), var(--wb-slot-corner-color)) right top / 12px 1px no-repeat,
+        linear-gradient(var(--wb-slot-corner-color), var(--wb-slot-corner-color)) right top / 1px 12px no-repeat,
+        linear-gradient(var(--wb-slot-corner-color), var(--wb-slot-corner-color)) left bottom / 12px 1px no-repeat,
+        linear-gradient(var(--wb-slot-corner-color), var(--wb-slot-corner-color)) left bottom / 1px 12px no-repeat,
+        linear-gradient(var(--wb-slot-corner-color), var(--wb-slot-corner-color)) right bottom / 12px 1px no-repeat,
+        linear-gradient(var(--wb-slot-corner-color), var(--wb-slot-corner-color)) right bottom / 1px 12px no-repeat;
+    transition: opacity var(--wb-motion);
+}
+.wb-product-main:has(.wb-product-persona) .wb-product-preview[data-empty="true"] {
+    min-height: clamp(220px, 30dvh, 288px);
+}
+.wb-product-preview[data-empty="true"]:hover {
+    border-color: var(--user-border-strong);
+}
+.wb-product-preview[data-empty="true"]:hover::before {
+    --wb-slot-corner-color: color-mix(in srgb, var(--user-ink) 42%, transparent);
+    opacity: 1;
 }
 .wb-product-empty-card {
-    display: grid;
-    justify-items: center;
-    align-content: center;
-    gap: var(--space-2);
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    max-width: 440px;
     text-align: center;
 }
-.wb-product-empty-card > strong {
-    font-size: var(--fs-heading);
+.wb-product-empty-card .ecs-upload-symbol {
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--user-border) 60%, var(--user-border-strong) 40%);
+    background: var(--user-surface-muted);
+    color: var(--user-ink);
+    box-shadow: none;
+}
+.dark .wb-product-empty-card .ecs-upload-symbol {
+    background: rgb(255 255 255 / 0.045);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+.wb-product-empty-copy {
+    display: grid;
+    gap: 4px;
+    max-width: 38ch;
+}
+.wb-product-empty-copy > strong {
+    font-size: 14px;
     font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.35;
     color: var(--user-ink);
 }
-.wb-product-empty-card > small {
-    font-size: var(--fs-caption);
+.wb-product-empty-copy > small {
+    font-size: 12px;
     color: var(--user-ink-muted);
-    line-height: var(--lh-body);
+    line-height: 1.5;
+}
+.wb-product-empty-roles {
+    margin: 2px 0 0;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--user-ink) 4.5%, transparent);
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--user-ink-muted);
+    white-space: nowrap;
 }
 .wb-product-empty-actions {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-wrap: wrap;
-    gap: var(--space-2);
-    margin-block: var(--space-1);
+    gap: 8px;
+    margin-top: 2px;
 }
 .wb-product-empty-actions .ant-btn {
-    min-height: 36px;
-    padding-inline: var(--space-3);
-    border-radius: var(--r-md);
-    font-size: var(--fs-ui);
+    min-width: 112px;
+    height: 36px;
+    padding-inline: 16px;
+    border-radius: var(--r-md, 8px);
+    font-size: 12.5px;
+    font-weight: 500;
+}
+.wb-product-empty-actions .ant-btn:first-child:not(:disabled) {
+    border-color: transparent;
+    background: var(--button-primary-bg);
+    color: var(--button-primary-fg);
+    box-shadow: var(--button-primary-shadow);
+}
+.wb-product-empty-actions .ant-btn:first-child:hover:not(:disabled) {
+    background: var(--button-primary-hover-bg);
+    color: var(--button-primary-fg);
+}
+.wb-product-empty-actions .ant-btn:not(:first-child):not(:disabled) {
+    border-color: var(--button-secondary-border);
+    background: var(--button-secondary-bg);
+    color: var(--button-secondary-fg);
+    box-shadow: var(--button-secondary-shadow);
+}
+.wb-product-empty-actions .ant-btn:not(:first-child):hover:not(:disabled) {
+    border-color: var(--button-secondary-hover-border);
+    background: var(--button-secondary-hover-bg);
+    color: var(--button-secondary-fg);
 }
 .wb-product-materials :is(img, video) {
     width: 100%;
@@ -2319,6 +2631,9 @@ html.dark:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb
     background: var(--wb-muted);
     cursor: pointer;
     overflow: hidden;
+    transition:
+        border-color var(--wb-motion),
+        box-shadow var(--wb-motion);
 }
 .wb-product-strip button:hover {
     border-color: var(--wb-line-strong);
@@ -2347,23 +2662,28 @@ html.dark:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb
 @container ecs-shell (max-width: 760px) {
     .wb-product-studio[data-works="false"] {
         display: block;
+        padding: var(--space-3) var(--ecs-gutter) var(--ecs-gutter);
+        background: var(--wb-page);
         overflow-y: auto;
         overscroll-behavior: contain;
         scrollbar-width: thin;
     }
     .wb-product-preview {
-        height: clamp(150px, 28dvh, 265px);
+        height: clamp(160px, 28dvh, 265px);
     }
     .wb-product-studio .wb-product-main {
         overflow: visible;
         padding: var(--space-3);
-        margin-bottom: var(--space-2);
+        margin-bottom: var(--space-3);
+        border: 1px solid var(--wb-line);
+        border-radius: var(--r-xl, 14px);
+        background: var(--wb-panel);
     }
     .wb-product-studio .wb-composer {
         height: auto;
         overflow: visible;
-        border-inline-start: 0;
-        border-block-start: var(--ecs-divider);
+        border: 1px solid var(--wb-line);
+        border-radius: var(--r-xl, 14px);
     }
     .wb-product-studio .wb-composer-scroll {
         flex: none;
@@ -2382,7 +2702,10 @@ html.dark:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb
 @media (prefers-reduced-motion: reduce) {
     .wb-shell *,
     .wb-shell *::before,
-    .wb-shell *::after {
+    .wb-shell *::after,
+    .wb-spec-trigger,
+    .wb-spec-trigger svg,
+    .wb-spec-popover-panel * {
         transition: none !important;
         animation: none !important;
     }
@@ -2390,4 +2713,199 @@ html.dark:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb
     .wb-empty-scene > svg {
         transform: none !important;
     }
+}
+
+/* 电商影棚嵌入态：模型与规格收敛为单行摘要触发条 + 340px 规格浮层 */
+.wb-spec-trigger {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    height: 38px;
+    padding: 0 12px;
+    border: 1px solid var(--wb-line);
+    border-radius: var(--r-md, 8px);
+    background: var(--wb-panel);
+    color: var(--wb-ink);
+    font-size: var(--fs-ui);
+    text-align: left;
+    cursor: pointer;
+    transition:
+        border-color var(--wb-motion),
+        background-color var(--wb-motion);
+}
+.wb-spec-trigger:hover,
+.wb-spec-trigger[aria-expanded="true"] {
+    border-color: var(--wb-line-strong);
+    background: var(--wb-hover);
+}
+.wb-spec-trigger:focus-visible {
+    outline: var(--focus-ring-width, 2px) solid var(--control-focus-ring, var(--ring));
+    outline-offset: 2px;
+}
+.wb-spec-trigger.has-issue {
+    border-color: color-mix(in srgb, var(--status-warning) 55%, var(--wb-line));
+}
+.wb-spec-trigger > svg {
+    flex: none;
+    color: var(--wb-ink-2);
+    transition: transform var(--wb-motion);
+}
+.wb-spec-trigger > svg.is-open {
+    transform: rotate(180deg);
+}
+.wb-spec-trigger-label {
+    flex: none;
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+}
+.wb-spec-trigger-summary {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--wb-ink);
+    font-size: var(--fs-ui);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wb-spec-popover.ant-popover {
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+.wb-spec-popover .ant-popover-arrow {
+    display: none;
+}
+.wb-spec-popover .ant-popover-container,
+.wb-spec-popover .ant-popover-inner,
+.wb-spec-popover-surface {
+    overflow: hidden;
+    padding: 0 !important;
+    border: 1px solid var(--user-border) !important;
+    border-radius: var(--r-xl, 14px) !important;
+    background: var(--user-surface-raised, var(--user-surface)) !important;
+    box-shadow:
+        0 4px 14px -2px rgba(15, 23, 42, 0.08),
+        0 18px 40px -10px rgba(15, 23, 42, 0.14) !important;
+}
+.dark .wb-spec-popover .ant-popover-container,
+.dark .wb-spec-popover .ant-popover-inner,
+.dark .wb-spec-popover-surface {
+    border-color: color-mix(in srgb, var(--user-border-strong) 80%, transparent) !important;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.08),
+        0 8px 24px -4px rgba(0, 0, 0, 0.45),
+        0 20px 44px -10px rgba(0, 0, 0, 0.65) !important;
+}
+.wb-spec-popover-content {
+    padding: 0 !important;
+}
+.wb-spec-popover-panel {
+    --wb-page: var(--user-page-bg);
+    --wb-panel: var(--user-surface-raised, var(--user-surface));
+    --wb-muted: var(--user-surface-muted);
+    --wb-hover: var(--user-surface-hover);
+    --wb-line: var(--user-border);
+    --wb-line-strong: var(--user-border-strong);
+    --wb-ink: var(--user-ink);
+    --wb-ink-2: var(--user-ink-muted);
+    --wb-ink-3: var(--user-ink-soft);
+    --wb-selected-bg: var(--control-selected-bg);
+    --wb-selected-fg: var(--control-selected-fg);
+    --wb-selected-line: var(--control-selected-border);
+    --wb-motion: var(--motion-dur-base) var(--motion-ease-out);
+    --media-ink: var(--user-ink);
+    --media-muted: var(--user-ink-muted);
+    --media-tray-bg: var(--user-surface-muted);
+    --media-tray-border: var(--user-border);
+    --media-pill-active-bg: var(--user-surface-raised, var(--user-surface));
+    --media-card-bg: var(--user-surface-muted);
+    --media-card-hover-bg: var(--user-surface-hover);
+    --media-card-active-bg: color-mix(in srgb, var(--user-ink) 7%, var(--user-surface));
+    --media-card-active-stroke: color-mix(in srgb, var(--user-ink) 44%, var(--user-border));
+    --media-divider: var(--user-border);
+    display: grid;
+    gap: 12px;
+    width: min(340px, calc(100vw - 32px));
+    max-height: min(560px, calc(100dvh - 56px));
+    padding: 14px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--user-ink) 18%, transparent) transparent;
+    color: var(--user-ink);
+    box-sizing: border-box;
+}
+.dark .wb-spec-popover-panel {
+    --media-card-active-bg: color-mix(in srgb, var(--user-ink) 12%, var(--user-surface));
+    --media-card-active-stroke: color-mix(in srgb, var(--user-ink) 50%, var(--user-border));
+}
+.wb-spec-popover-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--user-border);
+}
+.wb-spec-popover-head strong {
+    flex: none;
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    font-weight: 600;
+}
+.wb-spec-popover-head span {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wb-spec-popover-panel .image-size-picker {
+    --library-surface: var(--user-surface-muted);
+    --library-surface-hover: var(--user-surface-hover);
+    --library-selected-stroke: color-mix(in srgb, var(--user-ink) 44%, var(--user-border));
+    gap: 8px;
+}
+.wb-spec-popover-panel .image-size-ratios {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+}
+.wb-spec-popover-panel .image-size-ratios button {
+    min-height: 44px;
+    padding: 4px;
+}
+.wb-spec-popover-panel .wb-choice.is-active {
+    border-color: color-mix(in srgb, var(--wb-ink) 52%, var(--wb-line));
+    background: color-mix(in srgb, var(--wb-ink) 7%, var(--wb-panel));
+    color: var(--wb-ink);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-ink) 44%, var(--wb-line));
+}
+.dark .wb-spec-popover-panel .wb-choice.is-active {
+    background: color-mix(in srgb, var(--wb-ink) 12%, var(--wb-panel));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-ink) 48%, var(--wb-line));
+}
+.wb-spec-popover-count {
+    padding-top: 10px;
+    border-top: 1px solid var(--user-border);
+}
+.wb-spec-popover-hint {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--user-ink-soft);
+    font-size: var(--fs-label);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wb-spec-popover-panel .wb-muted-note {
+    margin: 0;
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    line-height: 1.5;
 }

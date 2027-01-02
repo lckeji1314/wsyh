@@ -21,6 +21,8 @@ type cloudAgentMutationInput struct {
 	BeforeJSON         string
 	HasSubmittedTask   bool
 	Preview            *cloudAgentApprovalPreview
+	Scoped             bool
+	LocalUndo          bool
 }
 
 func cloudAgentMutationRecorderForRun(runID string) cloudAgentMutationRecorder {
@@ -40,7 +42,8 @@ type cloudAgentCanvasUndoReceipt struct {
 func cloudAgentUndoReceipt(runID string, input cloudAgentMutationInput) *cloudAgentCanvasUndoReceipt {
 	policy, known := agenttool.Get(input.Operation)
 	if !known || !policy.Write() || policy.Media() || input.HasSubmittedTask ||
-		input.BeforeJSON == "" || len(input.BeforeJSON) > cloudAgentMutationSnapshotLimit ||
+		input.Scoped && !input.LocalUndo ||
+		!input.Scoped && (input.BeforeJSON == "" || len(input.BeforeJSON) > cloudAgentMutationSnapshotLimit) ||
 		input.BeforeSnapshotHash == input.AfterSnapshotHash {
 		return nil
 	}
@@ -69,7 +72,13 @@ func recordCloudAgentCanvasMutation(repo *repository.Repository, input cloudAgen
 		Status:             "applied",
 		CreatedAt:          time.Now().UTC(),
 	}
-	if len(input.BeforeJSON) <= cloudAgentMutationSnapshotLimit {
+	if input.Scoped {
+		// The inverse lives in the bounded server checkpoint. Never place a
+		// patch into BeforeJSON, which is reserved for full canvas snapshots.
+		if !input.LocalUndo {
+			mutation.Status = "not_undoable"
+		}
+	} else if len(input.BeforeJSON) <= cloudAgentMutationSnapshotLimit {
 		mutation.BeforeJSON = input.BeforeJSON
 	} else {
 		mutation.Status = "not_undoable"

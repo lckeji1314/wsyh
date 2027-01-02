@@ -5,8 +5,6 @@ import { useTranslation } from "react-i18next";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { AppModal } from "@/components/ui/product/app-modal";
-import { CanvasDigitalHumanInsert } from "@/components/canvas/canvas-digital-human-insert";
-import { workspaceTeamId } from "@/lib/workspace-routes";
 import { PaginationBar } from "@/components/layout/workspace-page";
 import { type InsertAssetPayload } from "@/components/canvas/asset-picker-modal";
 import { projectCharacterToInsertPayload } from "@/components/canvas/canvas-project-asset-modal";
@@ -30,7 +28,7 @@ export function CanvasCharacterLibraryModal({
     imageTitle?: string;
     audioTitle?: string;
     onClose: () => void;
-    onInsert: (payloads: InsertAssetPayload[], source?: "persona") => Promise<void> | void;
+    onInsert: (payloads: InsertAssetPayload[]) => Promise<void> | void;
 }) {
     const { t } = useTranslation();
     const { message } = App.useApp();
@@ -57,7 +55,9 @@ export function CanvasCharacterLibraryModal({
     });
     const characters = charactersQuery.data?.characters || [];
     const total = charactersQuery.data?.total || 0;
-    const canPack = Boolean(imageResourceId);
+    const hasImage = Boolean(imageResourceId);
+    const hasAudio = Boolean(audioResourceId);
+    const canPack = hasImage || hasAudio;
 
     const insertCharacter = async (asset: ProjectAsset) => {
         await onInsert([projectCharacterToInsertPayload(asset)]);
@@ -65,7 +65,7 @@ export function CanvasCharacterLibraryModal({
     };
 
     const createAndInsert = async () => {
-        const title = name.trim() || imageTitle || t("canvasA.characterNode.unnamed");
+        const title = name.trim() || imageTitle || audioTitle || t("canvasA.characterNode.unnamed");
         setCreating(true);
         try {
             const created = await createCharacter({
@@ -76,7 +76,7 @@ export function CanvasCharacterLibraryModal({
             });
             await insertCharacter(created.asset);
             setName("");
-            message.success(canPack ? t("canvasA.characterLibrary.packed") : t("canvasA.characterLibrary.created"));
+            message.success(hasImage && hasAudio ? t("canvasA.characterLibrary.packed") : hasImage ? t("canvasA.characterLibrary.packedImage") : hasAudio ? t("canvasA.characterLibrary.packedAudio") : t("canvasA.characterLibrary.created"));
         } catch (error) {
             message.error(error instanceof Error ? error.message : t("canvasA.characterLibrary.createFailed"));
         } finally {
@@ -87,12 +87,11 @@ export function CanvasCharacterLibraryModal({
     return (
         <AppModal open={open} title={t("canvasA.characterNode.card")} okButtonProps={{ style: { display: "none" } }} cancelText={t("common.close")} onCancel={onClose} destroyOnHidden width={720}>
             <div className="space-y-4">
-                {open && !workspaceTeamId ? <CanvasDigitalHumanInsert onInsert={onInsert} onClose={onClose} /> : null}
-                <div className="rounded-md border border-border bg-foreground/[.03] p-3">
+                <div className="border-b border-border pb-4">
                     <div className="text-sm font-medium">{t("canvasA.characterLibrary.newCard")}</div>
                     <p className="mt-1 text-xs text-foreground/55">
                         {canPack
-                            ? t(audioResourceId ? "canvasA.characterLibrary.packImageAudio" : "canvasA.characterLibrary.packImage", {
+                            ? t(hasImage && hasAudio ? "canvasA.characterLibrary.packImageAudio" : hasImage ? "canvasA.characterLibrary.packImage" : "canvasA.characterLibrary.packAudio", {
                                   image: imageTitle ? t("canvasA.characterLibrary.quotedTitle", { title: imageTitle }) : "",
                                   audio: audioTitle ? t("canvasA.characterLibrary.quotedTitle", { title: audioTitle }) : "",
                               })
@@ -118,7 +117,15 @@ export function CanvasCharacterLibraryModal({
                         />
                     </div>
                     {charactersQuery.isLoading ? <p className="text-sm text-foreground/45">{t("canvasA.characterLibrary.loading")}</p> : null}
-                    {!charactersQuery.isLoading && !characters.length ? <p className="text-sm text-foreground/45">{debouncedKeyword ? t("canvasA.characterLibrary.noMatch") : t("canvasA.characterLibrary.empty")}</p> : null}
+                    {charactersQuery.isError ? (
+                        <div role="alert" className="mb-2 flex items-center justify-between gap-2 text-sm text-[var(--status-error)]">
+                            <span>{t("canvasA.characterLibrary.loadFailed")}</span>
+                            <Button size="small" loading={charactersQuery.isFetching} onClick={() => void charactersQuery.refetch()}>
+                                {t("common.retry")}
+                            </Button>
+                        </div>
+                    ) : null}
+                    {!charactersQuery.isLoading && !charactersQuery.isError && !characters.length ? <p className="text-sm text-foreground/45">{debouncedKeyword ? t("canvasA.characterLibrary.noMatch") : t("canvasA.characterLibrary.empty")}</p> : null}
                     <div className="grid grid-cols-2 gap-2">
                         {characters.map((item) => (
                             <button key={item.asset.id} type="button" className="flex min-h-16 items-center gap-3 rounded-md border border-border px-3 py-2 text-left hover:bg-foreground/[.04]" onClick={() => void insertCharacter(item.asset)}>

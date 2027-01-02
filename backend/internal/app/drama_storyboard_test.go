@@ -38,7 +38,8 @@ func TestDramaOversizedWriterDraftKeepsItsEnding(t *testing.T) {
 		}
 	}
 	svc, _ := newDramaTestService(t)
-	project := createTestDramaWithMedia(t, svc, DramaReviewAuto, DramaMediaManual).Project.ID
+	owner := createTestDramaWithMedia(t, svc, DramaReviewAuto, DramaMediaManual).Project
+	project := owner.ID
 	runDramaTicks(t, svc, project, 20)
 	episodes, err := svc.repo.DramaEpisodes(project)
 	if err != nil || len(episodes) == 0 {
@@ -55,8 +56,8 @@ func TestDramaOversizedWriterDraftKeepsItsEnding(t *testing.T) {
 	text := strings.Repeat("字", dramaMaxSegmentPromptRunes) + "最后一句"
 	result, _ := json.Marshal(map[string]string{"text": text})
 	payload, _ := json.Marshal(dramaRevisionPayload{Revision: segment.Revision, Condensed: dramaPromptCondenseAttempts})
-	run := &dramaRun{s: svc}
-	err = run.applySegmentPrompt(&model.DramaJob{ShotID: segment.ID, PayloadJSON: string(payload)}, &model.Task{ResultJSON: string(result)})
+	run := &dramaRun{s: svc, project: &owner}
+	err = run.applySegmentPrompt(&model.DramaJob{ProjectID: project, EpisodeID: segment.EpisodeID, ShotID: segment.ID, Kind: model.DramaJobSegmentPrompt, PayloadJSON: string(payload)}, &model.Task{ResultJSON: string(result)})
 	var issue *dramaTextOutputIssue
 	if !errors.As(err, &issue) || !issue.condenseExhausted {
 		t.Fatalf("oversized draft did not fail explicitly: %v", err)
@@ -79,7 +80,7 @@ func TestDramaRecognizedStoryboardErrorStopsTranscription(t *testing.T) {
 		t.Fatalf("invalid board must stop at the source row: shots=%d error=%q tasks=%v err=%v", len(detail.Shots), detail.Episode.Error, fake.byKind, err)
 	}
 	corrected := "动作\t对白\t旁白\n推门\t甲：我回来了\t—\n窗外落雨\t—\t那天下着雨"
-	if _, err := svc.UpdateDramaChapter("usr-drama", summary.Project.ID, detail.Chapters[0].ID, UpdateDramaChapterRequest{Text: &corrected}); err != nil {
+	if _, err := svc.UpdateDramaChapter("usr-drama", summary.Project.ID, detail.Chapters[0].ID, UpdateDramaChapterRequest{ExpectedUpdatedAt: testDramaChapterStamp(t, svc, summary.Project.ID, detail.Chapters[0].ID), Text: &corrected}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.RescriptDramaEpisode("usr-drama", summary.Project.ID, detail.Episode.ID); err != nil {
@@ -265,7 +266,7 @@ func TestDramaShotScriptEditAndPromptRewrite(t *testing.T) {
 	}
 	camera := "缓慢推近"
 	duration := 4.0
-	if _, err := svc.UpdateDramaShot("usr-drama", project, detail.Shots[0].ID, UpdateDramaShotRequest{Camera: &camera, DurationSeconds: &duration}); err != nil {
+	if _, err := svc.UpdateDramaShot("usr-drama", project, detail.Shots[0].ID, UpdateDramaShotRequest{ExpectedUpdatedAt: testDramaShotStamp(t, svc, project, detail.Shots[0].ID), Camera: &camera, DurationSeconds: &duration}); err != nil {
 		t.Fatal(err)
 	}
 	detail, err = svc.DramaEpisodeDetail("usr-drama", project, episode)
@@ -275,7 +276,7 @@ func TestDramaShotScriptEditAndPromptRewrite(t *testing.T) {
 	if detail.Segments[0].PromptStatus != model.DramaPromptConflict || detail.Shots[0].Camera != camera {
 		t.Fatalf("shot edit must invalidate prompt: %+v", detail)
 	}
-	if _, err := svc.ApproveDramaEpisode("usr-drama", project, episode, ApproveDramaEpisodeRequest{}); err == nil {
+	if _, err := svc.ApproveDramaEpisode("usr-drama", project, episode, testDramaReviewInput(t, svc, "usr-drama", project, episode)); err == nil {
 		t.Fatal("stale prompts cannot be approved")
 	}
 	if _, err := svc.RequestDramaSegmentPrompts("usr-drama", project, episode, GenerateDramaSegmentsRequest{Segments: []int{0}}); err != nil {
@@ -290,7 +291,7 @@ func TestDramaShotScriptEditAndPromptRewrite(t *testing.T) {
 		t.Fatalf("prompt rewrite must remain text-only: %+v", detail.Segments)
 	}
 	tooLong := 100.0
-	if _, err := svc.UpdateDramaShot("usr-drama", project, detail.Shots[0].ID, UpdateDramaShotRequest{DurationSeconds: &tooLong}); err == nil {
+	if _, err := svc.UpdateDramaShot("usr-drama", project, detail.Shots[0].ID, UpdateDramaShotRequest{ExpectedUpdatedAt: testDramaShotStamp(t, svc, project, detail.Shots[0].ID), DurationSeconds: &tooLong}); err == nil {
 		t.Fatal("duration limit")
 	}
 }
@@ -307,6 +308,180 @@ func TestDramaMergeShotNarration(t *testing.T) {
 		if err != nil || shot.Speaker != "" || shot.Dialogue != narration.Dialogue {
 			t.Fatalf("narration reassigned to actor: %+v %v", shot, err)
 		}
+	}
+}
+
+func TestDramaPromptImportDoesNotQueueNewTextWork(t *testing.T) {
+	svc, fake := newDramaTestService(t)
+	project := newDramaMaterialProject(t, svc, "只导入镜头提示词")
+	scene := createDramaMaterial(t, svc, project, "scene", "雨巷")
+	ep := model.DramaEpisode{ID: newID(), ProjectID: project, Number: 1, ShotCount: 3, Stage: model.DramaEpisodeReview}
+	if err := fake.db.Create(&ep).Error; err != nil {
+		t.Fatal(err)
+	}
+	settings := DramaSettings{Models: fakeDramaModels, VideoContinuity: DramaContinuityScene}
+	if err := svc.repo.UpdateDramaProduction(project, map[string]any{"settings_json": encodeDramaSettings(settings)}); err != nil {
+		t.Fatal(err)
+	}
+	var shots []model.DramaShot
+	for i, status := range []string{"", model.DramaMediaQueued, ""} {
+		shots = append(shots, model.DramaShot{ID: newID(), ProjectID: project, EpisodeID: ep.ID, Position: i, SegmentIndex: i, Scene: scene.Name, SceneCastID: scene.ID, DurationMs: 2500})
+		seg := model.DramaSegment{ID: newID(), ProjectID: project, EpisodeID: ep.ID, SegmentIndex: i, PromptStatus: status}
+		if err := fake.db.Create(&seg).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := fake.db.Create(&shots).Error; err != nil {
+		t.Fatal(err)
+	}
+	image := "雨中远景"
+	req := DramaPromptImportRequest{Revision: &ep.Revision, Shots: []DramaPromptImportShot{{ID: shots[0].ID, ExpectedUpdatedAt: shots[0].UpdatedAt, ImagePrompt: &image}}}
+	preview, err := svc.ImportDramaPrompts("usr-drama", project, ep.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Confirmation = preview.Confirmation
+	if _, err := svc.ImportDramaPrompts("usr-drama", project, ep.ID, req); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := svc.repo.PendingDramaSegments(project, nil, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("import left segments eligible for automatic prompt generation: %+v, %v", pending, err)
+	}
+	appearance := "雨后湿润的青石板路"
+	if _, err := svc.UpdateDramaCast("usr-drama", project, scene.ID, UpdateDramaCastRequest{Appearance: &appearance}); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := svc.repo.PendingDramaSegments(project, nil, 10); err != nil || len(pending) != 0 {
+		t.Fatalf("importing cast details reactivated draft segments: %+v, %v", pending, err)
+	}
+}
+
+func TestDramaPromptImportPreviewAndAtomicApply(t *testing.T) {
+	svc, fake := newDramaTestService(t)
+	project := newDramaMaterialProject(t, svc, "资产包提示词")
+	episode := model.DramaEpisode{ID: newID(), ProjectID: project, Number: 1, ShotCount: 4, Stage: model.DramaEpisodeDone, Approved: true, MediaReleased: true, FinalResourceID: fake.resource("usr-drama", "video", "video/mp4")}
+	if err := fake.db.Create(&episode).Error; err != nil {
+		t.Fatal(err)
+	}
+	var shots []model.DramaShot
+	var segments []model.DramaSegment
+	for i, scene := range []string{"街道", "街道", "街道", "教室"} {
+		shots = append(shots, model.DramaShot{ID: newID(), ProjectID: project, EpisodeID: episode.ID, Position: i, SegmentIndex: i, Scene: scene, DurationMs: 3000, ImagePrompt: "旧画面"})
+		segments = append(segments, model.DramaSegment{
+			ID: newID(), ProjectID: project, EpisodeID: episode.ID, SegmentIndex: i, Revision: 7,
+			VideoPromptOverride: "原手写稿", PromptStatus: model.DramaMediaReady, VideoStatus: model.DramaMediaReady,
+			VideoResourceID: fake.resource("usr-drama", "video", "video/mp4"), ReferenceCastIDsJSON: "[]",
+		})
+	}
+	if err := fake.db.Create(&shots).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := fake.db.Create(&segments).Error; err != nil {
+		t.Fatal(err)
+	}
+	image := "雨中的街道"
+	req := DramaPromptImportRequest{
+		Revision: &episode.Revision,
+		Shots:    []DramaPromptImportShot{{ID: shots[0].ID, ExpectedUpdatedAt: shots[0].UpdatedAt, ImagePrompt: &image}},
+		Segments: []DramaPromptImportSegment{
+			{Index: &segments[0].SegmentIndex, ExpectedRevision: &segments[0].Revision, VideoPrompt: "雨中走近"},
+			{Index: &segments[1].SegmentIndex, ExpectedRevision: &segments[1].Revision, VideoPrompt: "推开门"},
+		},
+	}
+	run := func() (*DramaPromptImportResult, error) {
+		return svc.ImportDramaPrompts("usr-drama", project, episode.ID, req)
+	}
+	setMode := func(mode string) {
+		t.Helper()
+		settings := DramaSettings{Models: fakeDramaModels, VideoContinuity: mode, MediaMode: DramaMediaManual}
+		if err := svc.repo.UpdateDramaProduction(project, map[string]any{"settings_json": encodeDramaSettings(settings)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expectConflict := func() {
+		t.Helper()
+		var conflict *AppError
+		if _, err := run(); !errors.As(err, &conflict) || conflict.Status != 409 {
+			t.Fatalf("expected import conflict, got %v", err)
+		}
+	}
+	setMode(DramaContinuityParallel)
+	parallel, err := run()
+	if err != nil || parallel.Applied || len(parallel.Segments) != 4 || parallel.Segments[2].TailChanged {
+		t.Fatalf("parallel preview: %+v %v", parallel, err)
+	}
+	setMode(DramaContinuityScene)
+	req.Confirmation = parallel.Confirmation
+	expectConflict()
+	req.Confirmation = ""
+	queued := model.DramaJob{ID: newID(), ProjectID: project, EpisodeID: episode.ID, ShotID: segments[1].ID, Kind: model.DramaJobSegmentVideo, Status: model.DramaJobQueued}
+	if err := fake.db.Create(&queued).Error; err != nil {
+		t.Fatal(err)
+	}
+	preview, err := run()
+	if err != nil || preview.Confirmation == "" || !preview.Segments[0].Changed || !preview.Segments[0].Manual || !preview.Segments[1].Changed || !preview.Segments[2].TailChanged || preview.Segments[3].TailChanged {
+		t.Fatalf("scene preview: %+v %v", preview, err)
+	}
+	req.Confirmation = preview.Confirmation
+	if err := svc.repo.UpdateDramaSegmentFields(segments[2].ID, map[string]any{"video_prompt_override": "另一窗口的改动", "revision": 8}); err != nil {
+		t.Fatal(err)
+	}
+	expectConflict()
+	before, err := svc.repo.DramaShot(project, shots[0].ID)
+	if err != nil || before.ImagePrompt != "旧画面" {
+		t.Fatalf("preview or stale submission changed a shot: %+v %v", before, err)
+	}
+	req.Confirmation = ""
+	preview, err = run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Confirmation = preview.Confirmation
+	if fake.db.Dialector.Name() == "sqlite" {
+		if err := fake.db.Exec("CREATE TRIGGER fail_import_review BEFORE UPDATE OF history_media_held ON drama_episodes BEGIN SELECT RAISE(ABORT, 'review write failed'); END").Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run(); err == nil {
+			t.Fatal("import succeeded despite failing to hold media")
+		}
+		if err := fake.db.Exec("DROP TRIGGER fail_import_review").Error; err != nil {
+			t.Fatal(err)
+		}
+		versions, err := svc.repo.DramaRevisions(project, model.DramaHistoryBoard, episode.ID)
+		if err != nil || len(versions) != 0 {
+			t.Fatalf("failed import left a version: %+v %v", versions, err)
+		}
+	}
+	applied, err := run()
+	if err != nil || !applied.Applied {
+		t.Fatalf("import: %+v %v", applied, err)
+	}
+	expectConflict()
+	after, err := svc.repo.DramaShot(project, shots[0].ID)
+	if err != nil || after.ImagePrompt != image {
+		t.Fatalf("shot not imported: %+v %v", after, err)
+	}
+	rows, err := svc.repo.DramaSegments(episode.ID)
+	if err != nil || len(rows) != 4 || rows[0].VideoPromptOverride != "雨中走近" || rows[1].VideoPromptOverride != "推开门" || rows[2].VideoPromptOverride != "另一窗口的改动" || !dramaPromptReady(rows[0]) {
+		t.Fatalf("prompt changes: %+v %v", rows, err)
+	}
+	for i, rev := range []int64{8, 8, 9, 7} {
+		if rows[i].Revision != rev || (rows[i].VideoStatus == model.DramaMediaStale) != (i < 3) || rows[i].ReferenceCastIDsJSON != "[]" || rows[i].VideoResourceID != segments[i].VideoResourceID {
+			t.Fatalf("unexpected impact on segment %d: %+v", i, rows[i])
+		}
+	}
+	saved, err := svc.repo.DramaEpisode(project, episode.ID)
+	if err != nil || !saved.FinalStale || saved.Approved || saved.MediaReleased || !saved.HistoryMediaHeld || !saved.RewriteReviewRequired || saved.Revision != episode.Revision+1 {
+		t.Fatalf("missing review barrier: %+v %v", saved, err)
+	}
+	job, err := svc.repo.DramaJob(project, queued.ID)
+	if err != nil || job.Status != model.DramaJobCanceled {
+		t.Fatalf("queued job: %+v %v", job, err)
+	}
+	history, err := svc.repo.DramaRevisions(project, model.DramaHistoryBoard, episode.ID)
+	if err != nil || len(history) != 1 {
+		t.Fatalf("history: %+v %v", history, err)
 	}
 }
 
@@ -510,6 +685,7 @@ func TestDramaShotAssetBindingsKeepSpeakerAndPromptReferences(t *testing.T) {
 		}
 	}
 	update := func(patch UpdateDramaShotRequest) (model.DramaShot, error) {
+		patch.ExpectedUpdatedAt = testDramaShotStamp(t, svc, project, shot.ID)
 		return svc.UpdateDramaShot("usr-drama", project, shot.ID, patch)
 	}
 	for _, patch := range []UpdateDramaShotRequest{
@@ -612,7 +788,7 @@ func TestDramaLatePromptDoesNotOverwriteEditedShot(t *testing.T) {
 	segment := rows[0]
 	shots, _ := svc.repo.DramaShots(episode)
 	dialogue := "新的台词"
-	if _, err := svc.UpdateDramaShot("usr-drama", project, shots[0].ID, UpdateDramaShotRequest{Dialogue: &dialogue}); err != nil {
+	if _, err := svc.UpdateDramaShot("usr-drama", project, shots[0].ID, UpdateDramaShotRequest{ExpectedUpdatedAt: testDramaShotStamp(t, svc, project, shots[0].ID), Dialogue: &dialogue}); err != nil {
 		t.Fatal(err)
 	}
 	text := "第1段视频提示词正文，旧的台词与场面信息。角色动作、机位、环境和声音都已经过时。继续写足长度以便通过基本内容检查。"

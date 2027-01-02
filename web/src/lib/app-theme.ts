@@ -1,8 +1,6 @@
 import type { ThemeConfig } from "antd";
 import { theme as antdTheme } from "antd";
 
-import { getSkinAntOverrides, normalizeSkinID } from "@/lib/skin-themes";
-
 // 主操作、普通选择和开关是不同交互语义，必须各自维护成对的背景/前景色。
 const controlTheme = {
     light: {
@@ -85,53 +83,12 @@ const controlTheme = {
     },
 };
 
-export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): ThemeConfig {
-    const baseColor = dark ? controlTheme.dark : controlTheme.light;
-    const skin = getSkinAntOverrides(skinID, dark ? "dark" : "light");
-    const color = {
-        ...baseColor,
-        solidBg: skin.primary || baseColor.solidBg,
-        solidHoverBg: skin.primaryHover || baseColor.solidHoverBg,
-        solidActiveBg: skin.primaryActive || baseColor.solidActiveBg,
-        solidFg: skin.primaryForeground || baseColor.solidFg,
-        checkBg: skin.primary || baseColor.checkBg,
-        checkHoverBg: skin.primaryHover || baseColor.checkHoverBg,
-        checkActiveBg: skin.primaryActive || baseColor.checkActiveBg,
-        checkFg: skin.primaryForeground || baseColor.checkFg,
-        switchCheckedBg: skin.switchChecked || baseColor.switchCheckedBg,
-        switchCheckedHoverBg: skin.switchCheckedHover || baseColor.switchCheckedHoverBg,
-        switchCheckedHandle: skin.switchCheckedHandle || baseColor.switchCheckedHandle,
-        selectedBg: skin.selected || baseColor.selectedBg,
-        selectedHoverBg: skin.selectedHover || baseColor.selectedHoverBg,
-        selectedActiveBg: skin.selectedActive || baseColor.selectedActiveBg,
-        selectedFg: skin.selectedForeground || baseColor.selectedFg,
-        controlBorder: skin.controlBorder || baseColor.controlBorder,
-        controlFocus: skin.controlFocus || baseColor.controlFocus,
-        menuBg: skin.menuBackground || baseColor.menuBg,
-        menuText: skin.menuForeground || baseColor.menuText,
-        selectActiveBg: skin.selected || baseColor.selectActiveBg,
-        selectSelectedBg: skin.selectedHover || baseColor.selectSelectedBg,
-        selectText: skin.selectedForeground || baseColor.selectText,
-        tableSelectedBg: skin.selected || baseColor.tableSelectedBg,
-        tableSelectedHoverBg: skin.selectedHover || baseColor.tableSelectedHoverBg,
-        controlSurface: skin.controlSurface || baseColor.controlSurface,
-        controlDisabledBg: skin.controlDisabledBackground || baseColor.controlDisabledBg,
-        controlDisabledFg: skin.controlDisabledForeground || baseColor.controlDisabledFg,
-        switchOffBg: skin.switchUnchecked || baseColor.switchOffBg,
-        switchOffHoverBg: skin.switchUncheckedHover || baseColor.switchOffHoverBg,
-        switchOffHandle: skin.switchUncheckedHandle || baseColor.switchOffHandle,
-        success: skin.success || baseColor.success,
-        warning: skin.warning || baseColor.warning,
-        danger: skin.danger || baseColor.danger,
-        dangerHover: skin.dangerHover || baseColor.dangerHover,
-        dangerActive: skin.dangerActive || baseColor.dangerActive,
-        dangerForeground: skin.dangerForeground || baseColor.dangerForeground,
-        info: skin.info || baseColor.info,
-    };
+export function getAntThemeConfig(dark: boolean): ThemeConfig {
+    const color = dark ? controlTheme.dark : controlTheme.light;
     // 浮层背景必须不透明（0.96 会透出下层内容）；与侧栏切换器等自定义浮层的实底背景保持一致
-    const elevatedBackground = skin.elevatedBackground || (dark ? "rgba(31, 31, 32, 1)" : "rgba(255, 255, 255, 1)");
-    const subtleBackground = skin.subtleBackground || (dark ? "rgba(255, 255, 255, 0.055)" : "rgba(17, 17, 17, 0.035)");
-    const interactiveBorder = skin.controlBorder || (dark ? "rgba(255, 255, 255, 0.18)" : "rgba(17, 17, 17, 0.18)");
+    const elevatedBackground = dark ? "rgba(29, 30, 34, 1)" : "rgba(255, 255, 255, 1)";
+    const subtleBackground = dark ? "rgba(255, 255, 255, 0.055)" : "rgba(17, 17, 17, 0.035)";
+    const interactiveBorder = dark ? "rgba(255, 255, 255, 0.18)" : "rgba(17, 17, 17, 0.18)";
     // 信息提示使用独立的浅色/深色表面，不能复用主操作的纯黑/纯白色；
     // 否则 Ant Design 会根据 colorInfo 生成近似纯黑的浅色主题背景，造成文字对比度失效。
     const infoBackground = dark ? "rgba(255, 255, 255, 0.08)" : "rgba(17, 17, 17, 0.045)";
@@ -143,7 +100,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
 
     return {
         algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
-        cssVar: { key: `yingce-${normalizeSkinID(skinID)}-${dark ? "dark" : "light"}` },
+        cssVar: { key: `yingce-${dark ? "dark" : "light"}` },
         token: {
             fontFamily: "var(--font-sans)",
             colorPrimary: color.solidBg,
@@ -151,8 +108,8 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
             colorPrimaryActive: color.solidActiveBg,
             colorPrimaryBg: color.selectedBg,
             colorPrimaryBgHover: color.selectedHoverBg,
-            colorInfoBg: skin.selected || infoBackground,
-            colorInfoBgHover: skin.selectedHover || infoBackgroundHover,
+            colorInfoBg: infoBackground,
+            colorInfoBgHover: infoBackgroundHover,
             colorInfoBorder: infoBorder,
             colorInfoBorderHover: infoBorder,
             colorInfo: infoAccent,
@@ -166,10 +123,6 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
             colorLinkActive: color.solidActiveBg,
             colorTextLightSolid: color.solidFg,
             controlOutlineWidth: 0,
-            colorText: skin.text || undefined,
-            colorTextSecondary: skin.textMuted || undefined,
-            colorIcon: skin.icon || undefined,
-            colorIconHover: skin.iconHover || undefined,
             colorSuccess: color.success,
             colorWarning: color.warning,
             colorError: color.danger,
@@ -179,32 +132,22 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
             colorErrorTextHover: color.dangerHover,
             colorErrorTextActive: color.dangerActive,
             colorBgElevated: elevatedBackground,
-            colorBgContainer: skin.controlSurface || undefined,
             colorBorderSecondary: dark ? "rgba(255, 255, 255, 0.1)" : "rgba(17, 17, 17, 0.09)",
             // 浮层阴影两层：贴边的小阴影交代边缘，大而淡的阴影交代悬浮高度。
-            boxShadowSecondary:
-                skin.shadowStyle === "none"
-                    ? "none"
-                    : skin.shadowStyle === "strong"
-                      ? dark
-                          ? "0 1px 3px rgba(0, 0, 0, 0.5), 0 28px 84px rgba(0, 0, 0, 0.6)"
-                          : "0 1px 3px rgba(15, 23, 42, 0.12), 0 26px 72px rgba(15, 23, 42, 0.2)"
-                      : dark
-                        ? "0 1px 2px rgba(0, 0, 0, 0.4), 0 24px 64px rgba(0, 0, 0, 0.44)"
-                        : "0 1px 2px rgba(15, 23, 42, 0.08), 0 20px 56px rgba(15, 23, 42, 0.12)",
+            boxShadowSecondary: dark ? "0 1px 2px rgba(0, 0, 0, 0.4), 0 24px 64px rgba(0, 0, 0, 0.44)" : "0 1px 2px rgba(15, 23, 42, 0.08), 0 20px 56px rgba(15, 23, 42, 0.12)",
             // 圆角四档 4/8/12/16：控件 8、卡片与浮层 12、弹窗 16、小元素 4。
-            borderRadius: skin.borderRadius || 8,
-            borderRadiusLG: skin.borderRadiusLG || 12,
-            borderRadiusSM: skin.borderRadiusSM || 4,
-            lineWidth: skin.borderWidth || 1,
-            controlHeight: skin.controlHeight || 36,
-            controlHeightLG: skin.controlHeightLarge || 42,
-            controlHeightSM: skin.controlHeightSmall || 30,
+            borderRadius: 8,
+            borderRadiusLG: 12,
+            borderRadiusSM: 4,
+            lineWidth: 1,
+            controlHeight: 36,
+            controlHeightLG: 42,
+            controlHeightSM: 30,
             fontSize: 13,
             fontSizeSM: 12,
-            motionDurationFast: `${Math.max(skin.motionFast ?? 150, 150)}ms`,
-            motionDurationMid: `${skin.motionNormal ?? 180}ms`,
-            motionDurationSlow: `${Math.min(Math.max(skin.motionNormal ?? 180, 240), 250)}ms`,
+            motionDurationFast: "150ms",
+            motionDurationMid: "180ms",
+            motionDurationSlow: "240ms",
         },
         components: {
             // 按钮统一规范见 docs/ui-design-system.md §3.0：三套主题（根 / 用户工作台 / 后台）只在高度上
@@ -215,10 +158,10 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 primaryShadow: "none",
                 dangerShadow: "none",
                 dangerColor: "var(--button-danger-fg)",
-                fontWeight: skin.buttonFontWeight || 500,
-                borderRadius: skin.buttonRadius || skin.borderRadius || 8,
-                borderRadiusSM: skin.buttonRadius || skin.borderRadius || 8,
-                borderRadiusLG: skin.buttonRadius || skin.borderRadius || 8,
+                fontWeight: 500,
+                borderRadius: 8,
+                borderRadiusSM: 8,
+                borderRadiusLG: 8,
                 contentFontSize: 13,
                 contentFontSizeSM: 12,
                 contentFontSizeLG: 14,
@@ -233,15 +176,15 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 colorPrimaryHover: color.solidHoverBg,
                 colorPrimaryActive: color.solidActiveBg,
                 primaryColor: color.solidFg,
-                defaultBg: skin.controlSurface || "var(--button-secondary-bg)",
-                defaultColor: skin.selectedForeground || "var(--button-secondary-fg)",
-                defaultBorderColor: skin.controlBorder || "var(--button-secondary-border)",
-                defaultHoverBg: skin.controlHover || "var(--button-secondary-hover-bg)",
-                defaultHoverColor: skin.selectedForeground || "var(--button-secondary-fg)",
-                defaultHoverBorderColor: skin.controlBorder || "var(--button-secondary-hover-border)",
-                defaultActiveBg: skin.controlActive || "var(--button-secondary-active-bg)",
-                defaultActiveColor: skin.selectedForeground || "var(--button-secondary-fg)",
-                defaultActiveBorderColor: skin.controlBorder || "var(--button-secondary-hover-border)",
+                defaultBg: "var(--button-secondary-bg)",
+                defaultColor: "var(--button-secondary-fg)",
+                defaultBorderColor: "var(--button-secondary-border)",
+                defaultHoverBg: "var(--button-secondary-hover-bg)",
+                defaultHoverColor: "var(--button-secondary-fg)",
+                defaultHoverBorderColor: "var(--button-secondary-hover-border)",
+                defaultActiveBg: "var(--button-secondary-active-bg)",
+                defaultActiveColor: "var(--button-secondary-fg)",
+                defaultActiveBorderColor: "var(--button-secondary-hover-border)",
                 defaultBgDisabled: "var(--button-secondary-bg)",
                 textTextColor: "var(--button-ghost-fg)",
                 textTextHoverColor: "var(--button-ghost-hover-fg)",
@@ -251,18 +194,18 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 colorFill: "var(--button-ghost-active-bg)",
             },
             Input: {
-                borderRadius: skin.inputRadius || 8,
+                borderRadius: 8,
                 paddingInline: 12,
-                activeBg: skin.controlSurface || elevatedBackground,
-                hoverBg: skin.controlHover || elevatedBackground,
+                activeBg: elevatedBackground,
+                hoverBg: elevatedBackground,
                 activeBorderColor: "transparent",
                 hoverBorderColor: "transparent",
                 activeShadow: "none",
             },
             InputNumber: {
-                borderRadius: skin.inputRadius || 8,
-                activeBg: skin.controlSurface || elevatedBackground,
-                hoverBg: skin.controlHover || elevatedBackground,
+                borderRadius: 8,
+                activeBg: elevatedBackground,
+                hoverBg: elevatedBackground,
                 activeBorderColor: "transparent",
                 hoverBorderColor: "transparent",
                 activeShadow: "none",
@@ -283,7 +226,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 controlOutline: color.controlFocus,
             },
             Checkbox: {
-                borderRadiusSM: skin.checkboxRadius || 4,
+                borderRadiusSM: 4,
                 colorBgContainer: color.controlSurface,
                 colorBgContainerDisabled: color.controlDisabledBg,
                 colorBorder: color.controlBorder,
@@ -314,8 +257,8 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 controlOutline: color.controlFocus,
             },
             Menu: {
-                itemBorderRadius: skin.menuRadius || skin.borderRadius || 8,
-                subMenuItemBorderRadius: skin.menuRadius || skin.borderRadius || 8,
+                itemBorderRadius: 8,
+                subMenuItemBorderRadius: 8,
                 itemHeight: 40,
                 itemMarginBlock: 2,
                 itemActiveBg: color.menuBg,
@@ -327,7 +270,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 darkItemSelectedColor: controlTheme.dark.menuText,
             },
             Select: {
-                borderRadius: skin.inputRadius || 8,
+                borderRadius: 8,
                 selectorBg: elevatedBackground,
                 optionHeight: 40,
                 optionPadding: "8px 12px",
@@ -341,10 +284,10 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
             },
             Table: {
                 headerBg: subtleBackground,
-                headerColor: skin.textMuted || (dark ? "rgba(250, 250, 250, 0.62)" : "rgba(23, 23, 23, 0.58)"),
+                headerColor: dark ? "rgba(250, 250, 250, 0.62)" : "rgba(23, 23, 23, 0.58)",
                 headerBorderRadius: 0,
-                rowHoverBg: skin.controlHover || (dark ? "rgba(255, 255, 255, 0.035)" : "rgba(17, 17, 17, 0.025)"),
-                borderColor: skin.controlBorder || (dark ? "rgba(255, 255, 255, 0.08)" : "rgba(17, 17, 17, 0.075)"),
+                rowHoverBg: dark ? "rgba(255, 255, 255, 0.035)" : "rgba(17, 17, 17, 0.025)",
+                borderColor: dark ? "rgba(255, 255, 255, 0.08)" : "rgba(17, 17, 17, 0.075)",
                 cellPaddingBlockMD: 12,
                 cellPaddingInlineMD: 16,
                 rowSelectedBg: color.tableSelectedBg,
@@ -358,9 +301,10 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 itemActiveColorHover: color.solidFg,
             },
             Segmented: {
-                borderRadius: skin.inputRadius || 8,
+                borderRadius: 10,
+                borderRadiusSM: 8,
                 trackBg: subtleBackground,
-                trackPadding: 2,
+                trackPadding: 3,
                 itemColor: color.controlDisabledFg,
                 itemHoverColor: color.selectedFg,
                 itemHoverBg: color.selectedBg,
@@ -369,7 +313,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 itemSelectedColor: color.selectedFg,
             },
             Modal: {
-                borderRadiusLG: skin.overlayRadius || 16,
+                borderRadiusLG: 16,
                 headerBg: "transparent",
                 contentBg: elevatedBackground,
                 footerBg: "transparent",
@@ -389,7 +333,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 gradientToColor: dark ? "rgba(255, 255, 255, 0.11)" : "rgba(15, 23, 42, 0.1)",
             },
             Card: {
-                borderRadiusLG: skin.borderRadiusLG || 12,
+                borderRadiusLG: 12,
                 headerBg: "transparent",
                 headerFontSize: 16,
                 bodyPadding: 16,
@@ -515,17 +459,16 @@ export function getWorkspaceAntThemeConfig(): ThemeConfig {
     };
 }
 
-export function getAdminAntThemeConfig(dark: boolean, skinID: unknown = "classic"): ThemeConfig {
-    const base = getAntThemeConfig(dark, skinID);
-    const skin = getSkinAntOverrides(skinID, dark ? "dark" : "light");
+export function getAdminAntThemeConfig(dark: boolean): ThemeConfig {
+    const base = getAntThemeConfig(dark);
     const mutedForeground = dark ? "rgba(250, 250, 250, 0.58)" : "rgba(23, 23, 23, 0.58)";
 
     return {
         ...base,
         token: {
             ...base.token,
-            borderRadius: skin.borderRadius || 8,
-            borderRadiusLG: skin.borderRadiusLG || 12,
+            borderRadius: 8,
+            borderRadiusLG: 12,
             colorBgContainer: "var(--color-surface)",
             colorBorder: "var(--color-border)",
             fontFamily: "var(--font-sans)",

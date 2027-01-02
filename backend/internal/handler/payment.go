@@ -54,7 +54,7 @@ func RegisterPaymentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		var request service.CreatePaymentOrderRequest
-		if err := c.ShouldBindJSON(&request); err != nil {
+		if err := decodeStrictJSON(c, &request, 16<<10); err != nil {
 			failBind(c, err)
 			return
 		}
@@ -166,7 +166,6 @@ func RegisterPaymentRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"settings": settings})
 	}))
 	admin := r.Group("/admin/payments")
-	registerMembershipRoutes(r, admin, svc)
 	registerPaymentExportRoutes(admin, svc)
 	admin.GET("/settings", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -250,7 +249,7 @@ func RegisterPaymentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		var request service.TopupProductRequest
-		if err := c.ShouldBindJSON(&request); err != nil {
+		if err := decodeStrictJSON(c, &request, 16<<10); err != nil {
 			failBind(c, err)
 			return
 		}
@@ -268,7 +267,7 @@ func RegisterPaymentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		var request service.TopupProductRequest
-		if err := c.ShouldBindJSON(&request); err != nil {
+		if err := decodeStrictJSON(c, &request, 16<<10); err != nil {
 			failBind(c, err)
 			return
 		}

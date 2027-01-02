@@ -104,10 +104,13 @@ func TestCloudAgentPiModelRetriesTruncatedToolArguments(t *testing.T) {
 	if textOptions["thinkingLevel"] != ThinkingLevelOff {
 		t.Fatalf("disabled thinking should be off, got %#v", textOptions["thinkingLevel"])
 	}
+	if err := s.repo.RefundBillingOrder(firstTask.BillingOrderID, "未派发的工具参数纠错"); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Model(&model.Task{}).Where("id = ?", first).Updates(map[string]any{
 		"status":                    model.TaskStatusFailed,
 		"error":                     "Agent 工具参数不是完整 JSON：invalid character '}' after array element",
-		"execution_diagnostic_json": `{"code":"model_truncated_arguments"}`,
+		"execution_diagnostic_json": `{"code":"model_truncated_arguments","submissionOutcome":"not_submitted","retryClass":"correct_input"}`,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

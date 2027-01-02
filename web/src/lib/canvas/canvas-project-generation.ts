@@ -1,4 +1,5 @@
 import { resolvedMediaConfig } from "@/lib/media-settings";
+import { resolveThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
 import { type GenerationTask } from "@/services/api/task-center";
 import { backendProviderConfig, logicalModelIDForConfig, runBackendGenerationTask, type GenerationTaskDependencies } from "@/services/api/generation-task";
 import { configuredModelMatchesCapability, defaultConfig, isRunningHubConfigReady, normalizeModelOptionValue, normalizeRunningHubCapability, type AiConfig, type WorkflowFieldMapping } from "@/stores/use-config-store";
@@ -46,6 +47,15 @@ export function buildVideoDraftUpgradeConfig(config: AiConfig, node: CanvasNodeD
     return resolvedMediaConfig({ ...config, model, taskWorkflowProvider: "model", videoDraftMode: false }, "video");
 }
 
+export type CanvasGenerationConfig = AiConfig & { thinkingLevel?: ThinkingRequest };
+
+function canvasThinkingLevel(config: AiConfig, requested?: ThinkingRequest): ThinkingRequest | undefined {
+    if (!requested) return undefined;
+    const thinking = modelCapabilityConfigFor(config, config.model).text?.thinking;
+    if (!thinking || thinking.mode === "none" || !thinking.levels?.length) return undefined;
+    return requested === "auto" ? requested : resolveThinkingLevel(thinking, requested) || undefined;
+}
+
 export async function runBackendCanvasGenerationTask(
     {
         projectId,
@@ -60,6 +70,8 @@ export async function runBackendCanvasGenerationTask(
         signal,
         metadata,
         onTaskCreated,
+        onTextDelta,
+        thinkingLevel = config.thinkingLevel,
         clientOperationId,
         retryOf,
         attemptGroupId,
@@ -68,7 +80,7 @@ export async function runBackendCanvasGenerationTask(
         nodeId: string;
         mode: CanvasNodeGenerationMode;
         prompt: string;
-        config: AiConfig;
+        config: CanvasGenerationConfig;
         referenceImages?: ReferenceImage[];
         referenceVideos?: ReferenceVideo[];
         referenceAudios?: ReferenceAudio[];
@@ -76,6 +88,8 @@ export async function runBackendCanvasGenerationTask(
         signal?: AbortSignal;
         metadata?: Record<string, unknown>;
         onTaskCreated?: (task: GenerationTask) => void;
+        onTextDelta?: (text: string) => void;
+        thinkingLevel?: ThinkingRequest;
         clientOperationId?: string;
         retryOf?: string;
         attemptGroupId?: string;
@@ -94,6 +108,7 @@ export async function runBackendCanvasGenerationTask(
             metadata.videoDraftReferenceOnly = true;
         }
     }
+    const streamText = mode === "text" && modelCapabilityConfigFor(config, config.model).text?.streaming !== false;
     return runBackendGenerationTask(
         {
             projectId,
@@ -107,6 +122,7 @@ export async function runBackendCanvasGenerationTask(
             signal,
             metadata: { nodeId, ...metadata },
             onTaskUpdate: onTaskCreated,
+            ...(mode === "text" ? { streamText, thinkingLevel: canvasThinkingLevel(config, thinkingLevel), onTextDelta: streamText ? onTextDelta : undefined } : {}),
             clientOperationId,
             retryOf,
             attemptGroupId,
@@ -456,7 +472,7 @@ export function generationWorkflowMetadata(config: AiConfig): Pick<CanvasNodeMet
     };
 }
 
-export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasNodeGenerationMode, requirements?: ModelRequirements, displayOnly = false, referenceImage?: ImageDimensions): AiConfig {
+export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasNodeGenerationMode, requirements?: ModelRequirements, displayOnly = false, referenceImage?: ImageDimensions): CanvasGenerationConfig {
     const generationSpec = node ? readNodeGenerationSpec(node) : undefined;
     const selection = generationSpec?.mode === mode ? generationSpec.modelSelection : undefined;
     const selectedModel = resolveGenerationSelection(config, selection);
@@ -597,6 +613,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
         videoArkPrivateAssetUpload: requestedConfig.videoArkPrivateAssetUpload,
         count: generationDefaults.count || requestedConfig.count,
     };
+    if (mode === "text") return { ...result, thinkingLevel: canvasThinkingLevel(result, node?.metadata?.thinkingLevel) };
     return workflowProvider === "model" ? resolvedMediaConfig(result, mode) : result;
 }
 

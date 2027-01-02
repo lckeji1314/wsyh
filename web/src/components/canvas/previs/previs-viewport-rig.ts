@@ -1,8 +1,9 @@
 // 世界引擎人物模型的骨骼推断、姿态轨道应用与参考材质。纯 three.js 操作，不涉及 React。
 
-import { Bone, Box3, Camera, Color, type Material, Mesh, Object3D, OrthographicCamera, PerspectiveCamera, Quaternion, ShaderMaterial, Vector3 } from "three";
+import { type AnimationClip, type AnimationMixer, Bone, Box3, Camera, Color, LoopOnce, LoopRepeat, type Material, Mesh, Object3D, OrthographicCamera, PerspectiveCamera, Quaternion, ShaderMaterial, Vector3 } from "three";
 import { disposePrevisMaterials } from "@/lib/canvas/previs/previs-resources";
-import { type PrevisHumanoidBone, type PrevisObject, type PrevisQuat, type PrevisRig } from "@/types/previs";
+import { type PrevisHumanoidBone, type PrevisMotionClip, type PrevisObject, type PrevisQuat, type PrevisRig } from "@/types/previs";
+import { previsClipSampleTime } from "@/lib/canvas/previs/previs-shot-tools";
 import { previsPoseBoneDeltas } from "@/lib/canvas/previs/previs-scene";
 import { resolvePrevisBoneRotation } from "@/lib/canvas/previs/previs-animation-semantics";
 
@@ -18,9 +19,9 @@ export function previsFingerGroup(bone: string | null) {
     return match ? `${match[1]}${match[2]}` : null;
 }
 
-export function normalizeModel(root: Object3D, castShadow: boolean, receiveShadow: boolean, preserveMeters = false) {
-    root.updateMatrixWorld(true);
-    const bounds = new Box3().setFromObject(root, true);
+export function normalizeModel(root: Object3D, castShadow: boolean, receiveShadow: boolean, preserveMeters = false, templateBounds?: Box3) {
+    if (!templateBounds) root.updateMatrixWorld(true);
+    const bounds = templateBounds ?? new Box3().setFromObject(root, true);
     const size = bounds.getSize(new Vector3());
     if (bounds.isEmpty() || !size.toArray().every(Number.isFinite)) throw new Error("模型没有有效的空间范围");
     const scale = preserveMeters ? 1 : 2 / Math.max(size.x, size.y, size.z, 0.001);
@@ -39,7 +40,20 @@ export function normalizeModel(root: Object3D, castShadow: boolean, receiveShado
     return size.multiplyScalar(scale).toArray() as [number, number, number];
 }
 
-export function applyActorReferenceMaterial(root: Object3D, baseColor: string) {
+/** setTime 只重置时间，非循环动作到尾帧后的 paused / enabled 也要恢复，才能回拖与逐帧导出。 */
+export function samplePrevisModelAnimation(mixer: AnimationMixer, animation: AnimationClip, motion: PrevisMotionClip, time: number) {
+    const action = mixer.clipAction(animation);
+    const looping = motion.loop && motion.frozenTime === undefined && animation.duration > 0;
+    action.clampWhenFinished = !looping;
+    action
+        .reset()
+        .setLoop(looping ? LoopRepeat : LoopOnce, looping ? Infinity : 1)
+        .play();
+    const sample = previsClipSampleTime(motion, time, animation.duration);
+    mixer.setTime(Number.isFinite(sample) ? Math.max(0, looping ? sample : Math.min(animation.duration, sample)) : 0);
+}
+
+export function applyActorReferenceMaterial(root: Object3D, baseColor: string, sharedOriginals = false) {
     const color = new Color(baseColor);
     const material = new ShaderMaterial({
         uniforms: {
@@ -54,6 +68,7 @@ export function applyActorReferenceMaterial(root: Object3D, baseColor: string) {
         },
         vertexShader: `
             #include <common>
+            #include <morphtarget_pars_vertex>
             #include <skinning_pars_vertex>
 
             varying vec3 vNormal;
@@ -62,10 +77,12 @@ export function applyActorReferenceMaterial(root: Object3D, baseColor: string) {
 
             void main() {
                 #include <beginnormal_vertex>
+                #include <morphnormal_vertex>
                 #include <skinbase_vertex>
                 #include <skinnormal_vertex>
                 #include <defaultnormal_vertex>
                 #include <begin_vertex>
+                #include <morphtarget_vertex>
                 #include <skinning_vertex>
 
                 vNormal = normalize(transformedNormal);
@@ -107,13 +124,14 @@ export function applyActorReferenceMaterial(root: Object3D, baseColor: string) {
     root.traverse((child) => {
         const mesh = child as Mesh;
         if (!mesh.isMesh || mesh.userData.previsNoMaterialOverride) return;
-        if (mesh.material) replaced.push(...(Array.isArray(mesh.material) ? mesh.material : [mesh.material]));
+        if (!sharedOriginals && mesh.material) replaced.push(...(Array.isArray(mesh.material) ? mesh.material : [mesh.material]));
         mesh.material = material;
         mesh.userData.previsActor = true;
         mesh.userData.previsActorMaterial = material;
     });
 
-    disposePrevisMaterials(replaced.filter((item) => item !== material));
+    if (!sharedOriginals) disposePrevisMaterials(replaced.filter((item) => item !== material));
+    return material;
 }
 
 export function updateActorReferenceColor(root: Object3D, baseColor: string) {
@@ -142,6 +160,7 @@ export function inferPrevisRig(root: Object3D, animationNames: string[]): Previs
     root.traverse((child) => {
         if (child instanceof Bone) names.set(normalizeBoneName(child.name), child.name);
     });
+    if (!names.size) return { status: "unmapped", boneMap: {}, animationNames };
     const fingerPatterns = (side: "left" | "right", finger: "thumb" | "index" | "middle" | "ring" | "pinky", segment: 1 | 2 | 3) => [
         new RegExp(`^mixamorig${side}hand${finger}${segment}$`),
         new RegExp(`^${side}hand${finger}${segment}$`),

@@ -3,6 +3,8 @@ package skills
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"slices"
 	"strings"
 	"time"
@@ -11,10 +13,19 @@ import (
 	"yingce/backend/internal/kernel"
 )
 
-// 所有入口都只提供版本、相对路径与检索条件。正文、版本信息和摘要由服务器读取。
+// SkillReadRef 用于识别同一账号、技能及版本，不授予文件权限。
+func SkillReadRef(userID, skillID, versionID string) string {
+	if userID == "" || skillID == "" || versionID == "" {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(userID + "\x00" + skillID + "\x00" + versionID))
+	return base64.RawURLEncoding.EncodeToString(digest[:])
+}
+
 type SkillContextRef struct {
 	SkillID   string `json:"skillId"`
 	VersionID string `json:"versionId,omitempty"`
+	ReadRef   string `json:"readRef,omitempty"`
 	Path      string `json:"path,omitempty"`
 }
 
@@ -23,6 +34,7 @@ type SkillContextRequest struct {
 	Prompt          string            `json:"prompt"`
 	Roots           []SkillContextRef `json:"roots"`
 	MaxContextChars int               `json:"-"` // 仅供内部工序在预留任务正文后收紧技能预算。
+	PublicOnly      bool              `json:"-"`
 }
 
 type SkillContextResult struct {
@@ -33,15 +45,16 @@ type SkillContextResult struct {
 type SkillContextEntry struct {
 	SkillID   string             `json:"skillId"`
 	Name      string             `json:"name"`
-	VersionID string             `json:"versionId"`
-	Version   string             `json:"version"`
+	VersionID string             `json:"versionId,omitempty"`
+	Version   string             `json:"version,omitempty"`
+	ReadRef   string             `json:"readRef,omitempty"`
 	Files     []SkillContextFile `json:"files"`
 }
 
 type SkillContextFile struct {
 	Path      string `json:"path"`
 	Content   string `json:"content"`
-	SHA256    string `json:"sha256"`
+	SHA256    string `json:"sha256,omitempty"`
 	Truncated bool   `json:"truncated"`
 }
 
@@ -106,6 +119,7 @@ const (
 type skillContextLoader struct {
 	s                   *Service
 	userID, profile     string
+	publicOnly          bool
 	terms               map[string]struct{}
 	packages            map[string]*skillContextPackage
 	order               []*skillContextPackage
@@ -118,6 +132,9 @@ type skillContextLoader struct {
 func (l *skillContextLoader) warn(msg string) {
 	if len(l.warnings) >= maxContextWarnings {
 		return
+	}
+	if l.publicOnly {
+		msg, _, _ = strings.Cut(msg, "：")
 	}
 	msg = kernel.TruncateRunes(msg, 200)
 	if !slices.Contains(l.warnings, msg) {
@@ -148,7 +165,7 @@ func (s *Service) ResolveSkillContext(ctx context.Context, userID string, req Sk
 	if len(req.Prompt) > 128<<10 {
 		return nil, kernel.BadAuthRequest("技能检索文本超过 128 KiB")
 	}
-	l := &skillContextLoader{s: s, userID: userID, profile: req.Profile, terms: skillContextTerms(req.Prompt),
+	l := &skillContextLoader{s: s, userID: userID, profile: req.Profile, publicOnly: req.PublicOnly, terms: skillContextTerms(req.Prompt),
 		packages: make(map[string]*skillContextPackage), nodes: make(map[skillContextKey]*skillContextNode), warnings: []string{}}
 	defer l.close()
 	for _, ref := range req.Roots {
@@ -161,6 +178,9 @@ func (s *Service) ResolveSkillContext(ctx context.Context, userID string, req Sk
 			return nil, err
 		}
 		if ref.VersionID != "" && ref.VersionID != pkg.entry.VersionID && ref.VersionID != pkg.current {
+			return nil, writingVersionUnavailable()
+		}
+		if ref.ReadRef != "" && ref.ReadRef != SkillReadRef(userID, id, pkg.entry.VersionID) {
 			return nil, writingVersionUnavailable()
 		}
 		name := strings.TrimSpace(ref.Path)
@@ -195,6 +215,7 @@ func (s *Service) ResolveSkillContext(ctx context.Context, userID string, req Sk
 	result := &SkillContextResult{Entries: []SkillContextEntry{}}
 	for _, pkg := range l.order {
 		if len(pkg.entry.Files) > 0 {
+			pkg.entry.ReadRef = SkillReadRef(userID, pkg.entry.SkillID, pkg.entry.VersionID)
 			result.Entries = append(result.Entries, pkg.entry)
 		}
 	}

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" class="font-sans">
+<html lang="zh-CN" class="font-sans dark">
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -18,7 +18,8 @@
         <meta name="twitter:description" content="万世映画，面向 AI 影视与短剧创作的工作台。" />
         <link rel="canonical" href="/" vite-ignore />
         <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
-        <link rel="icon" href="/logo.webp" />
+        <link rel="icon" href="/logo.webp" media="(prefers-color-scheme: light)" />
+        <link rel="icon" href="/logo-dark.webp" media="(prefers-color-scheme: dark)" />
         <link rel="apple-touch-icon" href="/logo.webp" />
         <!--# endblock -->
         <!--# include virtual="/_home/head" stub="default_meta" -->
@@ -140,12 +141,14 @@
             }
         </style>
         <script>
+            // 与 useThemeStore 保持一致，在浏览器首次绘制前恢复手动选择。
+            var initialTheme = "dark";
             try {
-                var s = JSON.parse(localStorage.getItem("yingce:theme_store") || "{}");
-                var t = s.state && s.state.theme === "dark" ? "dark" : "light";
-                document.documentElement.classList.toggle("dark", t === "dark");
-                document.documentElement.style.colorScheme = t;
+                var savedTheme = JSON.parse(localStorage.getItem("yingce:theme_store") || "{}");
+                if (savedTheme && savedTheme.state && savedTheme.state.theme === "light") initialTheme = "light";
             } catch (e) {}
+            document.documentElement.classList.toggle("dark", initialTheme === "dark");
+            document.documentElement.style.colorScheme = initialTheme;
         </script>
     </head>
     <body class="bg-background text-foreground antialiased">

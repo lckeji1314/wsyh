@@ -28,27 +28,25 @@ type CapabilityImageSize struct {
 }
 
 type CapabilitySpec struct {
-	ImageParameters []protocol.ImageParameter       `json:"imageParameters"`
-	Audio           *protocol.AudioCapabilityConfig `json:"audio,omitempty"`
-	Version         int                             `json:"version"`
-	Capability      string                          `json:"capability"`
-	Operations      []string                        `json:"operations,omitempty"`
-	Inputs          map[string]InputConstraint      `json:"inputs,omitempty"`
-	Options         map[string]OptionConstraint     `json:"options,omitempty"`
-	ImageSize       *CapabilityImageSize            `json:"imageSize,omitempty"`
+	Combinations           []VideoCombination              `json:"combinations,omitempty"`
+	DefaultVideoResolution string                          `json:"defaultVideoResolution,omitempty"`
+	PromptMaxChars         int                             `json:"promptMaxChars,omitempty"`
+	PromptLengthUnit       string                          `json:"promptLengthUnit,omitempty"`
+	RequiredOptions        []string                        `json:"requiredOptions,omitempty"`
+	InstructionsMaxChars   int                             `json:"instructionsMaxChars,omitempty"`
+	LyricsMaxChars         int                             `json:"lyricsMaxChars,omitempty"`
+	ImageParameters        []protocol.ImageParameter       `json:"imageParameters"`
+	Audio                  *protocol.AudioCapabilityConfig `json:"audio,omitempty"`
+	Version                int                             `json:"version"`
+	Capability             string                          `json:"capability"`
+	Operations             []string                        `json:"operations,omitempty"`
+	Inputs                 map[string]InputConstraint      `json:"inputs,omitempty"`
+	Options                map[string]OptionConstraint     `json:"options,omitempty"`
+	ImageSize              *CapabilityImageSize            `json:"imageSize,omitempty"`
 }
 
-type InputConstraint struct {
-	Min int `json:"min"`
-	Max int `json:"max"`
-}
-
-type OptionConstraint struct {
-	Values []any    `json:"values,omitempty"`
-	Min    *float64 `json:"min,omitempty"`
-	Max    *float64 `json:"max,omitempty"`
-	Step   *float64 `json:"step,omitempty"`
-}
+type InputConstraint = protocol.InputConstraint
+type OptionConstraint = protocol.OptionConstraint
 
 type ModelRequestIntent struct {
 	voiceProfileID            string
@@ -340,6 +338,17 @@ func NormalizeCapabilitySpec(spec CapabilitySpec) (CapabilitySpec, error) {
 			return spec, BadAuthRequest(err.Error())
 		}
 	}
+	if spec.Combinations != nil {
+		if spec.Capability != "video" {
+			return spec, BadAuthRequest("只有视频模型可以配置视频供货组合")
+		}
+		if err := validateVideoCombinations(spec.Combinations); err != nil {
+			return spec, err
+		}
+	}
+	if err := validateAudioOptionRules(spec); err != nil {
+		return spec, err
+	}
 	return spec, nil
 }
 
@@ -412,10 +421,17 @@ func MatchCapability(spec CapabilitySpec, intent ModelRequestIntent) CapabilityM
 	if normalizeCapability(intent.Capability) != normalizeCapability(spec.Capability) {
 		addIssue("capability", "capability", "能力类型不匹配")
 	}
-	if spec.Capability == "audio" && spec.Audio != nil && len(intent.AudioParameters) > 0 {
-		if _, err := resolveAudioParameterValues(spec.Audio, intent.AudioParameters); err != nil {
-			addIssue("audio_parameter", "audioParameters", err.Error())
+	if spec.Capability == "audio" {
+		parameters := intent.AudioParameters
+		if spec.Audio != nil && (len(parameters) > 0 || hasAudioRules(spec.Audio)) {
+			resolved, err := resolveAudioParameterValues(spec.Audio, parameters)
+			if err != nil {
+				addIssue("audio_parameter", "audioParameters", err.Error())
+			} else {
+				parameters = resolved
+			}
 		}
+		intent.Options = audioIntentOptions(spec, intent.Options, parameters)
 	}
 	if operation := normalizeCapabilityValue(intent.Operation); operation != "" {
 		if operation == ImageOperationLayeredGeneration && !containsNormalized(spec.Operations, operation) {
@@ -446,11 +462,11 @@ func MatchCapability(spec CapabilitySpec, intent ModelRequestIntent) CapabilityM
 		}
 	}
 	for name, value := range intent.Options {
-		if spec.Capability == "audio" && spec.Audio != nil {
-			continue
-		}
 		canonical := canonicalModelOptionName(spec.Capability, name)
 		constraint, declared := spec.Options[canonical]
+		if spec.Capability == "audio" && spec.Audio != nil && !declared {
+			continue
+		}
 		if choices := modelPriceOptions[canonical]; spec.Capability == "model" && choices != nil {
 			// 3D 价格条件可独立于逻辑模型选项，已声明的限制仍需检查，包括 false。
 			if !containsCapabilityString(choices, normalizedScalar(value)) {
@@ -469,6 +485,17 @@ func MatchCapability(spec CapabilitySpec, intent ModelRequestIntent) CapabilityM
 		}
 		if !matchOptionConstraint(name, constraint, value) {
 			addIssue("option", canonical, "参数 "+capabilityOptionLabel(name)+"超出支持范围", optionConstraintAllowed(constraint))
+		}
+	}
+	if len(spec.Combinations) > 0 && !matchesVideoIntent(spec, intent) {
+		addIssue("combination", "combinations", unavailableVideoCombination)
+	}
+	if spec.Capability == "audio" {
+		if spec.PromptMaxChars > 0 && promptLengthByUnit(intent.Prompt, spec.PromptLengthUnit) > spec.PromptMaxChars {
+			addIssue("option", "prompt", fmt.Sprintf("当前音频模型提示词长度不得超过 %d", spec.PromptMaxChars))
+		}
+		if reason := audioOptionIssue(spec, intent.Options); reason != "" {
+			addIssue("option", "audio", reason)
 		}
 	}
 	return CapabilityMatch{Matched: len(reasons) == 0, Reasons: reasons, Issues: issues}

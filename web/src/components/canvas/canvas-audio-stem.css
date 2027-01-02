@@ -199,10 +199,10 @@
 }
 .audio-stem-task {
     position: absolute;
-    left: 16px;
+    left: max(16px, calc(var(--canvas-workspace-inset, 0px) + 12px));
     bottom: 96px;
     z-index: var(--z-panel-floating);
-    width: min(360px, calc(100% - 32px));
+    width: min(360px, calc(100% - max(32px, calc(var(--canvas-workspace-inset, 0px) + 28px))));
     border: 1px solid var(--border);
     border-radius: var(--r-2xl);
     box-shadow: var(--elevation-overlay);

@@ -1,3 +1,6 @@
+import { canRotateCanvasImage } from "@/lib/canvas/canvas-image-rotation";
+import { useParams } from "react-router";
+import { resourceIdFromStorageKey } from "@/services/api/resources";
 import { lazySurface } from "@/components/ui/lazy-surface";
 import type { CanvasImageAnnotationPayload } from "@/components/canvas/canvas-node-annotation-dialog";
 import type { CanvasImageCropRect } from "@/components/canvas/canvas-node-crop-dialog";
@@ -76,6 +79,8 @@ export function CanvasProjectMediaDialogs({
     onTextEdit,
     config,
 }: CanvasProjectMediaDialogsProps) {
+    const { id: canvasId } = useParams<{ id: string }>();
+    const resourceId = resourceIdFromStorageKey(textEditNode?.metadata?.storageKey);
     return (
         <>
             {cropNode?.metadata?.content ? <CanvasNodeCropDialog dataUrl={cropNode.metadata.content} open onClose={onCloseCrop} onConfirm={(crop) => onCrop(cropNode, crop)} /> : null}
@@ -149,7 +154,17 @@ export function CanvasProjectMediaDialogs({
                     onConfirm={(payload) => onLayerDecomposition(layerDecompositionNode, payload)}
                 />
             ) : null}
-            {textEditNode?.metadata?.content ? <CanvasNodeTextEditDialog dataUrl={textEditNode.metadata.content} open onClose={onCloseTextEdit} onDetect={onDetectText} onConfirm={(payload) => onTextEdit(textEditNode, payload)} /> : null}
+            {textEditNode?.metadata?.content ? (
+                <CanvasNodeTextEditDialog
+                    key={JSON.stringify([canvasId, textEditNode.id, resourceId])}
+                    offline={canvasId && resourceId && canRotateCanvasImage(textEditNode) && textEditNode.metadata.status !== "error" ? { canvasId, resourceId } : undefined}
+                    dataUrl={textEditNode.metadata.content}
+                    open
+                    onClose={onCloseTextEdit}
+                    onDetect={onDetectText}
+                    onConfirm={(payload) => onTextEdit(textEditNode, payload)}
+                />
+            ) : null}
         </>
     );
 }

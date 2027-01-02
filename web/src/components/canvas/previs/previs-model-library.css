@@ -38,6 +38,9 @@
     font-size: var(--fs-label);
     font-variant-numeric: tabular-nums;
 }
+.pv-library__scope {
+    min-width: 104px;
+}
 .pv-library__grid {
     display: grid;
     align-content: start;
@@ -100,6 +103,7 @@
     font-weight: 500;
     text-align: left;
 }
+.pv-library__star,
 .pv-library__film,
 .pv-library__check {
     position: absolute;
@@ -107,10 +111,17 @@
     border-radius: var(--r-full);
     padding: 2px;
 }
+.pv-library__star,
 .pv-library__film {
     left: var(--space-2);
     background: var(--ad-surface);
     color: var(--ad-text);
+}
+.pv-library__star {
+    color: var(--ad-accent);
+}
+.pv-library__film + .pv-library__star {
+    left: calc(var(--space-2) + 18px);
 }
 .pv-library__check {
     right: var(--space-2);
@@ -157,6 +168,17 @@
     position: absolute !important;
     inset: 0;
 }
+.pv-library__stage .pv-library__favorite {
+    position: absolute;
+    z-index: 1;
+    inset: var(--space-2, 8px) var(--space-2, 8px) auto auto;
+    border-radius: var(--r-full);
+}
+.pv-library__favorite[aria-pressed="true"] {
+    color: var(--ad-accent);
+    background: var(--ad-accent-bg);
+    border-color: var(--ad-accent);
+}
 .pv-library__inspect,
 .pv-library__guide {
     position: absolute;
@@ -199,6 +221,25 @@
 .pv-library__info .ant-select {
     min-width: 0;
 }
+.pv-library__replacement {
+    display: grid;
+    gap: var(--space-1);
+    padding-bottom: var(--space-2);
+    border-bottom: var(--stroke-1) solid var(--ad-line);
+}
+.pv-library__replacement summary {
+    cursor: pointer;
+    color: var(--ad-text);
+}
+.pv-library__replacement [role="alert"] {
+    color: var(--ad-text);
+    font-weight: 600;
+}
+.pv-library__replacement ul {
+    list-style: disc;
+    margin: var(--space-1) 0;
+    padding-inline-start: var(--space-4);
+}
 .pv-library + .previs-add-dialog__footer button:disabled {
     opacity: 0.5;
     cursor: not-allowed;
@@ -240,6 +281,18 @@
     }
 }
 @media (max-width: 540px) {
+    .pv-library + .previs-add-dialog__footer .pv-btn {
+        padding-inline: var(--space-2);
+    }
+    .pv-library__types {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: thin;
+    }
+    .pv-library__types > * {
+        flex-shrink: 0;
+        white-space: nowrap;
+    }
     .pv-library__filters {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }

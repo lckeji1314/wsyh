@@ -1,4 +1,6 @@
 import type { AiConfig } from "@/stores/use-config-store";
+import type { TextCapabilityConfig } from "@/lib/model-capabilities";
+import { resolveThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
 import type { BackendToolRequests, GeminiContent, GeminiPart, ResponseApiToolDefinition, ResponseFunctionTool, ResponseInputContent, ResponseInputItem, ResponseInputMessage, ResponseMessageContent, ToolChoice } from "@/services/api/image-contracts";
 
 export function withSystemMessage<T extends ResponseInputMessage>(config: AiConfig, messages: T[]): ResponseInputMessage[] {
@@ -34,7 +36,7 @@ export function toResponseTool(tool: ResponseFunctionTool): ResponseApiToolDefin
 }
 
 export function toClaudeBody(config: AiConfig, messages: ResponseInputMessage[], tools: ResponseFunctionTool[] = []) {
-    const system = [config.systemPrompt.trim(), ...messages.flatMap((message) => !(("type" in message)) && message.role === "system" ? [String(message.content || "")] : [])].filter(Boolean).join("\n\n");
+    const system = [config.systemPrompt.trim(), ...messages.flatMap((message) => (!("type" in message) && message.role === "system" ? [String(message.content || "")] : []))].filter(Boolean).join("\n\n");
     const bodyMessages: Array<Record<string, unknown>> = [];
     for (const message of messages) {
         if ("type" in message) {
@@ -99,6 +101,54 @@ function toChatCompletionContent(content: ResponseMessageContent) {
 
 export function toChatCompletionToolChoice(toolChoice: ToolChoice) {
     return typeof toolChoice === "object" ? { type: "function", function: { name: toolChoice.name } } : toolChoice;
+}
+
+// 插件工具经渠道中转直接发送协议体，不经过任务执行器。写入位置与后端 text_thinking.go 的白名单一致。
+export function withToolThinking(body: Record<string, unknown>, route: "chat" | "responses" | "claude" | "gemini", capability: TextCapabilityConfig | undefined, request?: ThinkingRequest) {
+    const config = capability?.thinking;
+    const level = resolveThinkingLevel(config, request);
+    if (!config || !level) return body;
+    const enabled = level !== "off";
+    const result = { ...body };
+    const { intensity, switch: toggle } = config;
+    if (!enabled && (toggle.kind === "omit" || toggle.kind === "none")) return body;
+    if (route === "chat") {
+        if (toggle.kind === "enable-flag") result.enable_thinking = enabled;
+        if (enabled) delete result.tool_choice;
+    }
+    if ((route === "chat" || route === "claude") && toggle.kind === "thinking-type") {
+        result.thinking = { type: enabled ? toggle.onValue || "enabled" : "disabled" };
+    }
+    const mapped = intensity.values?.[level] || level;
+    if (intensity.kind === "effort" && (enabled || toggle.kind === "effort-none")) {
+        const effort = enabled ? mapped : "none";
+        if (route === "responses") result.reasoning = { effort, ...(enabled && { summary: "auto" }) };
+        if (route === "chat") {
+            if (intensity.field === "reasoning.effort") result.reasoning = { effort };
+            else result.reasoning_effort = effort;
+        }
+        if (route === "claude" && enabled) {
+            result.thinking = { type: "adaptive" };
+            result.output_config = { effort };
+        }
+    } else if (intensity.kind === "budget" && (enabled || toggle.kind === "budget-zero")) {
+        const ratios = { minimal: 0.1, low: 0.2, medium: 0.4, high: 0.6, max: 0.8 };
+        const limit = Number(body.max_tokens) || capability?.maxOutputTokens || 16384;
+        const budget = level === "off" ? 0 : intensity.budgets?.[level] || Math.max(1024, Math.floor(limit * ratios[level]));
+        if (route === "chat") {
+            if (intensity.field === "reasoning.max_tokens") result.reasoning = { max_tokens: budget };
+            else result.thinking_budget = budget;
+        } else if (route === "claude" && enabled) {
+            result.thinking = { type: "enabled", budget_tokens: budget };
+            if (limit <= budget) result.max_tokens = Math.max(budget + 1, Math.min(capability?.maxOutputTokens || Infinity, budget + 1024));
+        } else if (route === "gemini") result.generationConfig = { thinkingConfig: { thinkingBudget: budget } };
+    } else if (enabled && intensity.kind === "gemini-level" && route === "gemini") {
+        result.generationConfig = { thinkingConfig: { thinkingLevel: mapped } };
+    } else if (enabled && intensity.kind === "model-suffix" && typeof body.model === "string") {
+        const suffix = intensity.values?.[level];
+        if (suffix && !body.model.endsWith(suffix)) result.model = body.model + suffix;
+    }
+    return result;
 }
 
 export function buildBackendToolRequests(messages: ResponseInputMessage[], tools: ResponseFunctionTool[], toolChoice: ToolChoice, config?: AiConfig): BackendToolRequests {

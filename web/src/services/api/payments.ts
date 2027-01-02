@@ -25,15 +25,12 @@ export type PaymentMethod = {
 };
 
 export type TopupSaleStrategy = "unlimited" | "periodic" | "inventory" | "timed";
-export type TopupPromotionDisplay = "none" | "amount" | "discount";
-export type TopupCardTheme = "standard" | "popular" | "vip" | "flash";
+export type TopupCardTheme = "standard" | "popular" | "flash" | "vip";
 
 /** credits 发放积分；storage 扩容账号文件容量，storageDurationDays 为 0 表示永久。 */
-export type TopupProductKind = "credits" | "storage" | "membership";
+export type TopupProductKind = "credits" | "storage";
 
 export type TopupProduct = {
-    membershipGroup?: string;
-    membershipDays?: number;
     id: string;
     revision: number;
     name: string;
@@ -41,15 +38,14 @@ export type TopupProduct = {
     /** 售价，单位是 currency 的最小单位（分 / 美分）。 */
     amountFen: number;
     referenceAmountFen: number;
-    promotionDisplay: TopupPromotionDisplay;
     badgeText: string;
-    badgeColor: string;
-    featured: boolean;
     cardTheme?: TopupCardTheme;
+    featured: boolean;
     subtitle?: string;
-    perks?: string[];
+    usageEstimate?: string;
     urgencyText?: string;
     showUnitValue?: boolean;
+    perks?: string[];
     currency: PaymentCurrency;
     creditsMicrocredits: number;
     bonusCreditsMicrocredits: number;
@@ -78,10 +74,6 @@ export type PaymentOrderStatus = "created" | "pending" | "closing" | "closed" | 
 export type PaymentOrder = {
     invoiceStatus?: PaymentInvoiceStatus;
     invoiceDeliveryStatus?: PaymentInvoiceDeliveryStatus;
-    membershipGroup?: string;
-    membershipDays?: number;
-    membershipStartsAt?: string;
-    membershipEndsAt?: string;
     id: string;
     userId?: string;
     merchantOrderNo: string;
@@ -94,7 +86,6 @@ export type PaymentOrder = {
     /** 商品售价快照。 */
     amountFen: number;
     referenceAmountFen: number;
-    promotionDisplay: TopupPromotionDisplay;
     currency: "CNY" | string;
     /** 向渠道实际收取的金额与货币；跨币种时由 exchangeRate（1 USD 兑换的 CNY）换算。 */
     chargeAmountFen: number;
@@ -152,7 +143,7 @@ export function listTopupProducts() {
     return http.get<{ products: TopupProduct[] }>("/payments/products");
 }
 
-export function createPaymentOrder(input: { productId: string; productRevision: number; providerId: string; method?: string; idempotencyKey: string; membershipVersion?: string }) {
+export function createPaymentOrder(input: { productId: string; productRevision: number; providerId: string; method?: string; idempotencyKey: string }) {
     return http.post<{ order: PaymentOrder }>("/payments/orders", input);
 }
 
@@ -215,10 +206,14 @@ export type TopupProductInput = Pick<
     | "kind"
     | "amountFen"
     | "referenceAmountFen"
-    | "promotionDisplay"
     | "badgeText"
-    | "badgeColor"
+    | "cardTheme"
     | "featured"
+    | "subtitle"
+    | "usageEstimate"
+    | "urgencyText"
+    | "showUnitValue"
+    | "perks"
     | "currency"
     | "creditsMicrocredits"
     | "bonusCreditsMicrocredits"
@@ -228,18 +223,12 @@ export type TopupProductInput = Pick<
     | "enabled"
     | "sortOrder"
     | "saleStrategy"
-> & {
-    cardTheme?: TopupCardTheme;
-    subtitle?: string;
-    perks?: string[];
-    urgencyText?: string;
-    showUnitValue?: boolean;
-    periodDays?: number;
-    periodPurchaseLimit?: number;
-    stockTotal?: number;
-    saleStartAt?: string;
-    saleEndAt?: string;
-};
+    | "periodDays"
+    | "periodPurchaseLimit"
+    | "stockTotal"
+    | "saleStartAt"
+    | "saleEndAt"
+>;
 
 export function createAdminTopupProduct(input: TopupProductInput) {
     return http.post<{ product: TopupProduct }>("/admin/payments/products", input);

@@ -1,4 +1,4 @@
-import { observeCanvasGestureActive, takeCanvasViewportUpdateMs } from "./canvas-live-viewport";
+import { observeCanvasGestureActive, pendingCanvasInput, takeCanvasViewportUpdateMs } from "./canvas-live-viewport";
 import { CANVAS_PRESSURE_SETTLE_MS, CANVAS_REFINE_IDLE_MS, CANVAS_RESAMPLE_IDLE_MS } from "./canvas-leafer-viewport";
 import { CanvasRenderGovernor, canvasRenderPolicy, registerCanvasRenderer } from "./canvas-render-motion";
 
@@ -26,6 +26,8 @@ export function startCanvasRenderSession(container: HTMLDivElement, callbacks: R
     let refine = 0;
     let pressure = 0;
     let cpuMs = 0;
+    let lastFrame = 0;
+    let busyUntil = 0;
     let phase: Paint = "paint";
     const starts: Record<Scene, number> = { underlay: 0, overlay: 0 };
     const counters: Record<string, number> = {};
@@ -60,7 +62,11 @@ export function startCanvasRenderSession(container: HTMLDivElement, callbacks: R
     };
     const sample = (time: number) => {
         if (!active || disposed || doc.hidden) return;
-        governor.sample(time, cpuMs + takeCanvasViewportUpdateMs(container), window.devicePixelRatio);
+        const work = cpuMs + takeCanvasViewportUpdateMs(container);
+        // 调档器会丢弃长中断，但在交互中超过一轮重采样时间的帧仍说明主线程可能积压输入。
+        if (work >= CANVAS_RESAMPLE_IDLE_MS || (lastFrame && time - lastFrame >= CANVAS_RESAMPLE_IDLE_MS)) busyUntil = performance.now() + CANVAS_REFINE_IDLE_MS;
+        lastFrame = time;
+        governor.sample(time, work, window.devicePixelRatio);
         cpuMs = 0;
         frame = requestAnimationFrame(sample);
     };
@@ -79,11 +85,21 @@ export function startCanvasRenderSession(container: HTMLDivElement, callbacks: R
         window.clearTimeout(refine);
         window.clearTimeout(pressure);
     };
+    const deferToInput = () => {
+        if (!active) return false;
+        const pending = pendingCanvasInput(container);
+        if (!pending) return false;
+        const now = performance.now();
+        // 待应用矩阵优先。过载滚轮只推迟可选精化，末帧仍由原有提交路径同步显示。
+        if (pending === "wheel" && now >= busyUntil && now - lastFrame < CANVAS_RESAMPLE_IDLE_MS) return false;
+        count("deferredToInput");
+        return true;
+    };
     const scheduleRefine = () => {
         window.clearTimeout(refine);
         refine = window.setTimeout(() => {
             refine = 0;
-            if (disposed || !needsRefine || !visible() || container.dataset.canvasNodeDragging === "true") return;
+            if (disposed || !needsRefine || deferToInput() || container.dataset.canvasNodeDragging === "true" || !visible()) return;
             needsRefine = false;
             count("refineChecks");
             paint("refine", callbacks.refine);
@@ -109,6 +125,7 @@ export function startCanvasRenderSession(container: HTMLDivElement, callbacks: R
         window.clearTimeout(resample);
         window.clearTimeout(pressure);
         governor.breakSequence();
+        lastFrame = busyUntil = 0;
         cpuMs = 0;
         takeCanvasViewportUpdateMs(container);
         if (active) {
@@ -122,6 +139,7 @@ export function startCanvasRenderSession(container: HTMLDivElement, callbacks: R
         stopTimers();
         refine = 0;
         governor.breakSequence();
+        lastFrame = busyUntil = 0;
         if (doc.hidden) return;
         if (active) {
             frame = requestAnimationFrame(sample);
@@ -150,10 +168,11 @@ export function startCanvasRenderSession(container: HTMLDivElement, callbacks: R
             // 每个有效视口变化都重置精化时间，缩放重采和手势结束各自计时。
             needsRefine = true;
             scheduleRefine();
-            if (!resampleScale) return;
+            // 缩放紧接平移时，上一轮倍率的定时器也不能抢在新视口前重绘。
             window.clearTimeout(resample);
+            if (!resampleScale) return;
             resample = window.setTimeout(() => {
-                if (disposed || !active || !visible()) return;
+                if (disposed || !active || deferToInput() || !visible()) return;
                 count("resampleChecks");
                 paint("resample", callbacks.resample);
             }, CANVAS_RESAMPLE_IDLE_MS);

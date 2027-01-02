@@ -77,7 +77,7 @@ func TestDramaDialogueEditSynchronizesWithoutGeneration(t *testing.T) {
 			}
 			beforeRequests := len(fake.requests)
 			next := shot.Dialogue + "这句话我不会收回。"
-			if _, err := svc.UpdateDramaShot("usr-drama", project, shot.ID, UpdateDramaShotRequest{Dialogue: &next}); err != nil {
+			if _, err := svc.UpdateDramaShot("usr-drama", project, shot.ID, UpdateDramaShotRequest{ExpectedUpdatedAt: testDramaShotStamp(t, svc, project, shot.ID), Dialogue: &next}); err != nil {
 				t.Fatal(err)
 			}
 			rows, _ = svc.repo.DramaSegments(episode)
@@ -104,7 +104,7 @@ func TestDramaDialogueEditSynchronizesWithoutGeneration(t *testing.T) {
 			}
 			// A structural edit saves the script but preserves the entire prompt.
 			camera := "极慢推近"
-			if _, err := svc.UpdateDramaShot("usr-drama", project, shot.ID, UpdateDramaShotRequest{Camera: &camera}); err != nil {
+			if _, err := svc.UpdateDramaShot("usr-drama", project, shot.ID, UpdateDramaShotRequest{ExpectedUpdatedAt: testDramaShotStamp(t, svc, project, shot.ID), Camera: &camera}); err != nil {
 				t.Fatal(err)
 			}
 			rows, _ = svc.repo.DramaSegments(episode)

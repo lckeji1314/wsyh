@@ -15,6 +15,7 @@ type cloudAgentDramaEpisodeCreateArgs struct {
 	Title        string `json:"title"`
 	Text         string `json:"text"`
 	SourceFormat string `json:"sourceFormat"`
+	Passthrough  *bool  `json:"passthrough,omitempty"`
 }
 
 func parseCloudAgentDramaEpisodeCreate(call cloudAgentCall) (cloudAgentDramaEpisodeCreateArgs, error) {
@@ -36,6 +37,9 @@ func parseCloudAgentDramaEpisodeCreate(call cloudAgentCall) (cloudAgentDramaEpis
 	}
 	if args.SourceFormat != production.SourceNovel && args.SourceFormat != production.SourceScript && args.SourceFormat != production.SourceStoryboard {
 		return args, cloudAgentFieldError("sourceFormat", "invalid_value", "素材类型仅支持 novel、script 或 storyboard")
+	}
+	if args.Passthrough != nil && args.SourceFormat != production.SourceStoryboard {
+		return args, cloudAgentFieldError("passthrough", "invalid_value", "只有分镜正文可指定原样导入")
 	}
 	return args, nil
 }
@@ -60,6 +64,12 @@ func dramaEpisodeCreatePreview(repo *repository.Repository, userID string, page 
 		title = model.DramaEpisodeDefaultTitle(nextNumber)
 	}
 	format := map[string]string{production.SourceNovel: "小说原文", production.SourceScript: "剧本正文", production.SourceStoryboard: "分镜正文"}[args.SourceFormat]
+	if args.Passthrough != nil && *args.Passthrough {
+		if _, err := production.ParsePassthroughStoryboard(args.Text); err != nil {
+			return cloudAgentApprovalPreview{}, cloudAgentFieldError("text", "invalid_value", err.Error())
+		}
+		format = "分镜表（原样导入）"
+	}
 	summary := fmt.Sprintf("在《%s》中追加第 %d 集《%s》，写入 %d 字%s", target.Project.Name, nextNumber, title, utf8.RuneCountInString(args.Text), format)
 	return cloudAgentApprovalPreview{
 		Kind:        "drama_episode_create",
@@ -99,20 +109,23 @@ func applyCloudAgentDramaEpisodeCreate(repo *repository.Repository, userID strin
 	if err != nil {
 		return nil, err
 	}
-	detail, err := cloudAgentDramaPageService(repo, source).AddDramaEpisode(userID, target.Project.ID, AddDramaEpisodeRequest{Title: args.Title, Text: args.Text, SourceFormat: args.SourceFormat})
+	detail, err := cloudAgentDramaPageService(repo, source).AddDramaEpisode(userID, target.Project.ID, AddDramaEpisodeRequest{Title: args.Title, Text: args.Text, SourceFormat: args.SourceFormat, Passthrough: args.Passthrough})
 	if err != nil {
 		return nil, err
 	}
 	preview.Status = "applied"
 	return map[string]any{
-		"status":        "applied",
-		"projectId":     target.Project.ID,
-		"episodeId":     detail.Episode.ID,
-		"episodeNumber": detail.Episode.Number,
-		"episodeTitle":  detail.Episode.Title,
-		"sourceFormat":  detail.Episode.SourceFormat,
-		"wordCount":     utf8.RuneCountInString(args.Text),
-		"preview":       preview,
+		"status":          "applied",
+		"projectId":       target.Project.ID,
+		"episodeId":       detail.Episode.ID,
+		"episodeNumber":   detail.Episode.Number,
+		"episodeTitle":    detail.Episode.Title,
+		"sourceFormat":    detail.Episode.SourceFormat,
+		"passthrough":     detail.Episode.Passthrough,
+		"episodeRevision": detail.Episode.Revision,
+		"shotCount":       len(detail.Shots),
+		"wordCount":       utf8.RuneCountInString(args.Text),
+		"preview":         preview,
 	}, nil
 }
 

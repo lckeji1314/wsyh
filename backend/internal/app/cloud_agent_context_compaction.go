@@ -137,7 +137,7 @@ func (s *Service) cloudAgentRequestCompaction(run *model.CloudAgentExecution, st
 	}
 	state.ContextCompaction = &cloudAgentContextCompaction{Status: "requested", SourceBytes: sourceBytes, TurnCount: turnCount, Resume: true}
 	state.event(run.ID, "context_compaction_requested", cloudAgentCompactionEventPayload(reading, hasReading, sourceBytes, turnCount))
-	return true, s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+	return true, s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		return cloudAgentSave(current, state)
 	})
 }
@@ -495,7 +495,7 @@ func (s *Service) writeCloudAgentContextCheckpoint(run *model.CloudAgentExecutio
 	if err != nil {
 		return cloudAgentCheckpointFailure("compaction checkpoint history", err)
 	}
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+	return s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		state.ContextCheckpoint = &checkpoint
 		state.TextHistory = history
 		state.HistoryIncludesCurrent = true
@@ -536,6 +536,9 @@ func (s *Service) writeCloudAgentContextCheckpoint(run *model.CloudAgentExecutio
 			payload["reason"] = reason
 		}
 		state.event(run.ID, "context_compacted", payload)
+		if !resume && !keepTerminal && (state.Delivery != nil || len(cloudAgentPendingPlanItems(state.Plan)) > 0 || state.PlanReplanRequired) {
+			state.event(run.ID, "run_completed", agentDeliveryCompletionPayload(state))
+		}
 		return cloudAgentSave(current, state)
 	})
 }

@@ -3,8 +3,10 @@
 // 事件可能重复（断线重连会重放最近一段）也可能乱序到达，因此所有写入都按事件 ID
 // 或工具调用 ID 去重合并（appendUniqueMessage / upsertTextMessage / upsertMediaToolTrace），
 // 而不是简单追加。这里只处理数据，不涉及渲染。
+import { newestProduction } from "./agent-production";
 
-import { agentEventPayload, isAgentEvent, type AgentEvent, type AgentRun } from "@/services/api/agent";
+import { agentDelegationLabel } from "@/lib/canvas/cloud-agent-plan";
+import { agentEventPayload, isAgentEvent, type AgentCollaborationEventPayload, type AgentEvent, type AgentQueueNotice, type AgentRun } from "@/services/api/agent";
 import type { Dispatch, SetStateAction } from "react";
 import type { CloudAgentChatMessage, CloudAgentPlanItem } from "@/components/canvas/canvas-cloud-agent-chat-ui";
 import { AGENT_APPROVAL_SUPERSEDED_BY_NODE } from "@/lib/canvas/agent-media-approval";
@@ -29,13 +31,35 @@ function textFromPayload(payload: Record<string, unknown>): string {
     return scalarString(payload.text || payload.summary || payload.message) || "";
 }
 
-function parsePlanItems(value: unknown): CloudAgentPlanItem[] {
-    if (!Array.isArray(value)) return [];
+function planIds(value: unknown): string[] {
+    return Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === "string" && !!id.trim()))] : [];
+}
+
+function parsePlanItems(payload: Record<string, unknown>): CloudAgentPlanItem[] | undefined {
+    if (!Array.isArray(payload.items)) return;
+    const ready = new Set(planIds(payload.readyIds));
+    const blocked = new Set(planIds(payload.blockedIds));
     const items: CloudAgentPlanItem[] = [];
-    for (const raw of value) {
-        if (!isRecord(raw) || typeof raw.id !== "string" || typeof raw.title !== "string") continue;
-        const status: CloudAgentPlanItem["status"] = raw.status === "doing" ? "doing" : raw.status === "done" ? "done" : "pending";
-        items.push({ id: raw.id, title: raw.title, status });
+    const seen = new Set<string>();
+    for (const raw of payload.items) {
+        // 只接受完整快照。脏数据不能清空旧计划或移除某一步的依赖。
+        if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id.trim() || typeof raw.title !== "string" || !raw.title.trim() || seen.has(raw.id)) return;
+        seen.add(raw.id);
+        const reason = typeof raw.blockedReason === "string" ? raw.blockedReason.trim() : "";
+        const blockedReason = reason || (blocked.has(raw.id) ? "等待前置步骤" : "");
+        const item: CloudAgentPlanItem = { id: raw.id, title: raw.title, status: "pending" };
+        if (blockedReason) item.blockedReason = blockedReason;
+        else if (raw.status === "done" && raw.verification !== "unverified") item.status = "done";
+        else if (raw.status === "doing") item.status = "doing";
+        if (!blockedReason && item.status !== "done" && payload.replanRequired !== true && ready.has(item.id)) item.ready = true;
+        if (raw.verification === "verified" || raw.verification === "reported" || raw.verification === "unverified") item.verification = raw.verification;
+        if (Array.isArray(raw.dependsOn)) item.dependsOn = planIds(raw.dependsOn);
+        if (Array.isArray(raw.resultRefs)) item.resultRefs = planIds(raw.resultRefs);
+        if (typeof raw.role === "string") item.role = raw.role;
+        if (raw.delegate === true) item.delegate = true;
+        if (typeof raw.toolName === "string") item.toolName = raw.toolName;
+        if (typeof raw.approvalId === "string") item.approvalId = raw.approvalId;
+        items.push(item);
     }
     return items;
 }
@@ -159,6 +183,89 @@ function compactionCompletedText(payload: Record<string, unknown>) {
     return before && after ? `上下文压缩完成（${before} → ${after} Token）` : "上下文压缩完成";
 }
 
+function countValue(value: unknown) {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function upsertCollaboration(messages: CloudAgentChatMessage[], event: AgentEvent, payload: AgentCollaborationEventPayload): CloudAgentChatMessage[] {
+    const group = event.type.startsWith("parallel_read_");
+    const key = group ? payload.groupId : payload.childId;
+    if (!event.runId || typeof key !== "string" || !key.trim() || !Number.isSafeInteger(event.seq) || event.seq <= 0) return messages;
+    const id = JSON.stringify([event.runId, group ? "parallel-read" : "subagent", key]);
+    const index = messages.findIndex((m) => m.id === id);
+    const previous = messages[index]?.collaboration;
+    if (previous && event.seq <= previous.seq) return messages;
+
+    const cancelled = event.type === "subagent_cancelled" || payload.status === "cancelled";
+    const failed = event.type === "subagent_failed" || payload.status === "failed";
+    const complete = event.type === "subagent_completed" || event.type === "parallel_read_completed";
+    const active = !(cancelled || failed || complete);
+    if (active && previous?.active === false) return messages;
+    const count = group ? (countValue(payload.count) ?? previous?.count) : undefined;
+    const failures = group ? countValue(payload.failed) : undefined;
+    const status = cancelled ? "已取消" : complete && failures ? "已结束" : failed ? "执行失败" : complete ? "已完成" : payload.status === "queued" ? "排队中" : "进行中";
+    const role = typeof payload.role === "string" ? payload.role.trim() : "";
+    const label = group ? "并行读取" : role ? agentDelegationLabel(role) : (previous?.label ?? agentDelegationLabel());
+    const title = typeof payload.title === "string" && payload.title.trim() ? payload.title.trim().slice(0, 120) : previous?.title;
+    const collaboration = { runId: event.runId, seq: event.seq, active, label, title, count };
+    const caption = [label, title, count === undefined ? undefined : `${count} 项`, status, failures ? `${failures} 项失败` : undefined].filter(Boolean).join(" · ");
+    // Only public display fields are persisted. Never fold internal prompts or tool bodies into a parent reply.
+    const input = payload.usageKnown === false ? undefined : countValue(payload.inputTokens);
+    const output = payload.usageKnown === false ? undefined : countValue(payload.outputTokens);
+    const usage = [input === undefined ? undefined : `输入 ${input}`, output === undefined ? undefined : `输出 ${output}`].filter(Boolean).join(" / ");
+    const detail = typeof payload.text === "string" ? payload.text.trim().slice(0, 200) : "";
+    const meta = [detail, usage ? `${usage} Token` : undefined].filter(Boolean).join(" · ") || undefined;
+    const row: CloudAgentChatMessage = { id, role: "system", text: caption, meta, collaboration };
+    if (index === -1) return [...messages, row];
+    const next = [...messages];
+    next[index] = row;
+    return next;
+}
+
+function stopCollaboration(messages: CloudAgentChatMessage[], runId: string): CloudAgentChatMessage[] {
+    if (!messages.some((message) => message.collaboration?.active && message.collaboration.runId === runId)) return messages;
+    return messages.map((message) => {
+        const work = message.collaboration;
+        if (!work?.active || work.runId !== runId) return message;
+        return { ...message, collaboration: { ...work, active: false }, text: [work.label, work.title, "已停止"].filter(Boolean).join(" · "), meta: undefined };
+    });
+}
+
+const queueLabels: Record<AgentQueueNotice["reason"], string> = {
+    waiting_capacity: "正在等待运行名额",
+    queue_full: "运行队列已满，等待后台重新检查",
+    queue_timeout: "等待运行名额超时，正在核对原任务",
+    service_closing: "运行服务正在关闭，等待恢复",
+    under_pressure: "运行服务繁忙，等待后台重新检查",
+    runtime_interrupted: "运行连接中断，等待核对原任务",
+    admitted: "",
+};
+
+const queueClearingEvents = new Set(["run_completed", "run_failed", "run_cancelled", "approval_requested", "approval_decided", "assistant_message", "tool_started", "user_question"]);
+
+function queueProjection(event: AgentEvent): AgentRun["runtimeQueue"] {
+    if (!Number.isSafeInteger(event.seq) || event.seq <= 0) return;
+    if (queueClearingEvents.has(event.type)) return { seq: event.seq };
+    if (!isAgentEvent(event, "agent_queue")) return;
+    const reason = event.payload?.reason;
+    if (typeof reason !== "string" || !Object.hasOwn(queueLabels, reason)) return;
+    if (reason === "admitted") return { seq: event.seq };
+    const text = typeof event.payload.text === "string" ? event.payload.text.trim().slice(0, 160) : "";
+    return { seq: event.seq, notice: { reason, text: text || queueLabels[reason] } };
+}
+
+// 恢复历史时，以该轮真实事件为准。快照、前端重连和用户插话本身都不能证明已获得执行名额。
+export function agentQueueNotice(run?: AgentRun | null): AgentQueueNotice | undefined {
+    if (!run || (run.status !== "running" && run.status !== "queued") || run.cleanupPending || run.approval) return;
+    if (run.runtimeQueue && run.runtimeQueue.seq >= (run.latestSeq ?? 0)) return run.runtimeQueue.notice;
+    let latest = run.runtimeQueue;
+    for (const event of run.events || []) {
+        if (event.runId !== run.id || event.seq <= (latest?.seq ?? 0)) continue;
+        latest = queueProjection(event) ?? latest;
+    }
+    return latest?.notice;
+}
+
 export function applyAgentEvent(
     event: AgentEvent,
     setMessages: Dispatch<SetStateAction<CloudAgentChatMessage[]>>,
@@ -168,22 +275,63 @@ export function applyAgentEvent(
 ) {
     const payload = agentEventPayload(event);
     const text = textFromPayload(payload);
+    const queue = queueProjection(event);
+    if (queue) {
+        setRun((current) => {
+            if (!current || current.id !== event.runId || current.cleanupPending || ["completed", "failed", "cancelled", "rejected"].includes(current.status) || event.seq <= Math.max(current.latestSeq ?? 0, current.runtimeQueue?.seq ?? 0)) return current;
+            if (!queue.notice && !current.runtimeQueue?.notice && event.type !== "agent_queue" && !agentQueueNotice(current)) return current;
+            return { ...current, runtimeQueue: queue };
+        });
+    }
+    if (event.type === "agent_queue") return;
+    if (isAgentEvent(event, "delivery_updated")) {
+        const delivery = event.payload?.delivery;
+        if (!delivery || typeof delivery.status !== "string" || !Array.isArray(delivery.items)) return;
+        setRun((current) => {
+            // Replaying an older persisted receipt must not downgrade a newer
+            // server snapshot. Synthetic observations never move the cursor.
+            if (!current || current.id !== event.runId || event.seq <= 0 || (current.latestSeq ?? 0) >= event.seq) return current;
+            return { ...current, delivery, latestSeq: event.seq };
+        });
+        return;
+    }
+    if (
+        isAgentEvent(event, "subagent_started") ||
+        isAgentEvent(event, "subagent_progress") ||
+        isAgentEvent(event, "subagent_completed") ||
+        isAgentEvent(event, "subagent_failed") ||
+        isAgentEvent(event, "subagent_cancelled") ||
+        isAgentEvent(event, "parallel_read_started") ||
+        isAgentEvent(event, "parallel_read_completed")
+    ) {
+        if (isRecord(event.payload)) setMessages((current) => upsertCollaboration(current, event, event.payload));
+        return;
+    }
+    if (isAgentEvent(event, "run_completed") || isAgentEvent(event, "run_cancelled") || isAgentEvent(event, "run_failed") || (isAgentEvent(event, "approval_decided") && event.payload.decision === "reject")) {
+        setMessages((current) => stopCollaboration(current, event.runId));
+    }
     if (isAgentEvent(event, "run_status")) {
         const statusPayload = event.payload;
         const snapshotApproval = statusPayload.approval;
         const nextStatus = statusPayload.status;
         const terminal = nextStatus !== undefined && ["completed", "failed", "cancelled", "rejected"].includes(nextStatus);
         setRun((current) =>
-            current
+            current && current.id === event.runId && (statusPayload.revision === undefined || statusPayload.revision >= (current.revision ?? 0))
                 ? {
                       ...current,
                       status: nextStatus || current.status,
+                      runtimeQueue: nextStatus && nextStatus !== "queued" && nextStatus !== "running" && current.runtimeQueue ? { seq: current.runtimeQueue.seq } : current.runtimeQueue,
                       updatedAt: event.createdAt,
-                      revision: statusPayload.revision ?? 0,
+                      revision: statusPayload.revision ?? current.revision,
                       cleanupPending: Boolean(statusPayload.cleanupPending),
                       failureMessage: statusPayload.failureMessage || "",
                       skills: statusPayload.skills,
-                      spentCredits: statusPayload.spentCredits ?? 0,
+                      spentCredits: statusPayload.spentCredits,
+                      budgetSummary: statusPayload.budgetSummary,
+                      production: newestProduction(current.production, statusPayload.production),
+                      delivery: statusPayload.delivery ?? current.delivery,
+                      recoveryOptions: statusPayload.recoveryOptions,
+                      targetScope: statusPayload.targetScope ?? current.targetScope,
                       step: statusPayload.step ?? 0,
                       approval: snapshotApproval,
                       pendingPageObservation: statusPayload.pendingPageObservation,
@@ -191,7 +339,19 @@ export function applyAgentEvent(
                 : current,
         );
         if (terminal) {
-            setMessages((current) => current.map((message) => (message.id === `plan-${event.runId}` && message.planItems?.length ? { ...message, planTerminal: true, streaming: false } : message)));
+            setMessages((current) => {
+                const revision = statusPayload.revision || 0;
+                const answer =
+                    nextStatus === "completed" && !statusPayload.cleanupPending && Number.isSafeInteger(revision) && revision > 0
+                        ? current.findLast((message) => message.answerRunId === event.runId && message.role === "assistant" && !message.reasoning && !message.streaming && message.text.trim())
+                        : undefined;
+                return stopCollaboration(current, event.runId).map((message) => {
+                    if (message.id === `plan-${event.runId}` && message.planItems?.length) return { ...message, planTerminal: true, streaming: false };
+                    if (message === answer) return { ...message, branchFrom: { runId: event.runId, revision } };
+                    if (message.branchFrom?.runId === event.runId) return { ...message, branchFrom: undefined };
+                    return message;
+                });
+            });
         }
         if (nextStatus === "failed") {
             setMessages((current) => upsertRunFailure(current, event, statusPayload.failureMessage || ""));
@@ -227,7 +387,7 @@ export function applyAgentEvent(
         }
         if (decidedPayload.decision === "approve") {
             const preview = decidedPayload.preview;
-            if (preview?.title && typeof preview.title === "string" && ["workspace_form", "workspace_canvas", "admin_channel", "drama_settings", "drama_shot"].includes(String(preview.kind || ""))) {
+            if (preview?.title && typeof preview.title === "string" && ["workspace_form", "workspace_canvas", "admin_channel", "drama_settings", "drama_shot", "ecommerce_quality"].includes(String(preview.kind || ""))) {
                 setMessages((current) => appendUniqueMessage(current, { id: event.eventId, role: "system", text: `已同意${preview.title}` }));
             }
         }
@@ -263,12 +423,19 @@ export function applyAgentEvent(
         return;
     }
     if (isAgentEvent(event, "plan_updated")) {
-        if (!Array.isArray(event.payload.items)) return;
-        const planItems = parsePlanItems(event.payload.items);
+        const planItems = parsePlanItems(payload);
+        if (!planItems) return;
+        const planRevision = event.payload.planRevision;
+        if (planRevision !== undefined && (!Number.isSafeInteger(planRevision) || planRevision < 0)) return;
+        const planEventSeq = Number.isSafeInteger(event.seq) && event.seq > 0 ? event.seq : undefined;
         const id = `plan-${event.runId}`;
         setMessages((current) => {
             const index = current.findIndex((entry) => entry.id === id);
-            const message: CloudAgentChatMessage = { id, role: "tool", text: "", planItems };
+            const previous = current[index];
+            // 同版也可能有插话暂停或核验进度。先防版本回退，再按本轮事件序号去重。
+            if (previous?.planRevision !== undefined && (planRevision === undefined || planRevision < previous.planRevision)) return current;
+            if (previous?.planEventSeq !== undefined && (planEventSeq === undefined || planEventSeq <= previous.planEventSeq)) return current;
+            const message: CloudAgentChatMessage = { id, role: "tool", text: "", planItems, planRevision, planEventSeq, replanRequired: payload.replanRequired === true, planTerminal: previous?.planTerminal };
             if (index < 0) return [...current, message];
             const next = [...current];
             next[index] = message;
@@ -425,7 +592,9 @@ export function applyAgentEvent(
         return;
     }
     if (isAgentEvent(event, "assistant_message") || isAgentEvent(event, "assistant_snapshot")) {
-        setMessages((current) => upsertTextMessage(current, event.payload.messageId || event.eventId, text, false));
+        // 同一轮可有多个工具间答复。活动快照也是 assistant_message，但游标为 0，不能作为分支来源。
+        const answerRunId = event.type === "assistant_message" && event.seq > 0 && event.payload.final !== false ? event.runId : undefined;
+        setMessages((current) => upsertTextMessage(current, event.payload.messageId || event.eventId, text, false, answerRunId));
         return;
     }
     if (isAgentEvent(event, "approval_requested")) {
@@ -484,14 +653,15 @@ export function applyAgentEvent(
     }
     if (isAgentEvent(event, "tool_completed") && event.payload.toolName === "previs_preview") {
         const result = toolDetailRecord(event.payload.result);
-        requestPreview?.({
-            sceneId: scalarString(result.sceneId) || "",
-            canvasId: scalarString(result.canvasId) || "",
-            shotId: scalarString(result.shotId) || "",
-            duration: Number(result.duration || 0),
-            fps: Number(result.fps || 0),
-            previewRequestId: scalarString(result.previewRequestId) || event.payload.callId || "",
-        });
+        if (result.status !== "requested")
+            requestPreview?.({
+                sceneId: scalarString(result.sceneId) || "",
+                canvasId: scalarString(result.canvasId) || "",
+                shotId: scalarString(result.shotId) || "",
+                duration: Number(result.duration || 0),
+                fps: Number(result.fps || 0),
+                previewRequestId: scalarString(result.previewRequestId) || event.payload.callId || "",
+            });
         setMessages((current) =>
             appendUniqueMessage(current, {
                 id: event.eventId,
@@ -651,12 +821,17 @@ export function appendUniqueMessage(current: CloudAgentChatMessage[], message: C
     return current.some((item) => item.id === message.id) ? current : [...current, message];
 }
 
-export function upsertTextMessage(current: CloudAgentChatMessage[], id: string, text: string, append: boolean): CloudAgentChatMessage[] {
+export function upsertTextMessage(current: CloudAgentChatMessage[], id: string, text: string, append: boolean, answerRunId?: string): CloudAgentChatMessage[] {
     const index = current.findIndex((item) => item.id === id);
-    if (index < 0) return [...current, { id, role: "assistant" as const, text, streaming: append }];
-    if (!append && current[index].text === text && !current[index].streaming) return current;
+    const source = answerRunId ? { answerRunId } : {};
+    if (index < 0) return [...current, { id, role: "assistant" as const, text, streaming: append, ...source }];
+    if (!append && current[index].text === text && !current[index].streaming && (!answerRunId || current[index].answerRunId === answerRunId)) return current;
     const next = [...current];
-    next[index] = { ...next[index], text: append ? `${next[index].text}${text}` : text, streaming: append };
+    const previous = next[index];
+    const updated = { ...previous, text: append ? `${previous.text}${text}` : text, streaming: append, ...source };
+    if (!answerRunId) delete updated.answerRunId;
+    delete updated.branchFrom;
+    next[index] = updated;
     return next;
 }
 

@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type CSSProperties } from "react";
+import { memo, useEffect, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Input, InputNumber, Select } from "antd";
 import { AlertTriangle } from "lucide-react";
 
@@ -23,7 +23,7 @@ export const STAGE_LABEL: Record<DramaEpisodeStage, string> = {
     prompts: "撰写段提示词",
     review: "等待审阅",
     video: "生成视频",
-    render: "待本机合成",
+    render: "待合成",
     done: "已完成",
 };
 
@@ -143,11 +143,23 @@ export function sourceFormatOf(value: string | undefined): DramaSourceFormat {
     return value === "script" || value === "storyboard" ? value : "novel";
 }
 
+export function onDramaRadioKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:not(:disabled)'));
+    const current = choices.findIndex((button) => button === event.target);
+    if (current < 0) return;
+    event.preventDefault();
+    const step = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? choices.length - 1 : (current + step + choices.length) % choices.length;
+    choices[next].focus();
+    if (next !== current) choices[next].click();
+}
+
 export function SourceFormatPicker({ value, onChange, disabled, row }: { value: DramaSourceFormat; onChange: (value: DramaSourceFormat) => void; disabled?: boolean; row?: boolean }) {
     return (
-        <div className={`drama-media-modes ${row ? "is-row" : ""}`} role="radiogroup" aria-label="素材类型">
+        <div className={`drama-media-modes ${row ? "is-row" : ""}`} role="radiogroup" aria-label="素材类型" onKeyDown={onDramaRadioKeyDown}>
             {(Object.keys(SOURCE_FORMAT_LABEL) as DramaSourceFormat[]).map((format) => (
-                <button key={format} type="button" role="radio" aria-checked={value === format} className="drama-media-mode" disabled={disabled} onClick={() => onChange(format)}>
+                <button key={format} type="button" role="radio" aria-checked={value === format} tabIndex={value === format ? 0 : -1} className="drama-media-mode" disabled={disabled} onClick={() => onChange(format)}>
                     <span className="drama-radio" />
                     <span>
                         <strong>{SOURCE_FORMAT_LABEL[format].title}</strong>

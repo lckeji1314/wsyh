@@ -335,7 +335,7 @@ func runCanvasNodeGet(ctx context.Context, args []string, opts outputOpts) error
 func runCanvasNodeAdd(ctx context.Context, args []string, opts outputOpts) error {
 	fs := flag.NewFlagSet("canvas node add", flag.ContinueOnError)
 	nodeID := fs.String("id", "", "可选：指定节点 ID")
-	nodeType := fs.String("type", "text", "节点类型：text | image | video | audio | note")
+	nodeType := fs.String("type", "", "节点类型：text | image | video | audio | note，默认按绑定的媒体识别，无媒体时为 text")
 	title := fs.String("title", "", "节点标题")
 	content := fs.String("content", "", "节点文本内容（传 - 从 stdin 读取）")
 	contentFile := fs.String("content-file", "", "从本地文件读取文本内容")
@@ -394,9 +394,11 @@ func runCanvasNodeAdd(ctx context.Context, args []string, opts outputOpts) error
 	}
 
 	op := map[string]any{
-		"type":     "add_node",
-		"nodeType": strings.TrimSpace(*nodeType),
-		"title":    strings.TrimSpace(*title),
+		"type":  "add_node",
+		"title": strings.TrimSpace(*title),
+	}
+	if kind := strings.TrimSpace(*nodeType); kind != "" {
+		op["nodeType"] = kind
 	}
 	if strings.TrimSpace(*nodeID) != "" {
 		op["nodeId"] = strings.TrimSpace(*nodeID)

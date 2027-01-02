@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { preserveVideoSettings as normalizeVideoValue } from "@/lib/media-settings";
 import { resolveModelVideoBooleanOptions } from "@/lib/model-selection";
@@ -44,8 +45,8 @@ export function creationInputIssue(mode: CreationMode, config: AiConfig, prompt:
         const { referenceImages, referenceAudios } = splitCreationAttachments(attachments);
         if (mode === "audio") {
             const capability = audioCapabilityForConfig(config);
-            if (!prompt.trim() && capability?.promptRequired !== false) return "请输入创作内容";
-            if (referenceAudios.length < (capability?.references.minAudios || 0)) return `请添加至少 ${capability!.references.minAudios} 段参考音频`;
+            if (!prompt.trim() && capability?.promptRequired !== false) return translate("create.flow.enterPrompt");
+            if (referenceAudios.length < (capability?.references.minAudios || 0)) return translate("create.flow.minAudio", { min: capability!.references.minAudios });
             const values = audioParameterValuesForConfig(audioConfigWithSourceParameters(config, referenceAudios));
             for (const field of capability?.parameters || []) {
                 const issue = audioParameterIssue(field, values[field.name]);
@@ -56,11 +57,11 @@ export function creationInputIssue(mode: CreationMode, config: AiConfig, prompt:
         if (mode === "model") {
             modelGenerationReferences(config, referenceImages);
             modelParameterValues(config);
-            return (config.modelOperation || "text_to_model") === "text_to_model" && !prompt.trim() ? "请填写模型描述" : "";
+            return (config.modelOperation || "text_to_model") === "text_to_model" && !prompt.trim() ? translate("create.flow.describeModel") : "";
         }
-        return prompt.trim() ? "" : "请输入创作内容";
+        return prompt.trim() ? "" : translate("create.flow.enterPrompt");
     } catch (error) {
-        return error instanceof Error ? error.message : "请检查生成参数";
+        return error instanceof Error ? error.message : translate("create.flow.checkParams");
     }
 }
 

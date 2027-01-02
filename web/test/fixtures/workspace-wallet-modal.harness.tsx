@@ -1,7 +1,7 @@
 import { afterAll, expect, mock, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { CreditAccount, WalletHistoryEntry, WalletHistoryType, WalletSummary } from "../../src/services/api/wallet";
-import type { PaymentOrder, TopupProduct } from "../../src/services/api/payments";
+import type { PaymentMethod, PaymentOrder, TopupProduct } from "../../src/services/api/payments";
 import type { InvoiceApplication, PaymentInvoice } from "../../src/services/api/payment-invoices";
 
 const dom = new Window({ url: "https://canvas.example/" });
@@ -42,6 +42,8 @@ const { useLocaleStore } = await import("../../src/stores/use-locale-store");
 const { i18n } = await import("../../src/i18n");
 
 const { WorkspaceTopBar } = await import("../../src/components/layout/workspace-top-bar");
+const { WorkspaceSidebarCheckin } = await import("../../src/components/layout/workspace-sidebar-checkin");
+const { WORKSPACE_WALLET_OPEN_EVENT } = await import("../../src/lib/workspace-wallet");
 
 afterAll(() => dom.happyDOM.abort());
 
@@ -80,9 +82,7 @@ const basicProduct: TopupProduct = {
     currency: "CNY",
     creditsMicrocredits: 100_000_000,
     referenceAmountFen: 0,
-    promotionDisplay: "none",
     badgeText: "",
-    badgeColor: "",
     featured: false,
     bonusCreditsMicrocredits: 0,
     storageBytes: 0,
@@ -107,8 +107,10 @@ async function renderWallet(
         initialCategory?: "credits" | "storage";
         creditsEnabled?: boolean;
         catalogErrorOnce?: boolean;
+        storageErrorOnce?: boolean;
         changedProduct?: TopupProduct;
         settlementCurrency?: string;
+        methods?: PaymentMethod[];
         usdCnyRate?: string;
         redeemPurchaseUrl?: string;
         createdOrder?: PaymentOrder;
@@ -116,10 +118,11 @@ async function renderWallet(
 ) {
     const requests: WalletRequest[] = [];
     const orderRequests: number[] = [];
-    const creates: { productId: string; productRevision: number; idempotencyKey: string }[] = [];
+    const creates: { productId: string; productRevision: number; providerId: string; method?: string; idempotencyKey: string }[] = [];
     const invoiceSaves: InvoiceApplication[] = [];
     let invoice: PaymentInvoice | null = null;
     let catalogRequests = 0;
+    let storageRequests = 0;
     const previousUser = useUserStore.getState().user;
     const previousAppearance = useAppearanceStore.getState().appearance;
     if (options.redeemPurchaseUrl !== undefined) useAppearanceStore.setState({ appearance: { ...previousAppearance, redeemPurchaseUrl: options.redeemPurchaseUrl } });
@@ -190,7 +193,19 @@ async function renderWallet(
                 return response({ products: options.changedProduct && creates.length ? [options.changedProduct] : options.products || [] });
             case "/payments/providers":
                 return response({
-                    providers: options.products ? [{ id: options.createdOrder?.providerId || "wechat-native", name: "微信支付", enabled: true, pluginEnabled: true, configured: true, settlementCurrency: options.settlementCurrency || "CNY" }] : [],
+                    providers: options.products
+                        ? [
+                              {
+                                  id: options.createdOrder?.providerId || (options.methods ? "epay" : "wechat-native"),
+                                  name: options.methods ? "易支付" : "微信支付",
+                                  enabled: true,
+                                  pluginEnabled: true,
+                                  configured: true,
+                                  settlementCurrency: options.settlementCurrency || "CNY",
+                                  methods: options.methods,
+                              },
+                          ]
+                        : [],
                 });
             case "/payments/settings":
                 return response({ settings: { defaultCurrency: "CNY", usdCnyRate: options.usdCnyRate || "" } });
@@ -210,6 +225,7 @@ async function renderWallet(
             case "/resources/storage-grants":
                 return response({ grants: [] });
             case "/resources/storage-usage":
+                if (options.storageErrorOnce && ++storageRequests === 1) throw new ApiError("存储容量查询失败", { code: 503 });
                 return response({ usage: { usedBytes: 0, totalBytes: 1024 ** 3, baseBytes: 1024 ** 3, purchasedBytes: 0, overLimit: false, readOnly: false } });
             default:
                 throw new Error(`Unexpected request ${request.url}`);
@@ -256,62 +272,72 @@ async function clickButton(label: string) {
     await act(async () => button!.click());
 }
 
-test("clean offers keep all seven amounts selectable with accurate grants and accessible labels", async () => {
+function purchaseButton(product = basicProduct) {
+    const button = document.querySelector<HTMLButtonElement>(`.wallet-topup-card[data-product-id="${product.id}"] .wallet-topup-submit-btn`);
+    expect(button).not.toBeNull();
+    return button!;
+}
+
+test("each package shows its price, grant and direct purchase action for the selected payment method", async () => {
     const recommended = {
         ...basicProduct,
         id: "credits-plus",
         name: "加量积分",
         badgeText: "限时加赠",
-        badgeColor: "#953975",
         featured: true,
-        cardTheme: "vip" as const,
-        subtitle: "约可生成 150 条高清短剧镜头",
+        subtitle: "适合高频创作",
+        usageEstimate: "约可生成 150 条高清短剧镜头",
         perks: ["全站影视模型通用", "赠金立即到账"],
-        urgencyText: "首充必选",
-        showUnitValue: true,
         amountFen: 2000,
         creditsMicrocredits: 400_000_000,
         bonusCreditsMicrocredits: 50_000_000,
         referenceAmountFen: 4000,
-        promotionDisplay: "discount" as const,
     };
     const credits = [basicProduct, recommended, ...[3000, 5000, 10000, 20000, 50000].map((amountFen) => ({ ...basicProduct, id: `credits-${amountFen}`, name: `${amountFen / 100}元积分`, amountFen, creditsMicrocredits: amountFen * 100_000 }))];
     const storage = { ...basicProduct, id: "storage", name: "素材容量", kind: "storage" as const, storageBytes: 120 * 1024 ** 3, bonusStorageBytes: 20 * 1024 ** 3, storageDurationDays: 30, amountFen: 2000 };
-    const modal = await renderWallet("topup", { products: [...credits, storage], initialCategory: "storage" });
+    const modal = await renderWallet("topup", {
+        products: [...credits, storage],
+        initialCategory: "storage",
+        methods: [
+            { id: "wxpay", name: "微信支付" },
+            { id: "alipay", name: "支付宝" },
+        ],
+    });
     try {
-        const topup = document.querySelector(".wallet-topup")!;
-        expect(topup.querySelector("aside")).toBeNull();
-        expect(topup.textContent).not.toContain("一次付款 · 不自动续费");
-        expect(topup.textContent).not.toContain("购买明细");
-        expect(topup.textContent).not.toContain("套餐说明");
-        expect(topup.textContent).not.toContain("最低单价");
-        expect(topup.querySelector(".wallet-topup-card-name, .wallet-topup-unit-price, .wallet-topup-details, .wallet-topup-pay-summary")).toBeNull();
-        expect(topup.textContent).not.toContain("扩充素材文件与 Agent 会话附件的总容量，支付后立即生效。");
-        expect(topup.textContent).not.toContain("单价按含赠送的总容量计算");
-        const selectedStorage = document.querySelector('.wallet-topup-card[aria-pressed="true"]')!;
-        expect(selectedStorage.getAttribute("aria-label")).toContain("素材容量");
-        expect(selectedStorage.textContent).not.toContain("素材容量");
-        expect(selectedStorage.textContent).toContain("含赠送 20 GB");
-        expect(selectedStorage.querySelector(".wallet-topup-duration")?.textContent).toBe("到账起 30 天");
-        expect(selectedStorage.querySelector(".wallet-topup-card-value")?.textContent).toBe("+120 GB");
-        expect(document.querySelector(".wallet-topup-payment")?.textContent).not.toContain("支付成功后生效");
-        expect(document.querySelector(".wallet-topup-payment")?.textContent).not.toContain("赠送容量与套餐同时到期");
-        expect(selectedStorage.querySelector(".wallet-topup-copy")).toBeNull();
-        expect(selectedStorage.parentElement?.querySelector(".wallet-topup-copy-more")).toBeNull();
-        await clickButton("积分套餐");
-        expect(topup.textContent).not.toContain("用于模型生成、Agent 与工具调用，按实际用量扣减。");
-        expect(topup.textContent).not.toContain("单价按含赠送的总积分计算");
-        expect(document.querySelector('.wallet-topup-card[aria-pressed="true"]')?.getAttribute("aria-label")).toContain("基础积分");
-        const featured = document.querySelector<HTMLButtonElement>(".wallet-topup-card.is-featured")!;
-        expect(featured.getAttribute("aria-pressed")).toBe("false");
-        expect(featured.textContent).toContain("推荐");
+        const sheet = document.querySelector('[role="dialog"][aria-modal="true"] .workspace-wallet-shell')!;
+        expect(sheet.querySelector(".workspace-wallet-back, .workspace-wallet-close, .workspace-wallet-header kbd, .workspace-wallet-stats .wallet-topup-storage-track")).toBeNull();
+        expect(sheet.closest('[role="dialog"]')?.querySelector(".ant-modal-close")).toBeNull();
+        const topup = sheet.querySelector(".wallet-topup")!;
+        expect(topup.querySelector(".wallet-topup-title, .wallet-topup-credits-hint, .wallet-topup-storage-hint, .wallet-topup-pay, .wallet-topup-payment, .wallet-topup-selection, .wallet-topup-unit-price")).toBeNull();
+        const categories = [...topup.querySelectorAll<HTMLButtonElement>(".wallet-topup-category button[aria-pressed]")];
+        expect(categories.map((item) => item.textContent)).toEqual(["积分充值", "存储扩容"]);
+        expect(categories.map((item) => item.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+        expect(topup.querySelectorAll('.wallet-topup-toolbar [data-variant="buttons"][data-size="lg"]')).toHaveLength(2);
+        expect(topup.querySelector(".wallet-topup-grid")?.getAttribute("data-columns")).toBe("1");
+        const storageCard = topup.querySelector(".wallet-topup-card")!;
+        expect(storageCard.getAttribute("aria-label")).toBe(storage.name);
+        expect(storageCard.querySelector(".wallet-topup-card-name")?.textContent).toBe(storage.name);
+        expect(storageCard.querySelector(".wallet-topup-duration")?.textContent).toBe("到账起 30 天");
+        expect(storageCard.querySelector(".wallet-topup-card-value")?.textContent).toBe("+120 GB");
+        expect(storageCard.querySelector(".wallet-topup-grant-bonus")?.textContent).toBe("含赠 20 GB");
+        expect(storageCard.querySelector(".wallet-topup-bonus-pill")?.textContent).toBe("多送 +20%");
+        expect(purchaseButton(storage).textContent).toBe("立即购买 · ¥20");
+        await clickButton("积分充值");
+        expect(topup.querySelector(".wallet-topup-grid")?.getAttribute("data-columns")).toBe("4");
+        expect(topup.querySelector(".wallet-topup-credits-hint, .wallet-topup-storage-hint")).toBeNull();
+        await clickButton("积分充值");
+        expect(categories.map((item) => item.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
+        const featured = topup.querySelector(".wallet-topup-card.is-featured")!;
+        expect(featured.querySelectorAll(".wallet-topup-chip")).toHaveLength(1);
+        expect(featured.querySelector(".wallet-topup-chip")?.textContent).toBe(recommended.badgeText);
+        expect(featured.querySelector(".wallet-topup-subtitle")?.textContent).toBe(recommended.subtitle);
         expect(featured.querySelector(".wallet-topup-card-value")?.textContent).toBe("400 积分");
-        expect(featured.textContent).toContain("含赠送 50 积分");
-        expect(featured.getAttribute("data-card-theme")).toBe("vip");
-        expect(featured.textContent).toContain("约可生成 150 条高清短剧镜头");
-        expect(featured.textContent).toContain("全站影视模型通用");
-        expect(featured.textContent).toContain("多送 +14%");
-        expect(featured.textContent).toContain("5 折");
+        expect(featured.querySelector(".wallet-topup-grant-bonus")?.textContent).toBe("含赠 50");
+        expect(featured.querySelector(".wallet-topup-bonus-pill")?.textContent).toBe("多送 +14%");
+        expect([...featured.querySelectorAll(".wallet-topup-perks li")].map((item) => item.textContent)).toEqual([recommended.usageEstimate, ...recommended.perks]);
+        expect(featured.querySelector("del")?.textContent).toBe("¥40");
+        expect(featured.querySelector(".wallet-topup-promotion")?.textContent).toBe("立省 ¥20");
+        expect(featured.querySelector(".wallet-topup-promotion")?.getAttribute("title")).toContain("50%");
         const previousLocale = useLocaleStore.getState().locale;
         const previousLanguage = i18n.language;
         try {
@@ -319,7 +345,7 @@ test("clean offers keep all seven amounts selectable with accurate grants and ac
                 useLocaleStore.setState({ locale: "en-US" });
                 await i18n.changeLanguage("en-US");
             });
-            expect(featured.textContent).toContain("50% off");
+            expect(featured.querySelector(".wallet-topup-promotion")?.textContent).toBe("Save ¥20");
             expect(featured.textContent).not.toContain("{{");
         } finally {
             await act(async () => {
@@ -327,38 +353,33 @@ test("clean offers keep all seven amounts selectable with accurate grants and ac
                 await i18n.changeLanguage(previousLanguage);
             });
         }
-        expect(featured.querySelector("del")?.textContent).toMatch(/[¥￥]40$/);
-        expect(topup.querySelector(".wallet-topup-copy, .wallet-topup-description, .wallet-topup-selling-points, .wallet-topup-copy-more, .wallet-topup-copy-popover")).toBeNull();
-        const header = featured.querySelector(".wallet-topup-card-header")!;
-        expect(header.querySelector(".wallet-topup-card-badges")?.textContent).toBe("限时加赠");
-        const status = header.querySelector(".wallet-topup-card-status")!;
-        expect(status.querySelector(".is-custom")).toBeNull();
-        expect(status.firstElementChild?.textContent).toBe("推荐");
-        expect(status.lastElementChild?.classList.contains("wallet-topup-selection")).toBe(true);
-        expect(featured.querySelector("button")).toBeNull();
-        const neutral = document.querySelector('.wallet-topup-card[aria-pressed="true"]')!;
-        expect(neutral.querySelector("del")).toBeNull();
-        expect(neutral.textContent).not.toContain("赠送");
-        const cards = [...document.querySelectorAll<HTMLButtonElement>(".wallet-topup-card")];
+        const cards = [...topup.querySelectorAll("article.wallet-topup-card")];
         expect(cards).toHaveLength(7);
+        expect(cards[0]!.querySelector("del, .wallet-topup-grant-bonus, .wallet-topup-chip")).toBeNull();
         for (const [index, product] of credits.entries()) {
-            expect(cards[index]!.disabled).toBe(false);
-            await act(async () => cards[index]!.click());
-            expect(document.querySelectorAll('.wallet-topup-card[aria-pressed="true"]')).toHaveLength(1);
-            const selected = document.querySelector('.wallet-topup-card[aria-pressed="true"]')!;
+            const card = cards[index]!;
             const grant = `${(product.creditsMicrocredits / 1_000_000).toLocaleString("zh-CN")} 积分`;
-            const price = selected.querySelector(".wallet-topup-price-line strong")?.textContent || "";
-            expect(Number(price.replace(/[^\d.]/g, ""))).toBe(product.amountFen / 100);
-            expect(selected.getAttribute("aria-label")).toContain(product.name);
-            expect(selected.getAttribute("aria-label")).toContain(price);
-            expect(selected.getAttribute("aria-label")).toContain(grant);
-            expect(selected.querySelector(".wallet-topup-card-value")?.textContent).toBe(grant);
-            expect(topup.textContent).not.toContain(product.name);
-            expect(document.querySelector(".wallet-topup-pay strong")?.textContent).toBe(`¥${(product.amountFen / 100).toFixed(2)}`);
-            expect(document.querySelector<HTMLButtonElement>(".wallet-topup-pay .ant-btn")?.disabled).toBe(false);
+            const price = `¥${product.amountFen / 100}`;
+            expect(card.getAttribute("aria-label")).toBe(product.name);
+            expect(card.querySelector(".wallet-topup-card-name")?.textContent).toBe(product.name);
+            expect(card.querySelector(".wallet-topup-price-line strong")?.textContent).toBe(price);
+            expect(card.querySelector(".wallet-topup-card-value")?.textContent).toBe(grant);
+            const button = purchaseButton(product);
+            expect(button.textContent).toBe(`立即购买 · ${price}`);
+            expect(button.getAttribute("aria-label")).toContain(product.name);
+            expect(button.disabled).toBe(false);
         }
-        expect(document.querySelector('.wallet-topup-payment-options input[type="radio"]:checked')).not.toBeNull();
+        const methods = [...topup.querySelectorAll<HTMLButtonElement>(".wallet-topup-payment-options button[aria-pressed]")];
+        expect(methods.map((item) => item.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
+        await act(async () => methods[1]!.click());
         expect(modal.creates).toHaveLength(0);
+        const buy = purchaseButton(recommended);
+        await act(async () => {
+            buy.click();
+            buy.click();
+        });
+        expect(modal.creates).toHaveLength(1);
+        expect(modal.creates[0]).toMatchObject({ productId: recommended.id, productRevision: recommended.revision, providerId: "epay", method: "alipay" });
     } finally {
         await modal.close();
     }
@@ -369,16 +390,18 @@ test("expired, sold-out, or limit-reached sales hide from user recharge grid whi
         { products: [{ ...basicProduct, saleStrategy: "timed" as const, saleEndAt: "2020-01-01T00:00:00Z" }] },
         { products: [{ ...basicProduct, saleStrategy: "inventory" as const, stockTotal: 10, stockRemaining: 0, saleStatus: "sold_out" as const, canPurchase: false }] },
         { products: [{ ...basicProduct, saleStrategy: "periodic" as const, periodDays: 30, periodPurchaseLimit: 1, saleStatus: "limit_reached" as const, canPurchase: false }] },
-        { products: [basicProduct], settlementCurrency: "USD" },
+        { products: [basicProduct, { ...basicProduct, id: "usd", currency: "USD" as const }], settlementCurrency: "USD" },
         { products: [basicProduct], creditsEnabled: false },
     ]) {
         const modal = await renderWallet("topup", options);
         try {
-            expect(document.querySelector<HTMLButtonElement>(".wallet-topup-pay .ant-btn")?.disabled).toBe(true);
             if (options.creditsEnabled === false) {
+                expect(document.querySelector(".wallet-topup-submit-btn")).toBeNull();
                 expect(document.querySelector(".wallet-topup-group-empty")?.textContent).toContain("暂未上架存储空间套餐");
-                expect(document.querySelector('.wallet-topup-toolbar [role="radio"]')?.textContent).toBe("存储空间套餐");
+                expect([...document.querySelectorAll(".wallet-topup-category button[aria-pressed]")].map((item) => item.textContent)).toEqual(["存储扩容"]);
             } else if (options.settlementCurrency) {
+                expect(purchaseButton().disabled).toBe(true);
+                expect(purchaseButton(options.products[1]!).disabled).toBe(false);
                 expect(document.querySelector(".wallet-topup-payment-note")?.textContent).toContain("暂不支持购买 CNY 套餐");
             } else {
                 expect(document.querySelector(".wallet-topup-card")).toBeNull();
@@ -391,22 +414,22 @@ test("expired, sold-out, or limit-reached sales hide from user recharge grid whi
     }
     const modal = await renderWallet("topup", { products: [basicProduct], settlementCurrency: "USD", usdCnyRate: "7.25" });
     try {
-        expect(document.querySelector('.wallet-topup-card[aria-pressed="true"] .wallet-topup-price-line strong')?.textContent).toMatch(/[¥￥]10$/);
-        expect(document.querySelector(".wallet-topup-pay strong")?.textContent).toBe("$1.38");
+        expect(document.querySelector(".wallet-topup-card .wallet-topup-price-line strong")?.textContent).toMatch(/[¥￥]10$/);
+        expect(purchaseButton().textContent).toBe("立即购买 · $1.38");
         expect(document.querySelector(".wallet-topup-payment-note")?.textContent).toContain("1 USD = 7.25 CNY");
-        expect(document.querySelector<HTMLButtonElement>(".wallet-topup-pay .ant-btn")?.disabled).toBe(false);
+        expect(purchaseButton().disabled).toBe(false);
         expect(modal.creates).toHaveLength(0);
     } finally {
         await modal.close();
     }
 });
 
-test("epay QR uses the stored charge in checkout and orders without changing the credit grant", async () => {
+test("checkout and order rows show the stored charge without changing the credit grant", async () => {
     const cases: { providerId: string; mode: PaymentOrder["checkout"]["mode"]; chargeAmountFen: number; expected: string }[] = [
         { providerId: "epay", mode: "qr_code", chargeAmountFen: 1001, expected: "¥10.01" },
         { providerId: "epay", mode: "qr_code", chargeAmountFen: 1000, expected: "¥10.00" },
-        { providerId: "wechat-native", mode: "qr_code", chargeAmountFen: 1001, expected: "¥10.00" },
-        { providerId: "epay", mode: "redirect", chargeAmountFen: 1001, expected: "¥10.00" },
+        { providerId: "wechat-native", mode: "qr_code", chargeAmountFen: 1001, expected: "¥10.01" },
+        { providerId: "epay", mode: "redirect", chargeAmountFen: 1001, expected: "¥10.01" },
     ];
     for (const [index, scenario] of cases.entries()) {
         const order: PaymentOrder = {
@@ -420,7 +443,6 @@ test("epay QR uses the stored charge in checkout and orders without changing the
             providerId: scenario.providerId,
             amountFen: 1000,
             referenceAmountFen: 0,
-            promotionDisplay: "none",
             currency: "CNY",
             chargeAmountFen: scenario.chargeAmountFen,
             chargeCurrency: "CNY",
@@ -435,8 +457,8 @@ test("epay QR uses the stored charge in checkout and orders without changing the
         };
         const modal = await renderWallet("topup", { products: [basicProduct], createdOrder: order });
         try {
-            expect(document.querySelector(".wallet-topup-pay strong")?.textContent).toBe("¥10.00");
-            await clickButton("确认并支付");
+            expect(purchaseButton().textContent).toBe("立即购买 · ¥10");
+            await act(async () => purchaseButton().click());
             const checkout = document.querySelector(".workspace-wallet-payment")!;
             expect(checkout.querySelector(":scope > strong")?.textContent).toBe(scenario.expected);
             expect(checkout.querySelector(":scope > p")?.textContent).toBe("基础积分 · 100 积分");
@@ -452,7 +474,8 @@ test("epay QR uses the stored charge in checkout and orders without changing the
             });
             const row = [...document.querySelectorAll<HTMLLIElement>(".workspace-wallet-history-scroll li")].find((item) => item.textContent?.includes(order.merchantOrderNo));
             expect(row).toBeDefined();
-            expect(row!.querySelector(":scope > div:last-child > span")?.textContent).toBe(scenario.expected);
+            expect(row!.querySelector(".workspace-wallet-order-price")?.textContent).toBe(scenario.expected);
+            expect(row!.querySelector(".workspace-wallet-order-grant")?.textContent).toBe("100 积分");
             expect(row!.querySelector("strong")?.textContent).toBe(basicProduct.name);
             await act(async () => row!.querySelector<HTMLButtonElement>("button")!.click());
             expect(document.querySelector(".workspace-wallet-payment > strong")?.textContent).toBe(scenario.expected);
@@ -476,7 +499,6 @@ test("paid orders share a single invoice application with recharge history and c
         providerId: "epay",
         amountFen: 1000,
         referenceAmountFen: 0,
-        promotionDisplay: "none",
         currency: "CNY",
         chargeAmountFen: 1001,
         chargeCurrency: "CNY",
@@ -536,10 +558,10 @@ test("paid orders share a single invoice application with recharge history and c
                 ],
                 2,
                 {
-                    availableMicrocredits: 120_001_000,
+                    availableMicrocredits: 120_277_949,
                     topupAvailableMicrocredits: 100_000_000,
                     giftAvailableMicrocredits: 20_000_000,
-                    legacyAvailableMicrocredits: 1_000,
+                    legacyAvailableMicrocredits: 277_949,
                     topupReservedMicrocredits: 0,
                     giftReservedMicrocredits: 0,
                     legacyReservedMicrocredits: 0,
@@ -548,13 +570,14 @@ test("paid orders share a single invoice application with recharge history and c
         );
         expect(document.querySelectorAll(".payment-invoice-action")).toHaveLength(1);
         expect(document.querySelector(".workspace-wallet-ledger-actions b")?.textContent).toBe("+120");
-        expect(document.querySelector('[data-testid="wallet-balance-value"]')?.textContent).toBe("120.001");
+        expect(document.querySelector('[data-testid="wallet-balance-value"]')?.textContent).toBe("120.28");
         const details = document.querySelector<HTMLButtonElement>(".workspace-wallet-balance.is-credits")!;
         await act(async () => details.click());
+        expect(document.querySelector('[data-testid="wallet-balance-precise"]')?.textContent).toBe("120.277949");
         const sources = document.querySelector('[data-testid="wallet-credit-source-breakdown"]')?.textContent ?? "";
         expect(sources).toContain("充值 100");
         expect(sources).toContain("赠送 20");
-        expect(sources).toContain("历史未拆分 0.001");
+        expect(sources).toContain("历史未拆分 0.277949");
         await act(async () => details.click());
         await clickButton("待处理");
         await act(async () => {
@@ -567,15 +590,15 @@ test("paid orders share a single invoice application with recharge history and c
     }
 });
 
-test("catalog errors stay inline and retry restores a purchasable selection", async () => {
+test("catalog errors stay inline and retry restores the purchase action", async () => {
     const modal = await renderWallet("topup", { products: [basicProduct], catalogErrorOnce: true });
     try {
         expect(document.querySelector('.wallet-topup-error[role="alert"]')?.textContent).toContain("套餐读取失败");
-        expect(document.querySelector<HTMLButtonElement>(".wallet-topup-pay .ant-btn")?.disabled).toBe(true);
+        expect(document.querySelector(".wallet-topup-submit-btn")).toBeNull();
         await clickButton("重试");
         expect(modal.catalogRequests()).toBe(2);
         expect(document.querySelector(".wallet-topup-error")).toBeNull();
-        expect(document.querySelector<HTMLButtonElement>(".wallet-topup-pay .ant-btn")?.disabled).toBe(false);
+        expect(purchaseButton().disabled).toBe(false);
     } finally {
         await modal.close();
     }
@@ -630,7 +653,7 @@ test("an open wallet refreshes hidden offers without overlapping requests or acc
         offers = [basicProduct];
         await tick();
         expect(modal.catalogRequests()).toBe(2);
-        expect(document.querySelector('.wallet-topup-card[aria-pressed="true"]')?.getAttribute("aria-label")).toContain(basicProduct.name);
+        expect(document.querySelector(".wallet-topup-card")?.getAttribute("aria-label")).toContain(basicProduct.name);
 
         await visibility("hidden");
         expect(timers.size).toBe(0);
@@ -638,7 +661,7 @@ test("an open wallet refreshes hidden offers without overlapping requests or acc
         offers = [{ ...basicProduct, revision: 2, amountFen: 1500 }];
         await visibility("visible");
         expect(modal.catalogRequests()).toBe(3);
-        expect(document.querySelector(".wallet-topup-pay strong")?.textContent).toContain("15.00");
+        expect(purchaseButton().textContent).toBe("立即购买 · ¥15");
 
         deferNext = true;
         await tick();
@@ -652,14 +675,14 @@ test("an open wallet refreshes hidden offers without overlapping requests or acc
         await act(async () => useUserStore.getState().setUser({ id: "other-user", username: "other-user", displayName: "Other User", role: "user", status: "active", createdAt, updatedAt: createdAt }));
         expect(modal.catalogRequests()).toBe(5);
         await act(async () => previousReply([{ ...basicProduct, name: "过期账号目录" }]));
-        expect(document.querySelector('.wallet-topup-card[aria-pressed="true"]')?.getAttribute("aria-label")).toContain("另一个账号的套餐");
+        expect(document.querySelector(".wallet-topup-card")?.getAttribute("aria-label")).toContain("另一个账号的套餐");
         expect(document.body.textContent).not.toContain("过期账号目录");
 
         await clickButton("我的订单");
         expect(timers.size).toBe(0);
         await visibility("visible");
         expect(modal.catalogRequests()).toBe(5);
-        await clickButton("充值");
+        await clickButton("套餐购买");
         expect(timers.size).toBe(1);
         await modal.setOpen(false);
         expect(timers.size).toBe(0);
@@ -678,15 +701,40 @@ test("an open wallet refreshes hidden offers without overlapping requests or acc
 test("a changed product refreshes its revision and waits for another explicit payment", async () => {
     const modal = await renderWallet("topup", { products: [basicProduct], changedProduct: { ...basicProduct, revision: 2, amountFen: 1500 } });
     try {
-        await clickButton("确认并支付");
+        await act(async () => purchaseButton().click());
         expect(modal.creates).toHaveLength(1);
         expect(modal.creates[0]).toMatchObject({ productId: basicProduct.id, productRevision: 1 });
         expect(modal.catalogRequests()).toBe(2);
-        expect(document.querySelector(".wallet-topup-pay strong")?.textContent).toContain("15.00");
-        await clickButton("确认并支付");
+        expect(purchaseButton().textContent).toBe("立即购买 · ¥15");
+        await act(async () => purchaseButton().click());
         expect(modal.creates).toHaveLength(2);
         expect(modal.creates[1]?.productRevision).toBe(2);
         expect(modal.creates[1]?.idempotencyKey).not.toBe(modal.creates[0]?.idempotencyKey);
+    } finally {
+        await modal.close();
+    }
+});
+
+test("failed capacity requests can retry without reporting a false zero or opening the storage category", async () => {
+    const modal = await renderWallet("topup", { products: [], storageErrorOnce: true, redeemPurchaseUrl: "https://canvas.example/redeem" });
+    try {
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        const storage = document.querySelector<HTMLButtonElement>(".workspace-wallet-balance.is-storage")!;
+        expect(storage.textContent).toContain("重试加载账号容量");
+        expect(storage.textContent).not.toContain("0 B");
+        await act(async () => {
+            storage.click();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        expect(storage.textContent).toContain("0 B / 1.0 GB");
+        const redeem = document.querySelector<HTMLButtonElement>(".wallet-topup-group-empty button")!;
+        expect(redeem.textContent).toContain("卡密兑换");
+        await act(async () => redeem.click());
+        expect(document.querySelector(".workspace-wallet-content.is-redeem")).not.toBeNull();
+        expect(document.activeElement?.id).toBe("wallet-tab-redeem");
+        expect(modal.creates).toHaveLength(0);
     } finally {
         await modal.close();
     }
@@ -697,8 +745,8 @@ test("redemption requires a configured purchase URL and returns to topup when it
         for (const initialTab of ["topup", "redeem"] as const) {
             const modal = await renderWallet(initialTab, { products: [basicProduct], redeemPurchaseUrl });
             try {
-                expect([...document.querySelectorAll('[role="tab"]')].map((item) => item.textContent)).not.toContain("兑换");
-                expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("充值");
+                expect([...document.querySelectorAll('[role="tab"]')].map((item) => item.textContent)).not.toContain("卡密兑换");
+                expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("套餐购买");
                 expect(document.querySelector(".workspace-wallet-content.is-redeem")).toBeNull();
                 expect(document.querySelector(".wallet-topup")).not.toBeNull();
             } finally {
@@ -708,22 +756,33 @@ test("redemption requires a configured purchase URL and returns to topup when it
     }
     const disabled = await renderWallet("redeem", { products: [basicProduct], creditsEnabled: false, redeemPurchaseUrl: "https://canvas.example/redeem" });
     try {
-        expect([...document.querySelectorAll('[role="tab"]')].map((item) => item.textContent)).not.toContain("兑换");
-        expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("充值");
+        expect([...document.querySelectorAll('[role="tab"]')].map((item) => item.textContent)).not.toContain("卡密兑换");
+        expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("套餐购买");
         expect(document.querySelector(".workspace-wallet-content.is-redeem")).toBeNull();
     } finally {
         await disabled.close();
     }
     const configured = await renderWallet("redeem", { products: [basicProduct], redeemPurchaseUrl: "  https://canvas.example/redeem  " });
     try {
-        expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("兑换");
+        const tabs = [...document.querySelectorAll<HTMLButtonElement>('.workspace-wallet-tabs [role="tab"]')];
+        expect(tabs.map((item) => item.textContent)).toEqual(["套餐购买", "我的订单", "充值记录", "消耗明细", "卡密兑换"]);
+        expect(tabs[4]!.getAttribute("aria-selected")).toBe("true");
+        await act(async () => {
+            tabs[4]!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+        });
+        expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
+        expect(document.activeElement).toBe(tabs[0]!);
+        await act(async () => {
+            tabs[0]!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "End", bubbles: true }));
+        });
+        expect(tabs[4]!.getAttribute("aria-selected")).toBe("true");
         expect(document.querySelector(".workspace-wallet-redeem-link")?.getAttribute("href")).toBe("https://canvas.example/redeem");
         expect(document.querySelector('.workspace-wallet-content.is-redeem input[placeholder="输入 32 位兑换码"]')).not.toBeNull();
         await act(async () => {
             useAppearanceStore.setState({ appearance: { ...useAppearanceStore.getState().appearance, redeemPurchaseUrl: "" } });
         });
-        expect([...document.querySelectorAll('[role="tab"]')].map((item) => item.textContent)).not.toContain("兑换");
-        expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("充值");
+        expect([...document.querySelectorAll('[role="tab"]')].map((item) => item.textContent)).not.toContain("卡密兑换");
+        expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("套餐购买");
         expect(document.querySelector(".workspace-wallet-content.is-redeem")).toBeNull();
         expect(document.querySelector(".wallet-topup")).not.toBeNull();
         expect(configured.creates).toHaveLength(0);
@@ -736,9 +795,10 @@ test("income sits before expenses, paginates separately and ignores late respons
     const modal = await renderWallet();
     try {
         const labels = [...document.querySelectorAll('[role="tab"]')].map((item) => item.textContent);
-        expect(labels.indexOf("充值记录") + 1).toBe(labels.indexOf("积分消耗历史"));
+        expect(labels.indexOf("充值记录") + 1).toBe(labels.indexOf("消耗明细"));
         expect(modal.requests[0]).toMatchObject({ type: "expenses", page: 1 });
         await act(async () => modal.requests[0]!.reply([billing], 21));
+        expect(document.querySelector(".workspace-wallet-history-toolbar p, .workspace-wallet-history-count")).toBeNull();
         expect(document.body.textContent).toContain("实际消耗 0.003904 积分");
         await clickButton("下一页");
         expect(modal.requests[1]).toMatchObject({ type: "expenses", page: 2 });
@@ -747,6 +807,7 @@ test("income sits before expenses, paginates separately and ignores late respons
         expect(modal.requests[2]).toMatchObject({ type: "income", page: 1 });
         expect(document.body.textContent).not.toContain("实际消耗 0.003904 积分");
         await act(async () => modal.requests[2]!.reply([income], 21));
+        expect(document.querySelector(".workspace-wallet-history-toolbar p, .workspace-wallet-history-count")).toBeNull();
         expect(document.body.textContent).toContain("充值渠道：微信支付");
         expect(document.body.textContent).toContain("第 1 / 2 页");
         await act(async () => modal.requests[1]!.reply([{ ...billing, note: "过期消费响应" }], 41));
@@ -759,7 +820,7 @@ test("income sits before expenses, paginates separately and ignores late respons
         expect(document.body.textContent).toContain("兑换码充值");
         expect(document.body.textContent).toContain("第 2 / 2 页");
 
-        await clickButton("积分消耗历史");
+        await clickButton("消耗明细");
         expect(modal.requests[4]).toMatchObject({ type: "expenses", page: 1 });
         expect(document.body.textContent).not.toContain("兑换码充值");
         await act(async () => modal.requests[4]!.reply([]));
@@ -799,6 +860,7 @@ test("payment orders opens the existing order API and shows its own empty state"
         });
         expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("我的订单");
         expect(modal.orderRequests).toEqual([1]);
+        expect(document.querySelector(".workspace-wallet-history-toolbar p, .workspace-wallet-history-count")).toBeNull();
         expect(document.body.textContent).toContain("暂无充值订单");
         expect(document.body.textContent).not.toContain("还没有充值记录");
     } finally {
@@ -807,7 +869,7 @@ test("payment orders opens the existing order API and shows its own empty state"
     }
 });
 
-async function renderBalance({ teamsEnabled = true, team = false, creditsEnabled = true, guest = false } = {}) {
+async function renderBalance({ teamsEnabled = true, team = false, creditsEnabled = true, guest = false, sidebar = false, collapsed = false, checkin = false } = {}) {
     const previous = useUserStore.getState();
     useUserStore.setState({
         user: guest ? null : { id: "member", username: "member", displayName: "Member", role: "user", status: "active", createdAt, updatedAt: createdAt },
@@ -815,9 +877,17 @@ async function renderBalance({ teamsEnabled = true, team = false, creditsEnabled
     });
     const requests: string[] = [];
     let replyWallet: ((account: Partial<WalletSummary["account"]>) => void) | undefined;
+    let checkedInToday = false;
     apiClient.defaults.adapter = async (request) => {
         requests.push(request.url!);
         const response = (data: unknown) => ({ status: 200, statusText: "OK", headers: {}, config: request, data: { code: 0, data } });
+        if (checkin && (request.url === "/wallet" || request.url === "/wallet/checkin")) {
+            const claim = request.url === "/wallet/checkin";
+            if (claim) checkedInToday = true;
+            const account = { userId: "member", availableMicrocredits: checkedInToday ? 117_282_000 : 117_280_000, reservedMicrocredits: 0, version: checkedInToday ? 2 : 1, createdAt, updatedAt: createdAt };
+            if (claim) return response({ account, granted: true });
+            return response({ account, policy: { signupBonusMicrocredits: 0, checkinBonusMicrocredits: 2_000, checkedInToday }, entries: [], total: 0 });
+        }
         if (request.url === "/wallet") {
             return new Promise((resolve) => {
                 replyWallet = (account) => resolve(response({ account: { userId: "member", availableMicrocredits: 0, ...account }, policy: {}, entries: [], total: 0 }));
@@ -836,7 +906,10 @@ async function renderBalance({ teamsEnabled = true, team = false, creditsEnabled
         root.render(
             <MemoryRouter initialEntries={[team ? "/teams/team-1/canvas" : "/"]}>
                 <QueryClientProvider client={queryClient}>
-                    <WorkspaceTopBar sidebarOpen onToggleSidebar={() => {}} />
+                    <App>
+                        <WorkspaceTopBar mobileViewport={!sidebar} sidebarOpen onToggleSidebar={() => {}} />
+                        {sidebar && <WorkspaceSidebarCheckin collapsed={collapsed} />}
+                    </App>
                 </QueryClientProvider>
             </MemoryRouter>,
         );
@@ -844,7 +917,9 @@ async function renderBalance({ teamsEnabled = true, team = false, creditsEnabled
     });
     return {
         requests,
-        balance: () => host.querySelector<HTMLButtonElement>(".app-workspace-topbar-credit-pill"),
+        host,
+        balance: () => host.querySelector<HTMLButtonElement>(sidebar ? ".app-workspace-sidebar-checkin-balance" : ".app-workspace-topbar-credit-pill"),
+        amount: () => host.querySelector(sidebar ? ".app-workspace-sidebar-checkin-balance strong .sr-only" : ".app-workspace-topbar-credit-pill strong")?.textContent,
         reply: async (account: Partial<WalletSummary["account"]>) => {
             expect(replyWallet).toBeDefined();
             await act(async () => {
@@ -864,64 +939,124 @@ async function renderBalance({ teamsEnabled = true, team = false, creditsEnabled
     };
 }
 
-test("personal top-bar balance includes all credit pools with teams enabled or disabled", async () => {
-    for (const teamsEnabled of [true, false]) {
-        const view = await renderBalance({ teamsEnabled });
+test("personal credit entries include all credit pools with teams enabled or disabled", async () => {
+    for (const sidebar of [true, false]) {
+        for (const teamsEnabled of [true, false]) {
+            const view = await renderBalance({ sidebar, teamsEnabled });
+            try {
+                expect(view.amount()).toBe("—");
+                if (sidebar) {
+                    expect(view.host.querySelector(".app-workspace-topbar-credit-pill")).toBeNull();
+                    expect(view.host.querySelector(".app-workspace-topbar-extension")).not.toBeNull();
+                }
+                await view.reply({ availableMicrocredits: 1_000_000, imageAvailableMicrocredits: 2_000_000, videoAvailableMicrocredits: 3_000_000 });
+                expect(view.requests).toContain("/wallet");
+                expect(view.amount()).toBe("6");
+                expect(view.balance()?.getAttribute("aria-label")).toBe(i18n.t("shell.openWallet", { balance: "6" }));
+            } finally {
+                await view.close();
+            }
+        }
+    }
+});
+
+test("personal credit entries preserve zero, negative totals and full precision", async () => {
+    for (const sidebar of [true, false]) {
+        for (const [amount, visible, exact] of [
+            [0, "0", "0"],
+            [-1_234_567, "-1.23", "-1.234567"],
+        ] as const) {
+            const view = await renderBalance({ sidebar });
+            try {
+                await view.reply({ availableMicrocredits: amount });
+                expect(view.amount()).toBe(visible);
+                expect(view.balance()?.title).toBe(i18n.t("shell.openWallet", { balance: exact }));
+                expect(view.balance()?.getAttribute("aria-label")).toBe(i18n.t("shell.openWallet", { balance: exact }));
+            } finally {
+                await view.close();
+            }
+        }
+    }
+});
+
+test("team credit entries use the member allowance and never request the personal wallet", async () => {
+    for (const sidebar of [true, false]) {
+        const view = await renderBalance({ sidebar, team: true });
         try {
-            expect(view.balance()?.querySelector("strong")?.textContent).toBe("—");
-            await view.reply({ availableMicrocredits: 1_000_000, imageAvailableMicrocredits: 2_000_000, videoAvailableMicrocredits: 3_000_000 });
-            expect(view.requests).toContain("/wallet");
-            expect(view.balance()?.querySelector("strong")?.textContent).toBe("6");
-            expect(view.balance()?.getAttribute("aria-label")).toBe("个人积分 6，打开积分中心");
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            });
+            expect(view.amount()).toBe("9");
+            expect(view.host.querySelector(".app-workspace-sidebar-checkin-claim, .app-workspace-sidebar-checkin-topup")).toBeNull();
+            expect(view.balance()?.getAttribute("aria-label")).toBe("本空间积分 9，查看团队积分");
+            expect(view.requests).toEqual(["/teams/credit-overview"]);
         } finally {
             await view.close();
         }
     }
 });
 
-test("personal top-bar balance preserves zero, negative totals and full precision", async () => {
-    for (const [amount, visible, exact] of [
-        [0, "0", "0"],
-        [-1_234_567, "-1.23", "-1.234567"],
-    ] as const) {
-        const view = await renderBalance();
+test("credit entries stay hidden for guests and when credits are disabled", async () => {
+    for (const sidebar of [true, false]) {
+        for (const options of [{ guest: true }, { creditsEnabled: false }]) {
+            const view = await renderBalance({ ...options, sidebar });
+            try {
+                expect(view.balance()).toBeNull();
+                expect(view.host.querySelector(".app-workspace-sidebar-checkin")).toBeNull();
+                expect(view.requests).toEqual([]);
+            } finally {
+                await view.close();
+            }
+        }
+    }
+});
+
+test("sidebar check-in credits once and keeps the same entry for the wallet in expanded and collapsed states", async () => {
+    for (const collapsed of [false, true]) {
+        const view = await renderBalance({ sidebar: true, collapsed, checkin: true, teamsEnabled: false });
+        let opens = 0;
+        const onOpen = () => {
+            opens++;
+        };
+        window.addEventListener(WORKSPACE_WALLET_OPEN_EVENT, onOpen);
         try {
-            await view.reply({ availableMicrocredits: amount });
-            expect(view.balance()?.querySelector("strong")?.textContent).toBe(visible);
-            expect(view.balance()?.title).toBe(`个人积分 ${exact}，打开积分中心`);
+            await act(async () => {
+                await Bun.sleep(20);
+            });
+            const card = view.host.querySelector(".app-workspace-sidebar-checkin");
+            const claim = view.host.querySelector<HTMLButtonElement>(collapsed ? "button.app-workspace-sidebar-checkin.has-bonus" : ".app-workspace-sidebar-checkin-claim")!;
+            expect(claim.getAttribute("aria-label")).toContain("0.002");
+            if (!collapsed) {
+                expect(view.amount()).toBe("117.28");
+                expect(claim.textContent).toBe("签到");
+            }
+            await act(async () => {
+                claim.click();
+                claim.click();
+                await Bun.sleep(30);
+            });
+            expect(view.requests.filter((path) => path === "/wallet/checkin")).toHaveLength(1);
+            expect(opens).toBe(0);
+            expect(view.host.querySelector(".app-workspace-sidebar-checkin")).toBe(card);
+            expect(view.host.querySelector(".app-workspace-sidebar-checkin-claim, .app-workspace-sidebar-checkin.has-bonus")).toBeNull();
+            const wallet = view.host.querySelector<HTMLButtonElement>(collapsed ? "button.app-workspace-sidebar-checkin" : ".app-workspace-sidebar-checkin-topup")!;
+            if (collapsed) {
+                expect(wallet.getAttribute("aria-label")).toContain("117.282");
+            } else {
+                expect(view.amount()).toBe("117.28");
+                expect(view.balance()?.title).toContain("117.282");
+                expect(view.balance()?.getAttribute("aria-label")).toContain("117.282");
+            }
+            await act(async () => wallet.click());
+            expect(opens).toBe(1);
         } finally {
+            window.removeEventListener(WORKSPACE_WALLET_OPEN_EVENT, onOpen);
             await view.close();
         }
     }
 });
 
-test("team top-bar balance uses its member allowance and never requests the personal wallet", async () => {
-    const view = await renderBalance({ team: true });
-    try {
-        await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 0));
-        });
-        expect(view.balance()?.querySelector("strong")?.textContent).toBe("9");
-        expect(view.balance()?.getAttribute("aria-label")).toBe("本空间积分 9，查看团队积分");
-        expect(view.requests).toEqual(["/teams/credit-overview"]);
-    } finally {
-        await view.close();
-    }
-});
-
-test("the top-bar credit entry stays hidden for guests and when credits are disabled", async () => {
-    for (const options of [{ guest: true }, { creditsEnabled: false }]) {
-        const view = await renderBalance(options);
-        try {
-            expect(view.balance()).toBeNull();
-            expect(view.requests).toEqual([]);
-        } finally {
-            await view.close();
-        }
-    }
-});
-
-test("balance card always shows total reserved and general-only source breakdown with restricted pools", async () => {
+test("balance details reveal the exact reserved amount and general-only source breakdown with restricted pools", async () => {
     const modal = await renderWallet("history");
     try {
         await act(async () =>
@@ -941,7 +1076,7 @@ test("balance card always shows total reserved and general-only source breakdown
             }),
         );
         expect(document.querySelector('[data-testid="wallet-balance-value"]')?.textContent).toBe("2.1");
-        expect(document.querySelector('[data-testid="wallet-balance-reserved"]')?.textContent).toBe("冻结 0.36");
+        expect(document.querySelector(".workspace-wallet-stats")?.textContent).not.toContain("冻结");
         const details = document.querySelector<HTMLButtonElement>(".workspace-wallet-balance.is-credits")!;
         expect(details.getAttribute("aria-expanded")).toBe("false");
         await act(async () => details.click());
@@ -994,6 +1129,7 @@ test("balance card distinguishes initial loading, initial error, and successful 
             }),
         );
         expect(document.querySelector('[data-testid="wallet-balance-value"]')?.textContent).toBe("0");
+        await act(async () => document.querySelector<HTMLButtonElement>(".workspace-wallet-balance.is-credits")!.click());
         expect(document.querySelector('[data-testid="wallet-balance-reserved"]')?.textContent).toBe("冻结 0");
         expect(document.querySelector('[data-testid="wallet-balance-error"]')).toBeNull();
         expect(document.querySelector('[data-testid="wallet-balance-stale"]')).toBeNull();
@@ -1023,6 +1159,7 @@ test("balance card keeps last loaded snapshot with stale warning when refresh fa
         await clickButton("刷新");
         await act(async () => modal.requests[1]!.fail("刷新超时"));
         expect(document.querySelector('[data-testid="wallet-balance-value"]')?.textContent).toBe("1.2");
+        await act(async () => document.querySelector<HTMLButtonElement>(".workspace-wallet-balance.is-credits")!.click());
         expect(document.querySelector('[data-testid="wallet-balance-reserved"]')?.textContent).toBe("冻结 0.1");
         expect(document.querySelector('[data-testid="wallet-balance-error"]')).toBeNull();
         expect(document.querySelector('[data-testid="wallet-balance-stale"]')?.textContent).toContain("当前展示为上次结果");

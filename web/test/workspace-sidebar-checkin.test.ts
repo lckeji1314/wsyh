@@ -21,33 +21,43 @@ describe("sidebar checkin offer", () => {
     });
 });
 
-describe("workspace sidebar checkin card", () => {
-    test("collapsed offer uses a centered gift icon instead of a clipped text label", () => {
-        const card = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-sidebar-checkin.tsx"), "utf8");
-        const css = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
+describe("workspace sidebar credit strip", () => {
+    const card = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-sidebar-checkin.tsx"), "utf8");
+    const css = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
+    const style = (suffix: string) =>
+        css
+            .split(`.app-user-workspace .app-workspace-sidebar-checkin${suffix} {`)
+            .slice(1)
+            .map((rule) => rule.split("}")[0])
+            .join("\n");
+
+    test("collapsed entry keeps a centered star and a distinct unclaimed indicator", () => {
         const collapsed = card.slice(card.indexOf("if (collapsed)"), card.indexOf("<aside"));
-        expect(collapsed).toContain("<Gift");
+        expect(collapsed).toContain("<CreditStar");
         expect(collapsed).toContain("<LoaderCircle");
         expect(collapsed).toContain("aria-busy={claiming}");
+        expect(collapsed).toContain('canClaim && "has-bonus"');
         expect(collapsed).not.toContain(': "领"');
-        const rule = css.match(/\.app-user-workspace \.app-workspace-sidebar-checkin\.is-collapsed \{(\s*width: 48px;[^}]+)\}/)?.[1] || "";
+        const rule = style(".is-collapsed");
+        expect(rule).toContain("width: var(--workspace-footer-size);");
         expect(rule).toContain("justify-content: center;");
         expect(rule).toContain("padding: 0;");
-        expect(rule).toContain("box-shadow: none;");
+        expect(rule).toContain("background: transparent;");
+        expect(style(".is-collapsed.has-bonus::after")).toContain("var(--user-studio-accent)");
     });
-    test("uses adaptive semantic surface tokens without a light-blue stage", () => {
-        const card = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-sidebar-checkin.tsx"), "utf8");
-        const css = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
-        const block = css.match(/[^{}]*\.app-workspace-sidebar-checkin[^{}]*\{[^}]*\}/g)?.join("\n") || "";
 
-        expect(card).toContain('t("account.layout.checkin.claim")');
-        expect(accountZh.layout.checkin.claim).toBe("立即签到");
-        expect(card).toMatch(/\{t\("account\.layout\.checkin\.offerBefore"\)\}\s*<em>\{amount\}<\/em>\s*\{t\("account\.layout\.checkin\.offerAfter"\)\}/);
-        expect(accountZh.layout.checkin).toMatchObject({ offerBefore: "今日", offerAfter: "积分" });
+    test("claim and top-up actions share one fixed 36px surface, with no high-contrast primary fill", () => {
+        expect(card).toContain('t("account.layout.checkin.shortClaim", { amount })');
+        expect(accountZh.layout.checkin.shortClaim).toBe("签到");
+        expect(card).toContain('t("account.wallet.topupShort")');
         expect(card).toContain("checkinCredits()");
-        expect(block).toContain("background: var(--user-surface);");
-        expect(block).toContain("background: var(--user-ink);");
-        expect(block).toContain("color: var(--user-ink);");
-        expect(block).not.toMatch(/#(?:dbeafe|e8f1ff|eef4ff|e6f0ff|d6e8ff|10b981)/i);
+        expect(css).toContain("--workspace-footer-size: 36px;");
+        expect(style("")).toContain("height: var(--workspace-footer-size);");
+        expect(style("")).toContain("background: var(--user-surface);");
+        expect(style("")).toContain("color: var(--user-ink);");
+        const claim = style("-claim");
+        expect(claim).toContain("var(--user-studio-accent)");
+        expect(claim).not.toContain("background: var(--user-ink);");
+        expect(css.match(/[^{}]*\.app-workspace-sidebar-checkin[^{}]*\{[^}]*\}/g)?.join("\n")).not.toMatch(/#(?:dbeafe|e8f1ff|eef4ff|e6f0ff|d6e8ff|10b981)/i);
     });
 });

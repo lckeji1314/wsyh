@@ -4,8 +4,9 @@ import { Box3, Euler, Matrix4, Quaternion, Ray, Vector3 } from "three";
 import { evaluatePrevisCamera, resolvePrevisSubjectState } from "@/lib/canvas/previs/previs-camera-moves";
 import { resolvePrevisFrameBounds, resolvePrevisObjectBox } from "@/lib/canvas/previs/previs-frame-bounds";
 import { isPrevisStandardActor, resolvePrevisMannequinProfile } from "@/lib/canvas/previs/previs-mannequin";
+import { createPrevisVisibility, previsVisibleAt } from "@/lib/canvas/previs/previs-object-bindings";
 import { evaluatePrevisActorPose } from "@/lib/canvas/previs/previs-motion";
-import { PREVIS_SENSOR_WIDTH_MM, previsAspectValue, previsFramingDistance, previsHorizontalFov, previsVerticalFov } from "@/lib/canvas/previs/previs-optics";
+import { PREVIS_SENSOR_WIDTH_MM, previsAspectValue, previsFramingDistance, previsGateWidth, previsHorizontalFov, previsVerticalFov } from "@/lib/canvas/previs/previs-optics";
 import { createPrevisCamera, interpolatePrevisBoneRotation, interpolatePrevisTransform, uniquePrevisName } from "@/lib/canvas/previs/previs-scene";
 import { resolvePrevisActiveCamera, resolvePrevisActiveShot, resolvePrevisViewFraming } from "@/lib/canvas/previs/previs-view-modes";
 import type { PrevisCamera, PrevisMotionClip, PrevisObject, PrevisScene, PrevisShot, PrevisVec3 } from "@/types/previs";
@@ -26,12 +27,24 @@ function sampleObject(object: PrevisObject, time: number) {
     const lift = Math.max(0, pose.lift) * profile.height + Math.max(0, pose.worldLift);
     const offset = new Vector3(0, lift * transform.scale[1], 0).applyEuler(new Euler(...transform.rotation));
     const position = offset.add(new Vector3(...transform.position)).toArray() as PrevisVec3;
-    return { transform: { ...transform, position }, rotations: pose.rotations };
+    return { transform: { ...transform, position }, rotations: pose.rotations, lift };
 }
 
-function freezeObject(object: PrevisObject, time: number, duration: number): PrevisObject {
-    const { transform, rotations } = sampleObject(object, time);
-    const next = { ...object, transform, keyframes: [], motionPath: undefined, motions: undefined, travels: undefined, boneTracks: undefined };
+function freezeObject(object: PrevisObject, time: number, duration: number, rootLifts: Map<string, number>): PrevisObject {
+    const { transform, rotations, lift } = sampleObject(object, time);
+    if (lift) rootLifts.set(object.id, lift);
+    // 仅冻结对象自己的显隐。子物件被父级暂时隐藏时，重新显示父级仍应看见它。
+    const next = {
+        ...object,
+        visible: previsVisibleAt(object, time),
+        visibleRange: undefined,
+        transform,
+        keyframes: [],
+        motionPath: undefined,
+        motions: undefined,
+        travels: undefined,
+        boneTracks: undefined,
+    };
     if (rotations) return { ...next, initialBoneRotations: rotations, boneOverrides: {} };
 
     // 导入模型保留源动画供再次选择，用模型自己的 mixer 重现定格，避免把未映射骨骼当作标准人偶。
@@ -71,15 +84,42 @@ export function continuePrevisScene(scene: PrevisScene, shot: PrevisShot): Previ
               .slice(0, 3) as PrevisVec3)
         : state.rotation;
     const transform = { ...camera.transform, position: frame.position, rotation };
-    const fov = state.focalLength > 0 ? previsHorizontalFov(state.focalLength) : frame.fov;
-    const frozen: PrevisCamera = { ...camera, id: nanoid(), transform, target: frame.target, fov, focalLength: state.focalLength, keyframes: [], moves: undefined, motionPath: undefined };
+    const fov = state.focalLength > 0 ? previsHorizontalFov(state.focalLength, previsGateWidth(previsAspectValue(shot.aspectRatio), camera.sensor)) : frame.fov;
+    const frozen: PrevisCamera = {
+        ...camera,
+        id: nanoid(),
+        transform,
+        target: frame.target,
+        fov,
+        focalLength: state.focalLength,
+        focusDistance: state.focusDistance,
+        aperture: state.aperture,
+        lensKeys: undefined,
+        focusSubjectId: undefined,
+        subjectHeightRatio: undefined,
+        keyframes: [],
+        moves: undefined,
+        motionPath: undefined,
+    };
     const follow = staticShot(shot, frozen.id, `${shot.name} · 接拍`, shot.shotSize);
+    const rootLifts = new Map<string, number>();
+    const objects = next.objects.map((object) => freezeObject(object, time, shot.duration, rootLifts));
+    for (const object of objects) {
+        const link = object.binding;
+        if (!link || link.bone) continue;
+        const lift = rootLifts.get(link.parentId);
+        if (!lift) continue;
+        // 抬升原本只作用于演员内部人偶，接拍后移入演员根变换。根挂点的参考矩阵
+        // 同样右乘局部抬升，保持 root * inverse(reference) 不变。实际骨骼不需要补偿。
+        const reference = new Matrix4().fromArray(link.reference).multiply(new Matrix4().makeTranslation(0, lift, 0));
+        object.binding = { ...link, reference: reference.toArray() };
+    }
     const now = new Date().toISOString();
     return {
         ...next,
         id: nanoid(),
         title: `${scene.title} · 接拍`,
-        objects: next.objects.map((object) => freezeObject(object, time, shot.duration)),
+        objects,
         cameras: [frozen],
         shots: [follow],
         activeShotId: follow.id,
@@ -88,7 +128,7 @@ export function continuePrevisScene(scene: PrevisScene, shot: PrevisShot): Previ
     };
 }
 
-function dialogueActor(object: PrevisObject, time: number) {
+export function dialogueActor(object: PrevisObject, time: number) {
     const { transform } = sampleObject(object, time);
     const { min, max } = resolvePrevisObjectBox({ ...object, transform });
     const height = max.y - min.y;
@@ -99,7 +139,7 @@ function dialogueActor(object: PrevisObject, time: number) {
     return { object: { ...object, transform }, name: object.name, face, forward, height, min, max, half };
 }
 
-type DialogueActor = ReturnType<typeof dialogueActor>;
+export type DialogueActor = ReturnType<typeof dialogueActor>;
 type DialogueView = { name: string; position: Vector3; target: Vector3; focal: number; size: PrevisShot["shotSize"] };
 export type DramaCoveragePreset = "pair" | "reverse" | "over" | "close" | "reaction" | "wide" | "group";
 
@@ -134,16 +174,17 @@ function appendCoverage(scene: PrevisScene, source: PrevisShot, views: DialogueV
     return { ...scene, shots, cameras, activeShotId: shots[scene.shots.length].id };
 }
 
-function sightTest(scene: PrevisScene, time: number) {
+/** 由局部尺寸构造世界包围盒。modelSize 的占地本身考虑偏航，传入局部旋转零值避免重复旋转。 */
+export function previsObstacleBox(object: PrevisObject, time: number) {
+    const transform = interpolatePrevisTransform(object.transform, object.keyframes, time);
+    const { min, max } = resolvePrevisObjectBox({ ...object, transform: { ...transform, position: [0, 0, 0], rotation: [0, 0, 0] } });
+    const matrix = new Matrix4().makeRotationFromEuler(new Euler(...transform.rotation)).setPosition(...transform.position);
+    return new Box3(min, max).applyMatrix4(matrix);
+}
+
+function sightTest(objects: PrevisObject[], time: number) {
     // 布景的包围盒覆盖整片街区，不是实心障碍物。对独立可见对象做机位及视线的近似遮挡检查。
-    const obstacles = scene.objects
-        .filter((item) => item.visible && item.kind !== "layout" && !item.modelScene && item.kind !== "actor" && item.primitive !== "character")
-        .map((item) => {
-            const transform = interpolatePrevisTransform(item.transform, item.keyframes, time);
-            const { min, max } = resolvePrevisObjectBox({ ...item, transform: { ...transform, position: [0, 0, 0] } });
-            const matrix = new Matrix4().makeRotationFromEuler(new Euler(...transform.rotation)).setPosition(...transform.position);
-            return new Box3(min, max).applyMatrix4(matrix);
-        });
+    const obstacles = objects.filter((item) => item.kind !== "layout" && !item.modelScene && item.kind !== "actor" && item.primitive !== "character").map((item) => previsObstacleBox(item, time));
     return (position: Vector3, face: Vector3, allowTargetInside = false) => {
         const ray = new Ray(position, face.clone().sub(position).normalize());
         const distance = position.distanceToSquared(face);
@@ -170,7 +211,9 @@ function coverage(scene: PrevisScene, preset: DramaCoveragePreset | "dialogue", 
     const aspect = previsAspectValue(source.aspectRatio, viewportAspect);
     const active = resolvePrevisActiveCamera(scene);
     const frame = active && evaluatePrevisCamera(scene, active, time);
-    const clear = sightTest(scene, time);
+    const visibility = createPrevisVisibility(scene.objects);
+    const objectsAtTime = scene.objects.filter((item) => visibility.at(item, time));
+    const clear = sightTest(objectsAtTime, time);
 
     if (preset === "wide") {
         if (!frame) throw new Error("请先建立摄影机");
@@ -188,7 +231,7 @@ function coverage(scene: PrevisScene, preset: DramaCoveragePreset | "dialogue", 
         throw new Error("当前机位后方有遮挡，请调整摄影机再试");
     }
 
-    const actors = scene.objects.filter((item) => item.visible && (item.kind === "actor" || item.primitive === "character")).map((item) => dialogueActor(item, time));
+    const actors = objectsAtTime.filter((item) => item.kind === "actor" || item.primitive === "character").map((item) => dialogueActor(item, time));
     const first = actors.find((actor) => actor.object.id === firstId);
     const second = actors.find((actor) => actor.object.id === secondId);
     // 手臂展开的包围盒会误挡正常的过肩镜头。只检查其他演员的头部与前景身体。

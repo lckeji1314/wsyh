@@ -3,8 +3,13 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -179,6 +184,145 @@ func TestCloudAgentMediaBatchOneApprovalSubmitsInParallelAndWritesBack(t *testin
 	}
 }
 
+func TestCloudAgentMediaBatchFencesPreviousOwner(t *testing.T) {
+	s, db := agentMediaBatchFixture(t)
+	run, state := agentMediaBatchRun(t, s, agentMediaBatchArgs("v1", "v2"), 4)
+	if err := s.advanceCloudAgentTool(run, &state); err != nil {
+		t.Fatal(err)
+	}
+	run, state = agentMediaBatchState(t, s, run.ID)
+	if err := s.DecideCloudAgentApproval("user", run.ID, state.MediaBatch.ID, "approve", ""); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := s.repo.ClaimCloudAgentRunner("user", run.ID, "owner", time.Minute); err != nil || !claimed {
+		t.Fatalf("valid owner could not claim batch: %v", err)
+	}
+	stale := repository.WithCloudAgentRunner(t.Context(), run.ID, "revoked")
+	owner := repository.WithCloudAgentRunner(t.Context(), run.ID, "owner")
+	for submitted := 0; submitted < 2; submitted++ {
+		before, _ := agentMediaBatchState(t, s, run.ID)
+		if _, err := s.stepCloudAgentMediaBatch(stale, "user", run.ID); !errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+			t.Fatalf("stale owner was able to submit item %d: %v", submitted, err)
+		}
+		after, state := agentMediaBatchState(t, s, run.ID)
+		var tasks int64
+		if err := db.Model(&model.Task{}).Where("type = ?", "canvas_video").Count(&tasks).Error; err != nil {
+			t.Fatal(err)
+		}
+		if tasks != int64(submitted) || before.Revision != after.Revision || state.Generations != submitted {
+			t.Fatalf("stale callback changed batch: %d tasks, %d generations", tasks, state.Generations)
+		}
+		if _, err := s.stepCloudAgentMediaBatch(owner, "user", run.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, state = agentMediaBatchState(t, s, run.ID)
+	if state.Generations != 2 || state.MediaBatch.inFlight() != 2 {
+		t.Fatal("active owner failed to submit each approved item once")
+	}
+	ids := []string{state.MediaBatch.Items[0].taskID(), state.MediaBatch.Items[1].taskID()}
+	for _, scope := range []string{"user", "run", "canvas", "approval"} {
+		other, approvalID := *run, state.MediaBatch.ID
+		switch scope {
+		case "user":
+			other.UserID = "other"
+		case "run":
+			other.ID = "other"
+		case "canvas":
+			other.CanvasID = "other"
+		case "approval":
+			approvalID = "other"
+		}
+		statuses, err := s.repo.CloudAgentBatchTaskStatuses(&other, approvalID, ids)
+		if err != nil || len(statuses) != 0 {
+			t.Fatalf("batch projection crossed %s boundary: %v %v", scope, statuses, err)
+		}
+	}
+	statusReads, fullReads := 0, 0
+	if err := db.Callback().Query().After("gorm:query").Register("test:batch_wait_projection", func(tx *gorm.DB) {
+		if tx.Statement.Table == "tasks" {
+			if strings.Join(tx.Statement.Selects, ",") == "id,status" && tx.RowsAffected == 2 {
+				statusReads++
+			} else {
+				fullReads++
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Callback().Query().Remove("test:batch_wait_projection")
+	if done, err := s.stepCloudAgentMediaBatch(owner, "user", run.ID); err != nil || done {
+		t.Fatalf("batch left waiting state: done=%t err=%v", done, err)
+	}
+	if statusReads != 1 || fullReads != 0 {
+		t.Fatalf("two in-flight tasks should use one status query: status=%d full=%d", statusReads, fullReads)
+	}
+	if err := s.repo.ReleaseCloudAgentRunner("user", run.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCloudAgentMediaBatchCleanupChecksOwnerInsideCancellation(t *testing.T) {
+	s, db := agentMediaBatchFixture(t)
+	run, state := agentMediaBatchRun(t, s, agentMediaBatchArgs("v1", "v2"), 4)
+	if err := s.advanceCloudAgentTool(run, &state); err != nil {
+		t.Fatal(err)
+	}
+	approveAgentMediaDraft(t, s, run.ID)
+	if _, err := s.stepCloudAgentMediaBatch(t.Context(), "user", run.ID); err != nil {
+		t.Fatal(err)
+	}
+	run, state = agentMediaBatchState(t, s, run.ID)
+	taskID := state.MediaBatch.Items[0].taskID()
+	if err := s.repo.MarkCloudAgentCancelled("user", run.ID, run.Revision); err != nil {
+		t.Fatal(err)
+	}
+	run, _ = agentMediaBatchState(t, s, run.ID)
+	if ok, err := s.repo.ClaimCloudAgentRunner("user", run.ID, "old", time.Minute); err != nil || !ok {
+		t.Fatalf("cannot claim cleanup: %v", err)
+	}
+	// Replace the old coordinator after the lifecycle read and before its
+	// cancellation CAS, when an outer ownership check is already stale.
+	reads := 0
+	if err := db.Callback().Query().After("gorm:query").Register("test:batch_cleanup_takeover", func(tx *gorm.DB) {
+		task, ok := tx.Statement.Dest.(*model.Task)
+		if !ok || task.ID != taskID {
+			return
+		}
+		reads++
+		if reads == 2 {
+			if err := s.repo.ReleaseCloudAgentRunner("user", run.ID, "old"); err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := s.repo.ClaimCloudAgentRunner("user", run.ID, "new", time.Minute); err != nil || !ok {
+				t.Fatalf("replacement could not claim cleanup: %v", err)
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Callback().Query().Remove("test:batch_cleanup_takeover")
+	old := repository.WithCloudAgentRunner(t.Context(), run.ID, "old")
+	if err := s.finishCloudAgentCleanup(old, run); !errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+		t.Fatalf("old runner completed cleanup after %d reads: %v", reads, err)
+	}
+	task, err := s.repo.TaskForUser("user", taskID)
+	if err != nil || task.Status != model.TaskStatusQueued {
+		t.Fatalf("previous owner cancelled the task: %v", err)
+	}
+	next := repository.WithCloudAgentRunner(t.Context(), run.ID, "new")
+	if err := s.finishCloudAgentCleanup(next, run); err != nil {
+		t.Fatal(err)
+	}
+	task, err = s.repo.TaskForUser("user", taskID)
+	if err != nil || task.Status != model.TaskStatusCancelled {
+		t.Fatalf("valid owner did not cancel the task: %v", err)
+	}
+	if err := s.repo.ReleaseCloudAgentRunner("user", run.ID, "new"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCloudAgentMediaBatchCanaryAdmissionFailureDoesNotSubmit(t *testing.T) {
 	s, db := agentMediaBatchFixture(t)
 	args := agentMediaBatchArgs("v1", "v2")
@@ -220,7 +364,7 @@ func TestCloudAgentMediaBatchCanaryAdmissionFailureDoesNotSubmit(t *testing.T) {
 }
 
 func TestCloudAgentMediaBatchCanaryRecoveryNeverRegenerates(t *testing.T) {
-	for _, kind := range []string{"generation", "persistence", "writeback", "rebound", "locked", "deleted"} {
+	for _, kind := range []string{"generation", "persistence", "writeback", "rebound", "locked", "deleted", "no_file", "replaced_file"} {
 		t.Run(kind, func(t *testing.T) {
 			s, db := agentMediaBatchFixture(t)
 			args := agentMediaBatchArgs("v1", "v2")
@@ -321,7 +465,27 @@ func TestCloudAgentMediaBatchCanaryRecoveryNeverRegenerates(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := db.Create(&model.Resource{ID: "recovered", UserID: "user", Kind: "video", Status: model.ResourceStatusReady, MimeType: "video/mp4", Size: 42}).Error; err != nil {
+			resource := &model.Resource{ID: "recovered", UserID: "user", Kind: "video", Status: model.ResourceStatusReady, MimeType: "video/mp4", Size: 42}
+			if kind == "persistence" || kind == "writeback" || kind == "replaced_file" {
+				// A ready row alone cannot release another paid generation.
+				// Match the twelve-second target using a small local video.
+				requireFFmpegTools(t)
+				resource.Provider, resource.ObjectKey = "local", "user/recovered.mp4"
+				path := s.resourceObjectPath(resource.ObjectKey)
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				cmd := hideCommandWindow(exec.CommandContext(t.Context(), "ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=90x160:d=12:r=5", "-threads", "1", "-pix_fmt", "yuv420p", path))
+				if output, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("canary video: %v %s", err, output)
+				}
+				stat, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resource.Size = stat.Size()
+			}
+			if err := db.Create(resource).Error; err != nil {
 				t.Fatal(err)
 			}
 			before, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
@@ -337,7 +501,7 @@ func TestCloudAgentMediaBatchCanaryRecoveryNeverRegenerates(t *testing.T) {
 				}
 			}
 			control("retry", `{"action":"retry","items":[{"index":0}]}`)
-			if kind != "persistence" && kind != "writeback" {
+			if kind != "persistence" && kind != "writeback" && kind != "no_file" && kind != "replaced_file" {
 				after, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
 				if receipt, ok := cloudAgentToolMessage(&state, "retry"); !ok || !strings.Contains(receipt, "batch_recovery_blocked") || strings.Contains(receipt, "retrying") {
 					t.Fatalf("业务拒绝不能当作参数纠错: %s", receipt)
@@ -375,7 +539,21 @@ func TestCloudAgentMediaBatchCanaryRecoveryNeverRegenerates(t *testing.T) {
 			if state.MediaBatch.Phase != cloudAgentMediaBatchPhaseCanaryDone || counts() != initial {
 				t.Fatal("成功条目不应付费重跑")
 			}
+			if kind == "replaced_file" {
+				if !state.agentBatchCanaryVerified(state.MediaBatch) {
+					t.Fatal("actual video was not verified before replacement")
+				}
+				if err := db.Model(&model.Resource{}).Where("id = ?", resource.ID).Update("ETag", "replaced").Error; err != nil {
+					t.Fatal(err)
+				}
+			}
 			control("release", `{"action":"continue"}`)
+			if kind == "no_file" || kind == "replaced_file" {
+				if state.MediaBatch.Phase != cloudAgentMediaBatchPhaseCanaryDone || counts() != initial || state.MediaBatch.Items[1].taskID() != "" || state.agentBatchCanaryVerified(state.MediaBatch) {
+					t.Fatal("missing trial video released more work")
+				}
+				return
+			}
 			step()
 			if state.MediaBatch.Items[1].taskID() == "" || state.Generations != 2 {
 				t.Fatal("显式放行后未提交第二条")
@@ -482,6 +660,11 @@ func TestCloudAgentBuildBoardCreatesGroupedPlaceholdersAndBindings(t *testing.T)
 	project, _ = s.repo.CanvasProjectForUser("user", "agent-canvas")
 	after, _ := creationDocument(project.PayloadJSON)
 	nodes := creationMaps(after["nodes"])
+	overview := cloudAgentNodeByID(nodes, cloudAgentID("user", "board:agent-canvas:sb:overview"))
+	meta, _ := overview["metadata"].(map[string]any)
+	if overview["type"] != "text" || meta["textFormat"] != "markdown" || meta["content"] != args["overview"] {
+		t.Fatal("board overview did not preserve the Markdown source in a text node")
+	}
 	framed := 0
 	for _, node := range nodes {
 		if stringValue(node["parentId"]) != "" {
@@ -511,10 +694,113 @@ func TestCloudAgentBuildBoardCreatesGroupedPlaceholdersAndBindings(t *testing.T)
 	}
 }
 
+func TestCloudAgentMediaBatchApprovalEditRechecksCanvasAfterQuote(t *testing.T) {
+	for _, change := range []string{"reference", "prompt", "connection", "layout_and_unrelated_content"} {
+		t.Run(change, func(t *testing.T) {
+			s, db := agentMediaBatchFixture(t)
+			run, state := agentMediaBatchRun(t, s, agentMediaBatchArgs("v1", "v2"), 4)
+			if err := s.advanceCloudAgentTool(run, &state); err != nil {
+				t.Fatal(err)
+			}
+			run, state = agentMediaBatchState(t, s, run.ID)
+			before := state.Approval.CallHash
+			seconds := 8
+			edit, err := s.prepareCloudAgentMediaApprovalEdit(run, &state, CloudAgentMediaSettings{
+				ChannelID: "channel", ChannelModelKey: "seedance-test", Size: "9:16", DurationSeconds: &seconds,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			canvas, err := s.repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc, err := creationDocument(canvas.PayloadJSON)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nodes, err := creationObjects(doc["nodes"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "reference":
+				nodes["cat"]["metadata"].(map[string]any)["storageKey"] = "resource:ref-two"
+			case "prompt":
+				nodes["v2"]["metadata"].(map[string]any)["prompt"] = "changed"
+			case "connection":
+				for _, edge := range creationMaps(doc["connections"]) {
+					if edge["toNodeId"] == "v2" {
+						edge["fromNodeId"] = "hero"
+					}
+				}
+			default:
+				nodes["v1"]["position"] = map[string]any{"x": 42, "y": 73}
+				nodes["shot-1"]["metadata"].(map[string]any)["prompt"] = "unrelated"
+			}
+			raw, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+				t.Fatal(err)
+			}
+			err = s.mutateCloudAgentWithStorageLock(s.repo, run, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+				if err := edit(repo); err != nil {
+					return err
+				}
+				return cloudAgentSave(current, &state)
+			})
+			current, fresh := agentMediaBatchState(t, s, run.ID)
+			if change == "layout_and_unrelated_content" {
+				if err != nil || fresh.Approval.CallHash == before || fresh.MediaBatch.Items[1].Duration != seconds {
+					t.Fatalf("unrelated canvas changes blocked the edit: %v", err)
+				}
+				return
+			}
+			if appErr, ok := err.(*AppError); !ok || appErr.Status != 409 {
+				t.Fatalf("stale batch quote accepted: %v", err)
+			}
+			if current.Status != "waiting_approval" || current.Revision != run.Revision || fresh.Approval.CallHash != before {
+				t.Fatal("stale batch quote was partially committed")
+			}
+		})
+	}
+}
+
+func TestCloudAgentMediaBatchApprovalEditChecksOwnerAfterQuote(t *testing.T) {
+	s, db := agentMediaBatchFixture(t)
+	run, state := agentMediaBatchRun(t, s, agentMediaBatchArgs("v1", "v2"), 4)
+	if err := s.advanceCloudAgentTool(run, &state); err != nil {
+		t.Fatal(err)
+	}
+	run, state = agentMediaBatchState(t, s, run.ID)
+	edit, err := s.prepareCloudAgentMediaApprovalEdit(run, &state, CloudAgentMediaSettings{
+		ChannelID: "channel", ChannelModelKey: "seedance-test", Size: "9:16",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Resource{}).Where("id = ?", "ref-one").Update("user_id", "other").Error; err != nil {
+		t.Fatal(err)
+	}
+	err = s.mutateCloudAgentWithStorageLock(s.repo, run, func(_ *model.CloudAgentExecution, repo *repository.Repository) error {
+		return edit(repo)
+	})
+	if appErr, ok := err.(*AppError); !ok || appErr.Status != 409 {
+		t.Fatalf("reference changed after batch quote: %v", err)
+	}
+	current, _ := agentMediaBatchState(t, s, run.ID)
+	if current.Status != "waiting_approval" || current.Revision != run.Revision {
+		t.Fatal("batch quote was committed after reference changed")
+	}
+}
+
 func TestCloudAgentMediaBatchApprovalEditsRefreshQuoteAndSubmittedTasks(t *testing.T) {
 	for _, overrideDuration := range []bool{false, true} {
 		t.Run(map[bool]string{false: "preserve_item_durations", true: "replace_all_durations"}[overrideDuration], func(t *testing.T) {
 			s, db := agentMediaBatchFixture(t)
+			limitApprovalConnections(t, s, db)
 			var alternative model.ChannelModel
 			if err := db.First(&alternative, "id = ?", "video-cm").Error; err != nil {
 				t.Fatal(err)

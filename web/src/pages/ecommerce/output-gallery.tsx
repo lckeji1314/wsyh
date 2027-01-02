@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button, Checkbox, Popconfirm } from "antd";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button, Checkbox, Popconfirm, Select } from "antd";
 import { ArrowDownToLine, ArrowRight, ChevronDown, Clapperboard, Image as ImageIcon, RotateCcw, Trash2 } from "lucide-react";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import type { GenerationTask } from "@/services/api/task-center";
@@ -9,18 +9,28 @@ import { commerceImagePositions } from "./continuation";
 import type { EcommerceExportItem } from "./export";
 import { imageTypes, labelOf } from "./catalog";
 import { commerceCanvasAspect } from "./canvas-layout";
+import { MediaTools } from "@/components/creative-tools/media-tools";
 import { CommerceGeneratingArtwork, CommerceResultImage } from "./result-image";
 import { SingleImageEditor, type RegenerateArtwork } from "./result-gallery";
 import { BatchEdit, batchEditIssue, type PriceEdits } from "./batch-edit";
 import { commerceBatchCounts, commerceImageStatus, imageResultAsset } from "./flow";
-import { commerceImageAllowsText, commerceImageResult, commerceDeliveryItem } from "./workflow";
+import { allowCommerceReuseLanguage, commerceImageAllowsText, commerceImageResult, commerceDeliveryItem } from "./workflow";
 import { commerceVersionImage, commerceVersionTasks } from "./image-versions";
 import { DeliveryPreview } from "./delivery-preview";
+import { CommerceSpecExport } from "./spec-export";
 import { commerceGroupDraft, commerceGroupLabels, commerceImageGroup } from "./production-groups";
 import { DetailWorkspace, type DetailScreen } from "./detail-workspace";
 import { VersionCompare, type ComparisonItem } from "./version-compare";
 import { SampleReview } from "./sample-review";
+import { resourceStorageKey, resolveResourceVariantUrl } from "@/services/api/resources";
+import type { CommerceDeliveryState } from "./use-commerce-delivery";
+import type { CommerceQualityLookup } from "./use-commerce-quality";
+import { CommerceQualityReview } from "./quality-review-panel";
+import { BatchQualityReview } from "./quality-review-batch";
 import "./output-gallery.css";
+
+const DetailLayoutEditor = lazy(() => import("./detail-layout-editor").then((module) => ({ default: module.DetailLayoutEditor })));
+const CommerceTranslation = lazy(() => import("./translation-workspace").then((module) => ({ default: module.CommerceTranslation })));
 
 type OutputImage = { image: EcommercePlanImage; index: number; task?: GenerationTask; src?: string; assetId?: string; resourceId?: string };
 type EditTarget = Pick<EcommercePlanImage, "id" | "taskId" | "roundId"> & { request?: string };
@@ -37,7 +47,7 @@ export function commerceProductReuseCheck(draft: EcommerceDraft, production: Eco
     const name = draft.productName?.trim().toLowerCase();
     return (image: EcommercePlanImage) => {
         const previous = image.sourceDraft;
-        if (!previous || !image.taskId || used.has(image.taskId)) return false;
+        if (!previous || !image.taskId || used.has(image.taskId) || !allowCommerceReuseLanguage(draft, image)) return false;
         const before = productMaterials(previous);
         if (before.length || materials.size) return before.some((id) => materials.has(id));
         return Boolean(name && previous.productName?.trim().toLowerCase() === name);
@@ -69,12 +79,18 @@ function filterCounts(images: EcommercePlanImage[], tasks: Record<string, Genera
 }
 
 export function EcommerceOutputGallery({
+    allowTranslation,
     config,
     draft,
     plan,
     tasks,
     imageModels,
-    qualityIssues,
+    qualityFor,
+    delivery,
+    projectId,
+    activeRoundId,
+    projectRevision,
+    onCanvas,
     selected,
     onSelect,
     onDownload,
@@ -116,12 +132,18 @@ export function EcommerceOutputGallery({
     editTarget,
     onEditHandled,
 }: {
+    allowTranslation?: boolean;
     config: AiConfig;
     draft: EcommerceDraft;
     plan: EcommercePlan | null;
     tasks: Record<string, GenerationTask>;
     imageModels: string[];
-    qualityIssues?: Record<string, string[]>;
+    qualityFor: CommerceQualityLookup;
+    delivery: CommerceDeliveryState;
+    projectId?: string;
+    activeRoundId?: string;
+    projectRevision?: number;
+    onCanvas: () => void;
     selected: Set<string>;
     onSelect: (taskId: string) => void;
     onDownload: (item: EcommerceExportItem) => void;
@@ -168,8 +190,19 @@ export function EcommerceOutputGallery({
     onEditHandled?: () => void;
 }) {
     const [preview, setPreview] = useState<OutputImage | null>(null);
+    const [targetRatio, setTargetRatio] = useState("");
+    const previewDelivery = preview?.image.taskId ? delivery.adopted(preview.image) : undefined;
+    const previewCopy = previewDelivery?.layout.copy ?? preview?.image.copy;
+    const previewCheck = preview && qualityFor(preview.image, targetRatio || undefined);
+    useEffect(() => {
+        setPreview(null);
+        setTargetRatio("");
+    }, [delivery.key, delivery.records]);
+    const [layoutTarget, setLayoutTarget] = useState<EditTarget | null>(null);
     const [editing, setEditing] = useState<EditTarget | null>(null);
     const [batchEditing, setBatchEditing] = useState<EcommerceExportItem[] | null>(null);
+    const [translationItems, setTranslationItems] = useState<EcommerceExportItem[]>();
+    const [translationBusy, setTranslationBusy] = useState(false);
     const batchIssue = selected.size ? batchEditIssue(deliveryItems, selected) : "";
     const [comparing, setComparing] = useState<EditTarget | null>(null);
     const [groupFilter, setGroupFilter] = useState<OutputGroup | "all">("all");
@@ -178,6 +211,9 @@ export function EcommerceOutputGallery({
     const [showDelivery, setShowDelivery] = useState(false);
     const [showSelected, setShowSelected] = useState(false);
     const exportCount = deliveryItems.length;
+    const pendingLayouts = deliveryItems.filter((item) => item.image.layoutMode === "precise" && !item.deliverableId).length;
+    const incompleteSelection = selected.size > 0 && selected.size !== exportCount;
+    const deliveryBlocked = exportDisabled || pendingLayouts > 0 || incompleteSelection;
     const selectedOnly = showSelected && selected.size > 0;
     useEffect(() => {
         if (!selected.size) setShowSelected(false);
@@ -268,10 +304,17 @@ export function EcommerceOutputGallery({
     };
     const groups = [...new Set(production.map(groupOf))];
     const scope = groupFilter !== "all" && groups.includes(groupFilter) ? groupFilter : "all";
+    const displaySource = (image: EcommercePlanImage, variant: "original" | "thumbnail" = "thumbnail") => {
+        const value = image.taskId && delivery.adopted(image);
+        return value ? resolveResourceVariantUrl(resourceStorageKey(value.resourceId), variant) : outputSource(image, tasks, variant);
+    };
+    const sourceItem = (image: EcommercePlanImage, index: number) => commerceDeliveryItem(image, index, image.taskId ? tasks[image.taskId] : undefined);
+    const layoutImage = resolveTarget(layoutTarget);
+    const layoutSource = layoutImage && sourceItem(layoutImage, positionOf(layoutImage));
     const deliverable = (image: EcommercePlanImage, index: number): EcommerceExportItem | undefined => {
         const task = image.taskId ? tasks[image.taskId] : undefined;
         const item = commerceDeliveryItem(image, index, task);
-        return item && { ...item, groupId: groupOf(image, index) };
+        return item && { ...delivery.resolve(item), groupId: groupOf(image, index) };
     };
     const chooseSample = (image: EcommercePlanImage) => {
         setSampleTarget({ id: image.id, taskId: image.taskId });
@@ -280,7 +323,7 @@ export function EcommerceOutputGallery({
     const sampleSlot = !pending || !onSampleChange ? undefined : production.find((item) => item.id === (sampleTarget === undefined && !plan?.sample ? plan?.trialImageId : sampleTarget?.id));
     const sampleImage =
         sampleTarget?.taskId && sampleSlot ? (sampleSlot.taskId === sampleTarget.taskId || sampleSlot.versions?.some((version) => version.taskId === sampleTarget.taskId) ? commerceVersionImage(sampleSlot, sampleTarget.taskId) : undefined) : sampleSlot;
-    const sampleResource = sampleImage && sampleSlot && deliverable(sampleImage, production.indexOf(sampleSlot))?.resourceId;
+    const sampleResource = sampleImage && sampleSlot && sourceItem(sampleImage, production.indexOf(sampleSlot))?.resourceId;
     const compareImage = resolveTarget(comparing);
     const versions: ComparisonItem[] =
         compareImage?.versions?.map((version, i) => {
@@ -294,9 +337,10 @@ export function EcommerceOutputGallery({
                 taskId: version.taskId,
                 label: `版本 ${i + 1}`,
                 request: version.editRequest,
-                src: outputSource(image, tasks, "original"),
+                src: displaySource(image, "original"),
                 status,
                 statusText: task ? statusLabels[status] : "查询中",
+                fileCheck: qualityFor(image),
                 delivery: deliverable(image, index),
             };
         }) ?? [];
@@ -307,8 +351,9 @@ export function EcommerceOutputGallery({
               return [
                   {
                       image,
+                      source: sourceItem(image, index),
                       delivery: deliverable(image, index),
-                      src: outputSource(image, tasks, "original"),
+                      src: displaySource(image, "original"),
                       status: state ? statusLabels[state] : "待制作",
                       allowText: commerceImageAllowsText(draft, image),
                       working: state === "active" || state === "saving" || regeneratingIds.has(image.id),
@@ -316,7 +361,7 @@ export function EcommerceOutputGallery({
               ];
           })
         : [];
-    const videoItems = onMakeVideo && (videoOpen || (onMakeSelectedVideo && exportCount > 1)) ? deliveryItems.filter((item) => item.resourceId) : [];
+    const videoItems = delivery.ready && onMakeVideo && (videoOpen || (onMakeSelectedVideo && exportCount > 1)) ? deliveryItems.filter((item) => item.resourceId && (item.image.layoutMode !== "precise" || item.deliverableId)) : [];
     const counts = filterCounts(plan?.images || [], tasks);
     const historical = filterCounts(plan?.previousImages || [], tasks);
     const historySummary = filter === "all" ? ` · ${historical.completed} 张完成${historical.failed ? ` · ${historical.failed} 张失败` : ""}` : "符合筛选";
@@ -327,9 +372,9 @@ export function EcommerceOutputGallery({
     };
     const selectedHistory = useMemo(() => {
         if (!selected.size) return 0;
-        const active = new Set(production.map((image) => image.taskId));
+        const active = new Set(production.map(delivery.slotKey));
         return [...selected].filter((id) => !active.has(id)).length;
-    }, [selected, production]);
+    }, [selected, production, delivery.slotKey]);
     const filtered = (items: EcommercePlanImage[]) =>
         items.flatMap((image, index) => {
             // 先试一张时只展示已提交的作品，保留原始方案序号，待制作项回到方案选择。
@@ -343,10 +388,16 @@ export function EcommerceOutputGallery({
         });
     const current = filtered(production).filter(({ image, index }) => scope === "all" || groupOf(image, index) === scope);
     const previous = filtered(plan?.previousImages || []);
-    const selectable = current.flatMap(({ image, assetId }) => (image.taskId && assetId ? [image.taskId] : []));
+    const selectable = current.flatMap(({ image, assetId }) => (image.taskId && assetId ? [delivery.slotKey(image)] : []));
     const selectedAll = selectable.length > 0 && selectable.every((id) => selected.has(id));
     const card = ({ image, index, task, state, assetId }: (typeof current)[number], history: boolean) => {
-        const { src, resourceId } = commerceImageResult(image, task, "thumbnail");
+        const final = image.taskId ? delivery.adopted(image) : undefined;
+        const available = delivery.ready && !!assetId && !!image.taskId;
+        const pendingLayout = image.layoutMode === "precise" && !final;
+        const src = displaySource(image);
+        const resourceId = final?.resourceId ?? commerceImageResult(image, task).resourceId;
+        const options = image.taskId ? delivery.versions(image) : [];
+        const file = qualityFor(image);
         return (
             <OutputCard
                 key={`${image.roundId || "active"}:${image.id}:${image.taskId}`}
@@ -355,22 +406,100 @@ export function EcommerceOutputGallery({
                 task={task}
                 state={state}
                 history={history}
-                selected={Boolean(assetId && image.taskId && selected.has(image.taskId))}
+                selected={Boolean(assetId && image.taskId && selected.has(delivery.slotKey(image)))}
                 working={regeneratingIds.has(image.id) || state === "active" || state === "saving"}
                 src={src || (!history ? regenerationPreviews[image.id] : undefined)}
-                assetId={assetId}
-                resourceId={resourceId}
-                issues={assetId ? qualityIssues?.[assetId] : undefined}
+                assetId={final?.assetId || assetId}
+                copy={final?.layout.copy ?? image.copy}
+                baseOnly={pendingLayout}
+                resourceId={delivery.ready ? resourceId : undefined}
+                inspection={
+                    available && (
+                        <div className="commerce-output-actions">
+                            {file?.issues.length ? (
+                                <span className="commerce-output-issue">需要检查：{file.issues.join("；")}</span>
+                            ) : (
+                                file && <small>{file.status === "checking" ? "检查文件中…" : file.expectedRatio ? "文件检查通过" : "文件已检查 · 比例未指定"}</small>
+                            )}
+                            {file?.retry && (
+                                <Button size="small" type="link" onClick={file.retry}>
+                                    重试检查
+                                </Button>
+                            )}
+                            {pendingLayout && <small>待排版 · 当前为底图</small>}
+                            {options.length > 0 && (
+                                <Select
+                                    size="small"
+                                    aria-label={"第 " + (index + 1) + " 张交付版本"}
+                                    value={final?.id || ""}
+                                    disabled={exportDisabled}
+                                    options={[{ value: "", label: "生成原图" }, ...options.map((v) => ({ value: v.id, label: "排版 V" + v.version }))]}
+                                    onChange={(id) => void runAction(() => delivery.adopt(image, id))}
+                                />
+                            )}
+                            {projectId && task && !pendingLayout && (
+                                <CommerceQualityReview
+                                    projectId={projectId}
+                                    projectRevision={projectRevision}
+                                    image={image}
+                                    task={task}
+                                    roundId={image.roundId || activeRoundId}
+                                    onRevise={() => edit(image)}
+                                    deliverableId={final?.id}
+                                    deliverable={final}
+                                    selectionRevision={delivery.revision(image)}
+                                    sourceResourceId={sourceItem(image, index)?.resourceId}
+                                    disabled={exportDisabled}
+                                />
+                            )}
+                            {!history && projectId && activeRoundId && projectRevision && resourceId && !pendingLayout && !regeneratingIds.has(image.id) && commerceImageAllowsText(image.sourceDraft || draft, image) ? (
+                                <MediaTools
+                                    key={JSON.stringify([projectId, projectRevision, activeRoundId, image.skuId, image.taskId, final?.id, delivery.revision(image)])}
+                                    page="ecommerce"
+                                    offlineOnly
+                                    kind="image"
+                                    projectId={projectId}
+                                    skuId={image.skuId}
+                                    resourceId={resourceId}
+                                    disabled={exportDisabled}
+                                    verify={async () => {
+                                        const item = deliverable(image, index);
+                                        if (!item || item.resourceId !== resourceId) throw new Error("交付版本已变化，请重新选择");
+                                        await delivery.verify([item]);
+                                    }}
+                                />
+                            ) : null}
+                            {projectId && commerceImageAllowsText(image.sourceDraft || draft, image) && (
+                                <Button type="text" size="small" disabled={exportDisabled} onClick={() => setLayoutTarget(image)}>
+                                    精确排版
+                                </Button>
+                            )}
+                        </div>
+                    )
+                }
                 onSelect={() => {
-                    if (assetId && image.taskId) onSelect(image.taskId);
+                    if (assetId && image.taskId) onSelect(delivery.slotKey(image));
                 }}
-                onPreview={(value) => setPreview(value)}
+                onPreview={(value) => {
+                    setTargetRatio("");
+                    setPreview({ ...value, src: displaySource(image, "original") });
+                }}
                 onDownload={onDownload}
                 onRetry={() => onRetry(image)}
                 onEdit={() => edit(image)}
                 onRemove={() => void onRemove(image)}
-                onMakeVideo={onMakeVideo ? (resourceId) => onMakeVideo(resourceId, videoLabel(image), image) : undefined}
-                onRemake={onRemake}
+                onMakeVideo={onMakeVideo && !pendingLayout ? (resourceId) => onMakeVideo(resourceId, videoLabel(image), image) : undefined}
+                onRemake={
+                    onRemake && !pendingLayout
+                        ? (id) =>
+                              void runAction(async () => {
+                                  const item = deliverable(image, index);
+                                  if (!item || item.resourceId !== id) throw new Error("作品成品已变更，请重新选择");
+                                  await delivery.verify([item]);
+                                  onRemake(id);
+                              })
+                        : undefined
+                }
                 versionAction={
                     onAdoptVersion && image.versions && image.versions.length > 1 ? (
                         <Button size="small" type="link" onClick={() => setComparing(image)}>
@@ -386,7 +515,7 @@ export function EcommerceOutputGallery({
                     ) : null
                 }
                 reuseAction={
-                    history && assetId && onReuseArtwork && reuseSlot && canReuseProduct?.(image) ? (
+                    history && assetId && delivery.ready && onReuseArtwork && reuseSlot && canReuseProduct?.(image) && !(draft.language && draft.language !== image.language && final) ? (
                         <Popconfirm
                             title={`用这张作品填入「${slotTitle}」？`}
                             description={`${groupOf(image, positionOf(image)) !== slotGroup ? "原图用途不同。" : ""}${image.ratio !== reuseSlot.ratio ? `保留原图 ${image.ratio}，不裁成 ${reuseSlot.ratio}。` : ""}直接使用已采用版本，不生成、不收费。`}
@@ -406,6 +535,30 @@ export function EcommerceOutputGallery({
 
     return (
         <section className="commerce-output-gallery" aria-label="商品作品">
+            {delivery.error && (
+                <p className="commerce-output-issue" role="alert">
+                    成品版本未读取，暂时无法交付。{delivery.error}
+                    <Button size="small" onClick={delivery.reload}>
+                        重新读取
+                    </Button>
+                </p>
+            )}
+            {layoutImage && layoutSource && projectId && (
+                <Suspense fallback={<p role="status">正在准备排版…</p>}>
+                    <DetailLayoutEditor
+                        projectId={projectId}
+                        draft={layoutImage.sourceDraft || draft}
+                        image={layoutImage}
+                        source={layoutSource}
+                        deliverable={delivery.adopted(layoutImage)}
+                        projectRevision={projectRevision}
+                        activeRoundId={activeRoundId}
+                        onVersionsChanged={delivery.reload}
+                        onSaved={delivery.saved}
+                        onClose={() => setLayoutTarget(null)}
+                    />
+                </Suspense>
+            )}
             {images.length || historyHasMore ? (
                 <header className="commerce-output-gallery-header">
                     <div className="commerce-output-title">
@@ -572,7 +725,11 @@ export function EcommerceOutputGallery({
             {exportCount || selected.size || preparedDownload ? (
                 <footer className="commerce-output-delivery" aria-label="交付商品作品">
                     <div className="commerce-output-selection">
-                        <span aria-live="polite">{selected.size ? `已选 ${selected.size} 张${selectedHistory ? `，含历史 ${selectedHistory} 张` : ""}` : `本轮可交付 ${exportCount} 张`}</span>
+                        <span aria-live="polite">
+                            {selected.size ? `已选 ${selected.size} 张${selectedHistory ? `，含历史 ${selectedHistory} 张` : ""}` : `本轮可交付 ${exportCount - pendingLayouts} 张`}
+                            {pendingLayouts > 0 && ` · ${pendingLayouts} 张待排版`}
+                            {incompleteSelection && " · 请核对缺失作品"}
+                        </span>
                         {selected.size ? (
                             <Button type="link" size="small" onClick={() => selected.forEach(onSelect)}>
                                 清空选择
@@ -585,8 +742,21 @@ export function EcommerceOutputGallery({
                                 <Button disabled={exportDisabled || !!batchIssue} onClick={() => setBatchEditing(deliveryItems)}>
                                     批量修改
                                 </Button>
+                                {allowTranslation && projectId && (
+                                    <Button disabled={deliveryBlocked} onClick={() => setTranslationItems(deliveryItems)}>
+                                        批量翻译
+                                    </Button>
+                                )}
                                 {batchIssue && <span role="alert">{batchIssue}</span>}
                             </>
+                        )}
+                        {selected.size > 0 && (
+                            <Button disabled={deliveryBlocked} onClick={onCanvas}>
+                                转到画布
+                            </Button>
+                        )}
+                        {projectId && selected.size >= 2 && selected.size === exportCount && !pendingLayouts && (
+                            <BatchQualityReview projectId={projectId} projectRevision={projectRevision} activeRoundId={activeRoundId} items={deliveryItems} disabled={exportDisabled} />
                         )}
                         {exportCount > 0 && <Button onClick={() => setShowDelivery(true)}>整套预览</Button>}
                         {preparedDownload ? (
@@ -600,25 +770,44 @@ export function EcommerceOutputGallery({
                             </Button>
                         ) : null}
                         {onExportLong && exportCount >= 2 ? (
-                            <Button disabled={exportDisabled} onClick={onExportLong} aria-label={`将${selected.size ? "已选" : "本轮"} ${exportCount} 张图片拼成长图`}>
+                            <Button disabled={deliveryBlocked} onClick={onExportLong} aria-label={`将${selected.size ? "已选" : "本轮"} ${exportCount} 张图片拼成长图`}>
                                 拼成长图
                             </Button>
                         ) : null}
                         {onExport && exportCount > 0 ? (
-                            <Button type="primary" icon={<ArrowDownToLine size={14} />} disabled={exportDisabled} onClick={onExport} aria-label={`导出图片，共 ${exportCount} 张`}>
-                                {selected.size ? `导出已选 ${exportCount} 张` : `导出本轮 ${exportCount} 张`}
-                            </Button>
+                            <CommerceSpecExport
+                                projectId={projectId}
+                                activeRoundId={activeRoundId}
+                                items={deliveryItems}
+                                draft={draft}
+                                disabled={deliveryBlocked}
+                                verify={() => delivery.verify(deliveryItems)}
+                                onOriginal={onExport}
+                                originalAriaLabel={pendingLayouts ? "请先完成排版" : `导出图片，共 ${exportCount} 张`}
+                                originalLabel={pendingLayouts ? "请先完成排版" : selected.size ? `导出已选 ${exportCount} 张` : `导出本轮 ${exportCount} 张`}
+                            />
                         ) : null}
                     </div>
                 </footer>
             ) : null}
+            {allowTranslation && projectId && translationItems && (
+                <AppModal open centered title="批量翻译商品图片" width="min(1180px, 96vw)" footer={null} closable={!translationBusy} keyboard={!translationBusy} onCancel={() => !translationBusy && setTranslationItems(undefined)}>
+                    <Suspense fallback={<p role="status">正在打开图片翻译…</p>}>
+                        <CommerceTranslation config={config} disabled={!!exportDisabled} projectId={projectId} initialItems={translationItems} verify={() => delivery.verify(translationItems)} onBusyChange={setTranslationBusy} />
+                    </Suspense>
+                </AppModal>
+            )}
             {showDelivery && exportCount > 0 && (
                 <DeliveryPreview
+                    projectId={projectId}
+                    activeRoundId={activeRoundId}
+                    verify={() => delivery.verify(deliveryItems)}
                     items={deliveryItems}
                     draft={draft}
-                    source={(image, variant) => outputSource(image, tasks, variant)}
+                    source={displaySource}
                     missing={selected.size ? [] : production.filter((image, i) => groupOf(image, i) === "detail").flatMap((image, i) => (deliverable(image, positionOf(image)) ? [] : [i + 1]))}
                     disabled={exportDisabled}
+                    blocked={deliveryBlocked}
                     onChange={onDeliveryChange}
                     onExport={onExport}
                     onLong={onExportLong}
@@ -630,12 +819,12 @@ export function EcommerceOutputGallery({
                     <p>{videoItems.length ? "仅带入这一张作为首帧。制作分镜时可继续选择其他素材。" : "暂无可用首帧，请等待作品保存完成。"}</p>
                     <div className="ecs-frame-picker">
                         {videoItems.map(({ image, resourceId }) => {
-                            const src = outputSource(image, tasks);
+                            const src = displaySource(image);
                             const label = videoLabel(image);
                             return (
                                 <button
                                     type="button"
-                                    key={image.taskId}
+                                    key={delivery.slotKey(image)}
                                     disabled={exportDisabled}
                                     onClick={() => {
                                         setVideoOpen(false);
@@ -652,6 +841,13 @@ export function EcommerceOutputGallery({
             )}
             {detailOpen && plan && detailScreens.length > 0 && (
                 <DetailWorkspace
+                    projectId={projectId}
+                    draft={draft}
+                    onLayoutSaved={delivery.saved}
+                    projectRevision={projectRevision}
+                    activeRoundId={activeRoundId}
+                    onVersionsChanged={delivery.reload}
+                    deliverableFor={delivery.adopted}
                     plan={plan}
                     screens={detailScreens}
                     disabled={exportDisabled}
@@ -695,12 +891,34 @@ export function EcommerceOutputGallery({
                     <div className="commerce-output-preview">
                         <CommerceResultImage ratio={commerceCanvasAspect(preview.image.ratio)} src={preview.src || ""} alt={`第 ${preview.index + 1} 张商品图片预览`} />
                         <div className="commerce-output-preview-details">
-                            {preview.image.copy ? (
+                            {previewCopy ? (
                                 <section className="commerce-output-preview-copy">
                                     <h3>商品文案</h3>
-                                    <p>{preview.image.copy}</p>
+                                    <p>{previewCopy}</p>
                                 </section>
                             ) : null}
+                            {previewCheck && (
+                                <section className="commerce-output-preview-copy">
+                                    <h3>文件检查</h3>
+                                    <label>
+                                        交付比例{" "}
+                                        <Select
+                                            size="small"
+                                            aria-label="检查交付比例"
+                                            value={targetRatio}
+                                            onChange={setTargetRatio}
+                                            options={[{ value: "", label: "按生成设置" }, ...["1:1", "3:4", "4:5", "2:3", "9:16", "16:9", "4:3", "3:2"].map((value) => ({ value, label: value }))]}
+                                        />
+                                    </label>
+                                    <p role="status">{previewCheck.status === "checking" ? "正在读取文件…" : previewCheck.issues.join("；") || "文件检查通过"}</p>
+                                    {previewCheck.retry && (
+                                        <Button size="small" onClick={previewCheck.retry}>
+                                            重试检查
+                                        </Button>
+                                    )}
+                                    <small>只在本次预览中核对比例，不裁剪图片，也不调用模型。</small>
+                                </section>
+                            )}
                             <details className="ecs-fold commerce-output-preview-prompt">
                                 <summary>查看生图提示词</summary>
                                 <div role="region" aria-label="生成提示词" tabIndex={0}>
@@ -723,9 +941,9 @@ export function EcommerceOutputGallery({
                                     </dd>
                                 </div>
                             </dl>
-                            {preview.assetId ? (
+                            {preview.assetId && delivery.ready ? (
                                 <Button type="primary" block size="large" icon={<ArrowDownToLine size={16} />} onClick={() => onDownload({ image: preview.image, index: preview.index, assetId: preview.assetId!, resourceId: preview.resourceId })}>
-                                    下载原图
+                                    {previewDelivery ? "下载成品" : preview.image.layoutMode === "precise" ? "下载未排版底图" : "下载原图"}
                                 </Button>
                             ) : null}
                         </div>
@@ -757,7 +975,21 @@ export function EcommerceOutputGallery({
                               <SingleImageEditor
                                   inModal
                                   initialRequest={editing.request}
-                                  key={`${image.id}:${image.taskId}`}
+                                  key={JSON.stringify([projectId, activeRoundId, delivery.slotKey(image), image.taskId])}
+                                  tools={
+                                      projectId && activeRoundId && projectRevision && delivery.ready && production.includes(image) && image.taskId && imageResultAsset(tasks[image.taskId]) && !regeneratingIds.has(image.id)
+                                          ? {
+                                                projectId,
+                                                disabled: exportDisabled,
+                                                revision: projectRevision,
+                                                verify: async () => {
+                                                    const item = deliverable(image, positionOf(image));
+                                                    if (!item || !item.sourceResourceId || item.sourceResourceId !== commerceImageResult(image, tasks[image.taskId!]).resourceId) throw new Error("原作品已变化，请重新选择");
+                                                    await delivery.verify([item]);
+                                                },
+                                            }
+                                          : undefined
+                                  }
                                   config={config}
                                   draft={commerceGroupDraft(image.sourceDraft || draft, image)}
                                   image={image}
@@ -786,7 +1018,9 @@ function OutputCard({
     src,
     assetId,
     resourceId,
-    issues,
+    inspection,
+    copy,
+    baseOnly,
     onSelect,
     onPreview,
     onDownload,
@@ -809,7 +1043,9 @@ function OutputCard({
     src?: string;
     assetId?: string;
     resourceId?: string;
-    issues?: string[];
+    inspection?: ReactNode;
+    copy?: string;
+    baseOnly?: boolean;
     onSelect: () => void;
     onPreview: (image: OutputImage) => void;
     onDownload: (item: EcommerceExportItem) => void;
@@ -850,7 +1086,7 @@ function OutputCard({
                 </span>
                 <span className="commerce-output-status">{status}</span>
             </div>
-            {image.copy ? <p className="commerce-output-card-copy">{image.copy}</p> : null}
+            {copy ? <p className="commerce-output-card-copy">{copy}</p> : null}
             {(versionAction || image.reused) && (
                 <div className="commerce-output-actions">
                     {image.reused && <small>复用已有作品</small>}
@@ -858,7 +1094,7 @@ function OutputCard({
                 </div>
             )}
             {src && failed && task?.error ? <p className="commerce-output-issue">{task.error}</p> : null}
-            {issues?.length ? <p className="commerce-output-issue">需要检查：{issues.join("；")}</p> : null}
+            {inspection}
             <footer>
                 {failed || state === "cancelled" ? (
                     <Button size="small" onClick={onRetry}>
@@ -880,7 +1116,16 @@ function OutputCard({
                         用作复刻参考
                     </Button>
                 )}
-                {assetId && resourceId ? <Button size="small" type="text" icon={<ArrowDownToLine size={14} />} aria-label={`下载第 ${index + 1} 张`} onClick={() => onDownload({ image, index, assetId, resourceId })} /> : null}
+                {assetId && resourceId ? (
+                    <Button
+                        size="small"
+                        type="text"
+                        icon={<ArrowDownToLine size={14} />}
+                        aria-label={baseOnly ? `下载第 ${index + 1} 张底图` : `下载第 ${index + 1} 张`}
+                        title={baseOnly ? "仅下载未排版底图" : "下载当前版本"}
+                        onClick={() => onDownload({ image, index, assetId, resourceId })}
+                    />
+                ) : null}
                 <Button size="small" type="text" icon={<Trash2 size={14} />} aria-label={`从${history ? "历史" : "本轮"}移除第 ${index + 1} 张`} onClick={onRemove} />
             </footer>
         </article>

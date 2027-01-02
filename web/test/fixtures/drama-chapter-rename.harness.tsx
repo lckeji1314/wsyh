@@ -51,7 +51,7 @@ function EpisodeChapterName() {
 }
 
 beforeEach(() => {
-    chapters = Array.from({ length: 12 }, (_, index) => ({ id: `ch${index + 1}`, title: `原著第${index + 1}章`, position: index, wordCount: 20, reserved: true }));
+    chapters = Array.from({ length: 12 }, (_, index) => ({ id: `ch${index + 1}`, title: `原著第${index + 1}章`, position: index, wordCount: 20, updatedAt: "2026-12-10T08:30:20.123456789Z", reserved: true }));
     failure = undefined;
     host = document.createElement("div");
     document.body.append(host);
@@ -141,7 +141,7 @@ test("原著章节改名只保存标题，刷新剧本与原文标题并保留�
     await act(async () => button("保存名称").click());
     await settle();
     expect(patch).toHaveBeenCalledTimes(1);
-    expect(patch.mock.calls[0]?.[1]).toEqual({ title: "新的章节名称" });
+    expect(patch.mock.calls[0]?.[1]).toEqual({ title: "新的章节名称", expectedUpdatedAt: "2026-12-10T08:30:20.123456789Z" });
     expect(document.querySelector(".drama-chapter-picker-preview h3")?.textContent).toContain("新的章节名称");
     expect(document.querySelector('[aria-label="剧本章节名称"]')?.textContent).toBe("新的章节名称");
     expect(document.querySelector(".drama-chapter-pick-count b")?.textContent).toBe("12");

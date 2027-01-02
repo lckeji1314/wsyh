@@ -3,6 +3,65 @@ import { describe, expect, it } from "bun:test";
 import { agentApprovalPresentation } from "@/lib/canvas/agent-approval-presentation";
 
 describe("Agent approval presentation", () => {
+    it("prevents replaying pending script and shell approvals while preserving a rejection path", () => {
+        for (const detail of [
+            { toolName: "skill_script" },
+            { call: { function: { name: "functions.skill_script", arguments: "" } }, preview: { kind: "skill_script", skillScript: { path: "scripts/check.py", inputJson: "{}" } } },
+            { toolName: "bridge_submit_job", arguments: JSON.stringify({ command: "shell.exec" }) },
+            { toolName: "bridge_submit_job", preview: { items: [{ operation: "shell.preset" }] } },
+        ]) {
+            const action = agentApprovalPresentation(detail);
+            expect(action.rejectOnly).toBe(true);
+            expect(action.blockedReason).toBeTruthy();
+            expect(action.items).toEqual([]);
+            expect(JSON.stringify(action)).not.toContain("check.py");
+        }
+    });
+
+    it("blocks incomplete, expired and mismatched script approvals", () => {
+        const script = { purpose: "检查分镜时长", inputJson: "{}", expires: Math.floor(Date.now() / 1000) + 300 };
+        const preview = { kind: "skill_script", title: "确认", description: "核对输入", skillScript: script, items: [{ operation: "skill_script", summary: script.purpose }] };
+        for (const skillScript of [undefined, { ...script, expires: 1 }, { ...script, purpose: "" }, { ...script, inputJson: "[]" }, { ...script, inputJson: "{" }]) {
+            expect(agentApprovalPresentation({ toolName: "skill_script", preview: { ...preview, skillScript } }).blockedReason).toBeTruthy();
+        }
+        expect(agentApprovalPresentation({ toolName: "generate_media", preview }).blockedReason).toBeTruthy();
+        expect(agentApprovalPresentation({ toolName: "skill_script", preview: { ...preview, items: [] } }).blockedReason).toBeTruthy();
+    });
+
+    it("preserves the approved destructive diff and blocks incomplete or legacy destructive receipts", () => {
+        const ops = [
+            { type: "disconnect_nodes", id: "edge-a" },
+            { type: "remove_node", id: "a" },
+        ];
+        const preview = {
+            kind: "canvas_mutation",
+            title: "确认画布变更",
+            description: "请复核目标",
+            items: [
+                { operation: "disconnect_nodes", nodeId: "a", nodeTitle: "前景", targetNodeId: "b", targetNodeTitle: "背景", summary: "断开连接" },
+                { operation: "remove_node", nodeId: "a", nodeTitle: "前景", details: ["画布节点及原坐标"], summary: "删除前景节点" },
+            ],
+        };
+        const pending = { toolName: "canvas_apply_ops", arguments: { ops } };
+        const view = agentApprovalPresentation({ ...pending, preview });
+        expect(view.items.map((item) => item.operation)).toEqual(["disconnect_nodes", "remove_node"]);
+        expect(view.items[0].targetNodeId).toBe("b");
+        expect(view.blockedReason).toBeUndefined();
+        expect(agentApprovalPresentation(pending).blockedReason).toBeTruthy();
+        expect(agentApprovalPresentation({ ...pending, preview: { ...preview, items: preview.items.slice(1) } }).blockedReason).toBeTruthy();
+    });
+
+    it("uses signed commerce preview copy and never presents a professional asset as a canvas target", () => {
+        const task = { toolName: "ecommerce_quality_check", arguments: { quoteKey: "never-echo" } };
+        expect(agentApprovalPresentation(task).blockedReason).toBeTruthy();
+        const view = agentApprovalPresentation({
+            ...task,
+            preview: { kind: "ecommerce_quality", title: "商品一致性检查", description: "请确认报价", items: [{ operation: "ecommerce_quality_check", nodeId: "sku-2", summary: "蓝色，第二张图", details: ["上限 2 积分"] }] },
+        });
+        expect(view.items[0].nodeId).toBeUndefined();
+        expect(view.items[0].details).toEqual(["上限 2 积分"]);
+        expect(JSON.stringify(view)).not.toContain("never-echo");
+    });
     const args = JSON.stringify({
         snapshotHash: "private-hash",
         ops: [

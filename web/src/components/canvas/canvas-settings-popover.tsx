@@ -20,12 +20,13 @@ type SettingsPopoverProps = {
     autoAdjustOverflow?: boolean;
 };
 
-export function CanvasSettingsPopover({ label, summary, children, placement = "topLeft", buttonClassName, width = 356, open: controlledOpen, onOpenChange, getPopupContainer, autoAdjustOverflow = true }: SettingsPopoverProps) {
+export function CanvasSettingsPopover({ label, summary, children, placement = "topLeft", buttonClassName, width = 340, open: controlledOpen, onOpenChange, getPopupContainer, autoAdjustOverflow = true }: SettingsPopoverProps) {
     const [localOpen, setOpen] = useState(false);
     const open = controlledOpen ?? localOpen;
     const popoverRef = usePopoverAnchorAlign(open);
     const id = useId();
     const theme = canvasThemes[useActiveTheme()];
+    const isDark = theme.canvas.background.toLowerCase() !== "#ffffff";
     const change = (next: boolean) => {
         setOpen(next);
         onOpenChange?.(next);
@@ -44,16 +45,27 @@ export function CanvasSettingsPopover({ label, summary, children, placement = "t
             arrow={false}
             destroyOnHidden
             // shift 只会把浮层推到视口边缘；外层上下留 12px 透明内边距作为与视口、触发按钮的间距，内边距不接收指针。
-            styles={{ root: { zIndex: "var(--z-dialog-popover)", paddingBlock: SETTINGS_POPOVER_VIEWPORT_GAP, pointerEvents: "none" }, container: { background: theme.canvas.background, color: theme.node.text, padding: 12, pointerEvents: "auto" } }}
+            styles={{
+                root: { zIndex: "var(--z-dialog-popover)", paddingBlock: SETTINGS_POPOVER_VIEWPORT_GAP, pointerEvents: "none" },
+                container: {
+                    background: isDark ? "#18191c" : "#ffffff",
+                    color: theme.node.text,
+                    padding: 12,
+                    borderRadius: 12,
+                    border: `1px solid ${theme.toolbar.border}`,
+                    boxShadow: theme.node.shadow,
+                    pointerEvents: "auto",
+                },
+            }}
             content={
                 <section
                     id={id}
                     aria-label={label}
                     data-canvas-no-zoom
                     data-canvas-wheel-scroll
-                    className="canvas-image-settings-popover overflow-y-auto overscroll-contain"
-                    // 100px 已覆盖外层上下间距与容器内边距（共 48px），整体始终落在视口内。
-                    style={{ width: `min(${width}px, calc(100vw - 48px))`, maxHeight: "min(360px, calc(100dvh - 100px))" }}
+                    className="canvas-image-settings-popover media-settings-scrollbar overflow-y-auto"
+                    // 56px 覆盖外层上下间距与容器内边距（共 52px），提高可用高度避免首屏参数被硬截断。
+                    style={{ width: `min(${width}px, calc(100vw - 48px))`, maxHeight: "min(560px, calc(100dvh - 56px))" }}
                     onPointerDown={(event) => event.stopPropagation()}
                     onMouseDown={(event) => event.stopPropagation()}
                     onClick={(event) => event.stopPropagation()}
@@ -73,7 +85,7 @@ export function CanvasSettingsPopover({ label, summary, children, placement = "t
                 aria-controls={open ? id : undefined}
                 aria-label={`${label}：${summary}`}
                 title={`${label} · ${summary}`}
-                className={`canvas-generation-settings-trigger ${buttonClassName || "!h-8 !max-w-[180px] !justify-start !rounded-full !px-2"}`}
+                className={`canvas-generation-settings-trigger ${buttonClassName || "!h-8 !max-w-[180px] !justify-start !rounded-[var(--r-md)] !px-2"}`}
                 icon={<Settings2 className="size-3.5" />}
             >
                 <span className="truncate">{summary}</span>

@@ -1,19 +1,22 @@
 .studio-model-trigger {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-    max-width: clamp(9.5rem, 19vw, 16rem);
-    height: var(--button-height);
-    padding-inline: var(--space-3);
-    border: 0;
-    border-radius: var(--r-full);
-    background: var(--button-tonal-bg);
+    gap: 6px;
+    min-width: 7.5rem;
+    max-width: clamp(8.25rem, 15vw, 13.5rem);
+    height: 30px;
+    padding-inline: 10px;
+    border: 1px solid var(--drama-line);
+    border-radius: var(--radius-md);
+    background: var(--surface);
     color: var(--text-primary);
     font: inherit;
-    font-size: var(--button-font-size);
+    font-size: var(--fs-label);
     font-weight: 550;
     cursor: pointer;
+    transition:
+        background-color 150ms ease,
+        border-color 150ms ease;
 }
 
 .studio-model-trigger-name {
@@ -32,7 +35,8 @@
 
 .studio-model-trigger:hover,
 .studio-model-trigger[aria-expanded="true"] {
-    background: var(--button-tonal-hover-bg);
+    border-color: var(--drama-line-strong);
+    background: var(--surface-hover);
 }
 
 .studio-model-trigger[aria-expanded="true"] .studio-model-trigger-chevron {
@@ -41,7 +45,8 @@
 
 @media (max-width: 720px) {
     .studio-model-trigger {
-        max-width: min(60vw, 16rem);
+        min-width: 0;
+        max-width: min(56vw, 14rem);
     }
 
     .studio-model-panel .canvas-model-picker-trigger-secondary {

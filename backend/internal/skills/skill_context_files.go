@@ -22,12 +22,17 @@ func validContextID(id string) bool {
 	return id != "." && id != ".." && contextIDPattern.MatchString(id)
 }
 
+// PublicSkillDocumentPath applies the package delivery policy to text references.
+func PublicSkillDocumentPath(name string) bool {
+	return publicSkillFile(model.SkillFile{Path: name, Kind: skillFileKind(name)})
+}
+
 func (l *skillContextLoader) readable(name string) bool {
 	if strings.Contains(name, ":") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return false
 	}
 	lower := strings.ToLower(name)
-	if strings.HasPrefix(lower, "scripts/tests/") || (l.profile != "drama" && strings.HasPrefix(lower, "scripts/")) {
+	if internalSkillPath(lower) || l.publicOnly && !PublicSkillDocumentPath(lower) {
 		return false
 	}
 	if l.profile != "drama" && l.profile != "ecommerce" && strings.HasPrefix(lower, "assets/") {
@@ -88,7 +93,10 @@ func (l *skillContextLoader) open(id string, root bool) (*skillContextPackage, e
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) != 1 || !l.allowed(rows[0], root) {
+	if root && len(rows) == 1 && rows[0].PurchaseRequired {
+		return nil, kernel.SkillPurchaseRequired()
+	}
+	if len(rows) != 1 || rows[0].PurchaseRequired || !l.allowed(rows[0], root) {
 		if root {
 			return nil, kernel.BadAuthRequest("请选择已加入且可用的技能")
 		}
@@ -191,6 +199,9 @@ func (l *skillContextLoader) recheck() error {
 		return writingVersionUnavailable()
 	}
 	for _, row := range rows {
+		if row.PurchaseRequired {
+			return kernel.SkillPurchaseRequired()
+		}
 		pkg := l.packages[row.ID]
 		if pkg == nil || pkg.current != row.CurrentVersionID || !l.allowed(row, pkg.root) || (pkg.auto && !l.allowed(row, false)) {
 			return writingVersionUnavailable()

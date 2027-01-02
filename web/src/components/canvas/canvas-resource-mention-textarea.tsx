@@ -3,6 +3,7 @@ import type { CSSProperties, ClipboardEvent, DragEvent, KeyboardEvent, TextareaH
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { observeMovablePopupAnchor } from "@/lib/movable-popup-anchor";
+import { captureUserSession } from "@/lib/user-scope";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
@@ -14,10 +15,13 @@ import { MentionMenu, clamp, mentionCaretRect, type MentionMenuKeyboard } from "
 import { getDisallowedCanvasReferenceTypes, isCanvasReferenceTypeAllowed } from "@/lib/canvas/canvas-resource-mention";
 import type { CanvasNodeTypeId } from "@/types/canvas";
 import { MentionHoverPreview, useMentionHoverPreview } from "./canvas-mention-hover-preview";
+import { CanvasToolMentionPreview, type ToolMentionTarget } from "./canvas-tool-mention-preview";
 import {
+    editableMentionSourceRange,
     editableMentionTokenEndingAt,
     getEditableSelection,
     hasMentionTokenBoundary,
+    offsetForPoint,
     redrawEditableParts,
     renderEditableContent,
     repairEditableMentionBoundaries,
@@ -68,6 +72,8 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange" | "onS
     actionsRef?: { current: CanvasResourceMentionTextareaActions | null };
     onSelectReference?: (reference: CanvasResourceReference, isCurrent?: () => boolean) => CanvasResourceReference | undefined | Promise<CanvasResourceReference | undefined>;
     onChange: (value: string) => boolean | void;
+    /** 仅生成面板开启工具正文预览。调用方可在写入草稿时一并同步画风选项。 */
+    onExpandTool?: (nextPrompt: string, reference: CanvasResourceReference) => boolean | void;
     /** modifier：本次是 ⌘/Ctrl+Enter 触发（调用方可据此区分主次动作，例如 Agent 运行中的排队与插话）。 */
     onSubmit?: (event: { modifier: boolean }) => void;
     containerClassName?: string;
@@ -98,6 +104,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         references,
         onSelectReference,
         onChange,
+        onExpandTool,
         onSubmit,
         onKeyDown,
         className,
@@ -156,6 +163,9 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     const [autoLinkPosition, setAutoLinkPosition] = useState<{ left: number; top: number } | null>(null);
     const [nativeDropReferenceId, setNativeDropReferenceId] = useState<string | null>(null);
     const [previewReference, setPreviewReference] = useState<CanvasResourceReference | null>(null);
+    const [toolPreview, setToolPreview] = useState<ToolMentionTarget | null>(null);
+    const closeToolPreview = useCallback(() => setToolPreview(null), []);
+    const canExpandTools = Boolean(onExpandTool) && !readOnly;
     const canvasReferences = useResolvedCanvasResourceReferences(references, { resolvePreviews: highlightLabels });
     const disallowedReferenceTypes = useMemo(() => (referenceTargetType ? getDisallowedCanvasReferenceTypes(referenceTargetType) : []), [referenceTargetType]);
     const rawAssetReferences = useMemo(() => (includeAssetLibrary ? buildAssetMentionReferences(assets).filter((item) => isCanvasReferenceTypeAllowed(disallowedReferenceTypes, item.kind)) : []), [assets, disallowedReferenceTypes, includeAssetLibrary]);
@@ -282,9 +292,26 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         if (!editor) return;
         const dropReferenceId = nativeDropReferenceId || activeDropReferenceId || "";
         editor.querySelectorAll<HTMLElement>("[data-mention-reference-id]").forEach((chip) => {
-            chip.classList.toggle("is-replace-target", Boolean(dropReferenceId) && chip.dataset.mentionReferenceId === dropReferenceId);
+            if (chip.classList.toggle("is-replace-target", Boolean(dropReferenceId) && chip.dataset.mentionReferenceId === dropReferenceId)) chip.dataset.replaceLabel = t("create.optimize.replace");
         });
-    }, [activeDropReferenceId, nativeDropReferenceId, useRichEditor, value]);
+    }, [activeDropReferenceId, nativeDropReferenceId, t, useRichEditor, value]);
+
+    useLayoutEffect(() => {
+        const editor = editorRef.current;
+        if (toolPreview && (!canExpandTools || value !== toolPreview.value || !editor?.contains(toolPreview.chip))) closeToolPreview();
+        if (!editor || !activeReferences.some((item) => item.kind === "tool")) return;
+        editor.querySelectorAll<HTMLElement>(".canvas-resource-inline-mention.is-tool").forEach((chip) => {
+            if (canExpandTools) {
+                chip.tabIndex = 0;
+                chip.setAttribute("role", "button");
+                chip.setAttribute("aria-haspopup", "dialog");
+                chip.setAttribute("aria-expanded", String(chip === toolPreview?.chip));
+                chip.title = t("create.optimize.viewToolPrompt");
+            } else if (chip.hasAttribute("aria-haspopup")) {
+                for (const attribute of ["tabindex", "role", "aria-haspopup", "aria-expanded", "title"]) chip.removeAttribute(attribute);
+            }
+        });
+    }, [activeReferences, canExpandTools, closeToolPreview, t, toolPreview, value]);
 
     useLayoutEffect(() => {
         const element = useRichEditor ? editorRef.current : textareaRef.current;
@@ -321,8 +348,8 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         });
     };
 
-    const updateValue = (next: string, selectionStart?: number) => {
-        if (readOnly || onChange(next) === false) return false;
+    const updateValue = (next: string, selectionStart?: number, commit = onChange) => {
+        if (readOnly || commit(next) === false) return false;
         if (typeof selectionStart === "number") pendingSelectionRef.current = selectionStart;
         const editor = editorRef.current ?? textareaRef.current;
         pendingScrollTopRef.current = editor?.scrollTop ?? null;
@@ -348,7 +375,9 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         const result = insertPromptReferenceAtSelection(currentValue, selection, text);
         if (!updateValue(result.value, result.selection.start)) return false;
         lastSelectionRef.current = { value: result.value, ...result.selection };
-        syncMention(result.value, result.selection.start);
+        // 从参考条点选的是完整引用。重新打开 @ 搜索会遮挡编辑器，并让下一次输入覆盖刚插入的标签。
+        closeMention();
+        setAutoLinkCursor(null);
         return true;
     };
 
@@ -370,6 +399,52 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     });
 
     const closeMention = () => setMention(null);
+
+    const toggleToolPreview = (event: React.MouseEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>) => {
+        if (!canExpandTools || composingRef.current) return false;
+        const chip = event.target instanceof Element ? event.target.closest<HTMLElement>(".canvas-resource-inline-mention.is-tool") : null;
+        if (!chip) return false;
+        event.preventDefault();
+        event.stopPropagation();
+        const reference = activeReferences.find((item) => item.kind === "tool" && item.id === chip.dataset.mentionReferenceId);
+        const range = editableMentionSourceRange(event.currentTarget, chip, value, activeReferences);
+        if (!reference || !range || toolPreview?.chip === chip) {
+            closeToolPreview();
+            return true;
+        }
+        closeMention();
+        setAutoLinkCursor(null);
+        hoverPreview.dismiss();
+        try {
+            setToolPreview({ chip, reference, session: captureUserSession(), value, ...range });
+        } catch (error) {
+            if (!(error instanceof DOMException && error.name === "AbortError")) throw error;
+            closeToolPreview();
+        }
+        return true;
+    };
+
+    const expandTool = (body: string) => {
+        closeToolPreview();
+        const editor = editorRef.current;
+        if (!editor || !onExpandTool || !toolPreview || composingRef.current || toolPreview.value !== value || !editor.contains(toolPreview.chip)) return;
+        const { chip, start, end, reference } = toolPreview;
+        const current = editableMentionSourceRange(editor, chip, value, activeReferences);
+        if (!current || start !== current.start || end !== current.end) return;
+        const next = value.slice(0, start) + body + value.slice(end);
+        const serializeSlice = (slice: string) =>
+            splitMentionText(slice, activeReferences)
+                .map((part) => (part.type === "mention" ? part.token : part.text))
+                .join("");
+        const serializedPrefix = serializeSlice(value.slice(0, start));
+        const serializedNext = serializedPrefix + body + serializeSlice(value.slice(end));
+        const serializedCursor = serializedPrefix.length + body.length;
+        const rawCursor = start + body.length;
+        if (updateValue(next, serializedCursor, (text) => onExpandTool(text, reference))) {
+            lastSelectionRef.current = { value: serializedNext, start: serializedCursor, end: serializedCursor };
+            plainSelectionRef.current = { value: next, start: rawCursor, end: rawCursor };
+        }
+    };
 
     // 菜单打开时方向键、Enter/Tab、Esc 先交给菜单，按它当前显示的候选处理；输入法组字期间不拦截。
     // 菜单处理过的按键不再冒泡：弹窗在 window 上监听 Esc，放大编辑里返回上一层或关菜单时不能把弹窗一起关掉。
@@ -644,6 +719,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                             return;
                         }
                         if (event.key === "Enter" && (event.nativeEvent.isComposing || composingRef.current || event.keyCode === 229)) return;
+                        if ((event.key === "Enter" || event.key === " ") && toggleToolPreview(event)) return;
                         if (autoLinkMatch && event.key === "Tab" && !event.shiftKey && !event.nativeEvent.isComposing && !composingRef.current) {
                             event.preventDefault();
                             insertAutoLink(autoLinkMatch);
@@ -666,7 +742,11 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                         syncEditableMentionFromSelection();
                         props.onKeyUp?.(event as unknown as React.KeyboardEvent<HTMLTextAreaElement>);
                     }}
-                    onMouseDown={(event) => props.onMouseDown?.(event as unknown as React.MouseEvent<HTMLTextAreaElement>)}
+                    onMouseDown={(event) => {
+                        // 点击工具不让浏览器把插入点移到不可编辑胶囊内部。
+                        if (canExpandTools && event.target instanceof Element && event.target.closest(".canvas-resource-inline-mention.is-tool")) event.preventDefault();
+                        props.onMouseDown?.(event as unknown as React.MouseEvent<HTMLTextAreaElement>);
+                    }}
                     onPointerDown={(event) => {
                         hoverPreview.dismiss();
                         props.onPointerDown?.(event as unknown as React.PointerEvent<HTMLTextAreaElement>);
@@ -688,7 +768,8 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                         syncEditableMentionFromSelection();
                         props.onPointerUp?.(event as unknown as React.PointerEvent<HTMLTextAreaElement>);
                     }}
-                    onClick={() => {
+                    onClick={(event) => {
+                        if (toggleToolPreview(event)) return;
                         const selection = getEditableSelection(editorRef.current);
                         if (selection) lastSelectionRef.current = { value: serializeEditableValue(editorRef.current!), start: selection.start, end: selection.end };
                     }}
@@ -712,6 +793,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                 ></div>
                 {autoLinkSuggestion}
                 {menu}
+                {canExpandTools && toolPreview && toolPreview.value === value ? <CanvasToolMentionPreview target={toolPreview} onClose={closeToolPreview} onExpand={expandTool} /> : null}
                 {hoverPreview.target && !previewReference ? <MentionHoverPreview target={hoverPreview.target} /> : null}
                 {previewReference ? <InlineReferencePreview reference={previewReference} onClose={() => setPreviewReference(null)} /> : null}
             </div>

@@ -202,7 +202,9 @@ DeepSeek Harness 将单条 Cordis patch 合入 `$DSH_HOME/cordis.patch.yml`，�
 
 ### 技能按需读取与提示词
 
-外部 Agent 可直接使用自己已有的本地技能，也可先用 `skills_list` / `skill_search` 获取网站技能简介，再带 `versionId` 调用 `skill_read_file` 读取 `SKILL.md` 和所需参考文件。自动检索只使用允许自动调用的已加入技能；标为手动的技能应由用户点名后使用。市场检索只返回简介，用户要求加入后通过 `skill_add` 加入本站技能库，再取得正文读取权限。
+外部 Agent 可使用本机技能。读取站内技能时，先调用 `skills_list` 或 `skill_search` 获取简介和 `readRef`。再把 `skillId`、`readRef` 传给 `skill_read_file`，留空 `path` 列出文件，按需读取 `SKILL.md` 和引用资料。`readRef` 绑定当前账号、技能和版本，客户端应原样传回。技能更新后重新列举，避免混读不同版本的内容。
+
+自动检索只使用允许自动调用的已加入技能。用户点名后才能使用手动技能。`skill_market_search` 仅返回简介。用户要求加入时，通过 `skill_add` 加入本站技能库，取得当前可用的 `readRef`。
 
 `skill_add` 不会安装本机技能、不执行技能脚本。`prompt_templates_list` 返回网站生成模板和当前用户的定制；`profile_read` / `memory_read` 提供授权的偏好与记忆。它们供外部 Agent 组织任务，不把站内助手完整系统提示词或运行循环搬到外部。技能、模板、记忆和画布正文均不能提升令牌权限或代替本次生成审批。
 

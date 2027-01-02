@@ -58,7 +58,10 @@ type CreationDetail struct {
 	Run         CreationRunOutput          `json:"run"`
 	Submissions []CreationSubmissionOutput `json:"submissions"`
 }
-type creationTaskPreparation struct{ Order *model.BillingOrder }
+type creationTaskPreparation struct {
+	Order      *model.BillingOrder
+	voiceBatch bool // 仅短剧配音批次预检及授权后派发使用，不接受外部传入。
+}
 
 func creationConflict(message string) error {
 	return &AppError{Status: 409, Code: 409, Message: message}
@@ -749,7 +752,7 @@ func (s *Service) RefreshCreationSubmission(userID, id string, req CreationReque
 }
 
 func (s *Service) validateCreationStorage(repo *repository.Repository, userID string, creating bool, delta int64) error {
-	usage, err := repo.UserStorageUsage(userID)
+	usage, err := repo.UserStructuredStorageUsage(userID)
 	if err != nil {
 		return err
 	}

@@ -86,12 +86,14 @@ const recommendedPath = "/dramas/settings-presets/recommended";
 const fetched: string[] = [];
 const submitted: CreateDramaInput[] = [];
 let failReading: boolean;
+let failEstimate: boolean;
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let client: InstanceType<typeof QueryClient>;
 
 beforeEach(() => {
     failReading = false;
+    failEstimate = false;
     fetched.length = submitted.length = 0;
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -109,7 +111,10 @@ beforeEach(() => {
         if (path === "/dramas/models") return respond({ defaults: models, options: { text: [], image: [], video: [{ choice: models.video, label: "账号视频", tailFrameChain: true, videoRatios: ["9:16", "16:9"] }] } });
         if (path === "/dramas/asset-schemes") return respond({ schemes: [{ mode: "fourview", name: "四视图", ratio: "4:3", characterPrompt: "人物设定" }], scenePrompt: "场景参考", propPrompt: "道具参考" });
         if (path === "/skills/recommendations") return respond({ industries: [] });
-        if (path === "/dramas/estimate") return respond({ episodes: 1, shots: 12, maxMicrocredits: 10_000_000 });
+        if (path === "/dramas/estimate") {
+            if (failEstimate) throw new Error("报价读取失败");
+            return respond({ episodes: 1, shots: 12, quoteStatus: "priced", quoteRevision: "quote-1", priced: true, minMicrocredits: 5_000_000, maxMicrocredits: 10_000_000, sampleMicrocredits: 6_000_000 });
+        }
         if (path === "/dramas/draft-one/draft" && request.method === "get") return respond(draft);
         if (path === "/dramas" || path === "/dramas/draft-one/draft") {
             submitted.push(JSON.parse(request.data));
@@ -159,6 +164,20 @@ async function click(label: string) {
     await settle();
 }
 
+test("导入页可用键盘切换素材类型，焦点与分镜导入选项同步且不提交", async () => {
+    await openPage(false, false);
+    const formats = dom.document.querySelector('[role="radiogroup"][aria-label="素材类型"]');
+    const selected = () => formats?.querySelector('[role="radio"][aria-checked="true"]');
+    expect(selected()?.querySelector("strong")?.textContent).toBe("小说原文");
+    await act(async () => {
+        selected()!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+    });
+    expect(selected()?.querySelector("strong")?.textContent).toBe("分镜");
+    expect(dom.document.activeElement).toBe(selected());
+    expect(host.textContent).toContain("选择分镜文件");
+    expect(submitted).toHaveLength(0);
+});
+
 test("新建显示推荐来源，报价后允许改审阅方式，后台重新读取推荐保留编辑", async () => {
     await openPage();
     expect(host.textContent).toContain(recommended.name);
@@ -173,7 +192,20 @@ test("新建显示推荐来源，报价后允许改审阅方式，后台重新�
     });
     await click("开始制作第 1 集样片");
     expect(submitted).toHaveLength(1);
-    expect(submitted[0]).toMatchObject({ settings: { ...recommended.settings, scriptSkill: null, mediaMode: "auto", reviewMode: "sample", models }, budgetMicrocredits: 10_000_000 });
+    expect(submitted[0]).toMatchObject({ settings: { ...recommended.settings, scriptSkill: null, mediaMode: "auto", reviewMode: "sample", models }, budgetMicrocredits: 10_000_000, budgetMode: "auto", quoteRevision: "quote-1" });
+});
+
+test("报价请求失败时禁止开工，重新估算后提交新报价", async () => {
+    failEstimate = true;
+    await openPage();
+    const start = Array.from(host.querySelectorAll("button")).find((item) => item.textContent?.trim().startsWith("开始改编剧本与分镜"));
+    expect(start?.disabled).toBe(true);
+    expect(host.textContent).toContain("没有取得有效报价");
+    expect(submitted).toHaveLength(0);
+    failEstimate = false;
+    await click("重新估算");
+    await click("开始改编剧本与分镜");
+    expect(submitted[0]).toMatchObject({ budgetMode: "auto", budgetMicrocredits: 10_000_000, quoteRevision: "quote-1" });
 });
 
 test("旧草稿的分镜、预算、单独模型和显式留空技能随提交保留", async () => {

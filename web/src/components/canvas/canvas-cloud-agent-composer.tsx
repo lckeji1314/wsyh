@@ -199,6 +199,7 @@ export function AgentChatComposer({
     onRetryAttachment,
     addMenu,
     canvasSelection,
+    targetBar,
     contextBar,
     charLimit,
     blockReason,
@@ -244,6 +245,7 @@ export function AgentChatComposer({
     addMenu?: { disabledReason?: string | null; onPickAssets?: () => void; selectionCount?: number; onReferenceSelection?: () => void };
     /** 画布选区独占固定一行，避免选中和取消选中时挤动输入框及对话区。 */
     canvasSelection?: { count: number; excluded: boolean; onToggle: () => void };
+    targetBar?: ReactNode;
     /** 输入卡片顶部的其他上下文：页面、看图提示、长文本转换。 */
     contextBar?: ReactNode;
     /** 超过上限的 80% 时显示字数；超出后不能发送。 */
@@ -504,6 +506,7 @@ export function AgentChatComposer({
                             </AgentContextChip>
                         </div>
                     ) : null}
+                    {targetBar ? <div className="flex flex-wrap items-center gap-1">{targetBar}</div> : null}
                     {contextBar ? <div className="agent-composer-context">{contextBar}</div> : null}
                     {attachments.length ? (
                         <div className="agent-attachments thin-scrollbar" role="list" aria-label={`附件 ${attachments.length} 个`}>
@@ -654,9 +657,9 @@ export function AgentChatComposer({
                                 </>
                             ) : null}
                             {left}
-                            <VoiceRecordingButton className="!h-7 !w-7 !min-w-7" disabled={disabled} onTranscribed={(text) => handlePromptChange(prompt.trim() ? `${prompt} ${text}` : text)} />
+                            <VoiceRecordingButton className="!h-7 !w-7 !min-w-7 !rounded-[8px]" disabled={disabled} onTranscribed={(text) => handlePromptChange(prompt.trim() ? `${prompt} ${text}` : text)} />
                         </div>
-                        <div className="agent-composer-submit flex items-center gap-2">
+                        <div className="agent-composer-submit flex items-center gap-1.5">
                             {submitAccessory}
                             <AnimatePresence initial={false}>
                                 {canStop ? (
@@ -668,7 +671,7 @@ export function AgentChatComposer({
                                         title={stopping ? "正在停止本轮" : "停止本轮（输入框里连按两次 Esc 也可以）：Agent 不再继续操作；已提交的生成任务会继续完成"}
                                         onClick={() => void onStop?.()}
                                         data-icon-only
-                                        className="agent-composer-stop grid size-7 shrink-0 place-items-center rounded-full p-0 disabled:cursor-not-allowed"
+                                        className="agent-composer-stop grid size-7 shrink-0 place-items-center rounded-[8px] p-0 disabled:cursor-not-allowed"
                                         initial={{ opacity: 0 }}
                                         animate={{ opacity: 1 }}
                                         exit={{ opacity: 0 }}
@@ -686,7 +689,7 @@ export function AgentChatComposer({
                                 aria-busy={submitState === "sending"}
                                 title={submitTitle}
                                 onClick={() => onSubmit({ alternate: false })}
-                                className="agent-composer-send inline-grid h-7 shrink-0 place-items-center rounded-full p-0 text-[var(--fs-label)] font-medium outline-none transition-[background-color,color] duration-150 focus-visible:ring-2 focus-visible:ring-current/35 disabled:cursor-not-allowed"
+                                className="agent-composer-send inline-grid h-7 shrink-0 place-items-center rounded-[8px] p-0 text-[var(--fs-label)] font-medium outline-none transition-[background-color,color] duration-150 focus-visible:ring-2 focus-visible:ring-current/35 disabled:cursor-not-allowed"
                                 style={{
                                     background: canPrimary || submitState === "sending" ? theme.accent.primary : theme.spatial.surface,
                                     color: canPrimary || submitState === "sending" ? theme.accent.onPrimary : theme.node.muted,

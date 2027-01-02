@@ -135,11 +135,7 @@ func (s *Service) createTaskWithStorageQuotaLocked(repo *repository.Repository, 
 	if err := validateTaskStorageQuotaWithPolicy(usage, incomingBytes, policy.Resource); err != nil {
 		return err
 	}
-	if billingOrder != nil {
-		err = repo.CreateTaskWithCreditReservation(task, billingOrder, policy.Task.ActiveTaskLimit, policy.Task.AgentMaxRunsPerUser)
-	} else {
-		err = repo.CreateTaskWithActiveLimit(task, policy.Task.ActiveTaskLimit, policy.Task.AgentMaxRunsPerUser)
-	}
+	err = reserveTaskWithDramaBudget(repo, task, billingOrder, policy)
 	if err == nil {
 		s.recordTaskStorageDeltaLocked(task.UserID, 1, incomingBytes)
 	}
@@ -167,10 +163,7 @@ func createTaskWithStorageQuotaRepository(repo *repository.Repository, task *mod
 	if err := validateTaskStorageQuotaWithPolicy(usage, incomingBytes, policy.Resource); err != nil {
 		return err
 	}
-	if billingOrder != nil {
-		return repo.CreateTaskWithCreditReservation(task, billingOrder, policy.Task.ActiveTaskLimit, policy.Task.AgentMaxRunsPerUser)
-	}
-	return repo.CreateTaskWithActiveLimit(task, policy.Task.ActiveTaskLimit, policy.Task.AgentMaxRunsPerUser)
+	return reserveTaskWithDramaBudget(repo, task, billingOrder, policy)
 }
 
 // 任务完成会同时扩张任务历史和画布操作数据，必须在同一临界区核算并原子写入。
@@ -182,7 +175,7 @@ func (s *Service) saveTaskCompletionWithinStorageQuota(task *model.Task, resultJ
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 
-	publicInputJSON := publicTaskInputJSON(task.InputJSON)
+	publicInputJSON := compactTaskInputJSON(task.InputJSON, true)
 	taskDelta := int64(len(resultJSON) + len(publicInputJSON) - len(task.ResultJSON) - len(task.InputJSON))
 
 	results := make([]model.Result, 0, 2)

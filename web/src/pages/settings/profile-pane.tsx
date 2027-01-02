@@ -11,7 +11,6 @@ import { useAuthEntry } from "@/hooks/use-auth-entry";
 import { ImageCropDialog, type ImageCropRect } from "@/components/image-crop-dialog";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { Callout } from "@/components/ui/product/callout";
-import { MagnetDotField } from "@/components/ui/product/magnet-dot-field";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { DEFAULT_USER_AVATARS } from "@/lib/default-user-avatars";
 import { cropProfileAvatar } from "@/services/profile-avatar";
@@ -59,7 +58,6 @@ export function ProfilePane() {
     const [defaultAvatarDraft, setDefaultAvatarDraft] = useState("person");
     const cropGeneration = useRef(0);
     const fileInput = useRef<HTMLInputElement>(null);
-    const heroRef = useRef<HTMLElement>(null);
     const [emailTicket, setEmailTicket] = useState<EmailTicket | null>(null);
     const [retryAt, setRetryAt] = useState(0);
     const [now, setNow] = useState(Date.now());
@@ -290,6 +288,12 @@ export function ProfilePane() {
 
     return (
         <div className="profile-pane">
+            <div className="settings-pane-header">
+                <div className="min-w-0">
+                    <h2>{t("settings.sections.profile.label")}</h2>
+                    <p>{t("settings.sections.profile.description")}</p>
+                </div>
+            </div>
             {profileQuery.isPending ? (
                 <Skeleton active paragraph={{ rows: 7 }} />
             ) : profileQuery.isError ? (
@@ -307,9 +311,7 @@ export function ProfilePane() {
                 </Callout>
             ) : profile ? (
                 <div className="profile-sections">
-                    <section ref={heroRef} className="profile-hero" aria-label={t("settings.sections.profile.label")}>
-                        <div className="profile-hero-ambient" aria-hidden="true" />
-                        <MagnetDotField spacing={18} fallbackColumns={26} fallbackRows={7} radius={128} maxPull={10} dotSize={2.8} baseOpacity={0.23} maskVariant="right" listenRef={heroRef} className="profile-hero-magnet" />
+                    <section className="profile-hero" aria-label={t("settings.sections.profile.label")}>
                         <div className="profile-hero-body">
                             <div className="profile-hero-main">
                                 <button type="button" className="profile-avatar-trigger" disabled={!!pending} onClick={openAvatarDialog} aria-label={t("account.settings.profile.changeAvatar")}>
@@ -346,7 +348,7 @@ export function ProfilePane() {
                                 <Button icon={<ImagePlus className="size-4" />} disabled={!!pending} onClick={openAvatarDialog}>
                                     {t("account.settings.profile.changeAvatar")}
                                 </Button>
-                                <Button type="text" icon={<RefreshCw className="size-4" />} loading={profileQuery.isFetching} disabled={!!pending} aria-label={t("account.settings.profile.refresh")} onClick={() => void profileQuery.refetch()} />
+                                <Button icon={<RefreshCw className="size-4" />} loading={profileQuery.isFetching} disabled={!!pending} aria-label={t("account.settings.profile.refresh")} onClick={() => void profileQuery.refetch()} />
                             </div>
                         </div>
                     </section>
@@ -420,7 +422,7 @@ export function ProfilePane() {
                         ) : null}
                         <section className="profile-security-card" aria-labelledby="profile-password-title">
                             <div className="profile-card-heading">
-                                <span className="profile-card-icon is-indigo">
+                                <span className="profile-card-icon">
                                     <KeyRound className="size-4" />
                                 </span>
                                 <div>

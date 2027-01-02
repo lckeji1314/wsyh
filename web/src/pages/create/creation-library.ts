@@ -5,14 +5,14 @@ import type { CreationReferenceLimits } from "./creation-references";
 import { creationAttachmentFromAsset, creationAttachmentFromAudioAsset, creationAttachmentFromExternalAsset, creationAttachmentFromVideoAsset, type CreationAttachment } from "./creation-assets";
 
 export function creationLibraryDisabledReason(mode: CreationMode, kind: string | undefined, videoLimits?: CreationReferenceLimits, textOnly = false) {
-    if (textOnly) return kind === "text" ? undefined : "当前空间仅支持文本参考";
+    if (textOnly) return kind === "text" ? undefined : translate("create.flow.textOnly");
     if (kind !== "image" && kind !== "video" && kind !== "audio") return translate("create.library.unsupportedKind");
     if (mode === "image" || mode === "model") return kind === "image" ? undefined : translate("create.library.imageOnly");
     if (mode !== "video" && mode !== "audio") return undefined;
 
     const maximum = kind === "image" ? videoLimits?.maxImages : kind === "video" ? videoLimits?.maxVideos : videoLimits?.maxAudios;
     if ((maximum || 0) > 0) return undefined;
-    if (mode === "audio") return `当前音频模型不支持参考${kind === "image" ? "图片" : kind === "video" ? "视频" : "音频"}`;
+    if (mode === "audio") return translate(kind === "image" ? "create.flow.audioNoImage" : kind === "video" ? "create.flow.audioNoVideo" : "create.modelMenu.audioNoAudio");
     return kind === "video" ? translate("create.library.videoModelNoVideo") : kind === "audio" ? translate("create.library.videoModelNoAudio") : translate("create.library.videoModelNoImage");
 }
 

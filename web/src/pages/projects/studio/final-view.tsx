@@ -1,3 +1,4 @@
+import { productionLabel } from "@/lib/drama/production-labels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Input, InputNumber } from "antd";
 import { createStore, useStore } from "zustand";
@@ -7,6 +8,7 @@ import {
     ArrowRight,
     CheckCheck,
     ChevronRight,
+    Clapperboard,
     FileVideo,
     Film,
     Frame,
@@ -45,15 +47,16 @@ import {
     type CutFraming,
     type CutReviewNote,
 } from "@/lib/drama/episode-cut";
-import { cutCaptionTrack, editedCueTrack } from "@/lib/drama/cut-captions";
+import { cutCaptionTrack, editedCueTrack, inspectCutCaptions } from "@/lib/drama/cut-captions";
 import { needsCutMixdown } from "@/lib/drama/cut-audio";
-import { voiceScript } from "@/lib/drama/voice-room";
+import { useEffectiveConfig } from "@/stores/use-config-store";
 import { assertCurrentUserSession } from "@/lib/user-scope";
 import { downloadCutFile, importCutFile } from "@/services/drama-cut-media";
 import type { CutRenderProgress } from "@/services/drama-cut-render";
 import { saveDramaFinal, type DramaCast, type DramaEpisodeDetail } from "@/services/api/drama";
 import { uploadResourceFile } from "@/services/api/resources";
-import { downloadResource, formatClock, MediaThumb, useResourceMediaUrl } from "../drama-shared";
+import { downloadResource, downloadText, formatClock, MediaThumb, useResourceMediaUrl } from "../drama-shared";
+import { DramaRenderDialog, EpisodeSubtitles } from "./drama-render-dialog";
 import { JianyingDraftPanel } from "./asset-transfer";
 import { CutPreview } from "@/components/cut/cut-preview";
 import { CutStart } from "./cut-start";
@@ -93,6 +96,8 @@ export function FinalView({
 }) {
     const { episode } = detail;
     const { message, modal } = App.useApp();
+    const config = useEffectiveConfig();
+    const [renderOpen, setRenderOpen] = useState(false);
     const originalVideoRef = useRef<HTMLVideoElement>(null);
     useResourceMediaRefresh(() => originalVideoRef.current, episode.finalResourceId || episode.id);
     const [previewChoice, setPreviewChoice] = useState<"original" | "cut">("original");
@@ -112,6 +117,16 @@ export function FinalView({
     const mixUrl = mixPreview?.cut === cut ? mixPreview.url : undefined;
     const layout = useMemo(() => cutLayout(cut.clips), [cut.clips]);
     const points = useMemo(() => (reviewing && !editor.filmReview ? [] : cutReviewPoints(layout, reviewing ? editor.filmReview : undefined)), [layout, reviewing, editor.filmReview]);
+    const unresolved = useMemo(() => points.filter(({ note, time }) => !note.resolved && time !== undefined).length, [points]);
+    const deliveryCheck = useRef<ReturnType<typeof modal.confirm> | null>(null);
+    const reviewSource = reviewing ? editor.filmReview : cut;
+    useEffect(
+        () => () => {
+            deliveryCheck.current?.destroy();
+            deliveryCheck.current = null;
+        },
+        [editor.key, episode.revision, episode.finalResourceId, episode.finalStale, reviewSource],
+    );
     const duration = layout.at(-1)?.end ?? 0;
     const [head, setHead] = useState(0);
     const [seekSerial, setSeekSerial] = useState(0);
@@ -121,6 +136,7 @@ export function FinalView({
     const [dock, setDock] = useState<"timeline" | "properties">("timeline");
     const [cueTarget, setCueTarget] = useState<{ id?: string; startMs: number; serial: number }>({ startMs: 0, serial: 0 });
     const cues = useMemo(() => cutCaptionTrack(cut), [cut.captions, cut.clips]);
+    const cueIssues = useMemo(() => (panel === "captions" ? inspectCutCaptions(cues, duration, aspectRatio, cut.captionStyle) : []), [panel, cues, duration, aspectRatio, cut.captionStyle]);
     const dubs = useMemo(() => cutDubTrack(cut.clips), [cut.clips]);
     const [progressStore] = useState(() => createStore<CutRenderProgress | null>(() => null));
     const busy = useStore(progressStore, Boolean);
@@ -230,25 +246,76 @@ export function FinalView({
             const shift = cutTakeShift(selected, asset.durationMs);
             if (shift === null) throw new Error(`视频仅 ${asset.durationMs / 1000} 秒，无法保留原剪辑时长。请先缩短片段或另选版本。`);
             change({ type: "take", id: selected.id, asset });
+            if (selected.notes?.some((note) => note.resolved)) void message.info("已保留原批注，请在新版本上重新核对。");
             if (shift) message.info(`已保留片段时长，入点和出点均提前 ${shift / 1000} 秒。`);
         });
     }
-    function exportCut(format: "mp4" | "timeline" | "storyboard", reviewed = false) {
-        if (!reviewed && format !== "storyboard" && dubs.length) {
-            const lines = new Set(voiceScript(detail, cast ?? []).lines.map((line) => line.id));
-            const unmatched = new Set(dubs.filter(({ dub }) => !lines.has(dub.lineId)).map(({ dub }) => dub.lineId));
-            if (unmatched.size) {
-                modal.confirm({
-                    title: "保留待核对的配音并导出？",
-                    content: `剪辑中有 ${unmatched.size} 句旧录音未关联当前台词，会和已采用的配音一起导出。可先在配音间核对或移出旧音轨。`,
-                    okText: "保留并导出",
-                    cancelText: "暂不导出",
-                    onOk: () => exportCut(format, true),
-                });
-                return;
-            }
+    function downloadFinal() {
+        const resourceId = episode.finalResourceId;
+        if (!resourceId) return;
+        const download = async () => {
+            assertCurrentUserSession(editor.session);
+            await downloadResource(resourceId, `${title}-第${episode.number}集.mp4`);
+        };
+        const reviewUnavailable = editor.readingDraft || editor.draftReadFailed;
+        if (!episode.finalStale && !unresolved && !reviewUnavailable) {
+            void download().catch(fail);
+            return;
         }
+        pauseReview();
+        deliveryCheck.current = modal.confirm({
+            title: `下载第 ${episode.number} 集成片前请核对`,
+            content: (
+                <div className="grid gap-2">
+                    {episode.finalStale && <p>这版成片尚未包含本集的最新修改。</p>}
+                    {reviewUnavailable ? <p>尚未读到本机草稿，暂时无法核对这版成片的批注。</p> : unresolved > 0 && <p>这版成片还有 {unresolved} 条本机批注待处理，可在「审阅批注」中查看。</p>}
+                </div>
+            ),
+            okText: episode.finalStale ? "下载旧版" : "继续下载",
+            cancelText: "暂不下载",
+            onOk: () => download().catch(fail),
+        });
+    }
+    function exportCut(format: "mp4" | "timeline" | "storyboard", reviewed = false) {
         void runTask("正在准备本机导出…", async (signal, report) => {
+            if (!reviewed && format !== "storyboard") {
+                const issues = inspectCutCaptions(cues, duration, aspectRatio, cut.captionStyle);
+                let audioWarning = "";
+                if (dubs.length) {
+                    try {
+                        const { outdatedDubIds } = await import("@/services/drama-voice");
+                        const outdated = await outdatedDubIds(editor.key, detail, cast ?? [], cut.clips, config);
+                        if (outdated.size) audioWarning = `有 ${outdated.size} 句已采用的配音与当前台词或音色设置不符，或缺少可核对的版本。请在配音间核对。`;
+                    } catch {
+                        audioWarning = "无法读取配音记录，尚未核对当前台词、音色与已采用录音。";
+                    }
+                    signal.throwIfAborted();
+                    assertCurrentUserSession(editor.session);
+                }
+                if (audioWarning || issues.length || unresolved) {
+                    deliveryCheck.current = modal.confirm({
+                        title: "导出前请核对",
+                        content: (
+                            <div className="grid gap-2">
+                                {audioWarning && <p>{audioWarning}</p>}
+                                {unresolved > 0 && <p>本次剪辑范围内还有 {unresolved} 条本机批注待处理，可在「审阅批注」中查看。</p>}
+                                {issues.length > 0 && (
+                                    <p>
+                                        字幕有 {issues.length} 项提醒。首项在 {cutTimecode(issues[0].cue.startMs)}，{issues[0].reason}。可在字幕面板逐条定位。
+                                    </p>
+                                )}
+                            </div>
+                        ),
+                        okText: "保留并导出",
+                        cancelText: issues.length ? "核对字幕" : "暂不导出",
+                        onCancel: () => {
+                            if (issues.length && !editor.session.signal.aborted) openCaptions(issues[0].cue.startMs, issues[0].cue.id);
+                        },
+                        onOk: () => exportCut(format, true),
+                    });
+                    return;
+                }
+            }
             const fileBase = `${title}-第${episode.number}集`;
             if (format === "timeline") {
                 const { createTimelineStudioProject, hasPartialAudioFade } = await import("@/services/drama-timeline-studio");
@@ -439,6 +506,20 @@ export function FinalView({
                         )}
                     </div>
                 </div>
+                <Button
+                    size="small"
+                    className="me-2"
+                    icon={<Clapperboard />}
+                    title={productionLabel("render")}
+                    aria-label={productionLabel("render")}
+                    disabled={busy}
+                    onClick={() => {
+                        pauseReview();
+                        setRenderOpen(true);
+                    }}
+                >
+                    <span className="cut-action-label">{productionLabel("render")}</span>
+                </Button>
                 {hasVideo && (
                     <div className="cut-actions">
                         <Button
@@ -471,7 +552,7 @@ export function FinalView({
                                 >
                                     继续剪辑
                                 </Button>
-                                <Button size="small" icon={<ArrowDownToLine />} onClick={() => void downloadResource(episode.finalResourceId!, `${title}-第${episode.number}集.mp4`).catch(fail)}>
+                                <Button size="small" icon={<ArrowDownToLine />} onClick={downloadFinal}>
                                     下载成片
                                 </Button>
                             </>
@@ -504,6 +585,23 @@ export function FinalView({
                 )}
             </header>
             <CutTaskProgress store={progressStore} onCancel={() => pending.current?.abort()} />
+            {renderOpen && (
+                <DramaRenderDialog
+                    key={episode.id}
+                    projectId={projectId}
+                    title={title}
+                    episode={episode}
+                    session={editor.session}
+                    hasDraft={editor.hasDraft}
+                    onClose={() => setRenderOpen(false)}
+                    onAdopt={() => {
+                        setRenderOpen(false);
+                        setExported(null);
+                        setPreviewChoice("original");
+                        onFinalSaved();
+                    }}
+                />
+            )}
             {exported && (
                 <div className="cut-actions" role="status">
                     <span>已在本机导出 {exported.fileName}</span>
@@ -606,7 +704,9 @@ export function FinalView({
                                             preload="metadata"
                                             onTimeUpdate={panel === "review" ? (event) => setFilmPosition(Math.round(event.currentTarget.currentTime * 1000)) : undefined}
                                             onError={() => fail("成片暂时无法播放，可下载视频查看。")}
-                                        />
+                                        >
+                                            <EpisodeSubtitles srt={episode.subtitleSrt} />
+                                        </video>
                                     ) : (
                                         <span role="status">正在读取成片…</span>
                                     )}
@@ -671,9 +771,14 @@ export function FinalView({
                                 </div>
                             )}
                         </section>
-                        {reviewing && (episode.synopsis || episode.finalStale || sampleReview || reviewTools) && (
+                        {reviewing && (episode.synopsis || episode.finalStale || episode.subtitleSrt || sampleReview || reviewTools) && (
                             <aside className="cut-film-notes">
                                 {reviewTools}
+                                {episode.subtitleSrt && (
+                                    <Button size="small" onClick={() => downloadText(episode.subtitleSrt, `${title}-第${episode.number}集.srt`, "application/x-subrip")}>
+                                        下载本集字幕 SRT
+                                    </Button>
+                                )}
                                 {episode.synopsis && (
                                     <div>
                                         <h3>本集简介</h3>
@@ -754,19 +859,40 @@ export function FinalView({
                                 ) : panel === "overlay" ? (
                                     <CutOverlayTools overlay={cut.overlay} duration={duration} disabled={disabled} onImport={() => overlayInput.current?.click()} onChange={change} />
                                 ) : panel === "captions" ? (
-                                    <CutCueTools
-                                        key={`${cueTarget.serial}-${editingCue?.startMs}-${editingCue?.endMs}-${editingCue?.text ?? ""}`}
-                                        cues={cues}
-                                        captionStyle={cut.captionStyle}
-                                        target={cueTarget}
-                                        duration={duration}
-                                        position={position}
-                                        disabled={disabled}
-                                        filename={`${title}-第${episode.number}集`}
-                                        onChange={(next) => change({ type: "captions", cues: next })}
-                                        onStyleChange={(style) => change({ type: "captionStyle", style })}
-                                        onSelect={openCaptions}
-                                    />
+                                    <>
+                                        {cueIssues.length > 0 && (
+                                            <details className="max-h-28 shrink-0 overflow-y-auto text-xs text-[var(--drama-warn)]">
+                                                <summary className="cursor-pointer">字幕核对 · {cueIssues.length} 项</summary>
+                                                {cueIssues.map(({ cue: item, reason, kind }) => (
+                                                    <button
+                                                        type="button"
+                                                        className="block w-full py-1 text-left"
+                                                        key={`${item.id}-${kind}`}
+                                                        disabled={disabled}
+                                                        onClick={() => {
+                                                            if (aspectRatio === "9:16" && kind === "overflow") setSafeZone(true);
+                                                            openCaptions(item.startMs, item.id);
+                                                        }}
+                                                    >
+                                                        {cutTimecode(item.startMs)} · {reason} · {item.text.slice(0, 18)}
+                                                    </button>
+                                                ))}
+                                            </details>
+                                        )}
+                                        <CutCueTools
+                                            key={`${cueTarget.serial}-${editingCue?.startMs}-${editingCue?.endMs}-${editingCue?.text ?? ""}`}
+                                            cues={cues}
+                                            captionStyle={cut.captionStyle}
+                                            target={cueTarget}
+                                            duration={duration}
+                                            position={position}
+                                            disabled={disabled}
+                                            filename={`${title}-第${episode.number}集`}
+                                            onChange={(next) => change({ type: "captions", cues: next })}
+                                            onStyleChange={(style) => change({ type: "captionStyle", style })}
+                                            onSelect={openCaptions}
+                                        />
+                                    </>
                                 ) : panel === "assets" ? (
                                     <div className="cut-asset-list">
                                         {editor.assets.map((asset) => (

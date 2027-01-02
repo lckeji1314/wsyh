@@ -4,7 +4,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"yingce/backend/internal/model"
@@ -51,6 +53,61 @@ const (
 )
 
 const seedTimeLayout = "2006-01-02 15:04:05"
+
+var (
+	builtinTagLabelsOnce sync.Once
+	builtinTagLabels     map[string]map[string]string
+)
+
+func loadBuiltinTagLabels() map[string]map[string]string {
+	builtinTagLabelsOnce.Do(func() {
+		var file builtinToolsFile
+		if err := json.Unmarshal(builtinToolsJSON, &file); err != nil {
+			builtinTagLabels = map[string]map[string]string{}
+			return
+		}
+		builtinTagLabels = map[string]map[string]string{
+			ToolTypeStyle:    file.Style.Tags,
+			ToolTypeMotion:   file.Motion.Tags,
+			ToolTypeNineGrid: file.NineGrid.Tags,
+		}
+	})
+	return builtinTagLabels
+}
+
+// matchingBuiltinTags 按中文分类名称（或英文分类 ID）子串匹配对应的内置分类标识。
+func matchingBuiltinTags(toolType, search string) []string {
+	keyword := strings.ToLower(strings.TrimSpace(search))
+	if keyword == "" {
+		return nil
+	}
+	groups := loadBuiltinTagLabels()
+	seen := make(map[string]struct{})
+	var matched []string
+	collect := func(tags map[string]string) {
+		for id, label := range tags {
+			trimmedID := strings.TrimSpace(id)
+			if trimmedID == "" {
+				continue
+			}
+			if strings.Contains(strings.ToLower(label), keyword) || strings.Contains(strings.ToLower(trimmedID), keyword) {
+				if _, ok := seen[trimmedID]; !ok {
+					seen[trimmedID] = struct{}{}
+					matched = append(matched, trimmedID)
+				}
+			}
+		}
+	}
+	if toolType != "" {
+		collect(groups[toolType])
+	} else {
+		for _, typ := range []string{ToolTypeStyle, ToolTypeMotion, ToolTypeNineGrid} {
+			collect(groups[typ])
+		}
+	}
+	slices.Sort(matched)
+	return matched
+}
 
 // EnsureBuiltinTools 将预设工具列表幂等写入数据库；重复启动只更新内容字段，不删除已有数据。
 // 初始化不下载第三方媒体，避免启动依赖外部 CDN 或产生无归属资源。

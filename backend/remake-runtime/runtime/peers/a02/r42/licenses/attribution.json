@@ -1,0 +1,251 @@
+{
+  "assets": [],
+  "copyright": "Copyright 2026 JuneYaooo",
+  "file": "rea_video/transitions.py",
+  "fonts": [],
+  "functions_and_constants": {
+    "BURST_BUSY": {
+      "lines": [
+        518,
+        518
+      ],
+      "sha256": "331588fe445d439fbf3db14413898064d24123df2138daa37c4d7bb1d9e5725d"
+    },
+    "BURST_GAP_S": {
+      "lines": [
+        517,
+        517
+      ],
+      "sha256": "e99ee97586546b4b80415a3483c2383d109f37b62d40f8f5dce71f510a4e532c"
+    },
+    "DIRECTIONS": {
+      "lines": [
+        39,
+        39
+      ],
+      "sha256": "443d6fa3a72780472c494ac62d907b8d3d2e0f3dd303eb907604b8bcf71a1ade"
+    },
+    "GRADUAL_SECONDS": {
+      "lines": [
+        33,
+        33
+      ],
+      "sha256": "ee9a7ffe1addfb033fec346dc4827355537b8c25d030604a181b9beeeb418211"
+    },
+    "MIN_CHANGED": {
+      "lines": [
+        35,
+        35
+      ],
+      "sha256": "d8219d8cd696e2ed0d143eddcd38666ee36ffb36049befe85fdc29d7c7d4a21c"
+    },
+    "MIN_EFFECT_S": {
+      "lines": [
+        38,
+        38
+      ],
+      "sha256": "d0a62c94f70b8034260561444276f545434eca703cb4211c8f32adc1be5ae4eb"
+    },
+    "PLATEAU": {
+      "lines": [
+        34,
+        34
+      ],
+      "sha256": "6879f6e182992a90e76fb71a763ffa5a55ebb849d2c946d2452ba16e8f0d3548"
+    },
+    "REPLACING": {
+      "lines": [
+        519,
+        519
+      ],
+      "sha256": "8431de3cf1605722a29c76217fa16203b4c163533e8cd503f838bf1ed690679e"
+    },
+    "SPAN_PLATEAU": {
+      "lines": [
+        36,
+        36
+      ],
+      "sha256": "38f223ff5829560d8491f34af31bd967bc146f5fdcba066388975246b27c26f6"
+    },
+    "SPAN_SECONDS": {
+      "lines": [
+        37,
+        37
+      ],
+      "sha256": "63ad37af85e453ef343606bb779fcd4fd61ea37d03762d96e730b8a5c6b1b73a"
+    },
+    "SPECIFIC": {
+      "lines": [
+        520,
+        520
+      ],
+      "sha256": "d6c9892ead90afb6bc65e9af3c7a4fad7bed158485e72359c18d16ad2226f175"
+    },
+    "TOUCH_GAP_S": {
+      "lines": [
+        516,
+        516
+      ],
+      "sha256": "c9764c66acee9b3df6b70e0d9b64f282bb34264d8dd860b28710a3e57f7fe6d8"
+    },
+    "_active_span": {
+      "lines": [
+        190,
+        228
+      ],
+      "sha256": "602e42a91e22bd70a54bc3d6a56f0c77af28b977f9683638757ceabbe2db675a"
+    },
+    "_blend_fit": {
+      "lines": [
+        314,
+        326
+      ],
+      "sha256": "5dc02f6c31e8da6aa95799e10e57f58a8dd5a870acbc12100e1770c10df67489"
+    },
+    "_burst_link": {
+      "lines": [
+        531,
+        537
+      ],
+      "sha256": "9dd8b5d482752f50e3322d1b523de8f19dea3a40fa76fa2a48c8e21c70b05c63"
+    },
+    "_compose": {
+      "lines": [
+        268,
+        284
+      ],
+      "sha256": "2246a0ce14988b73cca09731f3d638bf7e76d026754b80751c3b281cf7914b1d"
+    },
+    "_detail": {
+      "lines": [
+        185,
+        187
+      ],
+      "sha256": "18020996ac1202d540cec08a4bae9f14bd9f88a3fe42e9c5de22864049f13470"
+    },
+    "_edge_fit": {
+      "lines": [
+        287,
+        311
+      ],
+      "sha256": "27bb03dd8b1505ea3b798228ee94bf39b5613684bbe24fd02a3bbaa116ffde31"
+    },
+    "_grad": {
+      "lines": [
+        394,
+        396
+      ],
+      "sha256": "bd1693d53e0b26fbb94cf3e7f80847114b3c8f206b21cb4580b26587e6b0ab0b"
+    },
+    "_mad": {
+      "lines": [
+        72,
+        73
+      ],
+      "sha256": "1542b5061fbaa7d6655a64d64991fd124c36d6f7b4e614366153e3b47ed7c1f9"
+    },
+    "_motion": {
+      "lines": [
+        399,
+        432
+      ],
+      "sha256": "8b75f9b429494d30249145997abfef676661a8c050042e14f556fd477f81cbb1"
+    },
+    "_moving_kind": {
+      "lines": [
+        435,
+        450
+      ],
+      "sha256": "7d86ef63845d86a345827f2b4d31acbc106745a67bbe6a7631313c5fcfa97eeb"
+    },
+    "_one_move": {
+      "lines": [
+        523,
+        528
+      ],
+      "sha256": "c7f4bff7e126f1fffd905cb4e620df7cf92ade2f8d1a3e4c91a9b1bedfac41ba"
+    },
+    "_region_fit": {
+      "lines": [
+        329,
+        371
+      ],
+      "sha256": "5b9346068e77a0ebfba8aac1460372c65ec2d8443c75618c8051476ebbb4052b"
+    },
+    "_similarity": {
+      "lines": [
+        374,
+        391
+      ],
+      "sha256": "6502406292a1a8c0ed6e9ca0e70ccdf8bb6c0ac9b73b2f81a441136ed65b5840"
+    },
+    "_tight": {
+      "lines": [
+        133,
+        142
+      ],
+      "sha256": "ae2aa210675a8269f1486af910e75e7555e29e16792e6ebb6d723d46ef1cac15"
+    },
+    "classify": {
+      "lines": [
+        453,
+        513
+      ],
+      "sha256": "2058a4b01450c947d5eea627316f35287f211e4482126221480d414702d615a3"
+    },
+    "crop_box": {
+      "lines": [
+        42,
+        65
+      ],
+      "sha256": "fda9b59083f8263da4124430cc0eda87d70936d1d49ee39a5c6b452648be31e2"
+    },
+    "find_gradual": {
+      "lines": [
+        145,
+        182
+      ],
+      "sha256": "6f661132fac7d3c6ff7e2ed683afb3fedf18d7f057f934caa9171ad58b303dae"
+    },
+    "resolve": {
+      "lines": [
+        540,
+        634
+      ],
+      "sha256": "b5b4796046b9718c8d5a54ae64900040eff50e7c470752b5fb106cd1b88daa84"
+    },
+    "span": {
+      "lines": [
+        231,
+        263
+      ],
+      "sha256": "0f979537bac40eae696b25ad17c8297546d22b703b18159644096fa9f8d459de"
+    }
+  },
+  "imported_from_01": [
+    "GRID",
+    "_f",
+    "block_diff",
+    "motion_explains",
+    "same_structure",
+    "progress"
+  ],
+  "license": "Apache-2.0",
+  "model_weights": [],
+  "modifications": "Header, imports, layout. Use five existing 01 functions and GRID. No body changes.",
+  "revision": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+  "runtime": [
+    "numpy==2.3.5",
+    "opencv-python-headless==4.14.0.94",
+    "engine 0.1.3"
+  ],
+  "source_hashes": {
+    "LICENSE": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458",
+    "NOTICE": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b",
+    "pyproject.toml": "488f397eb3bb42152e52154d4575a934e989005ce854dc3c4128eac76c2a5cf8",
+    "rea_video/transitions.py": "f869eff2e0aa72c38dd8b803ad42771321c0a3846e9aa47dc3b23186f07e4b14"
+  },
+  "target": "transitions/rea_math.py",
+  "target_sha256": "209b2e50a16b14a598dacfba65fa99825cebd5fd3a6281830d1187625b78dabf",
+  "upstream": "https://github.com/JuneYaooo/rea-video.git"
+}

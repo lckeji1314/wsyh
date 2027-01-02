@@ -2,7 +2,7 @@ import { remakeRules } from "@/lib/remake/prompt-rules";
 
 type RemakeImageReference = { label: string; role?: "character" | "environment" | "prop" | "style" };
 
-export function buildVideoRemakePrompt(images: readonly RemakeImageReference[], shotNotes: readonly string[]) {
+export function buildVideoRemakePrompt(images: readonly RemakeImageReference[], analysis: string) {
     const lead = images.findIndex((image) => image.role === "character");
     const defaultSubject = lead < 0 ? images.findIndex((image) => !image.role) : -1;
     const bindings = images.map(({ label, role }, index) => {
@@ -16,13 +16,6 @@ export function buildVideoRemakePrompt(images: readonly RemakeImageReference[], 
         else direction = "同一主体的另一视角用于补足可见细节。若图中是另一元素，只在原片拍到它的镜头中使用。";
         return `${label} ${direction}`;
     });
-    return [
-        ["【素材分工】按 @视频1 重拍同一段内容。动作发生的顺序、摄影机的位置和剪辑均以原片为准。下列图片分别指定要替换的元素，在这些元素出现的每一镜采用对应图片的外观。", ...bindings].join("\n"),
-        ...(shotNotes.length ? [["【原片镜头笔记】时间码均对应原片。按镜中实际发生的动作衔接，人物和道具外观按上方图片分工。", ...shotNotes].join("\n")] : []),
-        "【剪辑】从原片第一帧的动作状态进入，在原片最后一帧对应的动作阶段收尾。一镜到底就保持连续，主体经过遮挡后继续运动。多镜头沿用原有镜序、每镜长短和转场方式。若原片在抬手途中切近景，下一镜从抬到一半的手接起。输出时长有变化时，按比例移动切点，保留停顿和动作重音。",
-        "【摄影机】每镜对齐起幅与落幅的景别、视角、主体占幅和入出画方向。固定机位拍主体走近时，机位保持固定，让主体走近镜头。若原片跟拍，保留跟拍方向、速度变化、背景视差和焦点落点。换画幅时优先把关键动作和接触点留在画内。",
-        "【动作接续】按原片的起势、接触和收势完成动作。新主体按自身结构完成同一意图，刚性部件围绕实际转轴运动，承重的脚落稳后再换重心。切镜前后的动作进度、受力方向和接触点应吻合。",
-        remakeRules("videoRefs", "videoGuard"),
-        "【现场与交付】让新主体受现场光照，投影落在接触面上，旋转时高光随材质和角度移动。保留参考物本身的标识，忽略原片叠加的贴纸与账号信息。启用声音时，区分对白、旁白、环境底声和动作拟音，脚步和物体接触声落在动作发生的那一拍。听不清的台词不补写，原片静音处留静，不添加新剧情。",
-    ].join("\n\n");
+    if (!analysis.trim()) throw new Error("请先分析原片并确认采用");
+    return ["按 @视频1 的原片时间轴复刻，镜头与动作以逐镜记录为准。", ...bindings, analysis.trim(), remakeRules("videoRefs", "videoGuard")].join("\n");
 }

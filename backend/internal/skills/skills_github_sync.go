@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -62,9 +60,19 @@ func (s *Service) syncGitHubSkillPackage(ctx context.Context, skill *model.Skill
 	}
 	now := time.Now()
 	updates := map[string]any{"sync_status": "synced", "sync_error": "", "last_checked_at": now}
-	if commit == skill.SourceCommit {
-		_, err := s.repo.ApplyGitHubSkillSync(skill, updates, nil, nil, "", "")
+	saveCheck := func() error {
+		pending, err := s.repo.WithContext(ctx).HasPendingSkillPackageUpdate(skill)
+		if err != nil {
+			return err
+		}
+		if pending {
+			updates["sync_status"] = "update_available"
+		}
+		_, err = s.repo.ApplyGitHubSkillSync(skill, updates, nil, nil, "", "")
 		return err
+	}
+	if commit == skill.SourceCommit {
+		return saveCheck()
 	}
 	var archive skillPackageArchive
 	if curated {
@@ -77,29 +85,13 @@ func (s *Service) syncGitHubSkillPackage(ctx context.Context, skill *model.Skill
 	}
 	updates["source_commit"], updates["last_synced_at"] = commit, now
 	if archive.ContentHash == skill.ContentHash {
-		_, err := s.repo.ApplyGitHubSkillSync(skill, updates, nil, nil, "", "")
+		return saveCheck()
+	}
+	// 内容有变化时只暂存候选并提醒管理员，审核通过前不改动在线版本。
+	if err := s.stagePackageUpdateCandidate(ctx, skill, archive, model.SkillUpdateSourceGitHub, commit); err != nil {
 		return err
 	}
-	packageKey, version, files, err := s.persistSkillArchive(skill.ID, kernel.NewID(), archive, commit)
-	if err != nil {
-		return err
-	}
-	version.VersionLabel = archive.Metadata.Version
-	if version.VersionLabel == "" {
-		version.VersionLabel = shortCommit(commit)
-	}
-	updates["instruction"], updates["current_version_id"], updates["version_label"] = string(archive.Files["SKILL.md"]), version.ID, version.VersionLabel
-	updates["content_hash"], updates["total_bytes"], updates["file_count"] = archive.ContentHash, archive.TotalBytes, len(archive.Files)
-	updates["updated_at"] = now
-	var name, description string
-	if !curated {
-		name, description = archive.Metadata.Name, archive.Metadata.Description
-	}
-	applied, err := s.repo.ApplyGitHubSkillSync(skill, updates, version, files, name, description)
-	if err != nil || !applied {
-		_ = os.Remove(filepath.Join(s.dataDir, "skill-packages", filepath.FromSlash(packageKey)))
-	}
-	return err
+	return saveCheck()
 }
 
 func fetchCuratedGitHubSkillAtCommit(ctx context.Context, client *http.Client, spec githubSkillSpec, key, commit string) (skillPackageArchive, error) {

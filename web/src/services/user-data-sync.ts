@@ -483,16 +483,17 @@ export async function loadCanvasProjectForEditing(id: string, options: { onLoad?
 }
 
 // Project remote changes into the live editor while retaining authored edits.
-const agentCanvasListeners = new Set<(project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent") => void>();
+type AgentCanvasListener = (project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent", preserveViewport?: boolean) => void;
+const agentCanvasListeners = new Set<AgentCanvasListener>();
 
-export function subscribeAgentCanvasRefresh(listener: (project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent") => void) {
+export function subscribeAgentCanvasRefresh(listener: AgentCanvasListener) {
     agentCanvasListeners.add(listener);
     return () => {
         agentCanvasListeners.delete(listener);
     };
 }
 
-export async function refreshCanvasAfterAgent(id: string, source: "sync" | "agent" = "agent") {
+export async function refreshCanvasAfterAgent(id: string, source: "sync" | "agent" = "agent", preserveViewport = false) {
     const epoch = sessionEpoch;
     const scope = getActiveUserScope();
     return withRemoteUserDataSyncExclusive(async () => {
@@ -548,7 +549,7 @@ export async function refreshCanvasAfterAgent(id: string, source: "sync" | "agen
         if (epoch !== sessionEpoch || useCanvasStore.getState().openProject(id) !== (current || null)) throw new Error("画布仍在更新，请重新同步 Agent 结果");
         try {
             if (!sameCanvasContent(current, projected)) {
-                for (const listener of agentCanvasListeners) listener(projected, current, source);
+                for (const listener of agentCanvasListeners) listener(projected, current, source, preserveViewport);
             }
         } catch (error) {
             if (current) await preserveAgentConflict(current);
@@ -567,7 +568,7 @@ export async function refreshCanvasAfterAgent(id: string, source: "sync" | "agen
     });
 }
 
-export async function applyAgentCanvasPatches(id: string, patches: AgentCanvasPatch[]) {
+export async function applyAgentCanvasPatches(id: string, patches: AgentCanvasPatch[], preserveViewport = false) {
     const epoch = sessionEpoch;
     return withRemoteUserDataSyncExclusive(async () => {
         if (epoch !== sessionEpoch || !activeRemoteUserId) throw new Error("账号已切换或未登录，已停止 Agent 画布同步");
@@ -600,7 +601,7 @@ export async function applyAgentCanvasPatches(id: string, patches: AgentCanvasPa
         remote = { ...remote, remoteContentHash: hash };
         projected = { ...projected, remoteContentHash: hash };
         if (!sameCanvasContent(projected, current)) {
-            for (const listener of agentCanvasListeners) listener(projected, current);
+            for (const listener of agentCanvasListeners) listener(projected, current, "agent", preserveViewport);
         }
         acknowledgedProjects.set(id, remote);
         verifiedProjects.add(id);
@@ -1132,6 +1133,16 @@ export function ensureAssetAvailableForRecommendation(assetId: string) {
 export async function saveRemoteUserDataNow(input?: string | readonly string[]) {
     const key = `${sessionEpoch}:${getActiveUserScope()}:${input === undefined ? "all" : JSON.stringify(typeof input === "string" ? [input] : [...input].sort())}`;
     await waitForCanvasSync(syncSingleFlight(key, () => performRemoteUserDataSave(input)));
+}
+
+/** Only an acknowledged, clean revision can be bound to an Agent target. */
+export function confirmedAgentCanvasRevision(id: string): number {
+    const acknowledged = acknowledgedProjects.get(id);
+    const current = useCanvasStore.getState().openProject(id);
+    if (!activeRemoteUserId || !current || !acknowledged || pendingCanvasMutations.has(id) || current.revision !== acknowledged.revision || !Number.isSafeInteger(acknowledged.revision) || !sameCanvasContent(acknowledged, current)) {
+        throw new CanvasSyncPendingError("画布更新尚未确认，请同步后重新锁定选区");
+    }
+    return acknowledged.revision!;
 }
 
 export async function prepareCanvasForCloudAction(id: string) {

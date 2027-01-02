@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import type { CreationConversation, CreationMessage } from "@/pages/create/creation-types";
 import type { HistoryDetail, HistoryMutation, HistorySummary } from "./api/creation-history";
 import { conversationFromHistory, historyFingerprint as fingerprint, historyMessagePayload, historyMetadata } from "./creation-history-payload";
@@ -38,7 +39,7 @@ export class CreationHistorySync {
     private status: HistorySyncStatus = { phase: "local" };
     constructor(private readonly deps: Dependencies) {}
     private assertActive() {
-        if (this.disposed || !this.deps.active()) throw new DOMException("账号已切换", "AbortError");
+        if (this.disposed || !this.deps.active()) throw new DOMException(translate("create.flow.accountChanged"), "AbortError");
     }
     dispose() {
         this.disposed = true;
@@ -68,7 +69,7 @@ export class CreationHistorySync {
             .then(async () => {
                 this.assertActive();
                 const item = this.cache.conflicts.find((candidate) => this.conflictKey(candidate) === key);
-                if (!item) throw new Error("冲突副本不存在，请重新打开列表");
+                if (!item) throw new Error(translate("create.handoff.missingConflictCopy"));
                 if (action === "restore" && item.restoredConversationId) return item.restoredConversationId;
                 if (action === "keep" && item.resolvedAt) return;
                 const restored =
@@ -108,7 +109,7 @@ export class CreationHistorySync {
         this.assertActive();
         if (stored) {
             const parsed = JSON.parse(stored) as Cache;
-            if (parsed.version !== 1 || !Array.isArray(parsed.conversations) || !parsed.bases || !Array.isArray(parsed.deleted) || !Array.isArray(parsed.conflicts)) throw new Error("创作历史同步缓存无效，原记录已保留");
+            if (parsed.version !== 1 || !Array.isArray(parsed.conversations) || !parsed.bases || !Array.isArray(parsed.deleted) || !Array.isArray(parsed.conflicts)) throw new Error(translate("create.handoff.invalidHistoryCache"));
             this.cache = parsed;
             this.cache.bases = Object.assign(Object.create(null), parsed.bases);
             this.cache.removedMessages = Object.assign(Object.create(null), parsed.removedMessages);
@@ -140,7 +141,7 @@ export class CreationHistorySync {
     }
     remove(id: string, remaining: CreationConversation[]) {
         this.assertActive();
-        if (!id) throw new Error("缺少要删除的创作对话 ID");
+        if (!id) throw new Error(translate("create.handoff.missingConversationId"));
         if (!this.cache.deleted.includes(id)) this.cache.deleted.push(id);
         return this.save(remaining);
     }
@@ -306,7 +307,7 @@ export class CreationHistorySync {
                         await flush();
                     } catch (error) {
                         this.assertActive();
-                        failure = error instanceof Error ? error.message : "部分历史尚未同步，本机记录已保留";
+                        failure = error instanceof Error ? error.message : translate("create.handoff.partialSync");
                     }
                 }
                 let after = "";
@@ -324,7 +325,7 @@ export class CreationHistorySync {
             this.assertActive();
             this.publishStatus(failure ? { phase: "error", message: failure } : { phase: hadConflict ? "conflict" : "synced" });
         } catch (error) {
-            if (!this.disposed && this.deps.active()) this.publishStatus({ phase: "error", message: error instanceof Error ? error.message : "历史同步失败，本机记录已保留" });
+            if (!this.disposed && this.deps.active()) this.publishStatus({ phase: "error", message: error instanceof Error ? error.message : translate("create.handoff.syncFailed") });
         }
     }
 }

@@ -1,80 +1,65 @@
-# 画布浮动控件设计沉淀：顶部操作区与底部 Dock
+# 画布浮动控件设计沉淀：暗房导演画布悬浮岛、工具坞与场记台
 
-> 范围：无限画布的顶部项目操作区、底部画布工具 Dock、小地图，以及工作模式切换。
-> 目标：让画布操作控件形成统一的浮动面板系统，并在不同主题和视口下保持稳定对齐。
-> 状态：已实现首版，构建与当前画布回归已确认。
+> 范围：无限画布（`/canvas/:id`）的无外框舞台、顶部三区建筑悬浮岛、左侧垂直居中图文直显导演工具坞、空白画布「暗房场记台」、底部主工具/视图缩放胶囊、顶部状态提示安全区、双击/右键创建菜单及小地图。
+> 目标：摆脱通用 L 型外框与散落灰块模板感，建立具有「万世映画 · 暗房导演画布（Editorial Cinema Darkroom Canvas）」辨识度的专业悬浮面板体系，并与全站 [DESIGN.md](../../DESIGN.md) 严丝合缝统一。
+> 状态：已落地实现并通过画布契约、主题对比度、TypeScript 与生产构建验证。
 
-## 1. 设计方向
+## 1. 空间架构与设计方向
 
-画布本身是创作空间，操作控件不应占用固定内容栏，也不应把按钮散落在画布节点之间。因此控件采用独立浮动面板：
+画布本身是无边界的影视与视觉创作暗房。操作控件不再占用 `56px × 48px` 的固定 L 型黑框，也不给画布套内嵌圆角外盒，而是让无限点阵舞台直接铺满全视口（`100vw × 100dvh`，`border-radius: 0`），所有控件作为同材质的建筑悬浮岛退守视口四周：
 
-- 左上放置项目菜单、画布名称和重命名入口。
-- 右上放置搜索、导入、性能、积分、专注、分享和 Agent 等操作。
-- 左下保留画布视图控制和素材空间 Dock。
-- 工作模式切换放在右下，与左下 Dock 共用底部安全区，避免顶部中央出现额外的孤立控件。
+- **无外框暗房基底**：`CanvasViewport` 在默认亮暗双主题下均绑定 `--canvas-paper`（自定义与预设皮肤包仍保持各自配置背景），暗色采用 `#0e1014` 曜石暗房底配 `rgba(255, 255, 255, 0.16)` 微点阵，亮色采用 `#f4f5f7` 温润云母纸底配 `rgba(20, 21, 24, 0.14)` 微点阵，杜绝停靠分栏时视口底色与工作区基底脱节。
+- **顶部三区建筑悬浮岛（`top: 10px`，高 `38px`，圆角 `12px`）**：
+  - 左上「场记项目岛」：外层网格列承载响应式容器查询（`.canvas-topbar-heading-track`），浮岛按内容自适应展开，内聚万世映画品牌 Logo 归航按钮（返回创作台）、项目入口、多画布标签页、新建 `+` 与同步状态，避免内联容器查询导致浮岛误塌缩。
+  - 中央「视图切换胶囊」：显式文字标签的 `画布 | 资产` 双态分段切换器（`aria-pressed`），取代含义模糊的单图标圆钮；整理确认条（`画布已整理 · 还原 · 保留`）、远距分区提示与引用点选提示统一落于 `--canvas-top-notice-offset`（顶栏浮岛或短剧流程条正下方），绝不与中央视图切换岛重合。
+  - 右上「制片控制台双岛」：拆分为 `[搜索 · 导入 · 专注]` 工具岛与 `[✦ 积分 · 头像 · 发布与分享]` 账户发布岛，移除旧版青蓝高亮图标噪点，仅保留高反差实心「发布与分享」主行动钮。
+- **左侧垂直居中图文直显「导演工具坞」（`left: 12px`，宽 `56px`，圆角 `14px`）**：9 项核心工序与展开切换钮采用 `48×42px` 图文按钮（`17px` 图标 + `10.5px` 双字中文短名：`节点 / 素材 / 资产 / 添加 / 功能 / 导演 / 剪辑 / 任务 / 历史`），无需悬停即可一眼识别用途，同时保留完整中文 `aria-label` 与 `title`；固定激活项左侧点亮 `2×14px` 影棚琥珀短指示线，展开面板作为独立 `16px` 圆角抽屉悬浮于 `left: 76px; top: 58px; bottom: 12px`。收起态左坞层级低于节点浮动工具条与打开的节点编辑面板（`CanvasNodePanelOverlay`），展开或悬停预览抽屉时主动抬升至节点面板之上，杜绝遮挡正在编辑的节点输入舱。
+- **中央空态「暗房场记台」（`max-width: 620px`，圆角 `16px`）**：空白画布不再散落 4 个灰色大方形与孤立圆胶囊输入框，而是整合为「顶栏琥珀点场记徽章 + 中部 4 轨 `52px` 横向工序卡 + 底部一体化 Agent 剧本输入舱与快捷动作行」的导演场记板。
+- **底部双建筑胶囊、去重分工与安全区取景**：左下视图与缩放控制条（`.canvas-view-pill`）专注画布视图、自动整理、隐藏连线、新手引导与精确缩放，不再重复渲染底中主工具条（`.canvas-bottom-dock`）已有的「区域选择 / 抓手工具」切换；自动整理取景（`arrangeViewportForBounds`）与安全区测量（`observeCanvasOverlayBounds` / `getCanvasPlacementBounds`）精确避让左侧导演工具坞/抽屉、顶部悬浮岛及底部双胶囊，避免整理后首列节点躲入左坞背面；当右侧 Agent 处于关闭或浮动窗口态时保持顶部 `38px` 悬浮三岛；当 Agent 停靠右侧（`data-agent-docked="true"`）时，顶栏自动收拢为 `48px` 全宽实色建筑顶栏（消除内嵌浮岛套娃框并以 `1px × 16px` 细竖线区隔右上工具组与账户组，宽屏 `>= 1200px` 下将 `画布 | 资产` 精确对齐左侧画布舞台中心轴），右侧停靠面板（`.canvas-agent-panel.is-docked`）同步切换为 `#16181f` / `#ffffff` 实色表面、`inset: 48px 0 0 auto`、`border-radius: 0` 与 `1px` 左侧分割细线，构成严丝合缝的 T 字形建筑分栏（面板头部统一为 `42px` 细线底栏与 `28×28px` / `8px` 圆角图标按钮，底部输入舱收敛为 `14px` 暗房建筑圆角并去除连接器青蓝高亮噪点）。
 
-## 2. 视觉合同
+## 2. 视觉与令牌合同
 
-顶部操作区和底部 `FloatingDock`（浮动 Dock）复用 `canvasDockStyle`（画布 Dock 样式合同）：
+所有画布悬浮面板共享暗房建筑表面令牌与 `canvasDockStyle` 合同，严守 95 / 4 / 1 色彩克制：
 
-- `--dock-surface`：浮动面板表面。
-- `--dock-border`：主题边界。
-- `--elevation-overlay`：面板层级阴影。
-- `--dock-command-hover`：控件悬停表面。
-- `--dock-command-active`：持续激活状态表面。
+- `--canvas-island-surface`：亮色 `#ffffff` 纯白实底，暗色 `#16181f` 石墨暗房实底。
+- `--canvas-island-border`：亮色 `#e4e4e7`，暗色 `rgba(255, 255, 255, 0.09)` `1px` 锐利细边。
+- `--canvas-island-highlight`：顶沿 `inset 0 1px 0` 微高光（亮色 `70%` 白，暗色 `6%` 白），赋予精密器材切面感。
+- `--canvas-island-shadow`：带垂直偏移的克制软阴影，严禁零偏移彩色发光环。
+- `--canvas-rail-accent`：跟随 `--user-studio-accent`（亮色 `#b45309` / 暗色 `#f59e0b`），仅用于左侧工具坞激活短竖线与场记台微章圆点。
+- 双击/连线创建菜单（`.canvas-create-menu`）与右键命令菜单（`.canvas-command-menu`）同步采用 `#16181f` / `#ffffff` 实色表面、`14px`/`16px` 圆角与带 `1px` 细边的四宫格置顶节点磁贴。
 
-普通操作按钮默认透明，只有悬停或持续激活时才显示控件表面；面板本身负责边界和阴影，避免每个按钮都形成独立卡片。
+普通操作按钮默认透明，仅在悬停或持续激活（`aria-pressed="true"` / `aria-expanded="true"`）时显露微底色，由外层浮岛统一承载边界与阴影。
 
-## 3. 工作模式切换
+## 3. 底部视图控制与避让布局
 
-`CanvasWorkspaceModeSwitch`（画布工作模式切换）是右下角独立浮动面板，不再挂在顶部栏中间：
-
-- 触发器与底部 Dock 使用同一高度、圆角、边界和阴影。
-- 菜单从触发器上方展开，并与右侧边缘对齐，避免遮挡底部工具栏和画布主体。
-- 外层定位使用 `--canvas-inset-x` / `--canvas-inset-y`，与左下视图控制保持同一水平基线。
-- 简洁模式和专业模式继续使用原有 `workspaceMode` 状态，不改变节点渲染和生成逻辑。
+- 左下 `CanvasZoomControls`（`.canvas-view-pill`）与底中 `CanvasBottomToolbar`（`.canvas-bottom-dock`）保持同一水平基线与统一的 `12px` 建筑胶囊表面。
+- 左下视图控制条在测量首行宽度后，通过 `canvas-overlay-layout.ts` 的 `canvasBottomRowLayout` 自动决定与底中主工具条同排（主工具条在剩余空间居中）或在中窄视口下抬升一行避让；当工作区抽屉在 `< 992px` 容器展开时，自动隐藏左下缩放条避免重叠。
 
 ## 4. 实现地图
 
-- `web/src/pages/canvas/canvas-project-top-bar.tsx`：顶部左右浮动面板，以及工作模式切换组件和下拉菜单。
-- `web/src/pages/canvas/project.tsx`：将工作模式切换定位到画布右下角，并与底部控制使用同一安全区。
-- `web/src/components/canvas/canvas-zoom-controls.tsx`：左下视图控制条。紧凑尺寸、无底板（样式见同目录 `canvas-zoom-controls.css`），不再作为浮动面板表面的基准。它测量底部一行后决定与主工具条同排（主工具条在其右侧剩余空间居中）还是抬到上一行，规则见 `canvas-overlay-layout.ts` 的 `canvasBottomRowLayout`。
-- `web/src/components/canvas/canvas-mini-map.tsx`：小地图节点缩略图、标题标注和视口拖动预览。
-- `web/src/components/canvas/canvas-overlay-layer.tsx`：画布浮层的激活层级管理，按点击和焦点提升当前浮层。
-- `web/src/lib/canvas/canvas-aceternity-style.ts`：提供 `canvasDockStyle` 样式合同。
-- `web/src/styles/globals.css`：维护顶部面板、控件状态和工作模式菜单的唯一样式规则。
+- `web/src/components/canvas/canvas-workspace-rail.css`：无外框全屏舞台、暗房浮岛令牌、顶部三区建筑胶囊、左侧垂直居中 `56px` 图文导演工具坞、动态层叠层级及独立悬浮抽屉样式。
+- `web/src/components/canvas/canvas-workspace-panel.tsx`：`CANVAS_WORKSPACE_PANEL_RAIL_WIDTH = 56`、双字常驻短名与完整无障碍 `aria-label`、悬停预览与固定抽屉宽度拖拽逻辑。
+- `web/src/components/canvas/canvas-empty-viewport-notice.tsx` & `.css`：整理确认、远距分区与空视图胶囊对齐暗房浮岛表面并避让 `--canvas-top-notice-offset`。
+- `web/src/pages/canvas/canvas-project-top-bar.tsx` & `canvas-project-tabs.css`：左上品牌归航 + 项目多页签岛、中央 `画布 | 资产` 分段胶囊、右上工具岛与账户分享岛。
+- `web/src/components/canvas/canvas-short-drama-entry.tsx` & `canvas-short-drama-entry.css`：空白画布「暗房场记台」、关联项目空态与短剧精修空态卡片。
+- `web/src/components/canvas/canvas-bottom-toolbar.css` & `canvas-zoom-controls.css`：底中主工具坞与左下视图缩放建筑胶囊。
+- `web/src/components/canvas/canvas-create-menu.tsx`、`canvas-create-menu.css` & `canvas-command-menu.css`：暗房实色节点创建浮层与右键命令菜单。
+- `web/src/components/canvas/canvas-viewport.tsx`：默认亮暗主题统一接入 `--canvas-paper` 暗房舞台底色，保留自定义与预设皮肤背景优先级。
+- `web/src/components/canvas/canvas-cloud-agent.css` & `canvas-cloud-agent-connectors.css`：右侧 Agent 停靠面板 T 字无缝拼接（`inset: 48px 0 0 auto; border-radius: 0`）、`42px` 二级标题栏、`14px` 建筑圆角输入舱与连接器中性墨色统一。
+- `web/src/lib/canvas-theme.ts`：亮暗画布工具栏描边与按钮交互色阶（保留基础 `canvas.background` 兼容皮肤包恢复）。
 
 ## 5. 小地图信息表达
 
-小地图是“定位与导航”视图，不复制完整节点内容，但必须让节点在缩略比例下仍然可识别：
+小地图是“定位与导航”视图，不复制完整节点内容，但确保节点在缩略比例下清晰可辨：
 
 - 图片节点优先复用 `storageKey`、预览地址或导入源生成缩略图；资源通过缓存组件延迟加载。
-- 所有节点保留一个短标题标注。标题单行显示并限制最大宽度，过长时省略，悬停可查看完整名称。
-- 非图片节点继续使用类型色块；图片缩略图加载失败时回退到类型色块，不伪造媒体内容。
-- 可加载缩略图的图片节点不超过 24 个时显示缩略图；超过阈值后统一回退到色块，避免小地图成为媒体解码热点。
-- 标注只覆盖在小地图上，不移动画布节点，也不做空间避让；折叠背板内的节点不重复显示。
+- 所有节点保留单行短标题标注并限制最大宽度，过长省略，悬停可查看完整名称。
+- 非图片节点继续使用类型色块；图片缩略图加载失败或可加载图片节点超过 24 个时统一回退到色块，避免媒体解码热点。
+- 底部“适应画布”命令负责一次性恢复内容总览，与小地图的持续定位职责分离。
 
-底部“适应画布”命令的语义是把当前画布内容整体纳入视口，和小地图的导航职责分开：小地图用于定位，适应画布用于一次性恢复内容总览。
+## 6. 响应式与无障碍边界
 
-## 6. 响应式与交互边界
-
-- 桌面端顶部左右面板保持同一顶部安全区；底部左右面板保持同一底部安全区。
-- 窄视口沿用 `--canvas-inset-y + --space-16` 的底部避让规则，避免与移动端底部工具区域重叠。
-- 工作模式菜单打开时支持点击外部区域和 `Escape` 关闭。
-- `prefers-reduced-motion` 下关闭或缩短面板和选项的进入动画。
-- 本次只调整控件位置和视觉层级，不改变菜单命令、模式持久化和画布操作行为。
-
-## 7. 验证与待回归
-
-已完成：
-
-- `git diff --check` 通过。
-- Impeccable 受限扫描未发现本次新增的 UI 反模式。
-- `web` 目录执行 `bun run build` 通过。
-- 当前画布已确认小地图缩略图、标题标注和视口拖动区域正常显示。
-
-待确认：
-
-- 浅色/深色主题下检查顶部左右面板、底部三个 Dock 的边界和阴影一致性。
-- 检查工作模式菜单在桌面、窄视口和底部工具栏打开时的对齐与遮挡关系。
-- 仍需在更多节点数量、深色主题和极端缩放比例下补充回归；当前构建未覆盖后端集成测试。
+- `< 768px` 移动端视口自动切换为顶部横向滚动工具条，保留 `44px+` 最小触控高度与右上折叠更多菜单（`Ellipsis`）。
+- 所有纯图标按钮均具备明确的中文 `aria-label` 与 `:focus-visible` 键盘焦点环；视图切换与工具坞固定态统一使用 `aria-pressed`。
+- `prefers-reduced-motion: reduce` 下关闭按钮、右侧悬浮标签、场记卡与菜单的位移和缩放过渡。
+- 本设计仅重构前端画布壳层与控件视觉布局，完整保留所有节点编辑、连线、快捷键、导入导出与云端同步业务行为。

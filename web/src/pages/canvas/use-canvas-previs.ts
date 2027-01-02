@@ -14,7 +14,7 @@ import type { PrevisTemplateId } from "@/lib/canvas/previs/previs-templates";
 import type { DramaPrevisRequest } from "@/lib/canvas/drama-previs";
 import { dramaCastAssetCategory, dramaSegmentPrompt } from "@/lib/canvas/drama-canvas-projection";
 import { ensureDramaCanvasAssets } from "@/services/drama-canvas";
-import { resourceFileUrl } from "@/services/api/resources";
+import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { mergePrevisOutputPreview, retainPrevisOutputNodes, upsertPrevisSceneById } from "@/lib/canvas/previs/previs-session";
 import { uploadImage } from "@/services/image-storage";
 import { uploadMediaFile } from "@/services/file-storage";
@@ -22,6 +22,7 @@ import { ensureCanvasNodeAsset } from "@/services/project-asset-sync";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeMetadata, type Position } from "@/types/canvas";
 import type { PrevisCanvasExport, PrevisScene, PrevisSceneOutput } from "@/types/previs";
+import type { AgentPrevisEvidence } from "@/lib/canvas/previs/previs-preview";
 
 type UseCanvasPrevisOptions = {
     projectId: string;
@@ -224,8 +225,13 @@ export function useCanvasPrevis({
     );
 
     const applyPrevisOutput = useCallback(
-        async (output: PrevisSceneOutput) => {
+        async (output: PrevisSceneOutput, beforeAgentWrite?: () => Promise<void>, candidateKey?: string): Promise<AgentPrevisEvidence | void> => {
             const session = captureUserSession();
+            if (beforeAgentWrite && (!candidateKey || !/^[a-f0-9]{32}$/.test(candidateKey))) throw new Error("预演请求缺少有效的候选标识");
+            if (!beforeAgentWrite && candidateKey) throw new Error("预演请求缺少回写授权");
+            const agentImageId = candidateKey ? `image-previs-${candidateKey}` : undefined;
+            const agentVideoId = candidateKey ? `video-previs-${candidateKey}` : undefined;
+            if (beforeAgentWrite && nodesRef.current.some((item) => item.id === agentImageId || item.id === agentVideoId)) throw new Error("已存在同一请求的预演候选，未重复上传");
             const signal = output.signal ? AbortSignal.any([session.signal, output.signal]) : session.signal;
             const outputProjectId = projectId;
             if (projectIdRef.current !== outputProjectId) throw new Error(translate("canvasPage.previs.projectSwitched"));
@@ -257,9 +263,11 @@ export function useCanvasPrevis({
             const previousPreview = shot.previewNodeId ?? (meta.previsShotId === shot.id ? meta.previsPreviewNodeId : undefined);
             const unpairedPreview = previousPreview && !pairedImages.has(previousPreview) ? previousPreview : undefined;
             const ordinaryPreview = shot.composition?.imageNodeId ?? (unpairedPreview !== controlPreview ? unpairedPreview : undefined);
-            const previewId = (output.beautyVideo ? ordinaryPreview : (controlPreview ?? unpairedPreview)) || `image-previs-${nanoid()}`;
+            // Assistant renders are candidates. Never reuse the IDs of the
+            // user's composition, its control passes, or their references.
+            const previewId = agentImageId || (output.beautyVideo ? ordinaryPreview : (controlPreview ?? unpairedPreview)) || `image-previs-${nanoid()}`;
             const previousVideoId = output.beautyVideo ? shot.composition?.videoNodeId : output.clayVideo ? meta.previsClayVideoNodeId : meta.previsDepthVideoNodeId;
-            const recordedId = previousVideoId || `video-${prefix}-${nanoid()}`;
+            const recordedId = agentVideoId || previousVideoId || `video-${prefix}-${nanoid()}`;
             const depthId = depthImage ? meta.previsDepthNodeId || `image-previs-depth-${nanoid()}` : meta.previsDepthNodeId;
             const title = output.shot.name === source.title ? source.title : `${source.title} · ${output.shot.name}`;
             const previewSize = fitImageNodeSize(image.width, image.height);
@@ -287,6 +295,13 @@ export function useCanvasPrevis({
                 },
             };
             const mediaNodes = [preview, recording];
+            if (beforeAgentWrite) {
+                if (depthImage || output.depthVideo) throw new Error("助手预演不支持此输出通道");
+                for (const node of mediaNodes) {
+                    node.metadata = { ...node.metadata, previsShotId: shot.id };
+                    node.title = `${node.title} · 候选`;
+                }
+            }
             if (depthImage && depthId) {
                 const size = fitImageNodeSize(depthImage.width, depthImage.height);
                 mediaNodes.push({
@@ -308,6 +323,23 @@ export function useCanvasPrevis({
                 syncPending ||= result.syncPending;
             }
 
+            if (beforeAgentWrite) {
+                const imageResourceId = resourceIdFromStorageKey(image.storageKey);
+                const videoResourceId = resourceIdFromStorageKey(video.storageKey);
+                if (syncPending || !imageResourceId || !videoResourceId) throw new Error("预演图或视频尚未同步到云端，未回写画布");
+                await beforeAgentWrite();
+                readSource();
+                const nextNodes = [...nodesRef.current];
+                for (const node of mediaNodes) {
+                    if (nextNodes.some((entry) => entry.id === node.id)) throw new Error("候选节点标识冲突，未回写画布");
+                    node.position = findAvailableGenerationGroupPosition(nextNodes, node.position, node);
+                    nextNodes.push(node);
+                }
+                const nextConnections = [...connectionsRef.current, { id: nanoid(), fromNodeId: previewId, toNodeId: recordedId }];
+                setNodes(nextNodes);
+                setConnections(nextConnections);
+                return { sourceNodeId, imageNodeId: previewId, videoNodeId: recordedId, imageResourceId, videoResourceId };
+            }
             const { sourceNode, latestScene, shot: currentShot } = readSource();
             if (currentShot.composition?.imageNodeId !== shot.composition?.imageNodeId || currentShot.composition?.videoNodeId !== shot.composition?.videoNodeId) throw new Error(translate("canvasPage.previs.changedDuringOutput"));
             const mergedScene = mergePrevisOutputPreview(latestScene, { sceneId: output.scene.id, shotId: shot.id, previewNodeId: previewId, videoNodeId: output.beautyVideo ? recordedId : undefined });

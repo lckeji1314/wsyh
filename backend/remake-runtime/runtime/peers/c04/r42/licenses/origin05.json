@@ -1,0 +1,21 @@
+{
+  "7390abc9237e80bf1846d5975f00a532c5c5466c": {
+    "library/design/skills/ui-animation/scripts/fit_curves.py": "126f944b640b395da13d20d2c2861c4fcc79254e0bce5201b2d545b7d02474f1",
+    "library/design/skills/ui-animation/LICENSE": "81ac64b19ea7ae7f9a8d197705df58f48ffca02c74fca13e565dedf4f7595b46",
+    "library/design/skills/ui-animation/SOURCES.md": "d23005a7bd84a1386f68acc6941d0daa5ee786be823bb348e4c110e5c522da95"
+  },
+  "43b724697ae11ba6959942b23bfd9c26a68c6a22": {
+    "packages/cli/src/measure/curve.ts": "8d7300a0a5cf77b2a92cdb30bc2b605a213760e9fe0dcb7ccb3f3c457d1a20ec",
+    "LICENSE": "4259155fb06f127687ee7b0a8a3682d45132db0f2da26cbc0b7a2d1e796436b8"
+  },
+  "a8332860c396e9224d42b7ea2a9cc8f42918c961": {
+    "packages/cli/src/measure/curve.ts": "8d7300a0a5cf77b2a92cdb30bc2b605a213760e9fe0dcb7ccb3f3c457d1a20ec",
+    "LICENSE": "4259155fb06f127687ee7b0a8a3682d45132db0f2da26cbc0b7a2d1e796436b8"
+  },
+  "c9a6fce7ba3daee1620050520662982683e16e72": {
+    "crates/ultrafast-recon/src/lib.rs": "6fecd1f22564ad92134b7d9e274a38cdddaa0a7529b378a6b7ed066f9c957caa",
+    "crates/ultrafast-graph/src/curve.rs": "55b156a4ca07855121102c63b30276e0142bfcc5a888916f8747c5189a5a4806",
+    "LICENSE-MIT": "a493b1976649090796f2b5ddf16e522d755c3a663ac4900be445fd481e87f378",
+    "Cargo.toml": "6d7ca51c572fbc83e15e4c87d387e134afe23b632aa7832bd60dbc0088506bc2"
+  }
+}

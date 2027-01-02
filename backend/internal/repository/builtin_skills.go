@@ -75,14 +75,14 @@ func (r *Repository) UpdateBuiltinSkill(skill *model.Skill) error {
 		if err := tx.Model(&model.Skill{}).Where(identity, skill.ID, skill.OwnerID, skill.Source).
 			UpdateColumns(map[string]any{
 				"author_name": skill.AuthorName, "author_avatar_url": skill.AuthorAvatarURL, "sort_weight": skill.SortWeight,
-				"is_private": skill.IsPrivate, "initial_like_count": skill.InitialLikeCount,
-				"initial_added_count": skill.InitialAddedCount, "created_at": skill.CreatedAt,
+				"created_at": skill.CreatedAt,
 			}).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&model.Skill{}).Where(identity, skill.ID, skill.OwnerID, skill.Source).
 			Where("admin_info_edited_at IS NULL").UpdateColumns(map[string]any{
 			"name": skill.Name, "description": skill.Description, "tag": skill.Tag,
+			"is_private": skill.IsPrivate, "initial_like_count": skill.InitialLikeCount, "initial_added_count": skill.InitialAddedCount,
 			"markdown_url": skill.MarkdownURL, "extra_info": skill.ExtraInfo,
 		}).Error; err != nil {
 			return err

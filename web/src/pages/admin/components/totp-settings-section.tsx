@@ -66,7 +66,7 @@ export function TOTPSettingsSection({ setting, refreshing, onSaved, onDirtyChang
             <SettingsSectionCard
                 className="admin-access-section"
                 icon={<ShieldCheck className="size-4" aria-hidden="true" />}
-                title="7. 两步验证"
+                title="6. 两步验证"
                 description="使用验证器生成的 6 位动态码，适用于密码、验证码及第三方登录。"
                 status={<AdminStatusBadge label={dirty ? "待保存" : setting.enabled ? "已开放" : "已暂停新绑定"} tone={dirty ? "warning" : setting.enabled ? "success" : "neutral"} />}
                 footer={

@@ -62,22 +62,8 @@ func (s *Service) BridgeListCanvasesWithQuery(device *model.BridgeDevice, page, 
 	if err != nil {
 		return nil, err
 	}
-	out := make([]BridgeMCPCanvasSummary, 0, len(result.Projects))
-	for _, item := range result.Projects {
-		title := item.Title
-		if title == "" {
-			title = item.ID
-		}
-		out = append(out, BridgeMCPCanvasSummary{
-			ID:        item.ID,
-			Title:     title,
-			Revision:  item.Revision,
-			NodeCount: item.NodeCount,
-			UpdatedAt: item.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z"),
-		})
-	}
 	return map[string]any{
-		"canvases": out,
+		"canvases": bridgeCanvasSummaries(result.Projects),
 		"page":     result.Page,
 		"pageSize": result.PageSize,
 		"total":    result.Total,

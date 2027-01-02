@@ -1,16 +1,21 @@
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { Button, Input, Popconfirm, Select } from "antd";
 import { ArrowDown, ArrowUp, Plus, Smartphone } from "lucide-react";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { createClientUUID } from "@/lib/client-id";
-import type { EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
+import type { EcommerceDraft, EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
+import type { EcommerceDeliverable } from "@/services/api/ecommerce-delivery";
 import type { EcommerceExportItem } from "./export";
+import { paletteChange, previewPalette } from "./layout-engine";
 import "./detail-workspace.css";
+
+const DetailLayoutEditor = lazy(() => import("./detail-layout-editor").then((module) => ({ default: module.DetailLayoutEditor })));
 
 export type DetailScreen = {
     image: EcommercePlanImage;
     src?: string;
     delivery?: EcommerceExportItem;
+    source?: EcommerceExportItem;
     status: string;
     working: boolean;
     allowText: boolean;
@@ -18,6 +23,13 @@ export type DetailScreen = {
 
 export function DetailWorkspace({
     plan,
+    projectId,
+    projectRevision,
+    activeRoundId,
+    onVersionsChanged,
+    draft,
+    deliverableFor,
+    onLayoutSaved,
     screens,
     disabled,
     onChange,
@@ -28,6 +40,13 @@ export function DetailWorkspace({
     onClose,
 }: {
     plan: EcommercePlan;
+    projectId?: string;
+    projectRevision?: number;
+    activeRoundId?: string;
+    onVersionsChanged?: () => void;
+    draft?: EcommerceDraft;
+    deliverableFor?: (image: EcommercePlanImage) => EcommerceDeliverable | undefined;
+    onLayoutSaved?: (saved: EcommerceDeliverable) => void;
     screens: DetailScreen[];
     disabled: boolean;
     onChange?: (images: EcommercePlanImage[]) => Promise<void>;
@@ -39,20 +58,43 @@ export function DetailWorkspace({
 }) {
     const [activeId, setActiveId] = useState(screens[0]?.image.id);
     const [phone, setPhone] = useState(false);
+    const [layoutOpen, setLayoutOpen] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [editor, setEditor] = useState<{ id: string; adding: boolean; goal: string; prompt: string; copy: string }>();
+    const [palettes, setPalettes] = useState<Record<string, number[] | null>>({});
+    const inspectPalette = (src: string, element: HTMLImageElement) => {
+        const histogram = previewPalette(element) ?? null;
+        setPalettes((value) => ({ ...value, [src]: histogram }));
+    };
     const list = useRef<HTMLDivElement>(null);
     const lock = useRef(false);
     const current = screens.find((entry) => entry.image.id === activeId) ?? screens[0];
     if (!current) return null;
     const { image, delivery } = current;
+    const source = current.source ?? (delivery?.deliverableId ? undefined : delivery);
+    const adopted = image.taskId ? deliverableFor?.(image) : undefined;
+    const canLayout = !!(current.allowText && source?.resourceId && projectId && draft && image.taskId && onLayoutSaved);
     const index = screens.indexOf(current);
+    const previous = screens[index - 1];
+    const previousLayout = previous?.image.taskId ? deliverableFor?.(previous.image)?.layout : undefined;
+    const difference = previous?.src && current.src ? paletteChange(palettes[previous.src] ?? undefined, palettes[current.src] ?? undefined) : undefined;
+    const repeatedCopy = (adopted?.layout.copy ?? image.copy)?.trim();
+    const repeatedIndex = screens.slice(0, index).findIndex((screen) => screen.delivery && screen.delivery.resourceId === delivery?.resourceId && !!delivery?.resourceId);
+    const repeatedTextIndex = screens.slice(0, index).findIndex((screen) => repeatedCopy && (screen.delivery?.deliveryCopy ?? screen.image.copy)?.trim() === repeatedCopy);
+    const hints = [
+        repeatedIndex >= 0 && "与第 " + (repeatedIndex + 1) + " 屏使用同一张图",
+        repeatedTextIndex >= 0 && "与第 " + (repeatedTextIndex + 1) + " 屏文案相同",
+        previousLayout && adopted && previousLayout.font !== adopted.layout.font && "与上一屏字体不同",
+        difference !== undefined && difference > 0.8 && "画面配色与上一屏差异较大，请核对是否为刻意转场",
+        current.src && palettes[current.src] === null && "无法读取当前屏配色，请人工核对",
+    ].filter(Boolean);
     const position = plan.images.indexOf(image);
     const blocked = busy || disabled || screens.some((screen) => screen.working);
     const activeSample = image.id === plan.sample?.imageId && plan.images.some((entry) => !entry.taskId);
-    const ids = screens.flatMap((screen) => (screen.delivery && screen.image.taskId ? [screen.image.taskId] : []));
-    const missing = screens.flatMap((screen, i) => (screen.delivery ? [] : [i + 1]));
+    const ready = (screen: DetailScreen) => Boolean(screen.delivery && screen.image.taskId && (screen.image.layoutMode !== "precise" || screen.delivery.deliverableId || deliverableFor?.(screen.image)));
+    const ids = screens.flatMap((screen) => (ready(screen) && screen.image.taskId ? [screen.image.taskId] : []));
+    const missing = screens.flatMap((screen, i) => (ready(screen) ? [] : [i + 1]));
     const title = (screen: DetailScreen, n: number) => `${String(n + 1).padStart(2, "0")} · ${screen.image.goal || screen.image.theme}`;
     const select = (id: string, scroll = true) => {
         setActiveId(id);
@@ -96,6 +138,7 @@ export function DetailWorkspace({
                   id: createClientUUID(),
                   groupId: image.groupId,
                   imageType: "detail",
+                  layoutMode: current.allowText ? image.layoutMode : undefined,
                   platform: image.platform,
                   language: image.language,
                   theme: fields.goal,
@@ -150,7 +193,7 @@ export function DetailWorkspace({
                             {screens.map((screen, i) => (
                                 <button type="button" key={screen.image.id} data-screen-id={screen.image.id} disabled={Boolean(editor)} aria-pressed={i === index} aria-label={`查看第 ${i + 1} 屏`} onClick={() => select(screen.image.id, false)}>
                                     {screen.src ? (
-                                        <img src={screen.src} alt={title(screen, i)} />
+                                        <img key={screen.src} loading="lazy" src={screen.src} alt={title(screen, i)} onLoad={(event) => inspectPalette(screen.src!, event.currentTarget)} />
                                     ) : (
                                         <span>
                                             {title(screen, i)} · {screen.status}
@@ -189,8 +232,10 @@ export function DetailWorkspace({
                             </>
                         ) : (
                             <>
+                                {hints.length > 0 && <p className="commerce-output-issue">跨屏提示 · {hints.join("；")}</p>}
                                 <p>{image.goal}</p>
-                                {image.copy && <p>{image.copy}</p>}
+                                {(adopted?.layout.copy || image.copy) && <p>{adopted?.layout.copy || image.copy}</p>}
+                                {image.layoutMode === "precise" && !adopted && source && <small>底图已完成，确认排版后可交付。</small>}
                                 <div>
                                     {image.taskId && (
                                         <Button disabled={disabled || current.working || busy} onClick={() => onEdit(image)}>
@@ -202,7 +247,12 @@ export function DetailWorkspace({
                                             编辑本屏方案
                                         </Button>
                                     )}
-                                    {delivery && (
+                                    {canLayout && (
+                                        <Button disabled={disabled || current.working || busy} onClick={() => setLayoutOpen(true)}>
+                                            {adopted ? `编辑成品 v${adopted.version}` : "排版并确认成品"}
+                                        </Button>
+                                    )}
+                                    {delivery && ready(current) && (
                                         <Button disabled={busy} onClick={() => onDownload(delivery)}>
                                             下载这一屏
                                         </Button>
@@ -242,7 +292,7 @@ export function DetailWorkspace({
                                 ) : (
                                     <small>当前方案仅预览，保留原屏顺序。</small>
                                 )}
-                                {onReview && ids.length < screens.length && (
+                                {onReview && screens.some((screen) => !screen.image.taskId) && (
                                     <Button disabled={blocked} onClick={onReview}>
                                         回方案勾选待制作屏幕
                                     </Button>
@@ -253,6 +303,23 @@ export function DetailWorkspace({
                     </section>
                 </div>
             </div>
+            {layoutOpen && canLayout && source && projectId && draft && onLayoutSaved && (
+                <Suspense fallback={<span role="status">正在加载排版编辑器…</span>}>
+                    <DetailLayoutEditor
+                        key={image.taskId}
+                        projectId={projectId}
+                        activeRoundId={activeRoundId}
+                        projectRevision={projectRevision}
+                        onVersionsChanged={onVersionsChanged}
+                        draft={image.sourceDraft ?? draft}
+                        image={image}
+                        source={source}
+                        deliverable={adopted}
+                        onSaved={onLayoutSaved}
+                        onClose={() => setLayoutOpen(false)}
+                    />
+                </Suspense>
+            )}
         </AppModal>
     );
 }

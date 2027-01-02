@@ -24,6 +24,7 @@ const (
 	cloudAgentToolErrorStateConflict      = "state_conflict"
 	cloudAgentToolErrorPermission         = "permission_violation"
 	cloudAgentToolErrorUpstream           = "upstream_failure"
+	cloudAgentToolErrorCancelled          = "cancelled"
 	cloudAgentToolErrorAdmission          = "admission_failure"
 	cloudAgentToolErrorApprovalDeferred   = "approval_deferred"
 	cloudAgentToolErrorExternalUncertain  = "external_result_uncertain"
@@ -55,6 +56,9 @@ func cloudAgentToolErrorClass(req CloudAgentRequest, call cloudAgentCall, err er
 	var uncertainMCP *mcpintegration.UncertainExecutionError
 	if errors.As(err, &uncertainMCP) {
 		return cloudAgentToolErrorExternalUncertain, false, "verify_external_state"
+	}
+	if errors.Is(err, context.Canceled) {
+		return cloudAgentToolErrorCancelled, false, "report_to_user"
 	}
 	// 过期快照在上游是结构化字段错误（Field/Issue），先于通用参数错误判定。
 	var fieldErr *cloudAgentFieldArgumentError
@@ -90,7 +94,7 @@ func cloudAgentToolErrorClass(req CloudAgentRequest, call cloudAgentCall, err er
 	if errors.As(err, &pendingErr) {
 		return cloudAgentToolErrorUpstream, true, "report_to_user"
 	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.DeadlineExceeded) {
 		return cloudAgentToolErrorUpstream, true, "report_to_user"
 	}
 	// Unknown failures are not evidence that another model-generated argument
@@ -121,6 +125,8 @@ func cloudAgentToolErrorLabel(class string) string {
 		return "超出本轮权限"
 	case cloudAgentToolErrorUpstream:
 		return "上游故障"
+	case cloudAgentToolErrorCancelled:
+		return "工具调用已取消"
 	case cloudAgentToolErrorAdmission:
 		return "媒体生成准入失败"
 	case cloudAgentToolErrorApprovalDeferred:

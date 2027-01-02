@@ -92,6 +92,15 @@ func (r *Repository) DeleteProject(userID string, id string, canvasUpdates []mod
 			}
 		}
 		projectScopeIDs := append([]string{id}, canvasIDs...)
+		// 通用项目路由与短剧入口共用删除事务，避免绕过后台配音、补拍和出片保护。
+		var project model.Project
+		if err := tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&project, "id = ? AND user_id = ?", id, userID).Error; err != nil {
+			return err
+		}
+		// 项目类型可以编辑，按制作记录判断实际关联。
+		if err := New(tx).DeleteDramaProductionData(id); err != nil {
+			return err
+		}
 		var activeTaskCount int64
 		if err := tx.Model(&model.Task{}).
 			Where("user_id = ? AND project_id IN ? AND status IN ?", userID, projectScopeIDs, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning}).
@@ -162,6 +171,9 @@ func (r *Repository) DeleteProject(userID string, id string, canvasUpdates []mod
 			return err
 		}
 		if err := tx.Where("project_id = ?", id).Delete(&model.ProjectUnit{}).Error; err != nil {
+			return err
+		}
+		if err := purgeAgentProjectMemories(tx, "owner_key = ? AND project_id = ? AND project_kind IN ?", userID, id, []string{"project", "drama"}); err != nil {
 			return err
 		}
 		if err := tx.Model(&model.Task{}).Where("user_id = ? AND project_id = ?", userID, id).Update("project_id", "").Error; err != nil {

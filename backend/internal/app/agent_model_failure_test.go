@@ -11,9 +11,106 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"yingce/backend/internal/model"
 )
+
+func TestAgentRecoveryPolicyNeverRepurchasesUnknownSubmissions(t *testing.T) {
+	for _, scenario := range []string{"missing", "reserved", "uncertain", "settled", "order_missing", "no_order", "execution_unknown", "missing_receipt", "accepted", "unknown_attempt", "billable_receipt", "rejected"} {
+		t.Run(scenario, func(t *testing.T) {
+			s, db, runID := piOutputLimitFixture(t)
+			payload := map[string]json.RawMessage{"messages": json.RawMessage(`[{"role":"user","content":"核实原任务"}]`)}
+			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+			defer cancel()
+			request, abort := context.WithCancel(ctx)
+			done := make(chan error, 1)
+			go func() { _, err := s.cloudAgentPiModel(request, "user", runID, payload); done <- err }()
+			id := waitCloudAgentModelTask(t, ctx, s, runID, "", done)
+			abort()
+			<-done
+			task, err := s.repo.TaskForUser("user", id)
+			if err != nil || task.BillingOrderID == "" {
+				t.Fatalf("missing order %v", err)
+			}
+			orderID := task.BillingOrderID
+			var before, after int64
+			if err := db.Model(&model.BillingOrder{}).Where("user_id = ?", "user").Count(&before).Error; err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "reserved", "missing":
+			case "settled":
+				err = s.repo.SettleBillingOrder(orderID, "")
+			case "uncertain":
+				err = s.repo.MarkBillingUncertain(orderID, "需核对原订单")
+			default:
+				err = s.repo.RefundBillingOrder(orderID, "已退款")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			recordTaskDiagnostic(task, "execution", "provider_execution_failed", "not_submitted", "correct_input", providerHTTPError{StatusCode: 429})
+			change := map[string]any{"status": model.TaskStatusFailed, "execution_diagnostic_json": task.ExecutionDiagnosticJSON}
+			switch scenario {
+			case "missing":
+				if err := db.Delete(task).Error; err != nil {
+					t.Fatal(err)
+				}
+			case "order_missing":
+				change["billing_order_id"] = "missing-order"
+			case "no_order":
+				change["billing_order_id"] = ""
+				change["authorized_charge_microcredits"] = 0
+			case "execution_unknown":
+				recordTaskDiagnostic(task, "execution", "provider_execution_failed", "unknown", "reconcile_submission", context.DeadlineExceeded)
+				change["execution_diagnostic_json"] = task.ExecutionDiagnosticJSON
+			case "missing_receipt":
+				change["execution_diagnostic_json"] = "{}"
+			case "accepted":
+				change["provider_request_id"] = "accepted-external"
+			case "unknown_attempt":
+				if err := db.Create(&model.RouteAttempt{ID: "unconfirmed-dispatch", TaskID: id, RouteRun: task.RouteRun, AttemptNumber: 9, DispatchState: "submission_unknown"}).Error; err != nil {
+					t.Fatal(err)
+				}
+			case "billable_receipt":
+				if err := db.Create(&model.ApiCallLog{ID: "paid", TaskID: id, UserID: "user", BillingOrderID: orderID, RequestKind: "create", Billable: true, Status: model.ApiCallStatusSucceeded}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario != "missing" {
+				if err := db.Model(&model.Task{}).Where("id = ?", id).Updates(change).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.Create(&model.ApiCallLog{ID: "later", TaskID: id, UserID: "user", Status: model.ApiCallStatusFailed, StatusCode: 429, RequestKind: "create"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "rejected" {
+				original, err := s.repo.TaskForUser("user", id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				policy, err := s.cloudAgentTaskRecovery(original)
+				if err != nil || policy.Action != "prepare_rework" || !policy.Automatic || policy.Reason != recoveryRate {
+					t.Fatalf("confirmed pre-submission rejection: %+v, %v", policy, err)
+				}
+				return
+			}
+			_, err = s.cloudAgentPiModel(ctx, "user", runID, payload)
+			if agentModelErrorReason(err) != agentModelFailureSubmission {
+				t.Fatalf("unresolved task was not stopped: %v", err)
+			}
+			if err := db.Model(&model.BillingOrder{}).Where("user_id = ?", "user").Count(&after).Error; err != nil || after != before {
+				t.Fatalf("order count %d to %d (%v)", before, after, err)
+			}
+			var unexpected int64
+			if err := db.Model(&model.Task{}).Where("agent_run_id = ? AND id <> ? AND operation = ?", runID, id, cloudAgentStepOperation).Count(&unexpected).Error; err != nil || unexpected != 0 {
+				t.Fatalf("new model task count %d (%v)", unexpected, err)
+			}
+		})
+	}
+}
 
 func TestAgentFailureUsesBusinessCodeInsteadOfMessage(t *testing.T) {
 	for _, tc := range []struct {

@@ -151,6 +151,9 @@ export type PrevisMarker = {
 
 /** 运动规律：匀速、加速（缓入）、减速（缓出）、缓入缓出。 */
 export type PrevisPathEasing = "linear" | "ease_in" | "ease_out" | "smooth";
+/** 时间、进度两轴均单调。端点固定为 (0, 0) 与 (1, 1)。 */
+export type PrevisTimeBezier = [number, number, number, number];
+export type PrevisPathHandle = { in?: PrevisVec3; out?: PrevisVec3 };
 
 /**
  * 路径动画：途经点 + 速率 + 运动规律，由 previs-motion-path.ts 展开成 transform 关键帧。
@@ -170,6 +173,9 @@ export type PrevisMotionPath = {
     easing?: PrevisPathEasing;
     /** 平滑曲线（经过每个途经点）；否则为折线。 */
     curve?: boolean;
+    /** 与途经点一一对应，入、出控制点是相对本点的米制偏移。缺省的控制点使用自动切线。 */
+    bezierHandles?: PrevisPathHandle[];
+    timeBezier?: PrevisTimeBezier;
     /** 每段（第 i 点到第 i+1 点）的速度倍率，默认 1。 */
     speeds?: number[];
     /** 到达第 i 个点后停留的秒数，默认 0。 */
@@ -188,6 +194,7 @@ export type PrevisKeyframe = {
     time: number;
     transform: PrevisTransform;
     easing?: PrevisKeyframeEasing;
+    timeBezier?: PrevisTimeBezier;
     /** 掌镜摄影机的世界焦点，与机位同步插值。其他轨道沿用原有语义。 */
     target?: PrevisVec3;
     /** 演员离地高度（米）：演员位置始终贴地，路径高度写在这里，在求值时抬起人偶。 */
@@ -254,6 +261,7 @@ export type PrevisBoneKeyframe = {
     time: number;
     rotation: PrevisQuat;
     easing?: PrevisKeyframeEasing;
+    timeBezier?: PrevisTimeBezier;
 };
 
 export type PrevisBoneTrack = {
@@ -310,6 +318,10 @@ export type PrevisObject = {
     motionClips?: PrevisMotionClip[];
     activeMotionClipId?: string;
     characterBinding?: PrevisCharacterBinding;
+    /** 有骨骼时挂到演员关节，否则跟随组合主对象。reference 为绑定时挂点的世界矩阵，按列存储。 */
+    binding?: { parentId: string; bone?: PrevisHumanoidBone; reference: number[] };
+    /** 镜头局部时间，左闭右开。visible 仍然是整个场景的总开关。 */
+    visibleRange?: { start: number; end: number };
     /** 接拍人偶的基础姿势，后续走位和动作可覆盖。 */
     initialBoneRotations?: Partial<Record<PrevisHumanoidBone, PrevisQuat>>;
     boneOverrides?: Partial<Record<PrevisHumanoidBone, PrevisQuat>>;
@@ -342,6 +354,14 @@ export type PrevisObject = {
     travels?: PrevisActorTravel[];
 };
 
+/** 镜头时间（秒）、焦距（毫米）、光圈值和光轴方向对焦距离（米）。 */
+export type PrevisLensKey = {
+    time: number;
+    focalLength: number;
+    aperture: number;
+    focusDistance: number;
+};
+
 export type PrevisCamera = {
     id: string;
     name: string;
@@ -351,6 +371,17 @@ export type PrevisCamera = {
     fov: number;
     aperture: number;
     focusDistance: number;
+    /** 不指定时保留原有 36 mm 水平视角。指定后默认按画幅内接裁切，亦可锁定水平或垂直视角。 */
+    sensor?: { width: number; height: number; fit?: "horizontal" | "vertical" };
+    /** 光学轨道先于变焦段求值。自动追焦及主体占比在运镜之后生效。 */
+    lensKeys?: PrevisLensKey[];
+    focusSubjectId?: string;
+    focusAnchor?: "eyes" | "head" | "chest" | "leftHand" | "rightHand" | "center" | "custom";
+    /** 自定义焦点相对于主体原点的局部米制坐标。 */
+    focusOffset?: PrevisVec3;
+    subjectHeightRatio?: number;
+    guides?: boolean;
+    depthOfField?: boolean;
     near: number;
     far: number;
     keyframes: PrevisKeyframe[];

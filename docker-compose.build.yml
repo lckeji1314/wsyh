@@ -1,28 +1,32 @@
 services:
   migrate:
-    image: open-ai-canvas-backend:server
+    image: wsyh-backend:server
     build:
       context: .
       dockerfile: backend/Dockerfile
       args:
+        YINGCE_AGENT_BUILD_SDK_BUNDLE: "${YINGCE_AGENT_BUILD_SDK_BUNDLE:-0}"
         GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
 
   yingce-agent:
-    image: open-ai-canvas-yingce-agent:server
+    image: wsyh-yingce-agent:server
     build:
       context: .
       dockerfile: yingce-agent/Dockerfile
+      args:
+        YINGCE_AGENT_BUILD_SDK_BUNDLE: "${YINGCE_AGENT_BUILD_SDK_BUNDLE:-0}"
 
   backend:
-    image: open-ai-canvas-backend:server
+    image: wsyh-backend:server
     build:
       context: .
       dockerfile: backend/Dockerfile
       args:
+        YINGCE_AGENT_BUILD_SDK_BUNDLE: "${YINGCE_AGENT_BUILD_SDK_BUNDLE:-0}"
         GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
 
   web:
-    image: open-ai-canvas-web:server
+    image: wsyh-web:server
     build:
       context: .
       dockerfile: Dockerfile

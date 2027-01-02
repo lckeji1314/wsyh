@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { zhCN as createZh } from "../src/i18n/messages/areas/create/zh-CN";
+import { enUS as libraryEn } from "../src/i18n/messages/areas/library/en-US";
 import { zhCN as libraryZh } from "../src/i18n/messages/areas/library/zh-CN";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -102,7 +103,9 @@ describe("creation library button", () => {
         expect(source).toContain("<Reorder.Item");
         expect(source).toContain('layout="position"');
         expect(source).toContain('role="list"');
-        expect(source).toContain('aria-label="参考内容"');
+        expect(source).toContain('aria-label={t("library.picker.eyebrow")}');
+        expect(libraryZh.picker.eyebrow).toBe("参考内容");
+        expect(libraryEn.picker.eyebrow).toBe("References");
         expect(source).toContain("props.attachments.map((item)");
         expect(source).toContain("canDragReferences");
         expect(source).toContain("creation-reference-panel");

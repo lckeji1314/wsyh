@@ -62,30 +62,21 @@ export default function DiagnosticsPanel({ taskId, projectId }: DiagnosticsPanel
     return (
         <div className="settings-pane diagnostics-page">
             <div className="settings-section w-full pb-8">
-                <header className="border-b border-border/80 pb-6 pt-1">
-                    <div className="mb-3 flex items-center gap-2 text-[var(--fs-tiny)] font-semibold tracking-[0.12em] text-foreground/42">
-                        <span className="h-px w-6 bg-[var(--workspace-accent)]" aria-hidden="true" />
-                        <span>{t("account.settings.diagnostics.kicker")}</span>
+                <header className="settings-pane-header">
+                    <div className="min-w-0">
+                        <h2>{t("settings.sections.diagnostics.label")}</h2>
+                        <p>{t("account.settings.diagnostics.description")}</p>
                     </div>
-                    <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(240px,0.72fr)] md:items-end md:gap-10">
-                        <div className="min-w-0">
-                            <h2 className="text-xl font-semibold tracking-[-0.02em] text-foreground sm:text-2xl">{t("settings.sections.diagnostics.label")}</h2>
-                            <p className="mt-2 max-w-xl text-sm leading-6 text-foreground/55">{t("account.settings.diagnostics.description")}</p>
-                        </div>
-                        <div className="flex items-start gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/[.06] px-4 py-3">
-                            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-500/[.12] text-emerald-600 dark:text-emerald-400">
-                                <ShieldCheck className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
-                            </span>
-                            <div className="min-w-0">
-                                <div className="text-sm font-semibold text-foreground/85">{t("account.settings.diagnostics.redactedTitle")}</div>
-                                <p className="mt-1 text-xs leading-5 text-foreground/55">{t("account.settings.diagnostics.redactedDescription")}</p>
-                            </div>
-                        </div>
+                    <div className="settings-pane-header-actions">
+                        <span className="settings-diagnostics-badge" title={t("account.settings.diagnostics.redactedDescription")}>
+                            <ShieldCheck className="size-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+                            <span>{t("account.settings.diagnostics.redactedTitle")}</span>
+                        </span>
                     </div>
                 </header>
 
-                <div className="mt-6 space-y-4">
-                    <section className="rounded-2xl border border-[var(--user-border)] bg-[var(--user-surface)] p-5 shadow-[var(--user-shadow-card)] sm:p-6" aria-labelledby="diagnostic-window-heading">
+                <div className="space-y-4">
+                    <section className="settings-surface-card p-5 sm:p-6" aria-labelledby="diagnostic-window-heading">
                         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--user-border)] pb-4">
                             <div>
                                 <div className="flex items-center gap-2 text-sm font-semibold text-foreground/85">
@@ -127,7 +118,7 @@ export default function DiagnosticsPanel({ taskId, projectId }: DiagnosticsPanel
                         </div>
                     </section>
 
-                    <section className="rounded-2xl border border-[var(--user-border)] bg-[var(--user-surface)] p-5 shadow-[var(--user-shadow-card)] sm:p-6" aria-labelledby="diagnostic-description-heading">
+                    <section className="settings-surface-card p-5 sm:p-6" aria-labelledby="diagnostic-description-heading">
                         <div className="flex items-start gap-2">
                             <FileText className="mt-0.5 size-4 text-foreground/55" strokeWidth={1.8} aria-hidden="true" />
                             <div>

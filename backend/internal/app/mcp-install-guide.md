@@ -148,7 +148,7 @@ description: 当用户要求通过本站远程 MCP 查询技能、账号或模�
 
 # 远程创作接入
 
-使用已配置的 wsyh MCP。先发现实际可用工具，再调用 capabilities_get 核对授权和限制。传 toolName 可读单项参数。按需通过 skills_list / skill_search 获取网站技能简介，使用返回的 versionId 调用 skill_read_file 读取所需文件，不自动执行技能脚本。
+使用已配置的 wsyh MCP。先发现实际可用工具，再调用 capabilities_get 核对授权和限制。传 toolName 可读单项参数。按需通过 skills_list / skill_search 获取网站技能简介，使用返回的 skillId 和 readRef 调用 skill_read_file 读取所需文件。引用失效时重新获取目录，不自动执行技能脚本。
 
 外部 Agent 负责理解需求和规划，不启动或委托站内助手。按任务核对账号、目标、最新内容与版本。只在有相应权限时使用 account_whoami、account_balance。写入按工具要求提供稳定的 idempotencyKey 和版本或快照。断线后先查询回执，同一操作重试必须沿用原键和全部参数。
 

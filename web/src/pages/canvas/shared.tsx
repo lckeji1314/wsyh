@@ -13,8 +13,6 @@ import { getPublicCanvasShare, copyPublicCanvasShare, type PublicCanvasShareProj
 import { copyInspirationCanvas, getInspirationCanvas } from "@/services/api/inspirations";
 import { useCanvasThemeStore, useCanvasThemeScope } from "@/stores/canvas/use-canvas-theme-store";
 import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
-import { useThemePack } from "@/themes/use-theme-pack";
-import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 export default function SharedCanvasPage() {
@@ -39,8 +37,6 @@ export default function SharedCanvasPage() {
     const [refreshedNodes, setRefreshedNodes] = useState<PublicCanvasShareProject["nodes"]>();
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState("");
-    const pack = useThemePack();
-    const brandName = useAppearanceStore((state) => state.appearance.brandName);
 
     const copySharedCanvas = async () => {
         if (!user || copying) return;
@@ -150,24 +146,7 @@ export default function SharedCanvasPage() {
                 </div>
             </header>
 
-            <ReadOnlyCanvasStage
-                project={project}
-                refreshedNodes={refreshedNodes}
-                allowTempNodes
-                readOnlyMessage="未授权：分享画布仅供查看，该操作不会执行。"
-                className="relative h-dvh overflow-hidden"
-                footerHint={
-                    <>
-                        访客操作仅在当前页面临时生效
-                        {pack?.copy?.sealGlyph ? (
-                            <span className="shared-canvas-signature">
-                                <i aria-hidden="true">{pack.copy.sealGlyph}</i>
-                                {brandName}
-                            </span>
-                        ) : null}
-                    </>
-                }
-            />
+            <ReadOnlyCanvasStage project={project} refreshedNodes={refreshedNodes} allowTempNodes readOnlyMessage="未授权：分享画布仅供查看，该操作不会执行。" className="relative h-dvh overflow-hidden" footerHint="访客操作仅在当前页面临时生效" />
         </main>
     );
 }

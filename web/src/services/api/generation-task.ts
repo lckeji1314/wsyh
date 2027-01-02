@@ -9,7 +9,7 @@ import { getMediaBlob } from "@/services/file-storage";
 import { getImageBlob } from "@/services/image-storage";
 import { resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
 import { createGenerationTask, waitForGenerationTask, type GenerationTask, type CreateTaskInput } from "@/services/api/task-center";
-import { modelCapabilityConfigFor, referenceMediaLimitError } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, referenceImageBoundsError, referenceMediaLimitError, videoCombinationError } from "@/lib/model-capabilities";
 import { grokImagePromptLimitError } from "@/lib/grok-image-prompt-limit";
 import { resolveGenerationWorkflowExecution, type GenerationWorkflowExecution } from "@/lib/generation-workflow-execution";
 import { isVolcengineArkImageProtocol, isVolcengineArkVideoProtocol } from "@/lib/model-protocols";
@@ -28,10 +28,35 @@ export type BackendGenerationMode = "text" | "image" | "video" | "audio" | "mode
 export type ModelGenerationOperation = "text_to_model" | "image_to_model" | "multiview_to_model";
 export type GeneratedAudioResult = { dataUrl: string; storageKey?: string; durationMs?: number; bytes?: number; mimeType?: string; format?: string; name?: string; metadata?: Record<string, unknown> };
 
+export type BackendGenerationImageGridMetadata = {
+    mode?: "detect-panels";
+    status?: "tile" | "not-detected";
+    rows?: number;
+    columns?: number;
+    index?: number;
+    notice?: string;
+};
+
+export type BackendGenerationImageSourceGrid = {
+    resourceId: string;
+    storageKey: string;
+};
+
 export type BackendGenerationResult = {
+    skillReview?: { status: "needs_review"; message: string };
     projectAssetImageStatus?: "bound" | "stale";
     mode?: BackendGenerationMode;
-    images?: Array<{ dataUrl: string; storageKey?: string; width?: number; height?: number; bytes?: number; mimeType?: string }>;
+    images?: Array<{
+        dataUrl: string;
+        storageKey?: string;
+        width?: number;
+        height?: number;
+        bytes?: number;
+        mimeType?: string;
+        role?: string;
+        metadata?: { imageGrid?: BackendGenerationImageGridMetadata; sourceGrid?: BackendGenerationImageSourceGrid };
+    }>;
+    sourceImages?: Array<{ resourceId: string; storageKey: string; url?: string; dataUrl?: string; role: "grid" }>;
     video?: { dataUrl: string; storageKey?: string; width?: number; height?: number; durationMs?: number; bytes?: number; mimeType?: string };
     models?: Array<{ url: string; storageKey: string; resourceId?: string; bytes: number; mimeType: string; fileName: string; previewUrl?: string }>;
     audio?: GeneratedAudioResult;
@@ -161,6 +186,7 @@ type BackendToolGenerationOptions = {
     toolChoice: ToolChoice;
     signal?: AbortSignal;
     onDelta?: (text: string) => void;
+    thinkingLevel?: ThinkingRequest;
     onTaskCreated?: (task: GenerationTask) => void;
     metadata?: { source: string; nodeId?: string; runId?: string; stage?: string };
 };
@@ -170,7 +196,7 @@ export function prepareBackendToolGenerationTask(options: BackendToolGenerationO
     throwIfAborted(options.signal);
     const logicalModelId = logicalModelIDForConfig(options.config);
     const requestConfig = resolveModelRequestConfig(options.config, options.config.model);
-    const capability = modelCapabilityConfigFor(options.config, requestConfig.model).text;
+    const capability = modelCapabilityConfigFor(options.config, options.config.model).text;
     assertAgentExchangeBudget(options.messages, options.tools, options.config.systemPrompt || "", capability);
     const imageKeys = new Set<string>();
     for (const message of options.messages) {
@@ -194,7 +220,7 @@ export function prepareBackendToolGenerationTask(options: BackendToolGenerationO
             prompt: options.prompt,
             config: backendProviderConfig(options.config, "text"),
             agentRequests: buildBackendToolRequests(options.messages, options.tools, options.toolChoice, options.config),
-            textOptions: { stream: modelCapabilityConfigFor(options.config, requestConfig.model).text?.streaming !== false },
+            textOptions: { stream: capability?.streaming !== false, ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}) },
             referenceImages: [...imageKeys].map((storageKey) => ({ storageKey })),
             metadata: options.metadata || { source: "canvas-online-agent" },
         },
@@ -286,6 +312,19 @@ async function prepareGenerationReferences({
     referenceAudios = [],
     mask,
 }: Pick<BackendGenerationTaskOptions, "config" | "mode" | "operation" | "referenceImages" | "referenceVideos" | "referenceAudios" | "mask">): Promise<PreparedGenerationReferences> {
+    if ((mode === "image" || mode === "video") && !resolveGenerationWorkflowExecution(config, mode)) {
+        const profile = modelCapabilityConfigFor(config, config.model)[mode];
+        const bounds = referenceImageBoundsError(profile?.references, referenceImages);
+        if (bounds) throw new Error(bounds);
+        if (mode === "video" && profile && "combinations" in profile && profile.combinations?.length) {
+            const issue = videoCombinationError(profile, resolvedMediaConfig(config, mode), {
+                images: referenceImages.length,
+                videos: referenceVideos.length,
+                audios: referenceAudios.length,
+            });
+            if (issue) throw new Error(issue);
+        }
+    }
     if (mode === "video" && (referenceVideos.length > 0 || referenceAudios.length > 0) && !logicalModelIDForConfig(config) && !resolveGenerationWorkflowExecution(config, mode)) {
         const references = modelCapabilityConfigFor(config, config.model).video?.references;
         if (references) {

@@ -15,7 +15,7 @@ import (
 
 const CurrentSchemaVersion int64 = 133
 const SchemaLedgerFormat int64 = 2
-const CurrentCustomSchemaVersion int64 = 160
+const CurrentCustomSchemaVersion int64 = 170
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -820,9 +820,29 @@ var yingceSchemaMigrations = []migration{
 		return tx.AutoMigrate(&model.OfficialAssetRecommendation{}, &model.OfficialAsset{})
 	}},
 	{version: 4, name: "official_recommendation_consent", checksum: "sha256:official-recommendation-consent-v64-20261031", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.OfficialAssetRecommendation{}) }},
-	{version: 5, name: "membership_cards", checksum: "sha256:yingce-membership-cards-v1", apply: migrateMembershipCards},
 	{version: 6, name: "media_parse_logs", checksum: "sha256:yingce-media-parse-logs-v1", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.MediaParseLog{}) }},
 	{version: 7, name: "voice_provider_bindings", checksum: "sha256:yingce-voice-provider-bindings-v1", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.VoiceProviderBinding{}) }},
+	{version: 8, name: "ecommerce_production", checksum: "sha256:yingce-ecommerce-production-v1", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.EcommerceQualityReview{}, &model.EcommerceDeliverable{}, &model.EcommerceBatch{}, &model.EcommerceBatchItem{}, &model.EcommerceBatchResource{}, &model.EcommercePlanningAdmission{})
+	}},
+	{version: 9, name: "ecommerce_reliability", checksum: "sha256:yingce-ecommerce-reliability-v1", apply: func(tx *gorm.DB) error {
+		// A reused image can have a separate selection in each round. Never
+		// guess those links by rewriting previously delivered files.
+		return tx.AutoMigrate(
+			&model.EcommerceQualityReview{}, &model.EcommerceQualityDecision{},
+			&model.EcommerceDeliverable{}, &model.EcommerceDeliverySelection{},
+			&model.EcommerceVideoQualityReview{}, &model.EcommercePlanningTarget{},
+			&model.EcommerceQueue{}, &model.EcommerceQueueItem{},
+		)
+	}},
+	{version: 10, name: "ecommerce_translations", checksum: "sha256:yingce-ecommerce-translations-v1", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.EcommerceTranslation{}, &model.EcommerceTranslationResource{})
+	}},
+}
+
+// 退场的扩展只校验已登记的迁移身份，初始化时不创建列或补写记录。
+var retiredYingceSchemaMigrations = []migration{
+	{version: 5, name: "membership_cards", checksum: "sha256:yingce-membership-cards-v1"},
 }
 
 // migrateDramaCastVoiceLooks 为短剧设定补角色声音（声音库条目与样本音频）和造型（所属角色、造型名、默认适用章节）。
@@ -1315,7 +1335,7 @@ func MigrateSchema(db *gorm.DB) error {
 		if err := validateLedgerRecords(tx, "custom_schema_migrations", customSchemaMigrations, retiredCustomSchemaMigrations, false); err != nil {
 			return err
 		}
-		if err := validateLedgerRecords(tx, "yingce_schema_migrations", yingceSchemaMigrations, nil, false); err != nil {
+		if err := validateLedgerRecords(tx, "yingce_schema_migrations", yingceSchemaMigrations, retiredYingceSchemaMigrations, false); err != nil {
 			return err
 		}
 		customBaselineApplied := false
@@ -1446,7 +1466,7 @@ func relocateLegacyOfficialMigrations(tx *gorm.DB) error {
 }
 
 func ReadSchemaStatus(db *gorm.DB) (SchemaStatus, error) {
-	status := SchemaStatus{LedgerFormat: 1, Expected: CurrentSchemaVersion, CustomExpected: CurrentCustomSchemaVersion, YingceExpected: int64(len(yingceSchemaMigrations))}
+	status := SchemaStatus{LedgerFormat: 1, Expected: CurrentSchemaVersion, CustomExpected: CurrentCustomSchemaVersion, YingceExpected: yingceSchemaMigrations[len(yingceSchemaMigrations)-1].version}
 	if !db.Migrator().HasTable(&schemaMigration{}) {
 		return status, nil
 	}
@@ -1478,7 +1498,7 @@ func ReadSchemaStatus(db *gorm.DB) (SchemaStatus, error) {
 	if err := validateLedgerRecords(db, "custom_schema_migrations", customSchemaMigrations, retiredCustomSchemaMigrations, true); err != nil {
 		return status, err
 	}
-	if err := validateLedgerRecords(db, "yingce_schema_migrations", yingceSchemaMigrations, nil, true); err != nil {
+	if err := validateLedgerRecords(db, "yingce_schema_migrations", yingceSchemaMigrations, retiredYingceSchemaMigrations, true); err != nil {
 		return status, err
 	}
 	status.Ready = status.CustomCurrent == status.CustomExpected && status.YingceCurrent == status.YingceExpected

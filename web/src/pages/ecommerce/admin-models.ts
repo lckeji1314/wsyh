@@ -27,6 +27,8 @@ export function matchCommerceAdminModel(config: AiConfig, textModels: string[], 
 export type CommerceAdminModels = {
     /** Copy, storyboard and image prompts. */
     planningModel: string;
+    /** 策划与脚本共用后台设定的思考档位，提交时由服务端再次核对。 */
+    planningThinkingLevel?: CommerceAgentSetting["thinkingLevel"];
     /** Product recognition and the four style directions. */
     visionModel: string;
     loaded: boolean;
@@ -68,6 +70,6 @@ export function useCommerceAdminModels(config: AiConfig): CommerceAdminModels {
             : !visionModel
               ? "后台指定的商品识别模型当前不可用，请联系管理员检查电商影棚的模型配置"
               : "";
-        return { planningModel, visionModel, loaded: true, problem };
+        return { planningModel, planningThinkingLevel: setting.thinkingLevel || "auto", visionModel, loaded: true, problem };
     }, [setting, loadError, config, textModels]);
 }

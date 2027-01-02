@@ -206,6 +206,9 @@ func (r *Repository) DeleteCanvasProject(userID string, id string) error {
 		if err := tx.Where("canvas_id = ?", id).Delete(&model.CanvasUnitLink{}).Error; err != nil {
 			return err
 		}
+		if err := purgeAgentProjectMemories(tx, "owner_key = ? AND (canvas_id = ? OR (project_kind = ? AND project_id = ?))", userID, id, "canvas", id); err != nil {
+			return err
+		}
 		// Agent 根任务的画布 ID 是冻结请求身份的一部分；保留它才能查询历史、
 		// 核对原幂等请求和在其他画布续轮。已删除的实体不能由该 ID 重新创建。
 		if err := tx.Model(&model.Task{}).Where("user_id = ? AND project_id = ? AND operation <> ?", userID, id, "cloud_agent").Update("project_id", "").Error; err != nil {

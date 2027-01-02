@@ -1,3 +1,5 @@
+import type { ThinkingRequest } from "@/lib/text-thinking";
+
 export type AiTextMessage = {
     role: "system" | "user" | "assistant";
     content: string | AiTextContentPart[];
@@ -61,7 +63,7 @@ export type ResponseApiPayload = {
     code?: number;
     msg?: string;
 };
-export type ResponseStreamState = { buffer: string; text: string; reasoning: string; payload?: ResponseApiPayload; error?: string };
+export type ResponseStreamState = { buffer: string; text: string; reasoning: string; payload?: ResponseApiPayload; error?: string; toolPreview?: { index: number; arguments: string } };
 export type ChatCompletionToolCall = { id?: string; type?: "function"; function?: { name?: string; arguments?: string } };
 export type ChatCompletionPayload = {
     choices?: Array<{ message?: { content?: string | null; reasoning_content?: string | null; tool_calls?: ChatCompletionToolCall[] } }>;
@@ -104,4 +106,12 @@ export type GeminiPayload = {
 };
 export type GeminiStreamState = { buffer: string; text: string; reasoning: string; toolCalls: ResponseToolCall[]; error?: string };
 
-export type RequestOptions = { signal?: AbortSignal; promptCacheKey?: string; onReasoning?: (text: string) => void };
+export type RequestOptions = {
+    signal?: AbortSignal;
+    promptCacheKey?: string;
+    onReasoning?: (text: string) => void;
+    thinkingLevel?: ThinkingRequest;
+    stream?: boolean;
+    /** 首个工具调用的累计参数快照，可能还不是完整 JSON。 */
+    onToolArgumentsDelta?: (snapshot: string) => void;
+};

@@ -22,7 +22,7 @@ export function writeCreationHistoryCache(scope: string, value: string) {
     const operation = (cacheWrites.get(scope) || Promise.resolve())
         .catch(() => undefined)
         .then(async () => {
-            if (getActiveUserScope() !== scope) throw new DOMException("账号已切换", "AbortError");
+            if (getActiveUserScope() !== scope) throw new DOMException(translate("create.flow.accountChanged"), "AbortError");
             await localForageStorageForScope(scope).setItem(CREATION_HISTORY_SYNC_KEY, value);
         });
     cacheWrites.set(scope, operation);
@@ -39,9 +39,9 @@ export function persistCreationHistoryChange(scope: string, update: (conversatio
     const operation = (pendingWrites.get(scope) || Promise.resolve())
         .catch(() => undefined)
         .then(async () => {
-            if (getActiveUserScope() !== scope || readCreationConversationNavigation(scope)) throw new Error("对话状态已变化，请重新操作");
+            if (getActiveUserScope() !== scope || readCreationConversationNavigation(scope)) throw new Error(translate("create.handoff.conversationChanged"));
             const current = readCreationConversationSnapshot<CreationConversation>(scope);
-            if (!current) throw new Error("创作对话尚未加载");
+            if (!current) throw new Error(translate("create.handoff.conversationLoading"));
             const controller = new AbortController();
             const active = () => getActiveUserScope() === scope;
             let status: HistorySyncStatus = { phase: "local" };
@@ -67,7 +67,7 @@ export function persistCreationHistoryChange(scope: string, update: (conversatio
             });
             try {
                 const loaded = await session.load();
-                if (!active() || readCreationConversationNavigation(scope) || readCreationConversationSnapshot(scope) !== current) throw new Error("对话状态已变化，请重新操作");
+                if (!active() || readCreationConversationNavigation(scope) || readCreationConversationSnapshot(scope) !== current) throw new Error(translate("create.handoff.conversationChanged"));
                 const next = update(loaded);
                 const removed = loaded.filter((item) => !next.some((candidate) => candidate.id === item.id));
                 for (const item of removed) await session.remove(item.id, next);
@@ -76,7 +76,7 @@ export function persistCreationHistoryChange(scope: string, update: (conversatio
                 // A newly mounted page waits for this write and takes over cloud synchronization.
                 if (!readCreationConversationNavigation(scope)) await session.sync();
                 const finished: HistorySyncStatus = status;
-                if (finished.phase === "error" || finished.phase === "conflict") throw new Error(finished.message || "创作历史尚未同步，请回到创作页查看同步状态");
+                if (finished.phase === "error" || finished.phase === "conflict") throw new Error(finished.message || translate("create.handoff.historyNotSynced"));
             } finally {
                 controller.abort();
                 session.dispose();
@@ -139,12 +139,18 @@ export function creationConversationHistoryItems(conversations: CreationConversa
         .sort((left, right) => Number(Boolean(right.pinnedAt)) - Number(Boolean(left.pinnedAt)) || (Date.parse(right.pinnedAt || right.updatedAt) || 0) - (Date.parse(left.pinnedAt || left.updatedAt) || 0) || left.id.localeCompare(right.id));
 }
 
+const exportModeKeys = {
+    image: "create.message.imageGeneration",
+    video: "create.message.videoGeneration",
+    audio: "create.shotScript.audio",
+    model: "create.mode.model",
+} as const;
+
 export function buildConversationExportMarkdown(conversation: CreationConversation, assistantName: string, userName: string) {
     const lines: string[] = [`# ${conversation.title.trim() || translate("create.conversation.untitled")}`, ""];
     for (const message of conversation.messages) {
         const stamp = formatConversationTime(message.createdAt);
-        const modeTag =
-            message.mode && message.mode !== "text" ? `[${message.mode === "audio" ? "音频创作" : message.mode === "model" ? "3D 模型" : translate(message.mode === "image" ? "create.message.imageGeneration" : "create.message.videoGeneration")}] ` : "";
+        const modeTag = message.mode && message.mode !== "text" ? `[${translate(exportModeKeys[message.mode])}] ` : "";
         const speaker = message.role === "user" ? userName || translate("create.history.exportMe") : assistantName;
         if (message.role === "user") {
             const prompt = displayCanvasResourceMentions(message.content, message.references || []).trim();

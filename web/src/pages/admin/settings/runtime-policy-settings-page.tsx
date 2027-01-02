@@ -91,7 +91,7 @@ const agentFields: PolicyField[] = [
         group: "task",
         name: "agentMaxSessions",
         label: "全局执行上限",
-        extra: "同时执行的 Agent 轮次，新安装默认 8。审批等待不占全局执行名额，降低上限不会中断已开始的对话；实际执行还受 Agent 服务容量约束。",
+        extra: "审批等待不占全局名额，降低上限不会中断已开始的对话。系统性能页显示默认上限和受服务容量限制后的实际名额。",
         unit: "个",
         max: 64,
     },

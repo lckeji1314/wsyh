@@ -3,33 +3,52 @@
     min-height: var(--user-control-height);
     align-items: center;
     flex: 0 0 auto;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid color-mix(in srgb, var(--user-studio-accent, #6366f1) 18%, transparent);
+    gap: 6px;
+    padding: 6px 11px;
+    border: 1px solid var(--user-border);
     border-radius: var(--user-radius-button);
-    background: color-mix(in srgb, var(--user-studio-accent, #6366f1) 10%, var(--user-surface));
-    color: var(--user-studio-accent, #4f46e5);
+    background: color-mix(in srgb, var(--user-surface-muted) 80%, var(--user-surface));
+    color: var(--user-ink);
     font: inherit;
     font-size: var(--fs-ui);
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
     transition:
-        background var(--user-motion),
+        background-color var(--user-motion),
         border-color var(--user-motion),
         color var(--user-motion);
 }
-.creation-mode-menu-trigger:hover:not(:disabled) {
-    border-color: color-mix(in srgb, var(--user-studio-accent, #6366f1) 30%, transparent);
-    background: color-mix(in srgb, var(--user-studio-accent, #6366f1) 16%, var(--user-surface));
+.dark .creation-mode-menu-trigger {
+    border-color: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.055);
+}
+.creation-mode-menu-trigger:hover:not(:disabled),
+.creation-mode-menu-trigger[aria-expanded="true"] {
+    border-color: color-mix(in srgb, var(--user-ink) 22%, var(--user-border));
+    background: var(--user-surface-hover);
+}
+.dark .creation-mode-menu-trigger:hover:not(:disabled),
+.dark .creation-mode-menu-trigger[aria-expanded="true"] {
+    border-color: rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.1);
+}
+.creation-mode-menu-trigger > svg:first-child {
+    color: var(--user-ink-muted);
+    transition: color var(--user-motion);
+}
+.creation-mode-menu-trigger:hover:not(:disabled) > svg:first-child,
+.creation-mode-menu-trigger[aria-expanded="true"] > svg:first-child {
+    color: var(--user-ink);
 }
 .creation-mode-menu-trigger > svg {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
 }
 .creation-mode-menu-trigger > svg:last-child {
     width: 12px;
     height: 12px;
+    color: var(--user-ink-soft);
 }
 .creation-mode-menu-trigger:focus-visible {
     outline: 2px solid var(--control-focus-ring);
@@ -46,13 +65,50 @@
     justify-content: space-between;
     gap: var(--space-4);
 }
+.creation-mode-dropdown-menu.ant-dropdown-menu {
+    padding: 5px !important;
+    background: #ffffff !important;
+    box-shadow:
+        inset 0 0 0 1px rgba(24, 24, 27, 0.085),
+        0 8px 24px -6px rgba(15, 23, 42, 0.12),
+        0 18px 40px -12px rgba(15, 23, 42, 0.14) !important;
+}
+.creation-mode-dropdown-menu.ant-dropdown-menu .ant-dropdown-menu-item {
+    border-radius: 8px !important;
+}
+.creation-mode-dropdown-menu.ant-dropdown-menu .ant-dropdown-menu-item:hover {
+    background: rgba(24, 24, 27, 0.045) !important;
+}
+.creation-mode-dropdown-menu.ant-dropdown-menu .ant-dropdown-menu-item-selected {
+    background: rgba(24, 24, 27, 0.065) !important;
+}
+.dark .creation-mode-dropdown-menu.ant-dropdown-menu {
+    padding: 5px !important;
+    background: #17171b !important;
+    box-shadow:
+        inset 0 0 0 1px rgba(255, 255, 255, 0.13),
+        inset 0 1px 0 rgba(255, 255, 255, 0.16),
+        0 12px 30px -6px rgba(0, 0, 0, 0.72),
+        0 26px 56px -14px rgba(0, 0, 0, 0.84) !important;
+}
+.dark .creation-mode-dropdown-menu.ant-dropdown-menu .ant-dropdown-menu-item {
+    border-radius: 8px !important;
+}
+.dark .creation-mode-dropdown-menu.ant-dropdown-menu .ant-dropdown-menu-item:hover {
+    background: rgba(255, 255, 255, 0.055) !important;
+}
+.dark .creation-mode-dropdown-menu.ant-dropdown-menu .ant-dropdown-menu-item-selected {
+    background: rgba(255, 255, 255, 0.07) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
 @media (pointer: coarse) {
     .creation-mode-menu-trigger {
         min-height: 44px;
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    .creation-mode-menu-trigger {
+    .creation-mode-menu-trigger,
+    .creation-mode-menu-trigger > svg:first-child {
         transition: none;
     }
 }

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { productionLabel } from "@/lib/drama/production-labels";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Input, Segmented, Select } from "antd";
 import localforage from "localforage";
 import { AppModal } from "@/components/ui/product/app-modal";
@@ -7,12 +8,14 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import { getDramaEpisode, type DramaCast, type DramaEpisodeDetail, type DramaEpisodeRow, type DramaShot } from "@/services/api/drama";
 import { MediaThumb } from "../drama-shared";
 import { ContinuityFrames } from "./continuity-frames";
+import { StoryFacts } from "./story-facts";
 import "./continuity-desk.css";
 
 const marks = localforage.createInstance({ name: "yingce", storeName: "continuity_marks" });
 type Board = Pick<DramaEpisodeDetail, "episode" | "shots" | "segments">;
 type Props = {
     projectId: string;
+    timelineFactIds?: string[];
     episodes: DramaEpisodeRow[];
     current: DramaEpisodeDetail;
     cast: DramaCast[];
@@ -65,11 +68,11 @@ function ShotProof({ item, onLocate }: { item: ContinuityShot; onLocate: Props["
     );
 }
 
-export function ContinuityDesk({ projectId, episodes, current, cast, castLoading, castError, onRetryCast, onClose, onLocate }: Props) {
+export function ContinuityDesk({ projectId, timelineFactIds, episodes, current, cast, castLoading, castError, onRetryCast, onClose, onLocate }: Props) {
     const { message } = App.useApp();
     const [attempt, setAttempt] = useState(0);
     const [others, setOthers] = useState<Record<string, Board | null>>({});
-    const [tab, setTab] = useState("待核对");
+    const [tab, setTab] = useState(timelineFactIds ? "剧情事实" : "待核对");
     const [filter, setFilter] = useState("");
     const [cell, setCell] = useState<{ id: string; episodeId: string }>();
     const [focus, setFocus] = useState("");
@@ -79,10 +82,12 @@ export function ContinuityDesk({ projectId, episodes, current, cast, castLoading
     const [frames, setFrames] = useState(false);
     const scope = getActiveUserScope() + ":" + projectId;
     const rows = episodes.filter((row) => row.id === current.episode.id || row.shotCount > 0);
-    const targets = JSON.stringify(rows.filter((row) => row.id !== current.episode.id).map((row) => row.id));
+    const cache = useRef(new Map<string, { stamp: string; board: Board }>());
+    const targets = JSON.stringify(rows.filter((row) => row.id !== current.episode.id).map((row) => [row.id, JSON.stringify([scope, row.revision, row.updatedAt, row.shotCount, row.stats, row.finalResourceId])]));
     useEffect(() => {
         let mounted = true;
         setSaving(true);
+        setReviewed([]);
         marks
             .getItem<string[]>(scope)
             .then((value) => {
@@ -100,19 +105,33 @@ export function ContinuityDesk({ projectId, episodes, current, cast, castLoading
     }, [scope, message]);
     useEffect(() => {
         const controller = new AbortController();
-        const queue: string[] = JSON.parse(targets);
+        const candidates: [string, string][] = JSON.parse(targets);
+        const currentBoards: Record<string, Board> = {};
+        const reusable = new Map<string, { stamp: string; board: Board }>();
+        const queue = candidates.filter(([id, stamp]) => {
+            const cached = cache.current.get(id);
+            if (cached?.stamp !== stamp) return true;
+            currentBoards[id] = cached.board;
+            reusable.set(id, cached);
+            return false;
+        });
+        cache.current = reusable;
         async function load() {
             while (queue.length && !controller.signal.aborted) {
-                const id = queue.shift()!;
+                const [id, stamp] = queue.shift()!;
                 try {
                     const { episode, shots, segments } = await getDramaEpisode(projectId, id, controller.signal);
-                    if (!controller.signal.aborted) setOthers((prev) => ({ ...prev, [id]: { episode, shots, segments } }));
+                    if (!controller.signal.aborted) {
+                        const board = { episode, shots, segments };
+                        cache.current.set(id, { stamp, board });
+                        setOthers((prev) => ({ ...prev, [id]: board }));
+                    }
                 } catch {
                     if (!controller.signal.aborted) setOthers((prev) => ({ ...prev, [id]: null }));
                 }
             }
         }
-        setOthers({});
+        setOthers(currentBoards);
         for (let i = 0; i < 3; i++) void load();
         return () => controller.abort();
     }, [targets, projectId, attempt]);
@@ -166,24 +185,30 @@ export function ContinuityDesk({ projectId, episodes, current, cast, castLoading
         }
     }
     const done = results.size === rows.length;
+    const navigation = (
+        <Segmented
+            className="story-facts-navigation"
+            options={["待核对", "出场表", { label: productionLabel("story"), value: "剧情事实" }, "已核对"]}
+            value={tab}
+            onChange={(value) => {
+                setTab(value);
+                selectShots();
+                setFocus("");
+            }}
+        />
+    );
     return (
         <AppModal open centered rootClassName="drama-root" title="全剧连戏表" width="min(1180px, calc(100vw - 24px))" footer={null} onCancel={onClose}>
             {castError ? (
                 <Button onClick={onRetryCast}>资产读取失败，点此重试</Button>
             ) : castLoading ? (
                 "正在读取资产…"
+            ) : tab === "剧情事实" ? (
+                <StoryFacts key={scope} projectId={projectId} timelineFactIds={timelineFactIds} episodes={episodes} current={current} cast={cast} others={others} navigation={navigation} onLocate={onLocate} />
             ) : (
                 <div className="continuity-desk">
                     <div className="continuity-register">
-                        <Segmented
-                            options={["待核对", "出场表", "已核对"]}
-                            value={tab}
-                            onChange={(value) => {
-                                setTab(value);
-                                selectShots();
-                                setFocus("");
-                            }}
-                        />
+                        {navigation}
                         <p role="status">
                             已读 {results.size}/{rows.length} 集 · {pending.length} 处待核对 · 标记仅保存在本机
                         </p>

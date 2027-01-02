@@ -6,6 +6,7 @@ import type { CanvasConnection, CanvasNodeData, CanvasNodeMetadata, Position, Vi
 /** Agent 刚刚创建或操作过的节点，画布据此把镜头移过去。 */
 export type AgentCanvasFocus = {
     nodes: CanvasNodeData[];
+    preserveViewport?: boolean;
     /** 新建节点会被选中并完整框入；仅更新的节点只在离开视野时才移动镜头。 */
     created: boolean;
 };

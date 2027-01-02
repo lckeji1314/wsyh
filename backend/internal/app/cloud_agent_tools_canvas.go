@@ -91,11 +91,19 @@ type agentCanvasOp struct {
 	ToHandleID   string   `json:"toHandleId"`
 }
 
-// Explicit node creation and edges only; no generic metadata, media URL or deletion.
+// Only scoped, explicitly approved operations may remove objects. A repeated
+// request for an already satisfied patch must not replace the last inverse.
 func applyCloudAgentCanvas(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
 	plan, err := prepareCloudAgentCanvasMutation(repo, userID, canvasID, call)
 	if err != nil {
 		return nil, err
+	}
+	if plan.NoChanges {
+		return map[string]any{
+			"canvasId": canvasID, "snapshotHash": plan.BeforeSnapshotHash,
+			"committed": false, "skipped": true, "unchanged": true,
+			"summary": plan.Preview.Description, "preview": plan.Preview,
+		}, nil
 	}
 	if err = saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
 		return nil, err

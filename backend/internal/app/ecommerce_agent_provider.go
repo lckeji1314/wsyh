@@ -240,14 +240,29 @@ func ecommerceRequest(ctx context.Context, endpoint, key string, timeout time.Du
 	return nil, 0, last
 }
 
+type ecommercePlanRevisionKey struct{}
+
 func (s *Service) ecommerceChatJSON(ctx context.Context, cfg ecommerceProviderConfig, taskID, system, prompt string, images []string, out any) error {
 	images = ecommerceVisionImages(cfg, images)
+	selection, _ := ctx.Value(ecommerceSkillSelectionKey{}).(bool)
+	parse := func(content string) error {
+		if raw, ok := out.(*json.RawMessage); ok && selection {
+			// 选择可能触发执行，保留模型原文供严格校验，不能在宽松解码时合并重复键。
+			*raw = json.RawMessage(content)
+			return nil
+		}
+		return ecommerceParseJSON(content, out)
+	}
 	if cfg.TextProvider != nil {
 		callCtx, cancel := context.WithTimeout(ctx, cfg.TextTimeout)
 		defer cancel()
 		provider := *cfg.TextProvider
 		provider.SystemPrompt = system
 		input := canvasGenerationInput{Mode: "text", Prompt: prompt, Config: provider, TextOptions: canvasTextOptions{ThinkingLevel: cfg.TextThinkingLevel}}
+		if selection {
+			input.MaxOutputTokens = ecommerceSelectionOutputLimit
+			input.TextOptions.ThinkingLevel = ThinkingLevelOff
+		}
 		for _, imageURL := range images {
 			input.ReferenceImages = append(input.ReferenceImages, providerMedia{DataURL: imageURL})
 		}
@@ -259,7 +274,7 @@ func (s *Service) ecommerceChatJSON(ctx context.Context, cfg ecommerceProviderCo
 		}
 		content, _ := result["text"].(string)
 		slog.Info("ecommerce agent text", "taskId", taskID, "model", provider.Model, "latencyMs", time.Since(started).Milliseconds())
-		return ecommerceParseJSON(content, out)
+		return parse(content)
 	}
 	var content any = prompt
 	// Anthropic-compatible endpoints reject OpenAI image_url content blocks with
@@ -296,13 +311,24 @@ func (s *Service) ecommerceChatJSON(ctx context.Context, cfg ecommerceProviderCo
 	default:
 		payload["response_format"] = map[string]string{"type": "json_object"}
 	}
+	attempts := 3
+	if revision, _ := ctx.Value(ecommercePlanRevisionKey{}).(bool); revision {
+		attempts = 1
+	}
+	if selection {
+		attempts = 1
+		payload["max_tokens"] = ecommerceSelectionOutputLimit
+		if isAnthropic {
+			delete(payload, "response_format")
+		}
+	}
 	body, _ := json.Marshal(payload)
 	start := time.Now()
 	endpoint := cfg.TextBaseURL + "/chat/completions"
 	if isAnthropic {
 		endpoint = cfg.TextBaseURL + "/v1/messages"
 	}
-	data, _, err := ecommerceRequest(ctx, endpoint, cfg.TextKey, cfg.TextTimeout, body, "application/json", 3)
+	data, _, err := ecommerceRequest(ctx, endpoint, cfg.TextKey, cfg.TextTimeout, body, "application/json", attempts)
 	if err != nil {
 		slog.Warn("ecommerce agent text failed", "taskId", taskID, "model", cfg.TextModel, "latencyMs", time.Since(start).Milliseconds(), "error", err)
 		return err
@@ -332,7 +358,7 @@ func (s *Service) ecommerceChatJSON(ctx context.Context, cfg ecommerceProviderCo
 			return errors.New("文本模型未返回内容")
 		}
 		slog.Info("ecommerce agent text", "taskId", taskID, "model", anthropicResp.Model, "tokens", anthropicResp.Usage.Input+anthropicResp.Usage.Output, "latencyMs", time.Since(start).Milliseconds())
-		return ecommerceParseJSON(text, out)
+		return parse(text)
 	}
 	var response struct {
 		Choices []struct {
@@ -352,7 +378,7 @@ func (s *Service) ecommerceChatJSON(ctx context.Context, cfg ecommerceProviderCo
 		return errors.New("文本模型未返回内容")
 	}
 	slog.Info("ecommerce agent text", "taskId", taskID, "model", response.Model, "tokens", response.Usage.Total, "latencyMs", time.Since(start).Milliseconds())
-	return ecommerceParseJSON(response.Choices[0].Message.Content, out)
+	return parse(response.Choices[0].Message.Content)
 }
 
 func ecommerceImage(ctx context.Context, cfg ecommerceProviderConfig, taskID, prompt, ratio, mime string, reference []byte, estimatedCostMicrocredits int64) ([]byte, string, error) {

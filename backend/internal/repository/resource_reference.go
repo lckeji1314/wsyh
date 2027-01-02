@@ -859,7 +859,17 @@ func (r *Repository) AssetBusinessReferences(userID string, assetID string) ([]R
 		Scan(&candidateProjects).Error; err != nil {
 		return nil, err
 	}
-	result := make([]ResourceDirectReference, 0, len(projects)+len(shotProjects)+len(candidateProjects))
+	var deliveries []projectReference
+	if err := r.db.Table("ecommerce_deliverables AS d").
+		Distinct("p.id, p.name AS title").
+		Joins("JOIN ecommerce_projects AS p ON p.user_id = d.user_id AND p.id = d.project_id").
+		Where("d.user_id = ? AND d.asset_id = ?", userID, assetID).Scan(&deliveries).Error; err != nil {
+		return nil, err
+	}
+	result := make([]ResourceDirectReference, 0, len(projects)+len(shotProjects)+len(candidateProjects)+len(deliveries))
+	for _, delivery := range deliveries {
+		result = append(result, ResourceDirectReference{Kind: "电商排版成品", ID: delivery.ID, Title: delivery.Title})
+	}
 	for _, project := range append(append(projects, shotProjects...), candidateProjects...) {
 		result = append(result, ResourceDirectReference{Kind: "项目", ID: project.ID, Title: project.Title})
 	}
@@ -911,7 +921,7 @@ func (r *Repository) DeleteAssetsAndResources(userID string, assetIDs []string, 
 				return ErrOfficialResourceReferenced
 			}
 		}
-		// 两种删除方式均与画布历史、创作版本保存及拆镜任务认领串行化。
+		// 两种删除方式均与任务入队、重试、画布历史、创作版本保存和拆镜认领串行化。
 		if r.Dialect() == "postgres" && len(resourceIDs) > 0 {
 			var lockedResources []model.Resource
 			if err := tx.Select("id").Where("id IN ?", resourceIDs).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&lockedResources).Error; err != nil {
@@ -925,18 +935,7 @@ func (r *Repository) DeleteAssetsAndResources(userID string, assetIDs []string, 
 		if len(creative) > 0 {
 			return &AssetBusinessReferenceError{References: creative}
 		}
-		if deleteReferencedResources {
-			// 彻底删除：移除被删资源的画布历史索引，让删除 worker 可以释放物理对象；
-			// 历史快照正文保留，恢复该版本时由画布断链修复处理失效媒体。
-			if len(resourceIDs) > 0 {
-				if err := tx.Where("resource_id IN ?", resourceIDs).Delete(&model.CanvasSnapshotResource{}).Error; err != nil {
-					return err
-				}
-			}
-		} else {
-			if err := New(tx).RequireNoCanvasHistoryReferences(resourceIDs); err != nil {
-				return err
-			}
+		if len(resourceIDs) > 0 {
 			references, err := New(tx).taskResourceReferences(userID, resourceIDs)
 			if err != nil {
 				return err
@@ -945,6 +944,14 @@ func (r *Repository) DeleteAssetsAndResources(userID string, assetIDs []string, 
 				if reference.BlocksAssetDelete() {
 					return ErrResourceCleanupStillReferenced
 				}
+			}
+			if deleteReferencedResources {
+				// 彻底删除只移除历史索引，保留快照正文供恢复时修复失效媒体。
+				if err := tx.Where("resource_id IN ?", resourceIDs).Delete(&model.CanvasSnapshotResource{}).Error; err != nil {
+					return err
+				}
+			} else if err := New(tx).RequireNoCanvasHistoryReferences(resourceIDs); err != nil {
+				return err
 			}
 		}
 		if protected, err := New(tx).HasDramaHistoryReferences(resourceIDs); err != nil {

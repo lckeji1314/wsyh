@@ -1,7 +1,17 @@
-import { defaultImageCapabilityConfig, modelCapabilityConfigFor, STANDARD_IMAGE_SIZE_VALUES, videoDurationAllowed, videoProfileForOperation, type ImageCapabilityConfig } from "@/lib/model-capabilities";
+import {
+    defaultImageCapabilityConfig,
+    matchesVideoCombination,
+    unavailableVideoCombination,
+    modelCapabilityConfigFor,
+    STANDARD_IMAGE_SIZE_VALUES,
+    videoDurationAllowed,
+    videoProfileForOperation,
+    type ImageCapabilityConfig,
+} from "@/lib/model-capabilities";
 import { preserveImageSettings, preserveVideoSettings, preserveVideoBoolean, resolvedMediaConfig } from "@/lib/media-settings";
 import { videoResolutionComparisonKey } from "@/lib/video-generation-options";
-import { imageParameterRequest, imageParameterDefaults, imageParameterAccepts } from "./image-parameters";
+import { translate } from "@/i18n";
+import { imageParameterLabel, imageParameterRequest, imageParameterDefaults, imageParameterAccepts } from "./image-parameters";
 import { imageSizePresets } from "@/lib/image-size-presets";
 import { currentGenerationBatchLimit } from "./generation-batch-limit";
 import { audioCapabilityForConfig } from "./audio-generation";
@@ -82,10 +92,10 @@ export function audioModelForConnectionInput(config: AiConfig, input: ModelInput
 }
 
 export function doubaoAudioInputError(input: ModelInputSummary) {
-    if (input.videoCount > 0) return "音频生成不能连接参考视频";
-    if (input.imageCount > 0 && input.audioCount > 0) return "参考图片和参考音频不能同时连接";
-    if (input.imageCount > 1) return "最多连接 1 张参考图片";
-    if (input.audioCount > 3) return "最多连接 3 段参考音频";
+    if (input.videoCount > 0) return translate("create.modelMenu.audioNoVideo");
+    if (input.imageCount > 0 && input.audioCount > 0) return translate("create.modelMenu.mixedReferences");
+    if (input.imageCount > 1) return translate("create.modelMenu.oneImage");
+    if (input.audioCount > 3) return translate("create.modelMenu.threeAudios");
     return "";
 }
 
@@ -134,9 +144,9 @@ export function modelCompatibilityError(config: AiConfig, model: string, require
         const limit = video?.modeLimits?.[requirements.videoOperation];
         if (video && limit) {
             const profile = videoProfileForOperation(video, requirements.videoOperation);
-            if (visualInputCount > profile.references.maxImages) return `${videoOperationLabel(requirements.videoOperation)}最多支持 ${profile.references.maxImages} 张图片`;
+            if (visualInputCount > profile.references.maxImages) return translate("create.modelMenu.operationImages", { operation: videoOperationLabel(requirements.videoOperation), limit: profile.references.maxImages });
             const ratio = requirements.options?.size;
-            if (typeof ratio === "string" && ratio && limit.ratios.length && !profile.ratios.includes(ratio)) return `${videoOperationLabel(requirements.videoOperation)}不支持 ${ratio} 画幅`;
+            if (typeof ratio === "string" && ratio && limit.ratios.length && !profile.ratios.includes(ratio)) return translate("create.modelMenu.operationRatio", { operation: videoOperationLabel(requirements.videoOperation), ratio });
         }
     }
     const logicalSpecs = logicalCost?.logicalCapabilityProfiles?.length ? logicalCost.logicalCapabilityProfiles : logicalCost?.logicalCapabilitySpec ? [logicalCost.logicalCapabilitySpec] : [];
@@ -147,60 +157,64 @@ export function modelCompatibilityError(config: AiConfig, model: string, require
             options: Object.fromEntries(Object.entries(requirements.options || {}).filter(([name]) => Boolean(publicOptionNames[name]))),
         };
         const errors = logicalSpecs.map((spec) => logicalModelCompatibilityError(spec, logicalRequirements, visualInputCount));
-        return errors.some((error) => !error) ? "" : errors[0] || "当前输入不受支持";
+        return errors.some((error) => !error) ? "" : errors[0] || translate("create.modelMenu.unsupportedInput");
     }
 
     if (capability === "image") {
         const image = modelCapabilityConfigFor(config, model).image!;
         // 尺寸兼容不依赖输入摘要：无输入时（如画布重试/工具链）也要按尺寸过滤组内模型。
-        if (requirements.imageSize && !image.size.allowCustom && !image.size.values.includes(requirements.imageSize)) return "不支持当前尺寸";
+        if (requirements.imageSize && !image.size.allowCustom && !image.size.values.includes(requirements.imageSize)) return translate("create.modelMenu.sizeUnsupported");
         if (!input) return "";
-        if (input.videoCount > 0) return "图片模型不支持参考视频";
-        if (input.audioCount > 0) return "图片模型不支持参考音频";
-        if (visualInputCount > image.references.maxImages) return `最多支持 ${image.references.maxImages} 张参考图`;
+        if (input.videoCount > 0) return translate("create.modelMenu.imageNoVideo");
+        if (input.audioCount > 0) return translate("create.modelMenu.imageNoAudio");
+        if (visualInputCount > image.references.maxImages) return translate("create.modelMenu.refImageLimit", { limit: image.references.maxImages });
         return "";
     }
 
     if (capability === "video") {
         const profile = modelCapabilityConfigFor(config, model).video!;
-        if (requirements.videoSeconds && !videoDurationAllowed(profile, Number(requirements.videoSeconds))) return "不支持当前视频时长";
+        if (input && profile.combinations?.length && !profile.processing) {
+            const issue = videoSupplyIssue(profile.combinations, requirements, visualInputCount, profile.defaultResolution, profile.generateAudio.supported);
+            if (issue) return issue;
+        }
+        if (requirements.videoSeconds && !videoDurationAllowed(profile, Number(requirements.videoSeconds))) return translate("create.modelMenu.durationUnsupported");
         if (!input) return "";
-        if (visualInputCount > profile.references.maxImages) return `最多支持 ${profile.references.maxImages} 张参考图`;
-        if (input.videoCount > profile.references.maxVideos) return `最多支持 ${profile.references.maxVideos} 个参考视频`;
-        if (input.audioCount > profile.references.maxAudios) return `最多支持 ${profile.references.maxAudios} 个参考音频`;
+        if (visualInputCount > profile.references.maxImages) return translate("create.modelMenu.refImageLimit", { limit: profile.references.maxImages });
+        if (input.videoCount > profile.references.maxVideos) return translate("create.modelMenu.refVideoLimit", { limit: profile.references.maxVideos });
+        if (input.audioCount > profile.references.maxAudios) return translate("create.modelMenu.refAudioLimit", { limit: profile.references.maxAudios });
         const operation = resolveVideoOperation(input, requirements.videoOperation);
-        if (operation !== "concat" && !profile.operations.includes(operation)) return `不支持${videoOperationLabel(operation)}`;
+        if (operation !== "concat" && !profile.operations.includes(operation)) return translate("create.modelMenu.unsupportedOperation", { operation: videoOperationLabel(operation) });
         return "";
     }
 
     if (!input) return "";
 
     if (capability === "model") {
-        if (input.videoCount || input.audioCount) return "3D 模型仅支持参考图片";
+        if (input.videoCount || input.audioCount) return translate("create.modelMenu.modelImagesOnly");
         return "";
     }
 
     if (capability === "text") {
         const text = modelCapabilityConfigFor(config, model).text;
-        if (input.imageCount > (text?.references.maxImages ?? 0)) return `最多支持 ${text?.references.maxImages ?? 0} 张参考图`;
-        if (input.videoCount > (text?.references.maxVideos ?? 0)) return `最多支持 ${text?.references.maxVideos ?? 0} 个参考视频`;
-        if (input.audioCount > 0) return "文本模型不支持参考音频";
+        if (input.imageCount > (text?.references.maxImages ?? 0)) return translate("create.modelMenu.refImageLimit", { limit: text?.references.maxImages ?? 0 });
+        if (input.videoCount > (text?.references.maxVideos ?? 0)) return translate("create.modelMenu.refVideoLimit", { limit: text?.references.maxVideos ?? 0 });
+        if (input.audioCount > 0) return translate("create.modelMenu.textNoAudio");
         return "";
     }
 
     const audio = audioCapabilityForConfig(config, model);
     if (audio) {
-        if (input.imageCount > (audio.references.maxImages ?? 0)) return `当前音频模型最多支持 ${audio.references.maxImages ?? 0} 张参考图片`;
-        if (input.videoCount > (audio.references.maxVideos ?? 0)) return `当前音频模型最多支持 ${audio.references.maxVideos ?? 0} 个参考视频`;
-        if (input.audioCount > (audio.references.maxAudios ?? 0)) return `当前音频模型最多支持 ${audio.references.maxAudios ?? 0} 个参考音频`;
+        if (input.imageCount > (audio.references.maxImages ?? 0)) return translate("create.modelMenu.audioImageLimit", { limit: audio.references.maxImages ?? 0 });
+        if (input.videoCount > (audio.references.maxVideos ?? 0)) return translate("create.modelMenu.audioVideoLimit", { limit: audio.references.maxVideos ?? 0 });
+        if (input.audioCount > (audio.references.maxAudios ?? 0)) return translate("create.modelMenu.audioAudioLimit", { limit: audio.references.maxAudios ?? 0 });
         return "";
     }
     if (isDoubaoAudioModel(config, model)) return doubaoAudioInputError(input);
-    if (input.imageCount > 0 || input.videoCount > 0) return "音频模型不能连接参考图片或参考视频";
-    if (input.characterCount > 1) return "角色配音一次只能引用一个角色卡";
+    if (input.imageCount > 0 || input.videoCount > 0) return translate("create.modelMenu.audioNoMedia");
+    if (input.characterCount > 1) return translate("canvasPage.generation.voiceOneCharacter");
     const maxAudios = audioReferenceCapacity(config, model);
     if (input.audioCount > maxAudios) {
-        return maxAudios > 0 ? `当前音频模型最多支持 ${maxAudios} 个参考音频` : "当前音频模型不支持参考音频";
+        return maxAudios > 0 ? translate("create.modelMenu.audioAudioLimit", { limit: maxAudios }) : translate("create.modelMenu.audioNoAudio");
     }
     return "";
 }
@@ -214,8 +228,7 @@ export function modelPromptLengthError(config: AiConfig, model: string, capabili
     if (!maxChars || maxChars <= 0) return "";
     const actualChars = Array.from(prompt).length;
     if (actualChars <= maxChars) return "";
-    const label = capability === "text" ? "文本" : capability === "image" ? "图片" : "视频";
-    return `当前${label}模型提示词最多 ${maxChars} 个字符，完整提示词为 ${actualChars} 个字符。系统不会自动截断，请精简当前输入、连线内容或技能上下文后重试`;
+    return translate("create.modelMenu.promptLimit", { kind: translate(`account.settings.modelConfig.capabilities.${capability}`), limit: maxChars, actual: actualChars });
 }
 
 export function modelRequestOptions(config: AiConfig, capability: ModelCapability): Record<string, unknown> {
@@ -270,8 +283,26 @@ export function modelRequestOptions(config: AiConfig, capability: ModelCapabilit
     }
 }
 
+function videoSupplyIssue(combinations: Parameters<typeof matchesVideoCombination>[0], requirements: ModelRequirements, images: number, defaultResolution: string | undefined, supportsAudio: boolean) {
+    if (!requirements.input || !combinations?.length) return "";
+    const opts = requirements.options;
+    const resolution = String(opts?.vquality ?? opts?.resolution ?? "")
+        .trim()
+        .toLowerCase();
+    const valid = matchesVideoCombination(combinations, {
+        images,
+        videos: requirements.input.videoCount,
+        audios: requirements.input.audioCount,
+        seconds: Number(requirements.videoSeconds ?? opts?.videoSeconds ?? opts?.duration ?? 0),
+        ratio: String(opts?.size ?? opts?.aspectRatio ?? ""),
+        resolution: ["auto", "default", "medium", "high"].includes(resolution) ? defaultResolution : resolution,
+        mute: supportsAudio && String(opts?.videoGenerateAudio) === "false",
+    });
+    return valid ? "" : unavailableVideoCombination;
+}
+
 function logicalModelCompatibilityError(spec: NonNullable<NonNullable<AiConfig["channels"][number]["modelCosts"]>[number]["logicalCapabilitySpec"]>, requirements: ModelRequirements, visualInputCount: number) {
-    if (requirements.capability && spec.capability !== requirements.capability) return "不支持当前生成类型";
+    if (requirements.capability && spec.capability !== requirements.capability) return translate("create.modelMenu.unsupportedType");
     const input = requirements.input;
     const counts: Record<string, number> = {
         text: 0,
@@ -281,11 +312,16 @@ function logicalModelCompatibilityError(spec: NonNullable<NonNullable<AiConfig["
     };
     for (const [kind, count] of Object.entries(counts)) {
         const constraint = spec.inputs?.[kind];
-        if (!constraint && count > 0) return `不支持${kind}输入`;
-        if (constraint && (count < constraint.min || count > constraint.max)) return `${kind}输入需为 ${constraint.min}-${constraint.max} 个`;
+        if (!constraint && count > 0) return translate("create.modelMenu.kindUnsupported", { kind: translate(`account.settings.modelConfig.capabilities.${kind}`) });
+        if (constraint && (count < constraint.min || count > constraint.max)) return translate("create.modelMenu.range", { kind: translate(`account.settings.modelConfig.capabilities.${kind}`), min: constraint.min, max: constraint.max });
     }
     const operation = requirements.capability === "video" && input ? resolveVideoOperation(input, requirements.videoOperation) : requirements.operation || requirements.videoOperation;
-    if (operation && spec.operations?.length && !spec.operations.includes(operation)) return "不支持当前生成模式";
+    if (operation && spec.operations?.length && !spec.operations.includes(operation)) return translate("create.modelMenu.modeUnsupported");
+    if (spec.capability === "video" && spec.combinations?.length) {
+        const supportsAudio = spec.options?.videoGenerateAudio?.values?.some((v) => v === true || v === "true" || v === "*");
+        const issue = videoSupplyIssue(spec.combinations, requirements, visualInputCount, spec.defaultVideoResolution, Boolean(supportsAudio));
+        if (issue) return issue;
+    }
     // 图片创作状态也会携带全局默认视频时长；这个字段只对视频模型有意义，
     // 不能把它拼进图片逻辑模型的能力匹配，否则图片模型会被误判为“不支持当前时长”。
     const options = {
@@ -296,7 +332,7 @@ function logicalModelCompatibilityError(spec: NonNullable<NonNullable<AiConfig["
     for (const [name, value] of Object.entries(options)) {
         if (value === undefined || value === null || value === "") continue;
         const field = spec.imageParameters?.find((p) => p.name === name);
-        if (field && name !== "size" && !imageParameterAccepts(field, value)) return `不支持当前${field.label}`;
+        if (field && name !== "size" && !imageParameterAccepts(field, value)) return translate("create.modelMenu.optionUnsupported", { label: imageParameterLabel(field) });
         if ((name === "quality" || name === "imageResolution") && /^(auto|any)$/i.test(String(value).trim())) continue;
         const constraint = spec.options?.[name];
         if (!constraint || !logicalOptionMatches(name, constraint, value)) return logicalOptionError(name);
@@ -325,21 +361,21 @@ function normalizeLogicalOptionValue(name: string, value: unknown) {
 }
 
 function logicalOptionError(name: string) {
-    const label: Record<string, string> = {
-        size: "尺寸",
-        quality: "质量",
-        transparentBackground: "透明背景",
-        count: "输出数量",
-        videoSeconds: "时长",
-        vquality: "分辨率",
-        videoGenerateAudio: "同步音频",
-        videoPromptOptimization: "提示词优化",
-        videoWatermark: "水印设置",
-        audioVoice: "音色",
-        audioFormat: "音频格式",
-        audioSpeed: "语速",
+    const labels: Record<string, string> = {
+        size: "canvasA.assetView.size",
+        quality: "create.modelMenu.quality",
+        transparentBackground: "canvasPage.imageCollage.colors.transparent",
+        count: "create.modelMenu.outputCount",
+        videoSeconds: "library.tasks.params.duration",
+        vquality: "library.tasks.params.resolution",
+        videoGenerateAudio: "create.modelMenu.syncAudio",
+        videoPromptOptimization: "create.videoOptions.optimizePrompt",
+        videoWatermark: "create.modelMenu.watermark",
+        audioVoice: "create.audioSettings.fields.voice",
+        audioFormat: "create.audioSettings.fields.response_format",
+        audioSpeed: "create.audioSettings.fields.speed",
     };
-    return `不支持当前${label[name] || name}`;
+    return translate("create.modelMenu.optionUnsupported", { label: labels[name] ? translate(labels[name]) : name });
 }
 
 export function compatibleModelInGroup(config: AiConfig, models: string[], requirements?: ModelRequirements, preferred?: string) {
@@ -537,11 +573,11 @@ export function resolveVideoOperation(input: ModelInputSummary, storedOperation?
     return inferVideoOperation(input);
 }
 
+export function modelOperationDisplayLabel(operation: string) {
+    if (operation === "text_to_video") return translate("canvasC.videoPromptTools.textMode");
+    return translate(`create.modelMenu.operations.${operation}`, { defaultValue: operation });
+}
+
 function videoOperationLabel(operation: string) {
-    if (operation === "text_to_video") return "文生视频";
-    if (operation === "image_to_video") return "图生视频";
-    if (operation === "audio_to_video") return "音频生视频";
-    if (operation === "reference_to_video") return "全模态参考";
-    if (operation === "extend") return "视频续写";
-    return "当前生成模式";
+    return ["text_to_video", "image_to_video", "audio_to_video", "reference_to_video", "extend"].includes(operation) ? modelOperationDisplayLabel(operation) : translate("create.modelMenu.operation");
 }

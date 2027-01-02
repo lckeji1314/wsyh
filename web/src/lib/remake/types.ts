@@ -1,5 +1,6 @@
-import type { RemakeMediaAnalysis } from "@/services/api/remake-media";
+import type { RemakeMediaAnalysis, RemakeMediaShot } from "@/services/api/remake-media";
 import type { DigitalHumanProfile } from "@/lib/digital-human/profile";
+import type { ThinkingRequest } from "@/lib/text-thinking";
 
 export type RemakeKind = "image" | "video" | "text";
 export type RemakeSource = { kind: RemakeKind; resourceId?: string; text?: string; name: string };
@@ -28,6 +29,7 @@ export type RemakeShot = {
     firstResourceId?: string;
     middleResourceId?: string;
     lastResourceId?: string;
+    editedFrames?: RemakeMediaShot;
 };
 export type RemakePlan = {
     kind: RemakeKind;
@@ -46,6 +48,7 @@ export type AnalysisOptions = {
     modules: string[];
     goal: string;
     model: string;
+    thinkingLevel?: ThinkingRequest;
 };
 export type RemakeDraft = {
     source: RemakeSource;

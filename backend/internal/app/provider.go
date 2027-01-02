@@ -16,27 +16,29 @@ import (
 )
 
 type canvasGenerationInput struct {
-	Mode             string                 `json:"mode"`
-	Operation        string                 `json:"operation,omitempty"`
-	Prompt           string                 `json:"prompt"`
-	Config           providerConfig         `json:"config"`
-	Layering         *canvasImageLayering   `json:"layering,omitempty"`
-	ReferenceImages  []providerMedia        `json:"referenceImages"`
-	ReferenceVideos  []providerMedia        `json:"referenceVideos"`
-	ReferenceAudios  []providerMedia        `json:"referenceAudios"`
-	TextHistory      []providerTextMessage  `json:"textHistory"`
-	Mask             *providerMedia         `json:"mask"`
-	Metadata         map[string]interface{} `json:"metadata"`
-	AgentRequests    *agentToolRequests     `json:"agentRequests"`
-	TextOptions      canvasTextOptions      `json:"textOptions"`
-	ImageCapability  *ImageCapabilityConfig `json:"-"`
-	StreamText       bool                   `json:"-"` // 分镜请求使用上游 SSE 保活；最终结构仍在流结束后统一校验。
-	MaxOutputTokens  int                    `json:"-"`
-	OnTextDelta      func(string)           `json:"-"`
-	OnReasoningDelta func(string)           `json:"-"`
-	VideoCapability  *VideoCapabilityConfig `json:"-"`
-	settings         canvasGenerationSettings
-	settingsReady    bool
+	Mode               string                   `json:"mode"`
+	Operation          string                   `json:"operation,omitempty"`
+	Prompt             string                   `json:"prompt"`
+	Config             providerConfig           `json:"config"`
+	Layering           *canvasImageLayering     `json:"layering,omitempty"`
+	ReferenceImages    []providerMedia          `json:"referenceImages"`
+	ReferenceVideos    []providerMedia          `json:"referenceVideos"`
+	ReferenceAudios    []providerMedia          `json:"referenceAudios"`
+	TextHistory        []providerTextMessage    `json:"textHistory"`
+	Mask               *providerMedia           `json:"mask"`
+	Metadata           map[string]interface{}   `json:"metadata"`
+	AgentRequests      *agentToolRequests       `json:"agentRequests"`
+	TextOptions        canvasTextOptions        `json:"textOptions"`
+	EcommerceSelection *ecommerceSkillSelection `json:"ecommerceSkillSelection,omitempty"`
+	BusinessScripts    []businessSkillRef       `json:"-"`
+	ImageCapability    *ImageCapabilityConfig   `json:"-"`
+	StreamText         bool                     `json:"-"` // 分镜请求使用上游 SSE 保活；最终结构仍在流结束后统一校验。
+	MaxOutputTokens    int                      `json:"-"`
+	OnTextDelta        func(string)             `json:"-"`
+	OnReasoningDelta   func(string)             `json:"-"`
+	VideoCapability    *VideoCapabilityConfig   `json:"-"`
+	settings           canvasGenerationSettings
+	settingsReady      bool
 }
 
 type canvasImageLayering struct {
@@ -263,6 +265,11 @@ func (s *Service) setupCanvasTextStreaming(ctx context.Context, userID, taskType
 	if !input.StreamText {
 		return func() {}
 	}
+	// 压缩仍使用上游流和原有计量。内部摘要及其思考不能进入普通会话的 SSE 或历史。
+	if agent := input.AgentRequests; agent != nil && agent.Canonical != nil && cloudAgentPiCompactionSummaryRequest(agent.Canonical.Messages) {
+		input.OnTextDelta, input.OnReasoningDelta = nil, nil
+		return func() {}
+	}
 	textPublisher := newTaskTextStreamPublisher(s, userID, taskExecutionID(ctx))
 	var reasoningPublisher *taskTextStreamPublisher
 	if input.AgentRequests != nil {
@@ -396,14 +403,57 @@ func (s *Service) dispatchCanvasTextGenerationTask(ctx context.Context, userID, 
 		if err != nil {
 			return nil, err
 		}
+		s.RecordAgentStage(taskExecutionID(ctx), "provider_dispatch")
 		return runAgentToolTask(ctx, resolved)
 	}
 	var result map[string]interface{}
 	var taskErr error
+	var reviewNote string
+	stage := ""
+	originalPrompt := input.Prompt
+	if input.EcommerceSelection != nil && resumedProviderRequestID(ctx) == "" {
+		if err := s.applyEcommerceSkillSelection(ctx, &input); err != nil {
+			return nil, err
+		}
+		stage = "ecommerce_plan"
+		if stringValue(input.Metadata["stage"]) == "video-script" {
+			stage = "ecommerce_video"
+		}
+	} else if stringValue(input.Metadata["source"]) == "remake" && stringValue(input.Metadata["stage"]) == "analysis" && resumedProviderRequestID(ctx) == "" {
+		stage = "remake_analysis"
+		input.BusinessScripts, taskErr = s.selectRemakeScripts(ctx, userID, &input)
+		if taskErr != nil {
+			return nil, taskErr
+		}
+	}
 	if draft, ok := ecommercePlanningBatchable(input); ok {
 		result, taskErr = runEcommercePlanningBatches(ctx, input, draft)
 	} else {
 		result, taskErr = runTextTask(ctx, input)
+	}
+	if taskErr == nil && len(input.BusinessScripts) > 0 && stage != "" && stringValue(result["text"]) != "" {
+		var reviewed string
+		var media []string
+		for _, group := range [][]providerMedia{input.ReferenceImages, input.ReferenceVideos} {
+			for _, item := range group {
+				media = append(media, item.StorageKey)
+			}
+		}
+		scope := businessReviewScope{project: stringValue(input.Metadata["ecommerceProjectId"]), inputHash: creationHash([]any{stage, originalPrompt, media, input.Metadata["batchIndex"]})}
+		if stage == "remake_analysis" {
+			task, err := s.repo.WithContext(ctx).TaskForUser(userID, taskExecutionID(ctx))
+			if err != nil {
+				return nil, err
+			}
+			scope.project = task.ProjectID
+		}
+		reviewed, reviewNote, taskErr = s.reviewBusinessText(ctx, userID, taskExecutionID(ctx), stage, stringValue(result["text"]), input.BusinessScripts, scope, s.businessTextReviser(userID, input, promptTemplateOperation))
+		if taskErr == nil {
+			result["text"] = reviewed
+			if reviewNote != "" {
+				result["skillReview"] = map[string]any{"status": "needs_review", "message": reviewNote}
+			}
+		}
 	}
 	if taskErr == nil {
 		taskErr = s.validateEcommerceWorkbenchResult(userID, input, result)

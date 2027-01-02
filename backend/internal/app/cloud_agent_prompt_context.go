@@ -28,6 +28,10 @@ type cloudAgentRuntimeContext struct {
 	Source            string                       `json:"source"`
 	Kind              cloudAgentRuntimeContextKind `json:"kind"`
 	Items             []cloudAgentPlanItem         `json:"items,omitempty"`
+	PlanRevision      int                          `json:"planRevision,omitempty"`
+	ReplanRequired    bool                         `json:"replanRequired,omitempty"`
+	ReadyIDs          []string                     `json:"readyIds,omitempty"`
+	BlockedIDs        []string                     `json:"blockedIds,omitempty"`
 	PendingTitle      string                       `json:"pendingTitle,omitempty"`
 	LatestUserMessage string                       `json:"latestUserMessage,omitempty"`
 	Detail            string                       `json:"detail,omitempty"`

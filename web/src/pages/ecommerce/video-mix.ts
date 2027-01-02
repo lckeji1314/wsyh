@@ -103,7 +103,7 @@ export async function renderMix(prepared: PreparedMix, settings: MixSettings, si
     return renderEpisodeCut(cut, prepared.session.scope, prepared.ratio, signal, onProgress, audioOnly);
 }
 
-export async function saveMix(blob: Blob, name: string, durationMs: number): Promise<{ assetId: string; warning?: string }> {
+export async function saveMix(blob: Blob, name: string, durationMs: number): Promise<{ assetId: string; resourceId?: string; warning?: string }> {
     const session = captureUserSession();
     const title = name.replace(/\.mp4$/i, "").trim() || "商品视频成片";
     const file = new File([blob], title + ".mp4", { type: "video/mp4" });
@@ -141,5 +141,5 @@ export async function saveMix(blob: Blob, name: string, durationMs: number): Pro
         return { assetId, warning: localSavedRemotePendingMessage("成片已保存到本机素材库", error) };
     }
     assertCurrentUserSession(session);
-    return { assetId };
+    return { assetId, resourceId: resourceIdFromStorageKey(uploaded.storageKey) || undefined };
 }

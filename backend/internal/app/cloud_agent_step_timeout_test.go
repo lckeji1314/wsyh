@@ -243,10 +243,18 @@ func TestCloudAgentStepTimeoutRetriesThenFailsWithReadableReason(t *testing.T) {
 
 func failStepTask(t *testing.T, db *gorm.DB, taskID string) {
 	t.Helper()
+	repo := repository.New(db)
+	task, err := repo.TaskForUser("user", taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RefundBillingOrder(task.BillingOrderID, "模拟派发前即已超时"); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Model(&model.Task{}).Where("id = ?", taskID).Updates(map[string]any{
 		"status":                    model.TaskStatusFailed,
 		"error":                     cloudAgentStepTimeoutError + "，已中止这一步",
-		"execution_diagnostic_json": `{"code":"model_step_timeout"}`,
+		"execution_diagnostic_json": `{"code":"model_step_timeout","submissionOutcome":"not_submitted","retryClass":"correct_input"}`,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

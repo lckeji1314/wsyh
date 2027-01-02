@@ -87,19 +87,19 @@ func (r *Repository) SkillLibraryCategoryCounts(userID string, scope string) (ma
 		Count      int64  `gorm:"column:count"`
 	}
 	var rows []categoryCount
-	query := r.db.Table("skills").
-		Select("COALESCE(user_skill_states.library_category_id, '') AS library_category_id, COUNT(*) AS count").
-		Joins("LEFT JOIN user_skill_states ON user_skill_states.skill_id = skills.id AND user_skill_states.user_id = ?", userID).
-		Scopes(readableSkills)
+	var query *gorm.DB
 	switch scope {
 	case "mine":
-		query = query.Where("skills.owner_id = ? OR (user_skill_states.added = ? AND skills.is_private = ?)", userID, true, false)
+		query = r.installedAgentSkills(userID)
 	case "created":
-		query = query.Where("skills.owner_id = ?", userID)
+		query = r.db.Model(&model.Skill{}).Scopes(readableSkills).
+			Joins("LEFT JOIN user_skill_states ON user_skill_states.skill_id = skills.id AND user_skill_states.user_id = ?", userID).
+			Where("skills.owner_id = ?", userID)
 	default:
 		return nil, gorm.ErrInvalidData
 	}
-	if err := query.Group("user_skill_states.library_category_id").Scan(&rows).Error; err != nil {
+	if err := query.Select("COALESCE(user_skill_states.library_category_id, '') AS library_category_id, COUNT(*) AS count").
+		Group("user_skill_states.library_category_id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	counts := make(map[string]int64, len(rows))

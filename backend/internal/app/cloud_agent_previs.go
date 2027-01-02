@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"yingce/backend/internal/prompts"
@@ -36,6 +37,7 @@ func cloudAgentPrevisSceneRead(repo *repository.Repository, userID, canvasID str
 		ShotID            string   `json:"shotId"`
 		ObjectIDs         []string `json:"objectIds"`
 		IncludeTransforms bool     `json:"includeTransforms"` // Return exact position/rotation/fov for spatial planning
+		IncludeOptics     bool     `json:"includeOptics"`
 		Manual            string   `json:"manual"`
 		ModelQuery        *string  `json:"modelQuery"`
 	}
@@ -43,7 +45,7 @@ func cloudAgentPrevisSceneRead(repo *repository.Repository, userID, canvasID str
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if args.ModelQuery != nil {
-		if args.Manual != "" || args.SceneID != "" || args.ShotID != "" || len(args.ObjectIDs) > 0 || args.IncludeTransforms {
+		if args.Manual != "" || args.SceneID != "" || args.ShotID != "" || len(args.ObjectIDs) > 0 || args.IncludeTransforms || args.IncludeOptics {
 			return nil, BadAuthRequest("modelQuery 仅用于单独检索内置模型，请另行读取场景或手册")
 		}
 		if err := cloudAgentPrevisValidateText(*args.ModelQuery, "模型关键词", 80, true); err != nil {
@@ -132,6 +134,12 @@ func cloudAgentPrevisSceneRead(repo *repository.Repository, userID, canvasID str
 		objectIDs[id] = true
 	}
 	projection := projectPrevisScene(scene, args.ShotID, objectIDs)
+	if args.IncludeOptics {
+		if args.ShotID == "" {
+			return nil, BadAuthRequest("查询光学与关键帧请指定单个镜头")
+		}
+		projection["optics"] = projectAgentPrevisOptics(scene, args.ShotID)
+	}
 	if args.IncludeTransforms {
 		// Augment with full spatial data for layout planning: object positions, camera transforms, FOV
 		projection["spatialLayout"] = cloudAgentPrevisSpatialLayout(scene)
@@ -240,11 +248,13 @@ func cloudAgentPrevisSpatialLayout(scene map[string]any) map[string]any {
 
 func cloudAgentPrevisPreview(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (any, error) {
 	var args struct {
-		SceneID  string   `json:"sceneId"`
-		ShotID   string   `json:"shotId"`
-		Duration *float64 `json:"duration"`
-		FPS      *int     `json:"fps"`
-		Output   string   `json:"output"`
+		SubjectID string   `json:"subjectId"`
+		PartnerID string   `json:"partnerId"`
+		SceneID   string   `json:"sceneId"`
+		ShotID    string   `json:"shotId"`
+		Duration  *float64 `json:"duration"`
+		FPS       *int     `json:"fps"`
+		Output    string   `json:"output"`
 	}
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
@@ -255,8 +265,14 @@ func cloudAgentPrevisPreview(repo *repository.Repository, userID, canvasID strin
 	if err := validateCloudAgentID(args.ShotID, "导演镜头 ID", 80); err != nil {
 		return nil, err
 	}
-	if args.Output != "" && args.Output != "clay_video" {
-		return nil, BadAuthRequest("世界引擎预演 output 目前只支持 clay_video")
+	if args.Output == "" {
+		args.Output = "clay_video"
+	}
+	if args.Output != "clay_video" && args.Output != "beauty_video" && args.Output != "review" {
+		return nil, BadAuthRequest("世界引擎仅支持白模、普通预演或镜头几何检查")
+	}
+	if args.PartnerID != "" && (args.SubjectID == "" || args.PartnerID == args.SubjectID) {
+		return nil, BadAuthRequest("请指定两个不同的来源人物")
 	}
 	if args.Duration != nil && (*args.Duration < 0.1 || *args.Duration > 60) {
 		return nil, BadAuthRequest("世界引擎预演 duration 必须在0.1到60秒之间")
@@ -281,12 +297,20 @@ func cloudAgentPrevisPreview(repo *repository.Repository, userID, canvasID strin
 		return nil, BadAuthRequest("导演镜头不存在或不属于指定场景")
 	}
 	duration := numberValue(shot["duration"], 5)
-	if args.Duration != nil {
-		duration = *args.Duration
+	if args.Duration != nil && *args.Duration != duration || duration < 0.1 || duration > 60 {
+		return nil, BadAuthRequest("请先更新镜头时长，再按保存的时长预演")
 	}
 	fps := int(numberValue(shot["fps"], 24))
-	if args.FPS != nil {
-		fps = *args.FPS
+	if args.FPS != nil && *args.FPS != fps || fps < 1 || fps > 60 {
+		return nil, BadAuthRequest("请先更新镜头帧率，再按保存的帧率预演")
+	}
+	for _, id := range []string{args.SubjectID, args.PartnerID} {
+		if id != "" {
+			actor := cloudAgentPrevisFindByID(creationMaps(scene["objects"]), id)
+			if args.Output != "review" || actor == nil || !cloudAgentPrevisIsActorMap(actor) {
+				return nil, BadAuthRequest("检查主体必须为当前场景的演员")
+			}
+		}
 	}
 	requestID := strings.TrimSpace(call.ID)
 	if requestID == "" {
@@ -294,6 +318,7 @@ func cloudAgentPrevisPreview(repo *repository.Repository, userID, canvasID strin
 	}
 	return map[string]any{
 		"previewRequestId": requestID,
+		"candidateKey":     creationHash([]string{userID, canvasID, requestID, newID()})[:32],
 		"canvasId":         canvasID,
 		"sceneId":          args.SceneID,
 		"sceneTitle":       truncateRunes(stringValue(scene["title"]), 160),
@@ -301,11 +326,87 @@ func cloudAgentPrevisPreview(repo *repository.Repository, userID, canvasID strin
 		"shotName":         truncateRunes(stringValue(shot["name"]), 160),
 		"duration":         duration,
 		"fps":              fps,
-		"output":           "clay_video",
+		"status":           "requested",
+		"output":           args.Output,
+		"subjectId":        args.SubjectID,
+		"partnerId":        args.PartnerID,
 		"snapshotHash":     creationHash(scene),
+		"renderHash":       agentPrevisRenderHash(scene),
 		"execution":        "browser_previs_viewport",
-		"text":             "已请求世界引擎在浏览器视口录制白模预演；录制完成后会回写为画布视频节点。",
+		"text":             "请在浏览器打开对应世界引擎镜头。尚未核对输出，等待视口回执。",
 	}, nil
+}
+
+// The browser publishes only generated output references and its save time.
+// A change to anything else invalidates a capture in progress.
+func agentPrevisRenderHash(scene map[string]any) string {
+	doc := maps.Clone(scene)
+	delete(doc, "updatedAt")
+	shots := creationMaps(scene["shots"])
+	projected := make([]map[string]any, 0, len(shots))
+	for _, shot := range shots {
+		item := maps.Clone(shot)
+		delete(item, "previewNodeId")
+		delete(item, "composition")
+		projected = append(projected, item)
+	}
+	doc["shots"] = projected
+	return creationHash(doc)
+}
+
+func projectAgentPrevisOptics(scene map[string]any, shotID string) map[string]any {
+	shot, _ := findPrevisShot(scene, shotID)
+	id := stringValue(shot["cameraId"])
+	cam := cloudAgentPrevisFindByID(creationMaps(scene["cameras"]), id)
+	bound := []string{}
+	for _, candidate := range creationMaps(scene["shots"]) {
+		if stringValue(candidate["cameraId"]) == id {
+			bound = append(bound, stringValue(candidate["id"]))
+		}
+	}
+	result := map[string]any{"cameraId": id, "linkedShotIds": bound, "guide": "仅改一镜时请指定 shotId。共享机位另传新 cameraId 复制后只重绑该镜。camera_update.params 支持 sensor、focusSubjectId、focusAnchor、depthOfField、lensKey，关键帧 params.timeBezier 调整时间曲线。object_visibility 用 time 和 duration，object_replace_model 传 propId。几何检查用 previs_preview output=review，传 subjectId 与 partnerId 检查两人对话。"}
+	for _, key := range []string{"aperture", "focusDistance", "subjectHeightRatio"} {
+		if v, ok := cam[key].(float64); ok {
+			result[key] = v
+		}
+	}
+	for _, key := range []string{"guides", "depthOfField"} {
+		if v, ok := cam[key].(bool); ok {
+			result[key] = v
+		}
+	}
+	for _, key := range []string{"focusSubjectId", "focusAnchor"} {
+		if v, ok := cam[key].(string); ok {
+			result[key] = truncateRunes(v, 80)
+		}
+	}
+	if sensor, ok := cam["sensor"].(map[string]any); ok {
+		result["sensor"] = map[string]any{"width": numberValue(sensor["width"], 36), "height": numberValue(sensor["height"], 24), "fit": truncateRunes(stringValue(sensor["fit"]), 12)}
+	}
+	for _, key := range []string{"lensKeys", "keyframes"} {
+		keys := creationMaps(cam[key])
+		result[key+"Count"] = len(keys)
+		sample := []map[string]any{}
+		for _, k := range keys[:min(len(keys), 24)] {
+			out := map[string]any{"time": numberValue(k["time"], 0)}
+			if key == "keyframes" {
+				out["id"] = truncateRunes(stringValue(k["id"]), 120)
+				out["easing"] = truncateRunes(stringValue(k["easing"]), 16)
+				out["transform"] = projectPrevisTransform(k["transform"])
+				if k["target"] != nil {
+					out["target"] = projectPrevisVec3(k["target"])
+				}
+			}
+			for _, field := range []string{"focalLength", "aperture", "focusDistance"} {
+				if v, ok := k[field].(float64); ok {
+					out[field] = v
+				}
+			}
+			sample = append(sample, out)
+		}
+		result[key] = sample
+	}
+	return result
 }
 
 // cloudAgentPrevisShotAspectRatio 返回镜头画幅；未设置时与前端一致按 9:16 竖屏。
@@ -368,6 +469,9 @@ func projectPrevisScene(scene map[string]any, shotID string, objectIDs map[strin
 			"transform": projectPrevisTransform(object["transform"]),
 		}
 		cloudAgentPrevisProjectCatalogFields(entry, object)
+		if v, ok := object["visibleRange"].(map[string]any); ok {
+			entry["visibleRange"] = map[string]any{"start": numberValue(v["start"], 0), "end": numberValue(v["end"], 0)}
+		}
 		objects = append(objects, entry)
 	}
 	cameras := make([]map[string]any, 0)

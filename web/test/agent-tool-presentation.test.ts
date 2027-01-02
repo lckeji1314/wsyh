@@ -1,7 +1,52 @@
 import { describe, expect, it } from "bun:test";
-import { AGENT_TOOL_NAMES, agentToolCategory, agentToolCategoryLabel, agentToolErrorClassLabel, agentToolStatus, agentVisionFailureSummary, friendlyAgentToolSummary } from "@/lib/canvas/agent-tool-presentation";
+import {
+    AGENT_TOOL_NAMES,
+    agentToolCategory,
+    agentToolCategoryLabel,
+    agentToolErrorClassLabel,
+    agentToolStatus,
+    agentVisionFailureSummary,
+    friendlyAgentToolSummary,
+    agentToolRecoveryNote,
+    agentRecoveryReasonLabel,
+} from "@/lib/canvas/agent-tool-presentation";
 
 describe("Agent tool presentation", () => {
+    it("distinguishes professional reads and quality receipts from canvas mutation or final delivery", () => {
+        for (const name of ["persona_get_profile", "ecommerce_get_product", "ecommerce_get_delivery", "remake_get_analysis", "delivery_verify"]) {
+            expect(agentToolCategory(name)).toBe("read");
+            expect(friendlyAgentToolSummary(name, "", { eventType: "tool_completed" })).not.toContain("已交付");
+        }
+        expect(agentToolCategory("ecommerce_quality_check", { arguments: { mode: "status" } })).toBe("operate");
+        expect(agentToolCategoryLabel("ecommerce_quality_check", "operate")).toBe("商品检查");
+        expect(agentToolCategoryLabel("previs_apply_patch", "operate")).toBe("修改场景");
+        expect(agentToolCategoryLabel("bridge_cancel_job", "operate")).toBe("本地任务");
+        expect(friendlyAgentToolSummary("bridge_cancel_job", "", { eventType: "tool_completed" })).not.toContain("已取消");
+        expect(friendlyAgentToolSummary("ecommerce_quality_check", "", { eventType: "tool_completed" })).not.toContain("通过");
+    });
+
+    it("uses the server recovery classification and never offers repayment from historical messages", () => {
+        for (const reason of [
+            "network_interrupted",
+            "model_timeout",
+            "model_rate_limited",
+            "model_unavailable",
+            "invalid_arguments",
+            "tool_failed",
+            "resource_missing",
+            "version_conflict",
+            "approval_rejected",
+            "user_cancelled",
+            "insufficient_balance",
+            "submission_uncertain",
+        ])
+            expect(agentRecoveryReasonLabel(reason)).toBeTruthy();
+        const detail = { errorClass: "upstream_failure", recovery: { reason: "submission_uncertain", automatic: true } };
+        expect(agentToolErrorClassLabel(detail)).toBe("受理结果待核对");
+        expect(agentToolRecoveryNote(detail)).toContain("请勿重新提交");
+        expect(agentRecoveryReasonLabel("__proto__")).toBeUndefined();
+        expect(agentToolRecoveryNote({ result: detail })).toBeUndefined();
+    });
     it("distinguishes reading a drama shot from saving its revision", () => {
         expect(agentToolCategory("drama_shot_read")).toBe("read");
         expect(agentToolCategory("drama_shot_update")).toBe("operate");
@@ -72,8 +117,8 @@ describe("Agent tool presentation", () => {
         expect(category).toBe("other");
         expect(agentToolCategoryLabel(name, category)).toBe("其他操作");
         expect(agentToolCategoryLabel(name, category)).not.toContain("画布");
-        expect(friendlyAgentToolSummary(name, "工具执行成功", { eventType: "tool_completed" })).toBe(`已完成：${name}`);
-        expect(friendlyAgentToolSummary(name, "", undefined, true)).toBe(`准备执行 ${name}`);
+        expect(friendlyAgentToolSummary(name, "工具执行成功", { eventType: "tool_completed" })).toBe("操作已完成");
+        expect(friendlyAgentToolSummary(name, "", undefined, true)).toBe("准备执行操作");
         // 历史事件里的 skills_load 仍在只读档，不能落进写操作
         expect(agentToolCategory("skills_load")).toBe("read");
     });
@@ -88,8 +133,16 @@ describe("Agent tool presentation", () => {
             // 兜底句不能再是"操作已完成"这种既不说做了什么、又暗示写操作的旧文案
             expect(["操作已完成", "准备执行操作"]).not.toContain(summary);
         }
-        // 未登记的工具（上游将来新增）必须点名自己
-        expect(friendlyAgentToolSummary("canvas_brand_new_tool", "工具执行成功", { eventType: "tool_completed" })).toBe("已完成：canvas_brand_new_tool");
+        expect(friendlyAgentToolSummary("canvas_brand_new_tool", "工具执行成功", { eventType: "tool_completed" })).not.toContain("canvas_brand_new_tool");
+    });
+
+    it("separates script execution from the outcome of its business checks", () => {
+        const done = (status?: string) => friendlyAgentToolSummary("skill_script", "", { eventType: "tool_completed", result: { completed: true, status } });
+        expect(done("ok")).toBe("检查通过");
+        expect(done("warning")).toContain("注意事项");
+        expect(done("failed")).toBe("检查未通过");
+        expect(done()).toBe("技能已运行");
+        expect(friendlyAgentToolSummary("skill_script", "", { eventType: "tool_failed", result: { status: "error" } })).toBe("检查未能完成");
     });
 
     it("distinguishes media submission from a completed canvas result", () => {
@@ -104,14 +157,17 @@ describe("Agent tool presentation", () => {
         const text = "技能未在本轮启用，或参考文件未包含在固定快照中";
         const detail = { eventType: "tool_failed", skillName: "剧本撰写", path: "references/workflow.md" };
         expect(agentToolStatus("skill_read_file", text, detail)).toBe("failed");
-        expect(friendlyAgentToolSummary("skill_read_file", text, detail)).toBe("读取参考资料失败 · 剧本撰写 · references/workflow.md");
+        expect(friendlyAgentToolSummary("skill_read_file", text, detail)).toBe("读取参考资料失败 · 剧本撰写");
     });
     it("does not interpret successful content containing error words as failure", () => {
         const detail = { eventType: "tool_completed", skillName: "剧本撰写", path: "error-handling.md" };
         expect(agentToolStatus("skill_read_file", "错误处理资料", detail)).toBe("completed");
-        expect(friendlyAgentToolSummary("skill_read_file", "错误处理资料", detail)).toBe("已读取参考资料 · 剧本撰写 · error-handling.md");
+        expect(friendlyAgentToolSummary("skill_read_file", "错误处理资料", detail)).toBe("已读取参考资料 · 剧本撰写");
+        expect(friendlyAgentToolSummary("skill_read_file", "", { ...detail, skillName: undefined, skillId: "private_id" })).not.toContain("private_id");
     });
     it("distinguishes empty directories, populated directories and file reads", () => {
+        expect(friendlyAgentToolSummary("skill_read_file", "", { eventType: "tool_completed", result: { skillName: "镜头", fileCount: 4 } })).toBe("镜头 · 可读参考文件 4 个");
+        expect(friendlyAgentToolSummary("skill_read_file", "", { eventType: "tool_completed", result: { fileCount: 0 } })).toContain("无可读参考文件");
         for (const path of ["", undefined]) {
             const detail = { eventType: "tool_completed", skillName: "剧本撰写", path, result: { files: [] as string[] } };
             expect(friendlyAgentToolSummary("skill_read_file", "工具执行成功", detail)).toContain("无可读参考文件");

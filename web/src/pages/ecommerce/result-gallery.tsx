@@ -20,6 +20,7 @@ import { commerceCanvasAspect } from "./canvas-layout";
 import { CommerceGeneratingArtwork, CommerceResultImage } from "./result-image";
 import { commerceCopyHasDirections } from "./consumer-copy";
 import { commerceProductReferenceIssue } from "./model-context";
+import { MediaTools } from "@/components/creative-tools/media-tools";
 import { RegionEditor, type RegionEditInput, type RegionEditHandle, type RegionSelection } from "./region-edit";
 
 const pendingImageTools = [
@@ -90,6 +91,7 @@ export function SingleImageEditor({
     onGenerate,
     originalResourceId,
     onSaveCopy,
+    tools,
     initialRequest = "",
 }: {
     inModal?: boolean;
@@ -101,6 +103,7 @@ export function SingleImageEditor({
     onGenerate: RegenerateArtwork;
     originalResourceId?: string;
     onSaveCopy?: (image: EcommercePlanImage, copy: string) => Promise<void>;
+    tools?: { projectId: string; revision: number; disabled: boolean; verify: () => Promise<void> };
     initialRequest?: string;
 }) {
     const canEditCopy = Boolean(onSaveCopy && image.taskId && commerceImageAllowsText(draft, image));
@@ -109,7 +112,10 @@ export function SingleImageEditor({
     const [selection, setSelection] = useState<RegionSelection>({ count: 0, hasBrush: false });
     const [copy, setCopy] = useState(image.copy || "");
     const [edited, setEdited] = useState(image);
-    const [request, setRequest] = useState(initialRequest);
+    const [generalRequest, setGeneralRequest] = useState(initialRequest);
+    const [regionRequest, setRegionRequest] = useState("");
+    const request = mode === "region" ? regionRequest : generalRequest;
+    const setRequest = mode === "region" ? setRegionRequest : setGeneralRequest;
     const [preserve, setPreserve] = useState(preserveOptions);
     const peopleMode = commercePeopleMode(draft, image.imageType);
     const [cost, setCost] = useState<number>();
@@ -162,7 +168,9 @@ export function SingleImageEditor({
             } else {
                 if (unavailable || cost == null || !request.trim()) return;
                 if (local && (!region.current || !selection.count)) throw new Error("请先框选或涂抹修改位置");
-                const options = local ? { region: await region.current!.prepare() } : undefined;
+                if (tools?.disabled) throw new Error("作品暂不可编辑，请稍后重试");
+                if (reference) await tools?.verify();
+                const options = local ? { region: await region.current!.prepare(request) } : undefined;
                 await onGenerate(next, reference, request.trim(), cost, options);
             }
             onClose();
@@ -191,6 +199,8 @@ export function SingleImageEditor({
                     value={mode}
                     disabled={busy}
                     onChange={(value) => {
+                        if (value === mode) return;
+                        setRegionRequest("");
                         setMode(value);
                         setSelection({ count: 0, hasBrush: false });
                     }}
@@ -220,9 +230,23 @@ export function SingleImageEditor({
             ) : (
                 <>
                     {local && reference ? (
-                        <RegionEditor key={reference} ref={region} resourceId={reference} annotated={annotated} busy={busy} onSelection={setSelection} />
+                        <RegionEditor key={reference} ref={region} onPromptChange={setRegionRequest} resourceId={reference} annotated={annotated} busy={busy} onSelection={setSelection} />
                     ) : (
                         <p>{reference ? "将原作品作为第一张参考图，尽量保持未指定修改的部分。生成结果可能与原图有差异。" : "根据商品资料、原方案和修改要求生成新版本，不引用当前成图。"}</p>
+                    )}
+                    {mode === "edit" && tools && reference && imageModels.length > 0 && (
+                        <MediaTools
+                            allowText={canEditCopy}
+                            key={tools.revision}
+                            page="ecommerce"
+                            kind="image"
+                            projectId={tools.projectId}
+                            resourceId={reference}
+                            skuId={image.skuId}
+                            disabled={busy || tools.disabled || !!unavailable}
+                            verify={tools.verify}
+                            onPrompt={(value) => setGeneralRequest((previous) => [previous.trim(), value].filter(Boolean).join("\n"))}
+                        />
                     )}
                     {inModal && (
                         <div className="ecs-edit-shortcuts" role="group" aria-label="快速修改">

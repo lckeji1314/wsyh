@@ -35,7 +35,7 @@ export function CanvasWorkspaceActions({ tab, title, actions, nodes, onProjectAs
         ? []
         : nodes.filter((node) => {
               if (shots) return !!node.metadata?.previsSceneId;
-              if (!node.metadata?.content) return false;
+              if (!node.metadata?.content && !node.metadata?.storageKey) return false;
               return node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Audio;
           });
     return (

@@ -9,6 +9,7 @@ import (
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/canvas/capability"
 	"yingce/backend/internal/canvas/document"
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
@@ -137,6 +138,8 @@ type cloudAgentCanvasStateRequest struct {
 	includeRelated   bool
 	storyboardOffset int
 	connectionOffset int
+	nodeByID         map[string]map[string]any
+	pageTasks        map[string]*model.Task
 }
 
 func (req cloudAgentCanvasStateRequest) validate() error {
@@ -167,6 +170,7 @@ func cloudAgentCanvasStateSelected(req cloudAgentCanvasStateRequest) (any, error
 	}
 	selected, selectionTruncated := cloudAgentCanvasSelectSubgraph(req.doc, all, nodeByID, req.focusNodeIDs, focus, req.depth, req.includeRelated)
 	selectedMode := len(focus) > 0
+	req.nodeByID = nodeByID
 	candidateNodes := cloudAgentCanvasStateCandidates(all, req.ids, wanted, focus, selected)
 	limit := 160
 	if len(req.ids) > 0 || len(focus) > 0 {
@@ -275,6 +279,28 @@ func cloudAgentCanvasStateCandidates(all []map[string]any, ids []string, wanted,
 	return candidateNodes
 }
 
+func agentCanvasNodeTaskID(node map[string]any) string {
+	meta, _ := node["metadata"].(map[string]any)
+	return firstNonEmpty(stringValue(meta["taskId"]), stringValue(meta["generationTaskId"]))
+}
+
+// Only the visible page contributes IDs. Do not retain task inputs or
+// diagnostics in a global or cross-turn cache.
+func agentCanvasPageTasks(req cloudAgentCanvasStateRequest, nodes []map[string]any) (map[string]*model.Task, error) {
+	if req.repo == nil || req.userID == "" || req.canvasID == "" {
+		return nil, nil
+	}
+	var ids []string
+	for _, node := range nodes {
+		if id := agentCanvasNodeTaskID(node); id != "" {
+			if desc, ok := cloudAgentNodeCapabilityForNode(node); ok && desc.GenerationMode != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return req.repo.TasksForUserIDs(req.userID, ids)
+}
+
 func cloudAgentCanvasStatePage(req cloudAgentCanvasStateRequest, candidateNodes []map[string]any, focus map[string]bool, limit int) ([]any, map[string]bool, int, int, error) {
 	nodes := []any{}
 	included := map[string]bool{}
@@ -288,6 +314,13 @@ func cloudAgentCanvasStatePage(req cloudAgentCanvasStateRequest, candidateNodes 
 		if len(req.ids) == 0 && len(focus) == 0 && len(nodes) == 40 {
 			next = candidateIndex
 			break
+		}
+		if (candidateIndex-req.offset)%40 == 0 {
+			var err error
+			req.pageTasks, err = agentCanvasPageTasks(req, candidateNodes[candidateIndex:min(candidateIndex+40, len(candidateNodes))])
+			if err != nil {
+				return nil, nil, 0, 0, err
+			}
 		}
 		precise := len(req.ids) > 0 || focus[id]
 		item, unsupported, err := cloudAgentCanvasNodeItem(req, node, precise, limit)
@@ -321,6 +354,15 @@ func cloudAgentCanvasNodeItem(req cloudAgentCanvasStateRequest, node map[string]
 	meta, _ := node["metadata"].(map[string]any)
 	item := map[string]any{"id": id, "type": stringValue(node["type"])}
 	cloudAgentProjectNodeSummary(node, meta, item)
+	if agentTargetLocked(node) {
+		item["locked"] = true
+	}
+	if parent := stringField(node, "parentId"); parent != "" {
+		item["grouped"] = true
+		if req.nodeByID[parent] != nil {
+			item["parentId"] = parent
+		}
+	}
 	descriptor, known := cloudAgentNodeCapabilityForNode(node)
 	if !known {
 		// Read visibility is not permission to mutate or use a node as a media reference.
@@ -418,15 +460,12 @@ func cloudAgentAttachGenerationState(item map[string]any, req cloudAgentCanvasSt
 	if reason, issue := cloudAgentMediaTargetIssue(node, descriptor.Type); reason != "" {
 		generation["submitBlockedReason"], generation["submitBlockedIssue"] = reason, issue
 	}
-	taskID := stringValue(meta["taskId"])
-	if taskID == "" {
-		taskID = stringValue(meta["generationTaskId"])
-	}
+	taskID := agentCanvasNodeTaskID(node)
 	if taskID != "" {
 		// Do not infer success/failure from stale canvas metadata.
 		generation["taskStatus"] = "unavailable"
-		task, err := req.repo.TaskForUser(req.userID, taskID)
-		if err == nil && task.ProjectID == req.canvasID {
+		task := req.pageTasks[taskID]
+		if task != nil && task.UserID == req.userID && task.ProjectID == req.canvasID {
 			if precise || task.Status != "succeeded" {
 				for key, value := range cloudAgentTaskDiagnostic(req.repo, task) {
 					generation[key] = value

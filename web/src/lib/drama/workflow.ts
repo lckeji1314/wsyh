@@ -65,7 +65,7 @@ function fallbackAction(summary: DramaSummaryResponse): DramaNextAction {
     if (rewriteReview) return { ...base, action: "review", reason: "本集重写稿已就绪，等待确认。", requiresConfirmation: true, nextEpisodeId: rewriteReview.id, nextEpisodeNumber: rewriteReview.number };
     if (held.length) return { ...base, action: "release_media", reason: "本集的媒体生成需要你放行。", requiresConfirmation: true, nextEpisodeId: held[0].id, nextEpisodeNumber: held[0].number };
     const ready = episodes.find((episode) => episode.stage === "render");
-    if (ready) return { ...base, action: "edit_final", reason: "段视频已就绪，可在本机剪辑并保存本集成片", nextEpisodeId: ready.id, nextEpisodeNumber: ready.number };
+    if (ready) return { ...base, action: "edit_final", reason: "段视频已就绪，可查看后台合成进度或在本机精剪", nextEpisodeId: ready.id, nextEpisodeNumber: ready.number };
     if (production.status === "completed") return { ...base, action: "complete", reason: "全部集已完成。" };
     return { ...base, action: "wait", reason: jobCounts.running || jobCounts.queued ? "队列中的任务完成后会自动继续。" : "等待下一轮调度。" };
 }
@@ -76,7 +76,7 @@ const phases = {
     blocked: ["blocked", "需要处理"],
     retry_failed: ["blocked", "需要处理"],
     review: ["review", "等待确认"],
-    edit_final: ["final", "待本机合成"],
+    edit_final: ["final", "待合成"],
     release_media: ["media", "等待放行"],
     complete: ["final", "全部完成"],
 } as const;

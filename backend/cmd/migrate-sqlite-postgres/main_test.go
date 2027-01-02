@@ -144,6 +144,51 @@ func migrationTestDatabases(t *testing.T, driver string) (source, target *gorm.D
 	return source, target
 }
 
+func TestCloudAgentRunnerMigrationDropsOnlyTransientOwnership(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			source, target := migrationTestDatabases(t, driver)
+			for _, db := range []*gorm.DB{source, target} {
+				if err := db.AutoMigrate(&model.CloudAgentExecution{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := model.CloudAgentExecution{
+				ID: "run", UserID: "owner", Status: "running", Revision: 17,
+				RunnerToken: "source-runner", RunnerExpiresAt: 123456789,
+				MemoryScope: "scope", ActiveTaskID: "queued-task", StateJSON: `{"step":4}`,
+			}
+			if err := source.Create(&run).Error; err != nil {
+				t.Fatal(err)
+			}
+			migration := migrateTable[model.CloudAgentExecution]("cloud_agent_executions")
+			for _, write := range []bool{true, false} {
+				if n, err := migration.run(source, target, write); err != nil || n != 1 {
+					t.Fatalf("copy=%t count=%d err=%v", write, n, err)
+				}
+			}
+			var from, to model.CloudAgentExecution
+			if err := source.First(&from, "id = ?", run.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := target.First(&to, "id = ?", run.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if from.RunnerToken != run.RunnerToken || from.RunnerExpiresAt != run.RunnerExpiresAt ||
+				to.RunnerToken != "" || to.RunnerExpiresAt != 0 || to.ActiveTaskID != run.ActiveTaskID ||
+				to.MemoryScope != run.MemoryScope || to.StateJSON != run.StateJSON || to.Revision != run.Revision {
+				t.Fatal("unexpected runner lease or modified checkpoint")
+			}
+			if err := target.Model(&to).UpdateColumn("runner_token", "other-owner").Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := migration.run(source, target, false); err == nil {
+				t.Fatal("verification ignored a changed target")
+			}
+		})
+	}
+}
+
 func TestMediaParseLogMigration(t *testing.T) {
 	for _, driver := range []string{"sqlite", "postgres"} {
 		t.Run(driver, func(t *testing.T) {

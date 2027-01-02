@@ -8,6 +8,13 @@ on:
         required: false
         default: ""
         type: string
+      agent_sdk_bundle:
+        description: "为后端和独立 Agent 打包并验证 SDK（0 保留原始入口）"
+        type: choice
+        default: "1"
+        options:
+          - "1"
+          - "0"
 
 permissions:
   contents: read
@@ -144,6 +151,7 @@ jobs:
             BUILD_VERSION=${{ steps.metadata.outputs.version }}
             BUILD_COMMIT=${{ github.sha }}
             BUILD_TIME=${{ steps.metadata.outputs.build_time }}
+            ${{ matrix.component != 'web' && (inputs.agent_sdk_bundle == '0' && 'YINGCE_AGENT_BUILD_SDK_BUNDLE=0' || 'YINGCE_AGENT_BUILD_SDK_BUNDLE=1') || '' }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}

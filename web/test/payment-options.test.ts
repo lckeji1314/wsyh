@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { estimatePaymentCharge, parsePaymentRateMicros, paymentOptionsFromProviders } from "@/lib/payment-options";
 import type { PaymentProvider } from "@/services/api/payments";
-import { topupBadgeForeground, topupGrantParts, topupPromotion } from "@/lib/topup-product";
+import { topupGrantParts, topupPromotion } from "@/lib/topup-product";
 import { paymentOrderGrantLabel } from "@/lib/payment-order-grant";
 import { createPaymentOrder } from "@/services/api/payments";
 import { apiClient, ApiError } from "@/services/api/request";
@@ -41,17 +41,12 @@ describe("topup offer presentation", () => {
     });
 
     test("promotions require a real higher reference price and never exaggerate the percentage", () => {
-        expect(topupPromotion({ amountFen: 750, referenceAmountFen: 1000, promotionDisplay: "amount" })).toEqual({ referenceAmountFen: 1000, savingsAmountFen: 250, discountPercent: 25, payRatioTenths: 7.5 });
-        expect(topupPromotion({ amountFen: 200, referenceAmountFen: 300, promotionDisplay: "discount" })?.discountPercent).toBe(33.3);
-        expect(topupPromotion({ amountFen: 750, referenceAmountFen: 1000, promotionDisplay: "none" })).toBeNull();
-        expect(topupPromotion({ amountFen: 1000, referenceAmountFen: 750, promotionDisplay: "discount" })).toBeNull();
-        expect(topupPromotion({ amountFen: 9999, referenceAmountFen: 10000, promotionDisplay: "discount" })).toBeNull();
-    });
-
-    test("badge colors choose readable black or white text and reject alpha", () => {
-        for (const color of ["#FFFFFF", "#FFFFCC", "#ff6600"]) expect(topupBadgeForeground(color)).toBe("#000000");
-        for (const color of ["#000000", "#123456"]) expect(topupBadgeForeground(color)).toBe("#FFFFFF");
-        for (const color of ["", "red", "#FFF", "#12345678", "#12GG56"]) expect(topupBadgeForeground(color)).toBeNull();
+        expect(topupPromotion({ amountFen: 750, referenceAmountFen: 1000 })).toEqual({ referenceAmountFen: 1000, savingsAmountFen: 250, discountPercent: 25, payRatioTenths: 7.5 });
+        expect(topupPromotion({ amountFen: 200, referenceAmountFen: 300 })?.discountPercent).toBe(33.3);
+        expect(topupPromotion({ amountFen: 750 })).toBeNull();
+        expect(topupPromotion({ amountFen: 750, referenceAmountFen: 750 })).toBeNull();
+        expect(topupPromotion({ amountFen: 1000, referenceAmountFen: 750 })).toBeNull();
+        expect(topupPromotion({ amountFen: 9999, referenceAmountFen: 10000 })).toMatchObject({ savingsAmountFen: 1, discountPercent: 0 });
     });
 
     test("checkout sends the confirmed product revision and exposes a changed-product conflict", async () => {
@@ -71,7 +66,7 @@ describe("topup offer presentation", () => {
                     expect(error.reason).toBe("payment_product_changed");
                 },
             );
-            expect(captured).toMatchObject({ method: "post", url: "/payments/orders", data: { productId: "offer", productRevision: 7, idempotencyKey: "same-attempt" } });
+            expect(captured).toMatchObject({ method: "post", url: "/payments/orders", data: { productId: "offer", productRevision: 7, providerId: "epay", method: "alipay", idempotencyKey: "same-attempt" } });
         } finally {
             apiClient.request = original;
         }

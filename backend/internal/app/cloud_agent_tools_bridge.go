@@ -31,14 +31,12 @@ func cloudAgentHandleBridgeListDevices(_ *repository.Repository, userID string, 
 	}
 	compact := make([]map[string]any, 0, len(devices))
 	for _, d := range devices {
-		shellMode := bridge.ShellModeOff
 		mcpCount := 0
 		var gpuName string
 		var gpuVRAM int64
 		var adapters []string
 		var jianyingOK bool
 		if d.Capabilities != nil {
-			shellMode = d.Capabilities.TrustProfile.Shell.Mode
 			gpuName = d.Capabilities.Probe.GPUName
 			gpuVRAM = d.Capabilities.Probe.GPUVRAMMB
 			adapters = d.Capabilities.Probe.Adapters
@@ -66,7 +64,7 @@ func cloudAgentHandleBridgeListDevices(_ *repository.Repository, userID string, 
 			"gpuVramMb":              gpuVRAM,
 			"jianyingDraftsDetected": jianyingOK,
 			"adapters":               adapters,
-			"shellMode":              shellMode,
+			"shellMode":              bridge.ShellModeOff,
 			"whitelistedMCPTool":     mcpCount,
 			"grantRevision":          d.GrantRevision,
 			"capabilityRevision":     d.CapabilityRevision,
@@ -98,6 +96,8 @@ func cloudAgentHandleBridgeListCapabilities(_ *repository.Repository, userID str
 	snap := dev.Capabilities
 	// Progressive disclosure: device overview -> server tool names -> single tool schema.
 	if args.ServerAlias == "" {
+		profile := snap.TrustProfile
+		profile.Shell = bridge.ShellCapabilitySummary{Mode: bridge.ShellModeOff}
 		servers := make([]map[string]any, 0, len(snap.MCPServers))
 		for _, srv := range snap.MCPServers {
 			servers = append(servers, map[string]any{
@@ -114,7 +114,7 @@ func cloudAgentHandleBridgeListCapabilities(_ *repository.Repository, userID str
 			"capabilityRevision": dev.CapabilityRevision,
 			"grantRevision":      dev.GrantRevision,
 			"probe":              snap.Probe,
-			"trustProfile":       snap.TrustProfile,
+			"trustProfile":       profile,
 			"mcpServers":         servers,
 			"untrustedData":      true,
 		}, nil
@@ -156,6 +156,9 @@ func cloudAgentPreviewBridgeSubmitJob(repo *repository.Repository, userID, _ str
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
 		return cloudAgentApprovalPreview{}, err
 	}
+	if agentShellCommand(args.Command) {
+		return cloudAgentApprovalPreview{}, Forbidden("已暂停助手命令执行")
+	}
 	if !bridge.IsAllowedCommand(args.Command) {
 		return cloudAgentApprovalPreview{}, BadAuthRequest("不支持的本地执行命令")
 	}
@@ -172,7 +175,7 @@ func cloudAgentPreviewBridgeSubmitJob(repo *repository.Repository, userID, _ str
 		fmt.Sprintf("目标设备：%s (%s/%s)", dev.Name, dev.Platform, dev.Arch),
 		fmt.Sprintf("命令类型：%s · 超时上限：%d 秒", args.Command, timeout),
 		"授权说明：若在设备本地信任范围内，批准后直接执行；若越界将推送本机弹窗等待二次提权确认。",
-		"安全边界：Shell / 第三方本地 MCP 以当前系统用户权限运行（非完全容器沙箱）。",
+		"第三方本地 MCP 以当前系统用户权限运行，请核对操作范围。",
 	}
 	return cloudAgentApprovalPreview{
 		Kind:        "bridge",
@@ -182,13 +185,16 @@ func cloudAgentPreviewBridgeSubmitJob(repo *repository.Repository, userID, _ str
 	}, nil
 }
 
-func cloudAgentHandleBridgeSubmitJob(_ *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
+func cloudAgentHandleBridgeSubmitJob(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
 	if !cloudAgentBridgeCallApproved(state, call) {
 		return nil, Forbidden("本地设备操作必须先取得本次调用的明确审批")
 	}
 	var args BridgeJobCreateRequest
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
+	}
+	if agentShellCommand(args.Command) {
+		return nil, Forbidden("已暂停助手命令执行")
 	}
 	args.AgentRunID = state.RuntimeRunID
 	args.CanvasID = state.Request.CanvasID
@@ -197,7 +203,7 @@ func cloudAgentHandleBridgeSubmitJob(_ *repository.Repository, userID string, st
 	if svc == nil {
 		return nil, BadAuthRequest("本地连接服务不可用")
 	}
-	job, err := svc.CreateBridgeJob(userID, args)
+	job, err := svc.createBridgeJob(svc.cloudAgentToolWriteRepo(repo, state), userID, args)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +260,7 @@ func cloudAgentPreviewBridgeCancelJob(repo *repository.Repository, userID, _ str
 	}, nil
 }
 
-func cloudAgentHandleBridgeCancelJob(_ *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
+func cloudAgentHandleBridgeCancelJob(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
 	if !cloudAgentBridgeCallApproved(state, call) {
 		return nil, Forbidden("取消本地任务需要明确确认")
 	}
@@ -269,5 +275,5 @@ func cloudAgentHandleBridgeCancelJob(_ *repository.Repository, userID string, st
 	if svc == nil {
 		return nil, BadAuthRequest("本地连接服务不可用")
 	}
-	return svc.CancelBridgeJob(userID, strings.TrimSpace(args.JobID), args.Reason)
+	return svc.cancelBridgeJob(svc.cloudAgentToolWriteRepo(repo, state), userID, strings.TrimSpace(args.JobID), args.Reason, state.RuntimeRunID)
 }

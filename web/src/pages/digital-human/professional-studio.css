@@ -1,0 +1,185 @@
+.dh-pro {
+    /* AppDrawer 挂在页面外，媒体槽沿用导演台的语义色。 */
+    --dh-ink: var(--user-ink);
+    --dh-muted: var(--user-ink-muted);
+    --dh-border: var(--user-border);
+    --dh-well: var(--user-surface-muted);
+    --dh-sheet: var(--user-surface);
+}
+
+.dh-pro,
+.dh-pro-edit,
+.dh-pro-field,
+.dh-pro-pair > label {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 8px;
+}
+
+.dh-pro,
+.dh-pro-edit {
+    gap: 16px;
+    color: var(--user-ink);
+    font-size: var(--fs-body);
+}
+
+.dh-pro-import {
+    padding-block: 6px 12px;
+    border-bottom: 1px solid var(--user-border);
+}
+
+.dh-pro-import > summary {
+    cursor: pointer;
+    font-weight: 500;
+}
+
+.dh-pro-import[open] > summary,
+.dh-pro-import .ant-input {
+    margin-bottom: 10px;
+}
+
+.dh-pro-actions,
+.dh-pro-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.dh-pro-actions > span:first-child,
+.dh-pro-footer > span {
+    margin-inline-end: auto;
+}
+
+.dh-pro-footer > span,
+.dh-pro-note {
+    margin-block: 0;
+    color: var(--user-ink-muted);
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.dh-pro-desk {
+    display: grid;
+    grid-template-columns: minmax(146px, 28%) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+}
+
+.dh-pro-desk nav {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-height: 62dvh;
+    padding: 3px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.dh-pro-desk nav button {
+    display: grid;
+    text-align: start;
+    flex-shrink: 0;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    padding: 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.dh-pro-desk nav button:hover {
+    background: var(--user-surface-hover);
+}
+
+.dh-pro-desk nav button[aria-current="true"] {
+    background: var(--user-surface-muted);
+    border-color: var(--user-border-strong);
+}
+
+.dh-pro-desk nav button:focus-visible,
+.dh-pro-import summary:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 1px;
+}
+
+.dh-pro-desk nav span,
+.dh-pro-desk nav strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+}
+
+.dh-pro-desk nav span {
+    color: var(--user-ink-muted);
+    font-size: 12px;
+}
+
+.dh-pro-desk nav button[aria-current="true"] span {
+    color: var(--user-ink);
+}
+
+.dh-pro-pair {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dh-pro-pair .ant-input-number {
+    width: 100%;
+}
+
+.dh-pro-edit {
+    border-inline-start: 1px solid var(--user-border);
+    padding-inline-start: 18px;
+}
+
+.dh-pro-edit .ant-select,
+.dh-pro-edit .ant-input,
+.dh-pro-edit .ant-input-number {
+    min-width: 0;
+}
+
+.dh-narration-continue,
+.dh-narration-continue > .dh-continue-audio {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.dh-narration-continue .dh-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.dh-narration-continue:has(.dh-continue-audio[open]),
+.dh-narration-continue > .dh-continue-audio[open] {
+    flex-basis: 100%;
+    width: 100%;
+}
+
+@media (max-width: 640px) {
+    .dh-pro-desk {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+    }
+
+    .dh-pro-desk nav {
+        max-height: none;
+        flex-direction: row;
+        overflow-x: auto;
+    }
+
+    .dh-pro-desk nav button {
+        width: 140px;
+    }
+
+    .dh-pro-edit {
+        padding-inline-start: 0;
+        border-inline-start: 0;
+    }
+}

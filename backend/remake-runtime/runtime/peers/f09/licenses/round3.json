@@ -1,0 +1,94 @@
+{
+  "openmotion": {
+    "repo": "nexu-io/openmotion",
+    "commit": "7390abc9237e80bf1846d5975f00a532c5c5466c",
+    "file": "library/design/skills/ui-animation/scripts/fit_curves.py",
+    "lines": [
+      [
+        77,
+        92
+      ]
+    ],
+    "files": {
+      "library/design/skills/ui-animation/scripts/fit_curves.py": {
+        "blob": "be38db869a9129d7d839c08104783a7f9d82c6f1",
+        "sha256": "126f944b640b395da13d20d2c2861c4fcc79254e0bce5201b2d545b7d02474f1"
+      },
+      "LICENSE": {
+        "blob": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      "library/design/skills/ui-animation/LICENSE": {
+        "blob": "c5a1d56c6d623c72d077f8aab56b31d7dc371cbb",
+        "sha256": "81ac64b19ea7ae7f9a8d197705df58f48ffca02c74fca13e565dedf4f7595b46"
+      },
+      "library/design/skills/ui-animation/SOURCES.md": {
+        "blob": "114594769f016e4113d82c514580d13595e67e3d",
+        "sha256": "d23005a7bd84a1386f68acc6941d0daa5ee786be823bb348e4c110e5c522da95"
+      },
+      "library/design/NOTICE.md": {
+        "blob": "406ba6fd49cf2416fb6dd40530c713ef74072e49",
+        "sha256": "b9114162590ee1c1cddbd6f6e575730eae8ee3e1a0f3c098d003d5114771eef7"
+      },
+      "library/design/LICENSE-open-design": {
+        "blob": "eb79c35bd865477e525b18e56f35d56fbe0f7110",
+        "sha256": "9d95806a26532623360eb84bb17d298f394b55ef73fb4c0796d99b4319b2b0da"
+      }
+    },
+    "excerpt_sha256": "ae29e448dad6524680ff4e3eeceb29a1ae8b399e8db06b9644aade7d952d8815"
+  },
+  "hyperframes": {
+    "repo": "heygen-com/hyperframes",
+    "commit": "43b724697ae11ba6959942b23bfd9c26a68c6a22",
+    "file": "packages/cli/src/measure/layer.ts",
+    "lines": [
+      [
+        9,
+        13
+      ],
+      [
+        67,
+        72
+      ],
+      [
+        106,
+        115
+      ]
+    ],
+    "files": {
+      "packages/cli/src/measure/layer.ts": {
+        "blob": "ccc063f57c1efa700db30300f120601822a93337",
+        "sha256": "8592ecdc89e33ffd36e4da8aaa3c07656bb5d0473270f546f82d134b4cf2e633"
+      },
+      "LICENSE": {
+        "blob": "ae06b37e1c5116ccfaa615ac25ec1aabf5658d8c",
+        "sha256": "4259155fb06f127687ee7b0a8a3682d45132db0f2da26cbc0b7a2d1e796436b8"
+      }
+    },
+    "metadata_only": {
+      "commit": "a8332860c396e9224d42b7ea2a9cc8f42918c961",
+      "blob": "ccc063f57c1efa700db30300f120601822a93337"
+    }
+  },
+  "ultrafast": {
+    "repo": "ultrafastmov/ultrafast",
+    "commit": "c9a6fce7ba3daee1620050520662982683e16e72",
+    "file": "crates/ultrafast-recon/src/lib.rs",
+    "lines": [
+      [
+        720,
+        745
+      ]
+    ],
+    "files": {
+      "crates/ultrafast-recon/src/lib.rs": {
+        "blob": "1648192a4fc63d4900531015e69e9457218f9532",
+        "sha256": "6fecd1f22564ad92134b7d9e274a38cdddaa0a7529b378a6b7ed066f9c957caa"
+      },
+      "LICENSE-MIT": {
+        "blob": "7867558f295cbf4b27f6333f8551cd5cd3ed3a3a",
+        "sha256": "a493b1976649090796f2b5ddf16e522d755c3a663ac4900be445fd481e87f378"
+      }
+    }
+  }
+}

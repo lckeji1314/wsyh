@@ -67,6 +67,46 @@ func agentPermissionsDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+func TestAgentPermissionsRespectFrozenTargets(t *testing.T) {
+	db := agentPermissionsDB(t)
+	s := &Service{repo: repository.New(db)}
+	canvas := model.CanvasProject{ID: "selected", UserID: "owner", Revision: 1,
+		PayloadJSON: `{"nodes":[{"id":"n","type":"text","position":{"x":1,"y":2},"width":10,"height":10}],"connections":[]}`}
+	if err := db.Create(&canvas).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		mode, permission string
+		region, edit     bool
+	}{
+		{"analyze", "auto", true, false},
+		{"edit", "read_only", false, false},
+		{"edit", "auto", false, true},
+		{"edit", "request_approval", true, true},
+	} {
+		req := CloudAgentRequest{CanvasID: canvas.ID, PermissionMode: tc.permission, ContextScope: []string{"canvas"},
+			TargetScope: &CloudAgentTargetScope{Kind: "nodes", Mode: tc.mode, NodeIDs: []string{"n"}, CanvasRevision: 1}}
+		if tc.region {
+			req.TargetScope.Kind = "region"
+			req.TargetScope.Rect = &CloudAgentTargetRect{Width: 16, Height: 16}
+		}
+		if err := s.freezeAgentTarget("owner", &req, &canvas); err != nil {
+			t.Fatal(err)
+		}
+		view := s.buildPermissionsConfig("owner", req)
+		if view["canReadCanvas"] != true || view["canWriteCanvas"] != tc.edit ||
+			view["canMoveNodes"] != tc.edit || view["canManageRelations"] != tc.edit ||
+			view["canDeleteNodes"] != tc.edit || view["canCreateNodes"] != (tc.region && tc.edit) {
+			t.Fatalf("incorrect scoped Pi projection for %+v: %+v", tc, view)
+		}
+		req.TargetScope.Digest = "stale"
+		view = s.buildPermissionsConfig("owner", req)
+		if view["canReadCanvas"] != false || view["canWriteCanvas"] != false || view["canDeleteNodes"] != false {
+			t.Fatalf("stale target retained a grant: %+v", view)
+		}
+	}
+}
+
 func TestAgentPermissionsUseCanvasProjects(t *testing.T) {
 	db := agentPermissionsDB(t)
 	s := &Service{repo: repository.New(db)}

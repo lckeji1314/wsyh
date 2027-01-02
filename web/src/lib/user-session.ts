@@ -332,6 +332,7 @@ export function projectLogicalCapability(spec: CapabilitySpec, defaults: Record<
             );
     }
     if (spec.capability === "video" && projected.video) {
+        if (spec.combinations?.length) projected.video.combinations = spec.combinations;
         projected.video.references.minImages = spec.inputs?.image?.min ?? 0;
         projected.video.references.maxImages = spec.inputs?.image?.max ?? 0;
         projected.video.references.maxVideos = spec.inputs?.video?.max ?? 0;
@@ -344,7 +345,7 @@ export function projectLogicalCapability(spec: CapabilitySpec, defaults: Record<
         projected.video.ratios = stringValues(spec.options?.size || spec.options?.aspectRatio);
         projected.video.defaultRatio = concreteDefault(defaults.size, projected.video.ratios, "");
         projected.video.resolutions = stringValues(spec.options?.vquality || spec.options?.resolution);
-        projected.video.defaultResolution = String(defaults.vquality ?? projected.video.resolutions[0] ?? "");
+        projected.video.defaultResolution = String(defaults.vquality ?? (spec.defaultVideoResolution || projected.video.resolutions[0] || ""));
         projected.video.generateAudio = booleanOption(spec.options?.videoGenerateAudio, defaults.videoGenerateAudio);
         projected.video.watermark = booleanOption(spec.options?.videoWatermark, defaults.videoWatermark);
         projected.video.promptOptimization = booleanOption(spec.options?.videoPromptOptimization, defaults.videoPromptOptimization);

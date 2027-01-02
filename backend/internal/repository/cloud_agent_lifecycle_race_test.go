@@ -1,11 +1,14 @@
 package repository
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -63,10 +66,181 @@ func agentLifecycleRepositories(t *testing.T, driver string) (*Repository, *Repo
 		return New(db)
 	}
 	a, b := open(), open()
-	if err := a.db.AutoMigrate(&model.SystemSetting{}, &model.User{}, &model.CanvasProject{}, &model.Task{}, &model.TaskResourceReference{}, &model.CloudAgentExecution{}, &model.CloudAgentEventRecord{}, &model.CloudAgentMessageRecord{}, &model.CloudAgentPiSession{}, &model.CloudAgentCanvasMutation{}, &model.CloudAgentHistoryArchive{}, &model.AgentStorageUsage{}, &model.CanvasEditLease{}, &model.CanvasSnapshot{}, &model.CanvasShare{}, &model.CanvasUnitLink{}, &model.CreditAccount{}); err != nil {
+	if err := a.db.AutoMigrate(&model.SystemSetting{}, &model.User{}, &model.CanvasProject{}, &model.Task{}, &model.TaskResourceReference{}, &model.CloudAgentExecution{}, &model.CloudAgentEventRecord{}, &model.CloudAgentMessageRecord{}, &model.CloudAgentPiSession{}, &model.CloudAgentCanvasMutation{}, &model.CloudAgentHistoryArchive{}, &model.AgentStorageUsage{}, &model.CanvasEditLease{}, &model.CanvasSnapshot{}, &model.CanvasShare{}, &model.CanvasUnitLink{}, &model.CreditAccount{},
+		&model.Project{}, &model.AgentProjectMemory{}, &model.AgentProjectMemoryRevision{}); err != nil {
 		t.Fatal(err)
 	}
 	return a, b
+}
+
+func TestCloudAgentRunnerLeaseAcrossConnections(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			a, b := agentLifecycleRepositories(t, driver)
+			run := model.CloudAgentExecution{ID: "r", UserID: "u", Status: "running", Revision: 5, StateJSON: "{}"}
+			if err := a.db.Create(&run).Error; err != nil {
+				t.Fatal(err)
+			}
+			// Neither a different account nor a second simultaneous owner may claim it.
+			if ok, err := a.ClaimCloudAgentRunner("other", run.ID, "wrong-user", time.Minute); err != nil || ok {
+				t.Fatalf("foreign claim=%t err=%v", ok, err)
+			}
+			type result struct {
+				id  string
+				won bool
+				err error
+			}
+			start := make(chan struct{})
+			done := make(chan result, 2)
+			for id, repo := range map[string]*Repository{"runner-a": a, "runner-b": b} {
+				go func() {
+					<-start
+					ok, err := repo.ClaimCloudAgentRunner(run.UserID, run.ID, id, time.Minute)
+					done <- result{id, ok, err}
+				}()
+			}
+			close(start)
+			first, second := <-done, <-done
+			if first.err != nil || second.err != nil || first.won == second.won {
+				t.Fatalf("expected one claimant: %+v %+v", first, second)
+			}
+			if !first.won {
+				first = second
+			}
+			owner := WithCloudAgentRunner(t.Context(), run.ID, first.id)
+			active := a.WithContext(owner)
+			if err := active.RenewCloudAgentRunner(run.UserID, run.ID, first.id, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			got, err := b.CloudAgent(run.UserID, run.ID)
+			if err != nil || got.Revision != 5 || got.RunnerToken != first.id || got.RunnerExpiresAt <= 0 {
+				t.Fatalf("renewal changed checkpoint: %+v err=%v", got, err)
+			}
+			raw, err := json.Marshal(got)
+			if err != nil || strings.Contains(string(raw), first.id) || strings.Contains(string(raw), "RunnerExpiresAt") {
+				t.Fatal("runner grant exposed in JSON")
+			}
+			mutate := func(current *model.CloudAgentExecution, _ *Repository) error {
+				current.Title = "current"
+				return nil
+			}
+			if err := active.MutateCloudAgent("u", "r", 5, mutate); err != nil {
+				t.Fatal(err)
+			}
+			if err := active.MutateCloudAgent("u", "r", 5, mutate); !errors.Is(err, ErrCreationConflict) {
+				t.Fatalf("ordinary CAS conflated with lease loss: %v", err)
+			}
+			// Simulate a stalled old runner. A late heartbeat cannot resurrect it.
+			if err := b.db.Model(&run).UpdateColumn("runner_expires_at", 1).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := a.RenewCloudAgentRunner("u", "r", first.id, time.Minute); !errors.Is(err, ErrCloudAgentRunnerLost) {
+				t.Fatalf("late renewal: %v", err)
+			}
+			if ok, err := b.ClaimCloudAgentRunner("u", "r", "replacement", time.Minute); err != nil || !ok {
+				t.Fatalf("takeover: %t %v", ok, err)
+			}
+			if err := active.ReleaseCloudAgentRunner("u", "r", first.id); err != nil {
+				t.Fatal(err)
+			}
+			next := WithCloudAgentRunner(t.Context(), "r", "replacement")
+			if err := b.ValidateCloudAgentRunner(next, "u", "r"); err != nil {
+				t.Fatal(err)
+			}
+			for _, repo := range []*Repository{active, active.WithContext(context.Background()), active.WithContext(next), a.WithCloudAgentRunnerContext(owner), b.WithContext(WithCloudAgentRunner(t.Context(), "other", "replacement"))} {
+				if err := repo.MutateCloudAgent("u", "r", 6, mutate); !errors.Is(err, ErrCloudAgentRunnerLost) {
+					t.Fatalf("stale checkpoint: %v", err)
+				}
+				if err := repo.MarkCloudAgentFailed("u", "r", 6); !errors.Is(err, ErrCloudAgentRunnerLost) {
+					t.Fatalf("stale failure: %v", err)
+				}
+				if err := repo.MarkCloudAgentCancelled("u", "r", 6); !errors.Is(err, ErrCloudAgentRunnerLost) {
+					t.Fatalf("stale cancellation: %v", err)
+				}
+				if err := repo.SaveCloudAgentPiSession(&model.CloudAgentPiSession{UserID: "u", RunID: "r", SessionJSONL: "{}"}, 0); !errors.Is(err, ErrCloudAgentRunnerLost) {
+					t.Fatalf("stale session: %v", err)
+				}
+			}
+			if err := b.WithContext(next).MutateCloudAgent("u", "r", 6, mutate); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.MarkCloudAgentCancelled("u", "r", 7); err != nil {
+				t.Fatalf("real user cancellation blocked: %v", err)
+			}
+			if err := b.ReleaseCloudAgentRunner("u", "r", "replacement"); err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := a.ClaimCloudAgentRunner("u", "r", "cleanup", time.Minute); err != nil || !ok {
+				t.Fatalf("interrupted cleanup could not be reclaimed: %t %v", ok, err)
+			}
+		})
+	}
+}
+
+func TestCloudAgentRunnerLeaseAtomicExpiry(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			r, observer := agentLifecycleRepositories(t, driver)
+			row := model.CloudAgentExecution{ID: "r", UserID: "u", Status: "queued", Revision: 4}
+			if err := r.db.Create(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := r.ClaimCloudAgentRunner("u", "r", "worker", time.Minute); err != nil || !ok {
+				t.Fatalf("claim: %v %v", ok, err)
+			}
+			ctx := WithCloudAgentRunner(t.Context(), "r", "worker")
+			if !errors.Is(r.ValidateCloudAgentRunner(t.Context(), "u", "r"), ErrCloudAgentRunnerLost) {
+				t.Fatal("runner-only callback accepted missing grant")
+			}
+			slot, stop := context.WithCancel(ctx)
+			request := WithCloudAgentRunner(context.Background(), "r", "worker", slot)
+			callback := r.WithCloudAgentRunnerContext(request).WithContext(context.Background())
+			if err := callback.CheckCloudAgentRunner("u", "r"); err != nil {
+				t.Fatal(err)
+			}
+			stop()
+			if !errors.Is(callback.CheckCloudAgentRunner("u", "r"), ErrCloudAgentRunnerLost) {
+				t.Fatal("Redis lease loss was forgotten while the DB grant was still valid")
+			}
+			dbCtx, closeDB := context.WithCancel(t.Context())
+			tx := r.WithContext(dbCtx).WithCloudAgentRunnerContext(ctx)
+			closeDB()
+			if tx.RequestContext().Err() == nil {
+				t.Fatal("binding runner lost the database cancellation")
+			}
+			err := r.WithContext(ctx).MutateCloudAgent("u", "r", 4, func(current *model.CloudAgentExecution, tx *Repository) error {
+				current.Title = "must roll back"
+				if err := tx.db.Create(&model.Task{ID: "must-rollback", UserID: "u", Status: model.TaskStatusQueued}).Error; err != nil {
+					return err
+				}
+				// Simulate expiry while holding the execution row lock. Saving
+				// the in-memory execution must never restore the old expiry.
+				return tx.db.Model(&row).UpdateColumn("runner_expires_at", 1).Error
+			})
+			if !errors.Is(err, ErrCloudAgentRunnerLost) {
+				t.Fatalf("lost ownership in transaction: %v", err)
+			}
+			current, err := observer.CloudAgent("u", "r")
+			if err != nil || current.Revision != 4 || current.Title != "" {
+				t.Fatalf("checkpoint survived rollback: %+v %v", current, err)
+			}
+			var count int64
+			if err := observer.db.Model(&model.Task{}).Where("id = ?", "must-rollback").Count(&count).Error; err != nil || count != 0 {
+				t.Fatalf("task survived rollback: %d %v", count, err)
+			}
+			if err := r.ReleaseCloudAgentRunner("u", "r", "worker"); err != nil {
+				t.Fatal(err)
+			}
+			for _, status := range []string{"waiting_approval", "waiting_user", "completed", "cancelled", "failed", "rejected"} {
+				if err := r.db.Model(&row).UpdateColumn("status", status).Error; err != nil {
+					t.Fatal(err)
+				}
+				if ok, err := r.ClaimCloudAgentRunner("u", "r", "next", time.Minute); ok || err != nil {
+					t.Fatalf("claimed inactive status %s: %t %v", status, ok, err)
+				}
+			}
+		})
+	}
 }
 
 // Commit a checkpoint from another connection exactly between the execution and

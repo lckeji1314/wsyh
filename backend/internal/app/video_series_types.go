@@ -16,6 +16,7 @@ type VideoSeriesPlan struct {
 	PersonaID      string                  `json:"personaId,omitempty"`
 	PersonaVersion int64                   `json:"personaVersion,omitempty"`
 	Performance    *VideoSeriesPerformance `json:"performance,omitempty"`
+	Narration      *VideoSeriesNarration   `json:"narration,omitempty"`
 	TotalSeconds   int                     `json:"totalSeconds"`
 	BaseResourceID string                  `json:"baseResourceId,omitempty"`
 	Merge          bool                    `json:"merge"`
@@ -54,6 +55,12 @@ type VideoSeriesPartState struct {
 }
 
 type VideoSeriesState struct {
+	ConsentWithdrawn bool `json:"consentWithdrawn,omitempty"`
+	// 已重核并让出当前片段的旧回执，不能再从任务中心直接重新提交。
+	PreviousTaskIDs []string `json:"previousTaskIds,omitempty"`
+	// 数字人配音计划的各批末段序号从 1 开始。重新报价时总预算还包含保留的成功段。
+	BatchEnds          []int                  `json:"batchEnds,omitempty"`
+	BudgetMicrocredits int64                  `json:"budgetMicrocredits,omitempty"`
 	DurationLimitMs    int64                  `json:"durationLimitMs,omitempty"`
 	Parts              []VideoSeriesPartState `json:"parts"`
 	OutputResourceID   string                 `json:"outputResourceId,omitempty"`

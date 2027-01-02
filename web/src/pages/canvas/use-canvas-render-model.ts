@@ -3,24 +3,25 @@ import { useEffect, useMemo, useRef } from "react";
 import { buildGenerationInputs, type NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
 import { sameNodeSemanticData } from "@/lib/canvas/canvas-project-domain";
-import { canvasNodeRenderBudget, canvasNodeRenderPadding, CANVAS_MAX_RENDERED_CONNECTIONS } from "@/lib/canvas/canvas-render-budget";
+import { canvasNodeRenderBudget, canvasNodeRenderPadding } from "@/lib/canvas/canvas-render-budget";
 import { buildCanvasNodeMentionReferenceMap, buildCanvasResourceInputResolver, buildCanvasResourceReferences, buildToolMentionReference, parseToolMentionTokens, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { reuseCanvasReferenceListMap, reuseCanvasReferenceMap } from "@/lib/canvas/canvas-reference-stability";
 import { buildSkillMentionReferences } from "@/lib/canvas/canvas-skill-mentions";
-import { buildCanvasConnectionIndex, type CanvasIndexedConnection } from "@/lib/canvas/canvas-connection-index";
+import { buildCanvasConnectionIndex, canvasConnectionCandidateBounds, type CanvasIndexedConnection } from "@/lib/canvas/canvas-connection-index";
 import { retainCanvasLayoutNodes } from "@/lib/canvas/canvas-layout-snapshot";
-import { buildCanvasSpatialIndex, canvasNodeBounds, type CanvasSpatialBounds, type CanvasSpatialIndex } from "@/lib/canvas/canvas-spatial-index";
-import { canvasOverviewMode, compactCanvasImage, resolveCanvasNodeLOD, type CanvasNodeRenderLOD } from "@/lib/canvas/canvas-node-lod";
+import { canvasNodeLookup, canvasNodeBounds, type CanvasSpatialBounds } from "@/lib/canvas/canvas-spatial-index";
+import { canvasMediaDensity, canvasOverviewMode, compactCanvasImage, resolveCanvasNodeLOD, type CanvasMediaDensity, type CanvasNodeRenderLOD } from "@/lib/canvas/canvas-node-lod";
 import { nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
 import { intersectsCanvasBounds, selectCanvasVisibleNodes } from "@/lib/canvas/canvas-node-visibility";
 import type { Skill } from "@/services/api/skills";
 import type { Asset, ImageAsset } from "@/stores/use-asset-store";
 import type { PrevisScene } from "@/types/previs";
-import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type ContextMenuState, type ViewportTransform } from "@/types/canvas";
+import { CanvasNodeType, type CanvasConnection, type CanvasDisplayConnection, type CanvasNodeData, type ContextMenuState, type ViewportTransform } from "@/types/canvas";
 
 type DragPreview = { x: number; y: number; nodeIds: Set<string> } | null;
 
 type UseCanvasRenderModelOptions = {
+    activeMediaNodeId?: string | null;
     nodes: CanvasNodeData[];
     connections: CanvasConnection[];
     assets: Asset[];
@@ -50,6 +51,7 @@ type UseCanvasRenderModelOptions = {
 };
 
 export function useCanvasRenderModel({
+    activeMediaNodeId,
     nodes,
     connections,
     assets,
@@ -77,7 +79,14 @@ export function useCanvasRenderModel({
     scriptEditorNodeId,
     dialogNodeId,
 }: UseCanvasRenderModelOptions) {
-    const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+    const layoutNodesRef = useRef<CanvasNodeData[]>(nodes);
+    const layoutNodes = useMemo(() => {
+        const retained = retainCanvasLayoutNodes(layoutNodesRef.current, nodes);
+        layoutNodesRef.current = retained;
+        return retained;
+    }, [nodes]);
+    const { byId: nodeById, index: nodeSpatialIndex } = canvasNodeLookup(nodes, layoutNodes);
+    const nodeRank = useMemo(() => new Map(layoutNodes.map((node, index) => [node.id, index])), [layoutNodes]);
     // These maps are consumed by both virtualization and node chrome. Building
     // them together keeps a metadata update from walking a 50k-node array six
     // separate times before React can paint the next frame.
@@ -155,27 +164,19 @@ export function useCanvasRenderModel({
             retain: { left: viewLeft - retainPadding, top: viewTop - retainPadding, right: viewLeft + viewWidth + retainPadding, bottom: viewTop + viewHeight + retainPadding },
         };
     }, [viewport.k, viewport.x, viewport.y, viewportSize.height, viewportSize.width]);
-    const layoutNodesRef = useRef<CanvasNodeData[]>(nodes);
-    const layoutNodes = useMemo(() => {
-        const retained = retainCanvasLayoutNodes(layoutNodesRef.current, nodes);
-        layoutNodesRef.current = retained;
-        return retained;
-    }, [nodes]);
-    const nodeSpatialIndexRef = useRef<{ source: CanvasNodeData[]; index: CanvasSpatialIndex<string> } | null>(null);
-    const nodeSpatialIndex = useMemo(() => {
-        const previous = nodeSpatialIndexRef.current;
-        if (previous?.source === layoutNodes) return previous.index;
-        const index = buildCanvasSpatialIndex(layoutNodes.map((node) => ({ id: node.id, bounds: canvasNodeBounds(node), value: node.id })));
-        nodeSpatialIndexRef.current = { source: layoutNodes, index };
-        return index;
-    }, [layoutNodes]);
     const renderedNodeIdsRef = useRef<Set<string>>(new Set());
     // 屏内节点本就同步挂载。只为屏外单选保留额外名额，避免点选或框选时
     // 重新生成整个可见列表及其引用映射。编辑态的清晰度仍由选区单独决定。
     const activeNodeId = selectedNodeIds.size === 1 ? [...selectedNodeIds][0] : null;
     const toolbarCandidate = activeNodeId ? nodeById.get(activeNodeId) || null : null;
     const offscreenSelection = toolbarCandidate && !intersectsCanvasBounds(canvasNodeBounds(toolbarCandidate), renderBounds.view) ? toolbarCandidate.id : null;
-    const forcedRenderNodeIds = useMemo(() => new Set<string>(offscreenSelection ? [offscreenSelection] : []), [offscreenSelection]);
+    // 已点播的播放器离屏后仍保持时间和暂停状态，不因越过预加载边界而重新自动播放。
+    const forcedRenderNodeIds = useMemo(() => {
+        const ids = new Set<string>();
+        if (offscreenSelection) ids.add(offscreenSelection);
+        if (activeMediaNodeId) ids.add(activeMediaNodeId);
+        return ids;
+    }, [offscreenSelection, activeMediaNodeId]);
     const candidateNodes = useMemo(() => {
         const frames: CanvasNodeData[] = [];
         const regular: CanvasNodeData[] = [];
@@ -211,16 +212,68 @@ export function useCanvasRenderModel({
     useEffect(() => {
         overviewRef.current = overview;
     }, [overview]);
+    const priorityIds = useMemo(() => {
+        const ids = new Set<string>();
+        for (const id of [
+            activeMediaNodeId,
+            infoNodeId,
+            cropNodeId,
+            regionEditNodeId,
+            imageEditNodeId,
+            annotationNodeId,
+            splitNodeId,
+            upscaleNodeId,
+            superResolveNodeId,
+            angleNodeId,
+            lightingNodeId,
+            emotionNodeId,
+            previewNodeId,
+            previsNodeId,
+            scriptEditorNodeId,
+            dialogNodeId,
+        ]) {
+            if (id) ids.add(id);
+        }
+        if (contextMenu?.type === "node" && contextMenu.nodeId) ids.add(contextMenu.nodeId);
+        if (selectedNodeIds.size === 1) selectedNodeIds.forEach((id) => ids.add(id));
+        return ids;
+    }, [
+        activeMediaNodeId,
+        infoNodeId,
+        cropNodeId,
+        regionEditNodeId,
+        imageEditNodeId,
+        annotationNodeId,
+        splitNodeId,
+        upscaleNodeId,
+        superResolveNodeId,
+        angleNodeId,
+        lightingNodeId,
+        emotionNodeId,
+        previewNodeId,
+        previsNodeId,
+        scriptEditorNodeId,
+        dialogNodeId,
+        contextMenu,
+        selectedNodeIds,
+    ]);
+    const previousDensity = useRef<CanvasMediaDensity>({ dense: false, small: new Set() });
+    const density = useMemo(() => canvasMediaDensity(candidateNodes, renderBounds.view, viewport.k, previousDensity.current), [candidateNodes, renderBounds.view, viewport.k]);
+    useEffect(() => {
+        previousDensity.current = density;
+    }, [density]);
     const nodeRenderLODById = useMemo(() => {
         const result = new Map<string, CanvasNodeRenderLOD>();
         for (const node of candidateNodes) {
-            const editing = selectedNodeIds.size === 1 && selectedNodeIds.has(node.id);
+            // Selection/drag keeps every node visible, not every editor mounted.
+            const editing = priorityIds.has(node.id);
             const inView = intersectsCanvasBounds(canvasNodeBounds(node), renderBounds.view);
             const inEntry = intersectsCanvasBounds(canvasNodeBounds(node), renderBounds.enter);
-            result.set(node.id, resolveCanvasNodeLOD(overview || compactCanvasImage(node, viewport.k), inView, inEntry, editing));
+            const level = resolveCanvasNodeLOD(overview || compactCanvasImage(node, viewport.k), inView, inEntry, editing);
+            result.set(node.id, level === "full" && !editing && density.dense && density.small.has(node.id) ? "compact" : level);
         }
         return result;
-    }, [overview, viewport.k, selectedNodeIds, renderBounds.enter, renderBounds.view, candidateNodes]);
+    }, [overview, viewport.k, priorityIds, density, renderBounds.enter, renderBounds.view, candidateNodes]);
     useEffect(() => {
         renderedNodeIdsRef.current = new Set(candidateNodes.map((node) => node.id));
     }, [candidateNodes]);
@@ -286,57 +339,75 @@ export function useCanvasRenderModel({
     }, [activeNodeId, connections]);
     const connectionSpatialIndex = useMemo(() => buildCanvasConnectionIndex(layoutNodes, connections), [connections, layoutNodes]);
     const displayConnections = useMemo(() => {
-        const candidateById = new Map<string, CanvasIndexedConnection>();
-        connectionSpatialIndex.index.query(renderBounds.retain, CANVAS_MAX_RENDERED_CONNECTIONS).forEach((display) => candidateById.set(display.connection.id, display));
-        dragPreview?.nodeIds.forEach((nodeId) => {
-            connectionSpatialIndex.connectionIdsByNodeId.get(nodeId)?.forEach((connectionId) => {
-                const display = connectionSpatialIndex.entriesById.get(connectionId);
-                if (display) candidateById.set(connectionId, display);
+        // 不能在隐藏规则和表格裁剪之前按数量截断，最后一个候选也可能是唯一应显示的焦点边。
+        const candidates = connectionSpatialIndex.index.query(renderBounds.retain);
+        let entries: Iterable<CanvasIndexedConnection> = candidates;
+        // 常规查询已按原顺序去重。仅在拖动补入相邻边或旧数据包含重复 ID 时另外合并。
+        if (dragPreview || connectionSpatialIndex.entriesById.size !== connections.length) {
+            const candidateById = new Map<string, CanvasIndexedConnection>();
+            for (const entry of candidates) candidateById.set(entry.connection.id, entry);
+            dragPreview?.nodeIds.forEach((nodeId) => {
+                connectionSpatialIndex.connectionIdsByNodeId.get(nodeId)?.forEach((connectionId) => {
+                    const entry = connectionSpatialIndex.entriesById.get(connectionId);
+                    if (entry) candidateById.set(connectionId, entry);
+                });
             });
-        });
+            entries = candidateById.values();
+        }
         // 实时位移由图形层处理，手势起止的零偏移沿用原节点引用。
         const offset = dragPreview && (dragPreview.x || dragPreview.y) ? dragPreview : null;
-        return [...candidateById.values()].flatMap(({ connection, fromId, toId }) => {
+        const visible: CanvasDisplayConnection[] = [];
+        for (const { connection, fromId, toId } of entries) {
             const sourceFrom = nodeById.get(fromId);
             const sourceTo = nodeById.get(toId);
-            if (!sourceFrom || !sourceTo) return [];
+            if (!sourceFrom || !sourceTo) continue;
             const from = offset?.nodeIds.has(fromId) ? { ...sourceFrom, position: { x: sourceFrom.position.x + offset.x, y: sourceFrom.position.y + offset.y } } : sourceFrom;
             const to = offset?.nodeIds.has(toId) ? { ...sourceTo, position: { x: sourceTo.position.x + offset.x, y: sourceTo.position.y + offset.y } } : sourceTo;
-            const connectionLeft = Math.min(from.position.x, to.position.x);
-            const connectionTop = Math.min(from.position.y, to.position.y);
-            const connectionRight = Math.max(from.position.x + from.width, to.position.x + to.width);
-            const connectionBottom = Math.max(from.position.y + from.height, to.position.y + to.height);
-            if (connectionRight <= renderBounds.retain.left || connectionLeft >= renderBounds.retain.right || connectionBottom <= renderBounds.retain.top || connectionTop >= renderBounds.retain.bottom) return [];
-            return [{ connection, from, to }];
-        });
-    }, [connectionSpatialIndex, dragPreview, nodeById, renderBounds]);
+            if (dragPreview && !intersectsCanvasBounds(canvasConnectionCandidateBounds(connection, from, to), renderBounds.retain)) continue;
+            visible.push({ connection, from, to });
+        }
+        return visible;
+    }, [connectionSpatialIndex, connections.length, dragPreview, nodeById, renderBounds]);
 
     const queryGesturePreview = useMemo(() => {
         const mountedEdges = new Set(displayConnections.map(({ connection }) => connection.id));
         const coveredIds = new Set(renderHiddenNodeIds);
-        for (const [id, lod] of nodeRenderLODById) if (lod !== "shell") coveredIds.add(id);
+        // 只有立即挂载的节点一定在画面中。屏外预取可能被进行中的手势暂停。
+        for (const id of immediateRenderNodeIds) coveredIds.add(id);
+        // 两个集合都只含当前索引内的 ID。全览时已覆盖的层不会再有可以补入的对象。
+        const allNodesCovered = coveredIds.size === nodeById.size;
+        const allEdgesMounted = mountedEdges.size === connectionSpatialIndex.entriesById.size;
         return (view: CanvasSpatialBounds, bounds: CanvasSpatialBounds, scale: number, movingIds?: ReadonlySet<string>) => {
-            const previewNodes = selectCanvasVisibleNodes({
-                index: nodeSpatialIndex,
-                nodeById,
-                view,
-                enter: bounds,
-                retain: bounds,
-                hiddenIds: coveredIds,
-                includeIds: movingIds,
-                retainedIds: forcedRenderNodeIds,
-                forcedIds: forcedRenderNodeIds,
-                budget: Math.max(0, canvasNodeRenderBudget(scale) - nodeRenderLODById.size),
-            });
-            const extraConnections = connectionSpatialIndex.index.query(bounds, CANVAS_MAX_RENDERED_CONNECTIONS).flatMap(({ connection, fromId, toId }) => {
-                if (mountedEdges.has(connection.id) || (movingIds && !movingIds.has(fromId) && !movingIds.has(toId))) return [];
-                const from = nodeById.get(fromId);
-                const to = nodeById.get(toId);
-                return from && to ? [{ connection, from, to }] : [];
-            });
-            return { nodes: previewNodes, connections: extraConnections };
+            let complete = true;
+            const previewNodes = allNodesCovered
+                ? []
+                : selectCanvasVisibleNodes({
+                      index: nodeSpatialIndex,
+                      nodeById,
+                      view,
+                      enter: bounds,
+                      retain: bounds,
+                      hiddenIds: coveredIds,
+                      includeIds: movingIds,
+                      retainedIds: forcedRenderNodeIds,
+                      forcedIds: forcedRenderNodeIds,
+                      budget: Math.max(0, canvasNodeRenderBudget(scale) - immediateRenderNodeIds.size),
+                      onOverscanTruncated: () => {
+                          complete = false;
+                      },
+                  });
+            const extraConnections: CanvasDisplayConnection[] = [];
+            if (!allEdgesMounted) {
+                for (const { connection, fromId, toId } of connectionSpatialIndex.index.query(bounds)) {
+                    if (mountedEdges.has(connection.id) || (movingIds && !movingIds.has(fromId) && !movingIds.has(toId))) continue;
+                    const from = nodeById.get(fromId);
+                    const to = nodeById.get(toId);
+                    if (from && to) extraConnections.push({ connection, from, to });
+                }
+            }
+            return { nodes: previewNodes, connections: extraConnections, complete };
         };
-    }, [displayConnections, connectionSpatialIndex, nodeSpatialIndex, nodeById, nodeRenderLODById, renderHiddenNodeIds, forcedRenderNodeIds]);
+    }, [displayConnections, connectionSpatialIndex, nodeSpatialIndex, nodeById, immediateRenderNodeIds, renderHiddenNodeIds, forcedRenderNodeIds]);
 
     // 只在资源或连线变化时建一次索引，平移、框选和移动节点复用相同的输入顺序。
     const resolveInputs = useMemo(() => buildCanvasResourceInputResolver(semanticNodes, connections), [semanticNodes, connections]);
@@ -420,6 +491,8 @@ export function useCanvasRenderModel({
         mentionReferencesByNodeId,
         nodeById,
         nodeRenderLODById,
+        nodeRank,
+        priorityIds,
         previewNode,
         relatedHighlight,
         resourceReferenceByNodeId,

@@ -24,16 +24,16 @@
     --pd-b2: oklch(1 0 0 / 0.28); /* strong border */
 
     /* Text */
-    --pd-t0: oklch(0.97 0.008 240); /* primary text */
+    --pd-t0: oklch(0.97 0 0); /* primary text */
     --pd-t1: oklch(0.7 0.016 240); /* secondary text */
     --pd-t2: oklch(0.5 0.016 240); /* muted text */
     --pd-t3: oklch(0.36 0.014 240); /* faint text */
 
-    --pd-a0: var(--previs-accent, oklch(0.72 0.18 240));
-    --pd-a1: var(--previs-accent, oklch(0.8 0.14 240));
-    --pd-a-bg: var(--pd-a-bg-theme, oklch(0.72 0.18 240 / 0.12));
-    --pd-a-bd: var(--pd-a-bd-theme, oklch(0.72 0.18 240 / 0.4));
-    --pd-a-on: var(--pd-a-on-theme, #fff);
+    --pd-a0: var(--pd-t0, #1d2026);
+    --pd-a1: color-mix(in srgb, var(--pd-a0) 90%, var(--pd-s0));
+    --pd-a-bg: var(--pd-a-bg-theme, oklch(1 0 0 / 0.1));
+    --pd-a-bd: var(--pd-a-bd-theme, color-mix(in srgb, var(--pd-a0) 55%, transparent));
+    --pd-a-on: var(--pd-a-on-theme, var(--pd-s0));
 
     /* Semantic */
     --pd-green: oklch(0.75 0.14 155); /* success */
@@ -50,7 +50,7 @@
     --pd-ts-2xl: 20px;
 
     /* Radii — 3 values only */
-    --pd-r-sm: 4px;
+    --pd-r-sm: 6px;
     --pd-r-md: 8px;
     --pd-r-lg: 12px;
 
@@ -79,7 +79,7 @@
     --pd-text: var(--pd-t0);
     --pd-muted: var(--pd-t1);
     --pd-faint: var(--pd-t2);
-    --pd-accent: var(--previs-accent, #4f8cff);
+    --pd-accent: var(--pd-a0);
     --pd-accent-2: var(--pd-a1);
 
     background: var(--pd-s0) !important;
@@ -173,7 +173,7 @@
     text-align: center;
     line-height: 26px;
     border-radius: var(--pd-r-sm);
-    background: linear-gradient(135deg, oklch(0.92 0.04 240), oklch(0.98 0.01 240));
+    background: var(--pd-a0);
     color: var(--pd-s0);
     font-weight: 600;
     font-size: 14px;
@@ -354,7 +354,7 @@
     height: 24px;
     min-width: 40px;
     padding: 0 8px;
-    border-radius: calc(var(--pd-r-sm) - 4px);
+    border-radius: var(--pd-r-sm);
     color: var(--pd-t2);
     font-size: var(--pd-ts-xs);
     transition:
@@ -758,7 +758,7 @@
     height: 24px;
     padding: 0 8px;
     border: 0;
-    border-radius: calc(var(--pd-r-sm) - 4px);
+    border-radius: var(--pd-r-sm);
     background: transparent;
     color: var(--pd-t2);
     font-size: var(--pd-ts-xs);
@@ -1317,7 +1317,7 @@
     height: 24px;
     padding: 0 8px;
     border: 0;
-    border-radius: calc(var(--pd-r-sm) - 4px);
+    border-radius: var(--pd-r-sm);
     color: oklch(1 0 0 / 0.7);
     background: transparent;
     font-size: var(--pd-ts-2xs);
@@ -1463,7 +1463,7 @@
 }
 .previs-desk-timeline .previs-sequencer-row.is-selected .previs-sequencer-label {
     color: #fff;
-    background: rgba(109, 92, 255, 0.2);
+    background: rgba(255, 255, 255, 0.16);
 }
 .previs-desk-timeline .previs-sequencer-track {
     background: #101214;
@@ -1508,7 +1508,7 @@
     flex: 0 0 22px;
     place-items: center;
     border-radius: 8px;
-    background: rgba(155, 188, 255, 0.14);
+    background: var(--pd-a-bg);
     color: var(--pd-accent-2);
     font-size: 11px;
     font-weight: 600;
@@ -1525,8 +1525,8 @@
     width: 100%;
     height: 29px;
     border: 1px solid var(--pd-line);
-    border-radius: 4px;
-    background: #101113;
+    border-radius: var(--pd-r-sm);
+    background: var(--pd-s2);
     color: var(--pd-text);
     padding: 0 8px;
     outline: none;
@@ -1534,7 +1534,7 @@
 .previs-output-step-field input:focus,
 .previs-output-step-field select:focus {
     border-color: var(--pd-accent);
-    box-shadow: 0 0 0 2px rgba(155, 188, 255, 0.14);
+    box-shadow: 0 0 0 2px var(--pd-a-bg);
 }
 .previs-output-step-help {
     margin: -2px 0 0;
@@ -1848,7 +1848,7 @@
     width: 18px;
     height: 18px;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--pd-r-sm);
     background: transparent;
     color: var(--pd-muted);
 }
@@ -1914,9 +1914,9 @@
     align-items: center;
     gap: 4px;
     padding: 4px 8px;
-    border-radius: 4px;
+    border-radius: var(--pd-r-sm);
     border: 0;
-    background: rgba(155, 188, 255, 0.12);
+    background: var(--pd-a-bg);
     color: var(--pd-accent);
     font-size: 11px;
     font-weight: 600;
@@ -1926,8 +1926,8 @@
         color 150ms;
 }
 .pv-entity-section__add-btn:hover {
-    background: rgba(155, 188, 255, 0.22);
-    color: #fff;
+    background: var(--pd-s3);
+    color: var(--pd-t0);
 }
 .pv-entity-section__count {
     color: var(--pd-muted);
@@ -1943,7 +1943,7 @@
     width: 18px;
     height: 18px;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--pd-r-sm);
     background: transparent;
     color: var(--pd-muted);
     cursor: pointer;
@@ -1968,8 +1968,8 @@
     background: var(--pd-surface-2);
 }
 .pv-entity-row--active {
-    background: rgba(100, 130, 255, 0.1);
-    border-color: rgba(140, 165, 255, 0.35);
+    background: var(--pd-a-bg);
+    border-color: var(--pd-a-bd);
 }
 .pv-entity-row__main {
     display: flex;
@@ -2032,7 +2032,7 @@
     font-weight: 600;
     letter-spacing: 0.06em;
     color: var(--pd-accent);
-    background: rgba(155, 188, 255, 0.14);
+    background: var(--pd-a-bg);
     border-radius: 4px;
     padding: 1px 4px;
     flex: 0 0 auto;
@@ -2045,7 +2045,7 @@
     width: 22px;
     height: 22px;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--pd-r-sm);
     background: transparent;
     color: var(--pd-muted);
     cursor: pointer;
@@ -2111,7 +2111,7 @@
 .pv-pose-chip {
     padding: 4px 2px;
     border: 1px solid var(--pd-line);
-    border-radius: 4px;
+    border-radius: var(--pd-r-sm);
     background: rgba(255, 255, 255, 0.04);
     color: var(--pd-muted);
     font-size: 11px;
@@ -2127,7 +2127,7 @@
 }
 .pv-pose-chip--active {
     border-color: var(--pd-accent);
-    background: rgba(155, 188, 255, 0.12);
+    background: var(--pd-a-bg);
     color: var(--pd-accent);
 }
 
@@ -2141,7 +2141,7 @@
 .pv-color-dot {
     width: 18px;
     height: 18px;
-    border-radius: 50%;
+    border-radius: var(--pd-r-sm);
     border: 2px solid transparent;
     cursor: pointer;
     transition:
@@ -2161,7 +2161,7 @@
 .pv-color-custom__swatch {
     width: 18px;
     height: 18px;
-    border-radius: 50%;
+    border-radius: var(--pd-r-sm);
     border: 2px dashed rgba(255, 255, 255, 0.4);
 }
 
@@ -2171,7 +2171,7 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
-    border-radius: 4px;
+    border-radius: var(--pd-r-sm);
     border: 1px solid transparent;
     cursor: pointer;
     font-size: 11px;
@@ -2305,7 +2305,7 @@
     background: var(--pd-surface-2);
 }
 .pv-prop-card:focus-visible {
-    outline: 2px solid var(--pd-accent, #4c8dff);
+    outline: 2px solid var(--pd-accent, currentColor);
     outline-offset: 1px;
 }
 .pv-prop-thumb {
@@ -2390,7 +2390,7 @@
     height: 24px;
     padding: 0 8px;
     border: 1px solid var(--pd-line);
-    border-radius: 4px;
+    border-radius: var(--pd-r-sm);
     background: transparent;
     color: var(--pd-muted);
     font-size: 11px;
@@ -2485,7 +2485,7 @@
 .pv-prop-upload-full:hover {
     border-color: var(--pd-accent);
     color: var(--pd-accent);
-    background: rgba(var(--pd-accent-rgb, 100 140 255) / 0.06);
+    background: var(--pd-a-bg);
 }
 
 .pv-pane-label {
@@ -2653,7 +2653,7 @@
 .pv-shot-chip--active {
     border-color: var(--pd-a-bd);
     background: var(--pd-a-bg);
-    color: var(--pd-a-on);
+    color: var(--pd-a0);
 }
 
 .pv-move-grid {
@@ -2705,7 +2705,7 @@
 .pv-dur-field select {
     height: 28px;
     border: 1px solid var(--pd-line);
-    border-radius: 4px;
+    border-radius: var(--pd-r-sm);
     background: var(--pd-surface-2);
     color: var(--pd-text);
     padding: 0 8px;
@@ -3012,7 +3012,7 @@
 .pv-scale-input {
     width: 100%;
     padding: 4px 4px;
-    border-radius: 4px;
+    border-radius: var(--pd-r-sm);
     border: 1px solid var(--pd-line);
     background: var(--pd-surface);
     color: var(--pd-text);
@@ -3044,7 +3044,7 @@
 .pv-rot-chip {
     flex: 1;
     padding: 4px 0;
-    border-radius: 4px;
+    border-radius: var(--pd-r-sm);
     border: 1px solid var(--pd-line);
     background: transparent;
     color: var(--pd-muted);
@@ -3062,9 +3062,9 @@
     color: var(--pd-text);
 }
 .pv-rot-chip--active {
-    border-color: var(--previs-accent, #4f8cff);
-    color: var(--previs-accent, #4f8cff);
-    background: rgba(79, 140, 255, 0.1);
+    border-color: var(--pd-a-bd);
+    color: var(--pd-a0);
+    background: var(--pd-a-bg);
 }
 
 /* ── Viewport dock: same FloatingDock as the canvas toolbar ────────────────── */
@@ -3246,7 +3246,7 @@
     gap: 8px;
     height: 26px;
     padding: 0 8px;
-    border-radius: 999px;
+    border-radius: var(--pd-r-md);
     background: color-mix(in srgb, var(--pd-s1) 72%, transparent);
     backdrop-filter: blur(16px);
     color: var(--pd-t0);
@@ -3378,6 +3378,7 @@
     flex: 0 0 20px;
     width: 20px;
     height: 20px;
+    border-radius: var(--pd-r-sm);
     cursor: pointer;
     transition:
         transform 150ms ease,
@@ -3438,7 +3439,7 @@
     max-width: calc(100% - 24px);
     height: 26px;
     padding: 0 8px;
-    border-radius: 999px;
+    border-radius: var(--pd-r-md);
     background: color-mix(in srgb, var(--pd-s1) 72%, transparent);
     backdrop-filter: blur(16px);
     color: var(--pd-t1);
@@ -3764,11 +3765,11 @@
     --ad-surface-2: oklch(0.21 0.022 232);
     --ad-line: oklch(1 0 0 / 0.1);
     --ad-line-strong: oklch(1 0 0 / 0.24);
-    --ad-text: oklch(0.97 0.008 240);
+    --ad-text: oklch(0.97 0 0);
     --ad-muted: oklch(0.7 0.016 240);
     --ad-faint: oklch(0.5 0.016 240);
-    --ad-accent: var(--previs-accent, oklch(0.72 0.18 240));
-    --ad-accent-bg: oklch(0.72 0.18 240 / 0.14);
+    --ad-accent: var(--ad-text);
+    --ad-accent-bg: color-mix(in srgb, var(--ad-accent) 14%, transparent);
 }
 /* antd v6 的外壳是 .ant-modal-container；标题栏透明，统一跟随外壳底色。 */
 .previs-add-dialog-root .ant-modal-container {
@@ -3799,7 +3800,7 @@
     align-self: flex-start;
     gap: 2px;
     padding: 4px;
-    border-radius: 999px;
+    border-radius: var(--pd-r-md);
     background: var(--ad-surface);
 }
 .previs-add-dialog__tab {
@@ -3809,7 +3810,7 @@
     height: 30px;
     padding: 0 16px;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--pd-r-sm);
     background: transparent;
     color: var(--ad-muted);
     font-size: 12px;
@@ -3978,7 +3979,7 @@
 .previs-add-dialog__card-swatch {
     width: 10px;
     height: 10px;
-    border-radius: 999px;
+    border-radius: var(--pd-r-sm);
     box-shadow: inset 0 0 0 1px oklch(0 0 0 / 0.3);
 }
 .previs-add-dialog__card-hint {
@@ -4005,7 +4006,7 @@
     height: 26px;
     padding: 0 8px;
     border: 1px solid var(--ad-line);
-    border-radius: 999px;
+    border-radius: var(--pd-r-sm);
     background: transparent;
     color: var(--ad-muted);
     font-size: 11px;
@@ -4028,7 +4029,7 @@
     width: 22px;
     height: 22px;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--pd-r-sm);
     cursor: pointer;
     box-shadow: inset 0 0 0 1px oklch(0 0 0 / 0.25);
 }
@@ -4072,7 +4073,7 @@
     left: 10px;
     z-index: 1;
     padding: 4px 8px;
-    border-radius: 999px;
+    border-radius: var(--pd-r-md);
     background: oklch(0.14 0.018 236 / 0.72);
     color: var(--ad-text);
     font-size: 11px;

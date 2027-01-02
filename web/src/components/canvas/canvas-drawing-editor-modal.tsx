@@ -35,13 +35,24 @@ export function CanvasDrawingEditorModal({ open, projectId, node, onClose, onSav
     const [entered, setEntered] = useState(false);
     const [ready, setReady] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [excalidrawDialogOpen, setExcalidrawDialogOpen] = useState(false);
     const [loadError, setLoadError] = useState("");
+
+    useEffect(() => {
+        if (!excalidrawDialogOpen) return;
+        // 帮助的默认焦点在已隐藏的外链上，让弹出的对话框接收 Esc，不关闭整张画稿。
+        const frame = requestAnimationFrame(() => {
+            document.querySelector<HTMLElement>(".excalidraw-modal-container .Modal__content:not(:focus-within)")?.focus({ preventScroll: true });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [excalidrawDialogOpen]);
 
     useEffect(() => {
         if (!open || !node?.metadata?.drawingId) return;
         let cancelled = false;
         setLoaded(false);
         setReady(false);
+        setExcalidrawDialogOpen(false);
         setLoadError("");
         setSnapshot(null);
         currentRef.current = null;
@@ -90,7 +101,20 @@ export function CanvasDrawingEditorModal({ open, projectId, node, onClose, onSav
     // Excalidraw 挂载时用屏幕上的绘图区尺寸定位笔迹，需要等弹窗缩放结束。
     const canMountEditor = loaded && (engine !== "excalidraw" || entered);
     return (
-        <AppModal flush open={open} afterOpenChange={setEntered} onCancel={() => void handleClose()} footer={null} closable={false} destroyOnHidden width="100vw" centered className="canvas-drawing-editor-modal">
+        <AppModal
+            flush
+            open={open}
+            afterOpenChange={setEntered}
+            onCancel={() => void handleClose()}
+            keyboard={!excalidrawDialogOpen}
+            focusable={excalidrawDialogOpen ? { trap: false } : undefined}
+            footer={null}
+            closable={false}
+            destroyOnHidden
+            width="100vw"
+            centered
+            className="canvas-drawing-editor-modal"
+        >
             <div className="flex h-[min(92dvh,980px)] flex-col">
                 <div className="flex h-12 shrink-0 items-center justify-between border-b px-4" style={{ background: "var(--background)", borderColor: "var(--border)" }}>
                     <div className="flex min-w-0 items-center gap-2">
@@ -123,7 +147,7 @@ export function CanvasDrawingEditorModal({ open, projectId, node, onClose, onSav
                     ) : canMountEditor ? (
                         <Suspense fallback={<EditorState title={t("canvasA.drawingModal.loadingTools")} />}>
                             {engine === "excalidraw" ? (
-                                <CanvasDrawingExcalidrawEditor ref={editorRef} snapshot={snapshot} colorScheme={colorScheme} onReady={() => setReady(true)} />
+                                <CanvasDrawingExcalidrawEditor ref={editorRef} snapshot={snapshot} colorScheme={colorScheme} onReady={() => setReady(true)} onDialogChange={setExcalidrawDialogOpen} />
                             ) : (
                                 <CanvasDrawingTldrawEditor ref={editorRef} snapshot={snapshot} colorScheme={colorScheme} onReady={() => setReady(true)} />
                             )}

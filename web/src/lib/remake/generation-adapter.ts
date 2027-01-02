@@ -1,25 +1,29 @@
 import { createClientUUID } from "@/lib/client-id";
+import type { RegionProtection } from "@/lib/canvas/image-region-composite";
 import { imageQualityForSelection, imageResolutionTiers, imageResolutionUsesQuality, imageTierAvailable } from "@/lib/image-size-presets";
 import { modelCapabilityConfigFor, referenceMediaLimitError, videoDurationOptions, videoProfileForOperation } from "@/lib/model-capabilities";
 import { systemModelQuoteRequest } from "@/lib/model-pricing";
 import { inferVideoOperation, modelCompatibilityError, modelPromptLengthError, modelRequestOptions, resolveModelGenerationDefaults } from "@/lib/model-selection";
 import type { RemakeKind } from "@/lib/remake/types";
+import type { ThinkingRequest } from "@/lib/text-thinking";
 import { assertCurrentUserSession, captureUserSession } from "@/lib/user-scope";
 import { workspaceTeamId } from "@/lib/workspace-routes";
 import { parseBackendGenerationResult, prepareBackendGenerationTask } from "@/services/api/generation-task";
-import { quoteModel, type ModelQuoteRequest } from "@/services/api/logical-models";
+import { quoteModel, type LogicalModelQuote, type ModelQuoteRequest } from "@/services/api/logical-models";
 import { ApiError } from "@/services/api/request";
 import { getResource, resourceIdFromStorageKey, resourceStorageKey } from "@/services/api/resources";
-import { canQueryFailedVideoProviderTask, createGenerationTask, isGenerationTaskTerminalError, listGenerationTasks, waitForGenerationTask, type CreateTaskInput, type GenerationTask } from "@/services/api/task-center";
+import { canQueryFailedVideoProviderTask, createGenerationTask, isGenerationTaskTerminalError, listGenerationTasks, queryGenerationTask, waitForGenerationTask, type CreateTaskInput, type GenerationTask } from "@/services/api/task-center";
 import { resolveModelChannel, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 
 export type RemakeJob = {
     kind: RemakeKind;
     model: string;
     prompt: string;
+    thinkingLevel?: ThinkingRequest;
     // 仅供制作记录区分自动追加的尾部指引和上版成品图，不进入模型请求。
     renderHints?: { offset: number; mode: boolean; guard: boolean; overrides?: Partial<Record<"product" | "mode" | "guard", string>> };
     revisionImageId?: string;
+    regionRepair?: { maskResourceId?: string; protection?: RegionProtection };
     ratio?: string;
     seconds?: string;
     resolution?: string;
@@ -32,7 +36,7 @@ export type RemakeJob = {
 
 // 只将操作号和微积分金额交给页面。待提交的协议参数和报价请求只在当前会话的内存中保存。
 export type PreparedRemakeJob = { readonly operationId: string; readonly price: number };
-const pending = new WeakMap<PreparedRemakeJob, { task: CreateTaskInput; request: ModelQuoteRequest; session: ReturnType<typeof captureUserSession> }>();
+const pending = new WeakMap<PreparedRemakeJob, { task: CreateTaskInput; billingMode: LogicalModelQuote["billingMode"]; request: ModelQuoteRequest; session: ReturnType<typeof captureUserSession> }>();
 
 export function remakeModels(base: AiConfig, kind: RemakeKind) {
     return selectableModelsByCapability(base, kind).filter((value) => {
@@ -126,14 +130,14 @@ async function priceFor(request: ModelQuoteRequest, signal: AbortSignal) {
     const { quote } = await quoteModel(request, signal);
     signal.throwIfAborted();
     if (!Number.isSafeInteger(quote.amountMicrocredits) || quote.amountMicrocredits < 0) throw new Error("未取得有效报价");
-    return quote.amountMicrocredits;
+    return quote;
 }
 
 function recoveryKey(operationId: string) {
     return "remake-" + operationId;
 }
 
-export async function prepareRemakeJob(base: AiConfig, job: RemakeJob, signal: AbortSignal): Promise<PreparedRemakeJob> {
+export async function prepareRemakeJob(base: AiConfig, job: RemakeJob, signal: AbortSignal, maskDataUrl?: string): Promise<PreparedRemakeJob> {
     signal.throwIfAborted();
     if (workspaceTeamId) throw new Error("请在个人工作区复刻作品");
     const session = captureUserSession();
@@ -176,10 +180,20 @@ export async function prepareRemakeJob(base: AiConfig, job: RemakeJob, signal: A
     }
     const operationId = createClientUUID();
     assertCurrentUserSession(session);
+    // 重试从当前账号的素材重新读取，档案不保存蒙版字节。
+    if (job.regionRepair?.maskResourceId) {
+        if (kind !== "image" || !profile.image?.references.maskSupported || !referenceImages.length) throw new Error("当前模型已不支持本次局部返修，请重新选择模型");
+        const { loadRegionMask } = await import("@/lib/canvas/image-region-composite");
+        maskDataUrl = await loadRegionMask(job.regionRepair.maskResourceId, signal);
+        assertCurrentUserSession(session);
+    }
+    if (maskDataUrl && (kind !== "image" || !profile.image?.references.maskSupported || !referenceImages.length || !maskDataUrl.startsWith("data:image/png;base64,"))) throw new Error("当前素材或模型不支持蒙版编辑");
     const task = await prepareBackendGenerationTask({
+        mask: maskDataUrl ? { id: operationId + "-mask", name: "mask.png", type: "image/png", dataUrl: maskDataUrl } : undefined,
         config,
         mode: kind,
         prompt,
+        ...(kind === "text" ? { thinkingLevel: job.thinkingLevel, streamText: profile.text?.streaming !== false } : {}),
         referenceImages,
         referenceVideos,
         referenceAudios,
@@ -189,10 +203,10 @@ export async function prepareRemakeJob(base: AiConfig, job: RemakeJob, signal: A
     });
     const request = systemModelQuoteRequest(config, model, kind, { ...requirements, input: { ...input, videoDurationsMs, audioDurationsMs } });
     if (!request) throw new Error("当前模型无法报价，请检查模型和生成参数");
-    const price = await priceFor(request, signal);
+    const { amountMicrocredits: price, billingMode } = await priceFor(request, signal);
     assertCurrentUserSession(session);
     const prepared = Object.freeze({ operationId, price });
-    pending.set(prepared, { task: { ...task, idempotencyKey: operationId }, request, session });
+    pending.set(prepared, { task: { ...task, idempotencyKey: operationId }, billingMode, request, session });
     return prepared;
 }
 
@@ -211,7 +225,8 @@ export async function submitRemakeJob(prepared: PreparedRemakeJob, signal: Abort
     try {
         signal.throwIfAborted();
         assertCurrentUserSession(session);
-        if ((await priceFor(request, signal)) !== prepared.price) throw new Error("报价发生变化，请重新确认费用");
+        const latest = await priceFor(request, signal);
+        if (latest.amountMicrocredits !== prepared.price || latest.billingMode !== entry.billingMode) throw new Error("报价发生变化，请重新确认费用");
         assertCurrentUserSession(session);
         signal.throwIfAborted();
     } catch (error) {
@@ -235,7 +250,7 @@ function assertOperation(task: GenerationTask, operationId: string) {
     }
 }
 
-export async function waitRemakeJob(operationId: string, taskId: string | undefined, signal: AbortSignal): Promise<{ taskId: string; resourceId?: string; text?: string }> {
+export async function waitRemakeJob(operationId: string, taskId: string | undefined, signal: AbortSignal, onTextDelta?: (text: string) => void): Promise<{ taskId: string; resourceId?: string; text?: string }> {
     signal.throwIfAborted();
     if (!operationId || workspaceTeamId) throw new Error("请在原个人工作区核对生成记录");
     const session = captureUserSession();
@@ -249,7 +264,16 @@ export async function waitRemakeJob(operationId: string, taskId: string | undefi
     assertCurrentUserSession(session);
     let task: GenerationTask;
     try {
-        task = await waitForGenerationTask(taskId, { signal: AbortSignal.any([signal, session.signal]) });
+        const waitSignal = AbortSignal.any([signal, session.signal]);
+        let initialTask: GenerationTask | undefined;
+        if (onTextDelta) {
+            const current = await queryGenerationTask(taskId, { signal: waitSignal });
+            assertOperation(current, operationId);
+            if (current.type !== "canvas_text") throw new Error("任务与当前文案不一致，请到任务中心核对");
+            // 同步历史任务也从首个事件回放，不重复拼接详情中已有的草稿。
+            initialTask = { ...current, textDraft: "" };
+        }
+        task = await waitForGenerationTask(taskId, { signal: waitSignal, initialTask, onTextDelta });
     } catch (error) {
         if (!isGenerationTaskTerminalError(error)) throw error;
         assertCurrentUserSession(session);

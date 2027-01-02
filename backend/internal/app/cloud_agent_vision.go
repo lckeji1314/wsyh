@@ -139,6 +139,9 @@ func (s *Service) prepareCloudAgentImageInspection(userID, canvasID string, stat
 	if len(nodeIDs) == 0 || len(nodeIDs) > cloudAgentMaxImagesPerInspection || (args.NodeID != "" && !legacySingleNode) {
 		return nil, BadAuthRequest(fmt.Sprintf("看图必须提供 1 到 %d 个 nodeIds", cloudAgentMaxImagesPerInspection))
 	}
+	if err := validateAgentTargetRead(state, nodeIDs); err != nil {
+		return nil, err
+	}
 	purpose := strings.TrimSpace(args.Purpose)
 	if purpose == "" || len([]rune(purpose)) > 500 {
 		return nil, BadAuthRequest("看图 purpose 不能为空且不能超过 500 字")
@@ -163,6 +166,9 @@ func (s *Service) prepareCloudAgentImageInspection(userID, canvasID string, stat
 	doc, err := creationDocument(canvas.PayloadJSON)
 	if err != nil {
 		return nil, BadAuthRequest("服务端画布内容无法解析，请先重新同步")
+	}
+	if err := checkAgentTarget(state.Request.TargetScope, canvas, doc); err != nil {
+		return nil, err
 	}
 	limits, err := s.cloudAgentVisionReferences(state.Request)
 	if err != nil {

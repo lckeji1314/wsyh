@@ -1,0 +1,66 @@
+.dh-narration {
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3, 12px);
+    border-block: 1px solid var(--dh-border);
+    padding-block: var(--space-4, 16px);
+    color: var(--dh-ink);
+}
+.dh-narration > header,
+.dh-narration-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2, 8px);
+}
+.dh-narration > header {
+    justify-content: space-between;
+}
+.dh-narration-controls .ant-select {
+    min-width: 8em;
+}
+.dh-narration > p,
+.dh-narration > header span,
+.dh-narration-controls > span,
+.dh-narration-segments span {
+    margin: 0;
+    line-height: 1.6;
+    color: var(--dh-muted);
+    font-size: var(--fs-caption, 12px);
+}
+.dh-narration > [role="alert"] {
+    color: var(--ant-color-error-text, var(--dh-accent));
+    overflow-wrap: anywhere;
+}
+.dh-narration-segments {
+    display: flex;
+    gap: var(--space-2, 8px);
+    overflow-x: auto;
+    padding: 3px;
+    scroll-snap-type: x proximity;
+    font-variant-numeric: tabular-nums;
+}
+.dh-narration-segments button {
+    flex: none;
+    background: var(--dh-well);
+    color: var(--dh-ink);
+    border: 1px solid var(--dh-border);
+    border-radius: var(--radius-md, 8px);
+    padding: var(--space-2, 8px) var(--space-3, 12px);
+    text-align: left;
+    scroll-snap-align: start;
+    cursor: pointer;
+    font-size: var(--fs-caption, 12px);
+}
+.dh-narration-segments span {
+    display: block;
+}
+.dh-narration-segments button[aria-pressed="true"] {
+    background: var(--dh-accent-soft);
+    border-color: var(--dh-accent);
+}
+.dh-narration-segments button:focus-visible {
+    outline: 2px solid var(--dh-focus);
+    outline-offset: 1px;
+}

@@ -459,6 +459,57 @@ func TestRewritePrevisCompositionAcrossImports(t *testing.T) {
 	}
 }
 
+func TestRewritePrevisMotionAndBindings(t *testing.T) {
+	snapshot := fixture()
+	project := snapshot.Projects[0]
+	actor := Document{
+		"id": "hero", "characterBinding": Document{"referenceNodeId": "node"},
+		"motionClips": []any{Document{"id": "walk"}}, "activeMotionClipId": "walk",
+		"keyframes": []any{Document{"id": "hero-path-hold"}, Document{"id": "manual"}},
+	}
+	camera := Document{
+		"id": "camera", "focusSubjectId": "hero", "subjectHeightRatio": 0.5,
+		"moves":     []any{Document{"id": "move", "subjectId": "hero"}},
+		"keyframes": []any{Document{"id": "camera-path-2"}},
+	}
+	project["previsScenes"] = []any{Document{
+		"id": "scene", "cameras": []any{camera},
+		"objects":     []any{actor, Document{"id": "hat", "binding": Document{"parentId": "hero"}}},
+		"dramaSource": Document{"referenceNodeIds": []any{"node", "ghost"}},
+	}}
+	project["plugin"] = Document{"subjectId": "hero", "activeMotionClipId": "walk"}
+	counter := 0
+	for attempt := 0; attempt < 2; attempt++ {
+		ids := NewIdentityMap(snapshot, func() string { counter++; return fmt.Sprintf("new-%d", counter) })
+		result, err := Rewrite(snapshot, ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mapped := ids.Objects["canvas"]
+		imported := result.Projects[0]
+		scene := collection(imported["previsScenes"])[0].(Document)
+		cam := collection(scene["cameras"])[0].(Document)
+		objects := collection(scene["objects"])
+		obj := objects[0].(Document)
+		if cam["focusSubjectId"] != mapped["hero"] || collection(cam["moves"])[0].(Document)["subjectId"] != mapped["hero"] || objects[1].(Document)["binding"].(Document)["parentId"] != mapped["hero"] {
+			t.Error("跟焦、跟拍与道具绑定应引用本次导入的演员")
+		}
+		if obj["activeMotionClipId"] != mapped["walk"] || obj["characterBinding"].(Document)["referenceNodeId"] != mapped["node"] {
+			t.Error("活动动画或角色卡指向旧身份")
+		}
+		frames := collection(obj["keyframes"])
+		if frames[0].(Document)["id"] != mapped["hero"]+"-path-hold" || frames[1].(Document)["id"] != mapped["manual"] || collection(cam["keyframes"])[0].(Document)["id"] != mapped["camera"]+"-path-2" {
+			t.Error("导入后应能根据新对象与摄影机 ID 区分路径帧和手工帧")
+		}
+		if refs := collection(scene["dramaSource"].(Document)["referenceNodeIds"]); len(refs) != 1 || refs[0] != mapped["node"] {
+			t.Error("剧情段参考应排除已不存在的节点")
+		}
+		if plugin := imported["plugin"].(Document); plugin["subjectId"] != "hero" || plugin["activeMotionClipId"] != "walk" {
+			t.Error("不应改写第三方同名字段")
+		}
+	}
+}
+
 func TestRewriteRemakeStoryboardConnections(t *testing.T) {
 	snapshot := fixture()
 	project := snapshot.Projects[0]

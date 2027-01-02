@@ -1,12 +1,14 @@
 import { Mic, Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { translate } from "@/i18n";
+import { useTranslation } from "react-i18next";
 import { getResourceAccess, resolveResourceAccessURL } from "@/services/api/resources";
 import type { AudioAsset, EntityAsset } from "@/stores/use-asset-store";
 import { useResourceAccessRevision, useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
 
 function initial(name: string) {
-    return Array.from(name.trim())[0] || "角";
+    return Array.from(name.trim())[0] || translate("canvasA.characterNode.initialFallback");
 }
 
 /** 换取资源展示地址；一次换取供多个 <img> 共用，避免两个图片组件各自加载、各自失败。 */
@@ -70,7 +72,10 @@ export function CharacterAssetCover({ asset, size = "card" }: { asset: EntityAss
 export function characterAssetSummary(asset: EntityAsset) {
     const role = typeof asset.data.definition.role === "string" ? asset.data.definition.role.trim() : "";
     const appearance = typeof asset.data.definition.appearance === "string" ? asset.data.definition.appearance.trim() : "";
-    const states = [asset.data.visualStatus === "ready" ? "形象就绪" : "形象待完善", asset.data.voiceName ? `声音：${asset.data.voiceName}` : "未绑定声音"];
+    const states = [
+        translate(asset.data.visualStatus === "ready" ? "canvasA.characterLibrary.visualReady" : "canvasA.characterNode.visualPending"),
+        asset.data.voiceName ? translate("canvasA.characterNode.voiceBound", { name: asset.data.voiceName }) : translate("canvasA.characterStudio.noVoice"),
+    ];
     return [role || appearance, ...states].filter(Boolean).join(" · ");
 }
 
@@ -189,7 +194,7 @@ export function useAudioPreview(asset: AudioAsset | null, onPlayingChange?: (pla
         // 先给出暂停态反馈，换取地址和缓冲期间按钮不显得没反应。
         setPlaying(true);
         try {
-            if (!(await ensureSource(audio))) throw new Error("音频地址为空");
+            if (!(await ensureSource(audio))) throw new Error(translate("canvasA.assetPreview.audioUnavailable"));
             if (activePreviewAudio && activePreviewAudio !== audio) activePreviewAudio.pause();
             activePreviewAudio = audio;
             await audio.play();
@@ -229,13 +234,14 @@ export function formatPreviewClock(ms: number) {
 
 /** 音频试听按钮：放在卡片按钮之外（绝对定位），避免嵌套可交互元素。 */
 export function AudioPlayButton({ asset, className = "", onPlayingChange, preview }: { asset: AudioAsset; className?: string; onPlayingChange?: (playing: boolean) => void; preview?: AudioPreviewState }) {
+    const { t } = useTranslation();
     const ownPreview = useAudioPreview(preview ? null : asset, onPlayingChange);
     const { playing, toggle } = preview || ownPreview;
     return (
         <button
             type="button"
-            aria-label={`${playing ? "暂停" : "试听"} ${asset.title}`}
-            title={playing ? "暂停" : "试听"}
+            aria-label={t(playing ? "canvasA.audioPlayer.pause" : "create.picker.previewAudio", { label: asset.title })}
+            title={t(playing ? "canvasA.outbox.pause" : "settings.preferences.previewSound")}
             onClick={(event) => {
                 event.stopPropagation();
                 void toggle();
@@ -249,6 +255,7 @@ export function AudioPlayButton({ asset, className = "", onPlayingChange, previe
 
 /** 素材卡片上的试听条：播放/暂停、可拖动进度和「当前 / 总时长」，不用打开素材档案就能听。 */
 export function AudioPreviewBar({ asset, className = "" }: { asset: AudioAsset; className?: string }) {
+    const { t } = useTranslation();
     const preview = useAudioPreview(asset);
     const { currentMs, durationMs, seek } = preview;
     const progress = durationMs > 0 ? Math.min(1, currentMs / durationMs) : 0;
@@ -262,7 +269,7 @@ export function AudioPreviewBar({ asset, className = "" }: { asset: AudioAsset; 
                 step={1}
                 value={Math.round(progress * 1000)}
                 disabled={!durationMs}
-                aria-label={`${asset.title} 试听进度`}
+                aria-label={t("create.picker.previewProgress", { title: asset.title })}
                 aria-valuetext={`${formatPreviewClock(currentMs)} / ${formatPreviewClock(durationMs)}`}
                 className="assets-audio-preview-range"
                 onChange={(event) => void seek(Number(event.target.value) / 1000)}

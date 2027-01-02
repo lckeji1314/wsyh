@@ -196,8 +196,15 @@ func prepareCloudAgentBatchTableEdit(repo *repository.Repository, userID, canvas
 	if err != nil {
 		return nil, err
 	}
+	scope := agentCanvasTarget(repo)
+	if err := checkAgentStructuredTarget(scope, canvas, doc, args.NodeID, nil); err != nil {
+		return nil, err
+	}
+	if scope != nil && len(agentTargetExternalReferences(args.Patch, agentTargetSet(scope))) != 0 {
+		return nil, agentTargetOutside()
+	}
 	beforeHash := cloudAgentCanvasHash(doc)
-	if !cloudAgentNodeSnapshotMatches(doc, args.NodeID, args.SnapshotHash) {
+	if (scope == nil || args.SnapshotHash != scope.SnapshotHash) && !cloudAgentNodeSnapshotMatches(doc, args.NodeID, args.SnapshotHash) {
 		return nil, cloudAgentFieldError("snapshotHash", "stale_snapshot", "这个批量创作表在你读取之后被修改过，本次未写入；请重新读取后再改")
 	}
 	node, table, rows, columns, err := batchTableNodeFromDocument(doc, args.NodeID)
@@ -217,6 +224,9 @@ func prepareCloudAgentBatchTableEdit(repo *repository.Repository, userID, canvas
 		return nil, err
 	}
 	metadata["batchTable"] = table
+	if err := checkAgentStructuredDelta(scope, canvas, doc); err != nil {
+		return nil, err
+	}
 	title := cloudAgentApprovalNodeTitle(node, "批量创作表")
 	preview := cloudAgentApprovalPreview{
 		Kind: "canvas_mutation", Title: "确认修改批量创作表", Description: "Agent 准备修改批量创作表的结构化任务数据。批准后才会写入画布；本操作不会提交生成任务。",

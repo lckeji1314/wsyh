@@ -76,33 +76,38 @@
     white-space: nowrap;
 }
 .ecs-soundtrack :is(.ecs-soundtrack-moods, .ecs-soundtrack-shots) button {
-    background: transparent;
+    background: var(--user-surface);
     color: var(--user-ink-muted);
     border: 1px solid var(--user-border);
-    border-radius: var(--r-md);
+    border-radius: var(--r-md, 8px);
     font-size: var(--fs-caption);
     padding: var(--space-1) var(--space-2);
     cursor: pointer;
+    transition:
+        border-color var(--user-motion),
+        background-color var(--user-motion),
+        color var(--user-motion);
 }
 .ecs-soundtrack :is(.ecs-soundtrack-moods, .ecs-soundtrack-shots) button:hover {
     color: var(--user-ink);
-    border-color: var(--user-accent);
-    background: var(--user-surface-muted);
+    border-color: var(--user-border-strong);
+    background: var(--user-surface-hover);
 }
 .ecs-soundtrack :is(.ecs-soundtrack-moods, .ecs-soundtrack-shots) button[aria-pressed="true"] {
-    color: var(--user-accent);
-    border-color: var(--user-accent);
-    background: var(--user-accent-soft);
-    font-weight: 500;
+    color: var(--user-ink);
+    border-color: color-mix(in srgb, var(--user-ink) 56%, var(--user-border));
+    background: color-mix(in srgb, var(--user-ink) 6%, var(--user-surface));
+    font-weight: 600;
 }
 .ecs-soundtrack :is(button, input):focus-visible {
-    outline: 2px solid var(--user-accent);
+    outline: 2px solid var(--control-focus-ring);
     outline-offset: 2px;
 }
 .ecs-soundtrack .ecs-soundtrack-notice {
     color: var(--user-ink);
-    background: color-mix(in srgb, var(--status-warning) 10%, transparent);
-    border-radius: var(--r-md);
+    border: 1px solid color-mix(in srgb, var(--status-warning) 28%, var(--user-border));
+    background: color-mix(in srgb, var(--status-warning) 10%, var(--user-surface));
+    border-radius: var(--r-lg, 10px);
     padding: var(--space-2) var(--space-3);
     overflow-wrap: anywhere;
 }
@@ -118,6 +123,10 @@
 .ecs-soundtrack .ecs-soundtrack-levels {
     display: grid;
     gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-lg, 10px);
+    background: var(--user-surface-muted);
 }
 .ecs-soundtrack-volume {
     display: grid;
@@ -127,7 +136,7 @@
 }
 .ecs-soundtrack-volume input {
     width: 100%;
-    accent-color: var(--user-accent);
+    accent-color: var(--user-ink);
 }
 .ecs-soundtrack-volume span:last-child {
     text-align: right;

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,15 +21,15 @@ import (
 
 func cloudAgentToolResult(runID string, state *cloudAgentRuntime, call cloudAgentCall, result any, err error) bool {
 	state.observeRequiredAction(call.Function.Name, result, err)
+	state.observePlanResult(runID, call, result, err)
 	payload := map[string]any{"toolName": call.Function.Name, "callId": call.ID, "arguments": call.Function.Arguments}
+	annotateCloudAgentSkillReceipt(state, call, result, err, payload)
 	if call.Function.Name == agenttool.SkillReadFile {
-		var args struct {
-			SkillID string `json:"skillId"`
-			Path    string `json:"path"`
-		}
+		var args agenttool.SkillReadArgs
 		if json.Unmarshal([]byte(call.Function.Arguments), &args) == nil {
 			payload["skillId"], payload["path"] = args.SkillID, args.Path
 			if fields, ok := result.(map[string]any); ok && err == nil {
+				state.recordSkillEntryRead(args, fields)
 				if name, _ := fields["skillName"].(string); name != "" {
 					payload["skillName"] = name
 				}
@@ -163,10 +164,12 @@ func cloudAgentToolResult(runID string, state *cloudAgentRuntime, call cloudAgen
 		if state.CallIndex+1 >= len(state.Calls) {
 			cloudAgentFlushPendingImages(state)
 		}
-		state.CallIndex++
-		state.Approval = nil
+		advanceCloudAgentReceipt(runID, state, call)
 		// 看图是只读成功路径，不占自动纠错名额（那名额只给写/生成类工具的预执行参数错误）。
 		return false
+	}
+	if err != nil {
+		attachCloudAgentToolRecovery(payload, result, err)
 	}
 	exhausted := cloudAgentTrackToolRepair(runID, state, call, result, err, payload)
 	raw, _ := json.Marshal(result)
@@ -195,9 +198,21 @@ func cloudAgentToolResult(runID string, state *cloudAgentRuntime, call cloudAgen
 	if state.CallIndex+1 >= len(state.Calls) {
 		cloudAgentFlushPendingImages(state)
 	}
+	advanceCloudAgentReceipt(runID, state, call)
+	return exhausted
+}
+
+// Commit the resume instruction with the approved receipt. If the owner
+// exits before notifying Pi, the next instance can continue from that receipt.
+func advanceCloudAgentReceipt(runID string, state *cloudAgentRuntime, call cloudAgentCall) {
+	approval := state.Approval
 	state.CallIndex++
 	state.Approval = nil
-	return exhausted
+	if approval != nil && approval.Decision == "approve" && approval.Call.ID == call.ID &&
+		state.Decisions[approval.ID] == "approve" && state.MediaTaskID == "" && !cloudAgentMediaBatchActive(state) &&
+		cloudAgentMediaHandoffOwned(state.runnerCtx, runID) {
+		state.PiResumePrompt = cloudAgentApprovalResumePrompt(state)
+	}
 }
 
 const cloudAgentToolEventPayloadHeadroom = 8 << 10
@@ -449,6 +464,10 @@ func (s *Service) advanceCloudAgentReadBatch(run *model.CloudAgentExecution, sta
 	batchReadResults := make(map[string]bool, len(state.Calls)-state.CallIndex)
 	for index := state.CallIndex; index < len(state.Calls); index++ {
 		call := state.Calls[index]
+		// Bound reads change the schedule and must pass through the individual gate.
+		if slices.ContainsFunc(state.Plan, func(item cloudAgentPlanItem) bool { return item.ToolName == call.Function.Name }) {
+			break
+		}
 		if !cloudAgentBatchableReadTool(call.Function.Name) || !cloudAgentToolAllowed(state.Request, call.Function.Name) {
 			break
 		}
@@ -457,7 +476,7 @@ func (s *Service) advanceCloudAgentReadBatch(run *model.CloudAgentExecution, sta
 		if call.Function.Name == agenttool.SkillReadFile || call.Function.Name == agenttool.ModelList {
 			state.RuntimeRunID = run.ID
 		}
-		result, err := cloudAgentReadToolCached(s.repo, run.UserID, state, call, s)
+		result, err := cloudAgentReadToolCached(s.runnerRepo(state), run.UserID, state, call, s)
 		if err == nil {
 			cacheKey := cloudAgentReadCacheKeyForState(s.repo, run.UserID, state, call)
 			if batchReadResults[cacheKey] {
@@ -483,9 +502,7 @@ func (s *Service) advanceCloudAgentReadBatch(run *model.CloudAgentExecution, sta
 		return false, nil
 	}
 
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
-	err := s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+	err := s.mutateCloudAgentWithStorageLock(s.runnerRepo(state), run, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		for _, item := range outcomes {
 			var readLoopErr *cloudAgentReadLoopError
 			if errors.As(item.err, &readLoopErr) {
@@ -508,6 +525,13 @@ func (s *Service) advanceCloudAgentReadBatch(run *model.CloudAgentExecution, sta
 		return cloudAgentSave(current, state)
 	})
 	return true, err
+}
+
+func (s *Service) runnerRepo(state *cloudAgentRuntime) *repository.Repository {
+	if state == nil || state.runnerCtx == nil {
+		return s.repo
+	}
+	return s.repo.WithCloudAgentRunnerContext(state.runnerCtx)
 }
 
 func (s *Service) advanceCloudAgentTool(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
@@ -533,14 +557,37 @@ func (s *Service) advanceCloudAgentTool(run *model.CloudAgentExecution, state *c
 		return nil
 	}
 	if state.Approval != nil && state.Approval.Decision != "" && state.Approval.CallHash != "" && state.Approval.CallHash != cloudAgentApprovalCallHash(call) {
-		return s.terminateCloudAgent(run, "审批内容与待执行操作不一致，本轮已停止")
+		return s.terminateCloudAgentContext(state.runnerCtx, run, "审批内容与待执行操作不一致，本轮已停止")
 	}
 	allowed := cloudAgentToolAllowed(state.Request, call.Function.Name)
+	if allowed && state.Request.Production != nil {
+		state.RuntimeRunID = run.ID
+		if err := validateDirectorDramaLegacyCall(call); err != nil {
+			return s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+				cloudAgentRecordToolResult(current, state, call, nil, err)
+				return cloudAgentSave(current, state)
+			})
+		}
+	}
 	binding, _ := cloudAgentRegistry().Lookup(call.Function.Name)
 	toolPolicy := agenttool.Of(call.Function.Name)
-	// 媒体工具在所有模式下都进入审批；其他写入只在 request_approval 下审批。
-	if allowed && toolPolicy.ApprovalRequired(state.Request.PermissionMode) && state.Approval == nil {
+	if allowed {
+		if gateErr := cloudAgentPlanGate(state, call); gateErr != nil {
+			return s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+				cloudAgentRecordToolResult(current, state, call, cloudAgentPlanPayload(state), gateErr)
+				return cloudAgentSave(current, state)
+			})
+		}
+	}
+	requiresApproval := toolPolicy.ApprovalRequired(state.Request.PermissionMode) || forceAgentCanvasApproval(call, state.Request.TargetScope)
+	if allowed && requiresApproval && state.Approval == nil {
 		return s.requestCloudAgentToolApproval(run, state, call, binding)
+	}
+	if allowed && requiresApproval && (state.Approval.Decision != "approve" || state.Approval.Call.ID != call.ID) {
+		return s.terminateCloudAgentContext(state.runnerCtx, run, "当前工具未取得有效审批，未执行")
+	}
+	if call.Function.Name == agenttool.SkillScript {
+		return s.terminateCloudAgentContext(state.runnerCtx, run, "技能脚本执行已暂停，本轮已停止")
 	}
 	if allowed && call.Function.Name == agenttool.PlanUpdate && cloudAgentPlanRequiresFirstApproval(state, call) {
 		if preview, ok := cloudAgentPlanApprovalPreview(call); ok {
@@ -560,6 +607,15 @@ func (s *Service) advanceCloudAgentTool(run *model.CloudAgentExecution, state *c
 }
 
 func (s *Service) requestCloudAgentToolApproval(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, binding agenttool.Binding[cloudAgentToolHandler]) error {
+	if call.Function.Name == agenttool.SkillScript {
+		return Forbidden("技能脚本执行已暂停")
+	}
+	if call.Function.Name == agenttool.ProductionControl {
+		return s.requestProductionApproval(run, state, call)
+	}
+	if call.Function.Name == agenttool.EcommerceQualityCheck {
+		return s.requestProfessionalQualityApproval(run, state, call)
+	}
 	if call.Function.Name == agenttool.GenerateMediaBatch {
 		return s.requestCloudAgentMediaBatchApproval(run, state, call)
 	}
@@ -570,7 +626,7 @@ func (s *Service) requestCloudAgentToolApproval(run *model.CloudAgentExecution, 
 	var mediaPreparation *creationTaskPreparation
 	policy, err := s.RuntimePolicy()
 	if err != nil {
-		return s.terminateCloudAgent(run, "Agent 运行策略不可用，本轮已停止")
+		return s.terminateCloudAgentContext(state.runnerCtx, run, "Agent 运行策略不可用，本轮已停止")
 	}
 	if cloudAgentMediaTool(call.Function.Name) {
 		mediaCall := cloudAgentMediaCall(call)
@@ -593,9 +649,7 @@ func (s *Service) requestCloudAgentToolApproval(run *model.CloudAgentExecution, 
 			return s.cloudAgentMediaError(run, state, "admission", false, false, err)
 		}
 	}
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+	return s.mutateCloudAgentWithStorageLock(s.runnerRepo(state), run, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 		return s.applyCloudAgentToolApproval(run, current, state, call, binding, policy, plan, modelName, mediaRequest, preparedTask, mediaPreparation, repo)
 	})
 }
@@ -633,7 +687,13 @@ func (s *Service) applyCloudAgentToolApproval(run *model.CloudAgentExecution, cu
 		state.Calls[state.CallIndex] = call
 	} else {
 		var mutationErr error
-		preview, mutationErr = previewCloudAgentToolApproval(repo, run.UserID, state.Request.PageContext, state.Request.CanvasID, call, binding, s)
+		scoped := repo
+		if binding.Handler.Write != nil {
+			scoped, mutationErr = bindAgentCanvasTarget(repo, run.UserID, state)
+		}
+		if mutationErr == nil {
+			preview, mutationErr = previewCloudAgentToolApproval(scoped, run.UserID, state.Request.PageContext, state.Request.CanvasID, call, binding, s)
+		}
 		if mutationErr != nil {
 			var argumentErr *cloudAgentArgumentError
 			if errors.As(mutationErr, &argumentErr) {
@@ -646,6 +706,7 @@ func (s *Service) applyCloudAgentToolApproval(run *model.CloudAgentExecution, cu
 			}
 			return mutationErr
 		}
+		enrichTargetApprovalPreview(&preview, state.Request.TargetScope, call)
 	}
 	state.Approval = &cloudAgentApproval{ID: fmt.Sprintf("%s-%d-%d", run.ID, state.Step, state.CallIndex), Call: call, CallHash: cloudAgentApprovalCallHash(call), Preview: preview, ModelName: modelName, Prepared: preparedMedia}
 	if preparedMedia != nil {
@@ -665,7 +726,7 @@ func (s *Service) prepareCloudAgentApprovalPlan(run *model.CloudAgentExecution, 
 	if plan.Prepared != nil && (mediaPreparation == nil || mediaPreparation.Order == nil || preparedTask == nil) {
 		return cloudAgentApprovalPreview{}, nil, call, creationConflict("自动准备态已过期或不完整，请重新申请生成")
 	}
-	if err := createCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, plan, nil, policy, cloudAgentCanvasEventRecorder(run.ID, state)); err != nil {
+	if err := createCloudAgentMediaNode(repoForAgentTarget(repo, state), run.UserID, state.Request.CanvasID, plan, nil, policy, cloudAgentCanvasEventRecorder(run.ID, state)); err != nil {
 		return cloudAgentApprovalPreview{}, nil, call, err
 	}
 	canvas, err := repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
@@ -701,7 +762,7 @@ func previewCloudAgentToolApproval(repo *repository.Repository, userID string, p
 }
 
 func (s *Service) requestCloudAgentPlanApproval(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, preview cloudAgentApprovalPreview) error {
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+	return s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		approvalID := fmt.Sprintf("%s-%d-%d", run.ID, state.Step, state.CallIndex)
 		state.Approval = &cloudAgentApproval{ID: approvalID, Call: call, CallHash: cloudAgentApprovalCallHash(call), Preview: preview}
 		state.PiResumePrompt = ""
@@ -712,20 +773,22 @@ func (s *Service) requestCloudAgentPlanApproval(run *model.CloudAgentExecution, 
 }
 
 func (s *Service) executeCloudAgentTool(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool, binding agenttool.Binding[cloudAgentToolHandler], toolPolicy agenttool.Policy) error {
+	s.RecordAgentStage(run.ID, "tool_start")
 	policy, err := s.RuntimePolicy()
 	if err != nil {
-		return s.terminateCloudAgent(run, "Agent 运行策略不可用，本轮已停止")
+		return s.terminateCloudAgentContext(state.runnerCtx, run, "Agent 运行策略不可用，本轮已停止")
 	}
 	inspectionResult, inspectionErr := s.cloudAgentToolInspection(run, state, call, allowed, binding)
 	skillResult, skillErr := s.cloudAgentToolOutsideTransaction(run, state, call, allowed, toolPolicy)
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
 	channelChanged := false
-	checkpointErr := s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+	checkpointErr := s.mutateCloudAgentWithStorageLock(s.runnerRepo(state), run, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 		return s.applyCloudAgentToolExecution(run, current, state, call, allowed, binding, toolPolicy, policy, inspectionResult, inspectionErr, skillResult, skillErr, &channelChanged, repo)
 	})
 	if checkpointErr == nil && channelChanged {
 		s.invalidateRouteCatalog()
+	}
+	if checkpointErr == nil {
+		s.RecordAgentStage(run.ID, "tool_committed")
 	}
 	return checkpointErr
 }
@@ -736,6 +799,13 @@ func (s *Service) cloudAgentToolInspection(run *model.CloudAgentExecution, state
 		return nil, nil
 	}
 	result, err := s.prepareCloudAgentImageInspection(run.UserID, state.Request.CanvasID, state, call)
+	// Preparation only reads metadata. Images and counts are appended later,
+	// once, by cloudAgentToolResult. Never retry dispatch or an MCP operation.
+	if err != nil && retryAgentInspectionRead(err) && run.Status == "running" {
+		if revision, lookup := s.repo.CloudAgentRevision(run.UserID, run.ID); lookup == nil && revision == run.Revision {
+			result, err = s.prepareCloudAgentImageInspection(run.UserID, state.Request.CanvasID, state, call)
+		}
+	}
 	if errors.Is(err, errCloudAgentImageInspectionBudget) {
 		err = &cloudAgentReadLoopError{
 			ToolName:   agenttool.CanvasInspectImage,
@@ -756,16 +826,27 @@ func (s *Service) cloudAgentToolOutsideTransaction(run *model.CloudAgentExecutio
 	}
 	state.RuntimeRunID = run.ID
 	if !toolPolicy.ReadOnly() {
-		return cloudAgentReadTool(s.repo, run.UserID, state, call, s)
+		repo := s.runnerRepo(state)
+		if err := repo.CheckCloudAgentRunner(run.UserID, run.ID); err != nil {
+			return nil, err
+		}
+		return cloudAgentReadTool(repo, run.UserID, state, call, s)
 	}
 	// 技能文件和模型目录都是稳定的只读结果。统一走检查点缓存，
 	// 使重复调用不会再次访问文件系统/数据库，也不会把大结果重复
 	// 写入后续模型上下文。
-	return cloudAgentReadToolCached(s.repo, run.UserID, state, call, s)
+	return cloudAgentReadToolCached(s.runnerRepo(state), run.UserID, state, call, s)
 }
 
 func (s *Service) applyCloudAgentToolExecution(run *model.CloudAgentExecution, current *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool, binding agenttool.Binding[cloudAgentToolHandler], toolPolicy agenttool.Policy, policy RuntimePolicySetting, inspectionResult any, inspectionErr error, skillResult any, skillErr error, channelChanged *bool, repo *repository.Repository) error {
+	previousPlanRevision := state.PlanRevision
 	result, toolErr, changed := s.cloudAgentExecuteToolSwitch(run, state, call, allowed, binding, toolPolicy, policy, inspectionResult, inspectionErr, skillResult, skillErr, repo)
+	if toolErr == nil && state.Request.Production != nil && call.Function.Name == agenttool.DramaProjectCreate {
+		if err := s.bindDirectorDramaDraft(repo, run.UserID, state, call, result); err != nil {
+			return err
+		}
+	}
+	s.observeAgentDelivery(repo, run, state, call, result, toolErr)
 	*channelChanged = changed
 	if toolErr == nil && cloudAgentWrite(call.Function.Name) {
 		// A successful canvas mutation changes the read model. Do not replay a
@@ -785,13 +866,34 @@ func (s *Service) applyCloudAgentToolExecution(run *model.CloudAgentExecution, c
 		})
 		return cloudAgentSave(current, state)
 	}
-	if call.Function.Name == agenttool.PlanUpdate && toolErr == nil {
-		state.event(run.ID, "plan_updated", map[string]any{"items": state.Plan, "pendingTitles": cloudAgentPendingPlanItems(state.Plan)})
+	if call.Function.Name == agenttool.PlanUpdate && toolErr == nil && previousPlanRevision != state.PlanRevision {
+		payload := cloudAgentPlanPayload(state)
+		if state.Approval != nil && state.Approval.Decision == "approve" {
+			payload["approvalId"] = state.Approval.ID
+		}
+		state.event(run.ID, "plan_updated", payload)
 	}
 	if call.Function.Name == agenttool.AskUser && toolErr == nil {
 		return finishCloudAgentAskUser(run, current, state, call, result)
 	}
 	cloudAgentRecordToolResult(current, state, call, result, toolErr)
+	if st := state.productionObservation; st != nil && call.Function.Name == agenttool.ProductionControl {
+		if toolErr == nil && st.result.Pending {
+			state.ProductionPending = st.action.OperationKey
+		}
+		state.observeProductionStep(run.ID, st.action, st.result, toolErr)
+		if toolErr == nil && !st.result.Pending && !st.result.Waiting {
+			if err := reconcileProductionHandoff(repo, current, state, st.action, st.result); err != nil {
+				return err
+			}
+		}
+		state.productionObservation = nil
+	}
+	if state.Request.Production != nil && state.PlanRevision != previousPlanRevision {
+		if err := saveProductionWindow(repo, current, state); err != nil {
+			return err
+		}
+	}
 	cloudAgentApplyPageObservation(run, current, state, call, result, toolErr)
 	if state.ReadLoopNudge {
 		state.event(run.ID, "read_loop_guard", map[string]any{
@@ -844,7 +946,23 @@ func (s *Service) cloudAgentExecuteToolSwitch(run *model.CloudAgentExecution, st
 		}
 		channelChanged = toolErr == nil && call.Function.Name == agenttool.AdminChannelUpdate
 	case binding.Handler.Write != nil:
-		result, toolErr = binding.Handler.Write(repo, run.UserID, state.Request.CanvasID, call, policy, cloudAgentCanvasEventRecorder(run.ID, state))
+		if forceAgentCanvasApproval(call, state.Request.TargetScope) && (state.Approval == nil || state.Approval.Decision != "approve" || state.Approval.Call.ID != call.ID || state.Approval.CallHash != cloudAgentApprovalCallHash(call)) {
+			return nil, BadAuthRequest("此操作需要与预览内容一致的明确审批"), false
+		}
+		// The outer transaction also persists failures as tool results. Keep
+		// the actual mutation and its verification in a separate savepoint.
+		original, undo, events := copyAgentTarget(state.Request.TargetScope), state.TargetUndo, state.Events
+		toolErr = repo.Transaction(func(tx *repository.Repository) error {
+			scoped, err := bindAgentCanvasTarget(tx, run.UserID, state)
+			if err != nil {
+				return err
+			}
+			result, err = binding.Handler.Write(scoped, run.UserID, state.Request.CanvasID, call, policy, cloudAgentCanvasEventRecorder(run.ID, state))
+			return err
+		})
+		if toolErr != nil {
+			state.Request.TargetScope, state.TargetUndo, state.Events = original, undo, events
+		}
 	default:
 		result, toolErr = cloudAgentReadToolCached(repo, run.UserID, state, call)
 	}

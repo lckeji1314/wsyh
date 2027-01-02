@@ -1,32 +1,19 @@
-import type { CloudAgentChatMessage, CloudAgentPlanItem, CloudAgentUserQuestion } from "@/components/canvas/canvas-cloud-agent-chat-ui";
+import type { CloudAgentChatMessage, CloudAgentUserQuestion } from "@/components/canvas/canvas-cloud-agent-chat-ui";
+import type { CloudAgentPlanItem, CloudAgentPlanState } from "@/services/cloud-agent-conversations";
 
-type PlanCarrier = { planItems?: CloudAgentPlanItem[]; planTerminal?: boolean };
-
-/**
- * 从对话消息流里挑出**当前该展示的那份**待办清单。
- *
- * 一个对话会跨多轮运行，**每轮各有一条** `plan-${runId}` 清单消息，它们都在同一个 messages
- * 数组里。这里必须取**最新**的那条：取第一条（`messages.find`）会把清单永远钉在第 1 轮的
- * 初始状态 —— 后面怎么推进都不刷新、全部做完也不消失（2026-09-16 实测反馈）。
- */
-export function latestAgentPlanItems(messages: readonly PlanCarrier[]): CloudAgentPlanItem[] {
+/** 每轮各有一条清单消息。最新的空数组表示已清空，不能回退到上一轮。 */
+export function latestAgentPlan(messages: readonly CloudAgentPlanState[]): CloudAgentPlanState | undefined {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
-        const items = messages[index].planItems;
-        if (items?.length) return items;
+        if (Array.isArray(messages[index].planItems)) return messages[index];
     }
-    return [];
 }
 
-/**
- * 计划清单可以在运行结束后仍保留未完成项。这个标记必须和清单一起
- * 持久化，否则从本地历史恢复时，未完成项会被误显示为仍在执行。
- */
-export function latestAgentPlanTerminal(messages: readonly PlanCarrier[]): boolean {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-        const items = messages[index].planItems;
-        if (items?.length) return messages[index].planTerminal === true;
-    }
-    return false;
+export function latestAgentPlanItems(messages: readonly CloudAgentPlanState[]): CloudAgentPlanItem[] {
+    return latestAgentPlan(messages)?.planItems ?? [];
+}
+
+export function latestAgentPlanTerminal(messages: readonly CloudAgentPlanState[]): boolean {
+    return latestAgentPlan(messages)?.planTerminal === true;
 }
 
 /** 全部完成才收起清单；只要还有未开始/进行中，就一直占着输入框上方那一行。 */
@@ -89,4 +76,16 @@ export function dismissAgentQuestion(messages: CloudAgentChatMessage[]): CloudAg
         const { question: dismissed, ...record } = message;
         return { ...record, role: "system" as const, text: `已忽略提问：${dismissed?.question || ""}` };
     });
+}
+
+const delegationRoles = new Map([
+    ["planner", "规划助手"],
+    ["visual", "视觉分析"],
+    ["research", "资料整理"],
+    ["specialist", "专业分析"],
+    ["reviewer", "核验助手"],
+]);
+
+export function agentDelegationLabel(role?: string) {
+    return delegationRoles.get(role ?? "") ?? "协作助手";
 }

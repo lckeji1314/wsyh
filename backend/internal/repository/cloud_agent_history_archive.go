@@ -64,18 +64,70 @@ func encodeCloudAgentHistoryArchive(payload cloudAgentHistoryArchivePayload) ([]
 	return compressed.Bytes(), int64(len(raw)), nil
 }
 
-func decodeCloudAgentHistoryArchive(archive *model.CloudAgentHistoryArchive) (cloudAgentHistoryArchivePayload, error) {
+func readCloudAgentArchive(archive *model.CloudAgentHistoryArchive) ([]byte, error) {
 	if archive == nil || len(archive.PayloadGZIP) == 0 {
-		return cloudAgentHistoryArchivePayload{}, errors.New("Agent 历史归档为空")
+		return nil, errors.New("Agent 历史归档为空")
 	}
 	reader, err := gzip.NewReader(bytes.NewReader(archive.PayloadGZIP))
 	if err != nil {
-		return cloudAgentHistoryArchivePayload{}, fmt.Errorf("读取 Agent 历史归档失败: %w", err)
+		return nil, fmt.Errorf("读取 Agent 历史归档失败: %w", err)
 	}
 	defer reader.Close()
 	raw, err := io.ReadAll(reader)
 	if err != nil {
-		return cloudAgentHistoryArchivePayload{}, fmt.Errorf("读取 Agent 历史归档失败: %w", err)
+		return nil, fmt.Errorf("读取 Agent 历史归档失败: %w", err)
+	}
+	return raw, nil
+}
+
+// The UI needs neither an executable Pi transcript nor rollback payloads.
+// Keep the legacy v1 state in its original control column. Skill evaluation
+// can skip even the model messages and serialized checkpoint.
+func decodeAgentHistoryView(archive *model.CloudAgentHistoryArchive, eventsOnly bool) (cloudAgentHistoryArchivePayload, error) {
+	raw, err := readCloudAgentArchive(archive)
+	if err != nil {
+		return cloudAgentHistoryArchivePayload{}, err
+	}
+	type journal struct {
+		Version int                           `json:"version"`
+		Events  []model.CloudAgentEventRecord `json:"events"`
+	}
+	var view struct {
+		journal
+		StateJSON string                          `json:"stateJson"`
+		Messages  []model.CloudAgentMessageRecord `json:"messages"`
+	}
+	if eventsOnly {
+		err = json.Unmarshal(raw, &view.journal)
+	} else {
+		err = json.Unmarshal(raw, &view)
+	}
+	if err != nil {
+		return cloudAgentHistoryArchivePayload{}, fmt.Errorf("解析 Agent 历史归档失败: %w", err)
+	}
+	if view.Version < 1 || view.Version > cloudAgentHistoryArchiveVersion {
+		return cloudAgentHistoryArchivePayload{}, fmt.Errorf("不支持的 Agent 历史归档版本 %d", view.Version)
+	}
+	for _, event := range view.Events {
+		if event.UserID != archive.UserID || event.RunID != archive.RunID {
+			return cloudAgentHistoryArchivePayload{}, errors.New("Agent 历史事件归属不匹配")
+		}
+	}
+	for _, message := range view.Messages {
+		if message.UserID != archive.UserID || message.RunID != archive.RunID {
+			return cloudAgentHistoryArchivePayload{}, errors.New("Agent 历史消息归属不匹配")
+		}
+	}
+	if view.Version == 1 {
+		view.StateJSON = ""
+	}
+	return cloudAgentHistoryArchivePayload{Version: view.Version, Events: view.Events, Messages: view.Messages, StateJSON: view.StateJSON}, nil
+}
+
+func decodeCloudAgentHistoryArchive(archive *model.CloudAgentHistoryArchive) (cloudAgentHistoryArchivePayload, error) {
+	raw, err := readCloudAgentArchive(archive)
+	if err != nil {
+		return cloudAgentHistoryArchivePayload{}, err
 	}
 	var header struct {
 		Version int `json:"version"`
@@ -365,7 +417,7 @@ func (r *Repository) DeleteCloudAgentConversation(userID, conversationID string)
 			return err
 		}
 		var runs []model.CloudAgentExecution
-		if err := tx.Where("user_id = ? AND "+cloudAgentConversationIdentity+" = ?", userID, conversationID).Find(&runs).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ? AND "+cloudAgentConversationIdentity+" = ?", userID, conversationID).Find(&runs).Error; err != nil {
 			return err
 		}
 		if len(runs) == 0 {
@@ -375,6 +427,9 @@ func (r *Repository) DeleteCloudAgentConversation(userID, conversationID string)
 			if !cloudAgentHistoryTerminal(run.Status) || run.CleanupPending {
 				return kernel.NewAppError(kernel.CodeConflict, "该 Agent 对话仍在执行或收尾，请完成后再删除")
 			}
+		}
+		if err := repo.clearAgentProductionHistory(userID, conversationID); err != nil {
+			return err
 		}
 		ids := make([]string, 0, len(runs))
 		for _, run := range runs {
@@ -410,6 +465,9 @@ func (r *Repository) DeleteCloudAgentConversation(userID, conversationID string)
 					return err
 				}
 			}
+		}
+		if err := purgeAgentProjectMemories(tx, "user_id = ? AND branch_id = ?", userID, conversationID); err != nil {
+			return err
 		}
 		if err := tx.Where("user_id = ? AND id IN ?", userID, ids).Delete(&model.CloudAgentExecution{}).Error; err != nil {
 			return err

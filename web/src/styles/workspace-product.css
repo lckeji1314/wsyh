@@ -1,15 +1,179 @@
 /* Shared product components. Page files own composition; these rules own material,
    control geometry and interaction. Spatial canvas and admin layouts stay isolated. */
 .app-user-workspace .studio-collection-page > div {
-    width: min(var(--product-content-max), calc(100% - 64px));
+    width: min(var(--product-content-max), calc(100% - 56px));
     margin-inline: auto;
-    padding: 24px 0 48px;
+    padding: 18px 0 48px;
 }
 .collection-header-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
+}
+
+/* 通栏页头和正文分别对齐版心，滚动仍由页面原有容器负责。 */
+.app-product-workspace {
+    --product-header-height: var(--workspace-topbar-height);
+    --product-content-gutter: max(var(--space-7), calc((100% - var(--product-content-max)) / 2));
+    --product-content-top: var(--space-6);
+    --product-content-bottom: var(--space-12);
+}
+
+.app-product-workspace :is(.studio-collection-page:has(.studio-command-bar), .skills-library-page, .rm-workspace, .mcp-workspace-page) {
+    scroll-padding-top: var(--product-header-height);
+    scrollbar-gutter: auto;
+}
+
+.app-product-workspace :is(.studio-collection-page:has(.studio-command-bar), .skills-library-page, .rm-workspace, .mcp-workspace-page) > .workspace-page-inner {
+    width: 100%;
+    padding: 0;
+}
+
+.app-user-workspace.app-product-workspace :is(.studio-command-bar, .skills-page-header, .rm-topbar, .dh-header, .mcp-console-tabs > .ant-tabs-nav, .ecs-composer-head, .ecommerce-toolbar) {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    min-height: var(--product-header-height);
+    margin-bottom: 0;
+    padding: 0 var(--product-content-gutter);
+    border-bottom: 1px solid var(--user-border);
+    background: color-mix(in srgb, var(--user-page-bg) 88%, transparent);
+    backdrop-filter: blur(12px);
+}
+
+.app-user-workspace .studio-command-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+}
+.studio-command-bar + .collection-content {
+    padding: var(--product-content-top) var(--product-content-gutter) var(--product-content-bottom);
+}
+
+/* 短剧列表、空态和分页共用拖放区域，只有页头横跨整个舞台。 */
+.app-product-workspace .drama-library .drama-root {
+    display: grid;
+    grid-template-columns: var(--product-content-gutter) minmax(0, 1fr) var(--product-content-gutter);
+    align-content: start;
+    padding-bottom: var(--product-content-bottom);
+}
+.drama-library .drama-root > .studio-command-bar {
+    grid-column: 1 / -1;
+}
+.drama-library .drama-root > :not(.studio-command-bar, .drama-library-drop) {
+    grid-column: 2;
+}
+.drama-library .studio-command-bar + * {
+    margin-top: var(--product-content-top);
+}
+.studio-command-left {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    min-width: 0;
+}
+.studio-command-title {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0;
+    color: var(--user-ink);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: var(--lh-heading);
+    white-space: nowrap;
+}
+.studio-command-bar > .collection-toolbar {
+    margin: 0 !important;
+    flex: 0 1 auto;
+    justify-content: flex-end;
+    gap: 8px;
+}
+.studio-command-bar .collection-toolbar-controls {
+    flex: 0 1 auto;
+}
+.studio-command-bar .collection-toolbar-controls > .ant-input-affix-wrapper {
+    width: 208px;
+    transition:
+        width 180ms var(--product-ease, ease-out),
+        border-color 150ms ease,
+        background-color 150ms ease;
+}
+.studio-command-bar .collection-toolbar-controls > .ant-input-affix-wrapper:focus-within {
+    width: 248px;
+}
+.studio-command-divider {
+    width: 1px;
+    height: 16px;
+    margin-inline: 2px;
+    background: var(--user-border);
+    flex-shrink: 0;
+}
+.studio-scope-pills {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    min-width: 0;
+    gap: 4px;
+}
+.studio-scope-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 11px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--user-ink-muted);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background-color 150ms ease,
+        border-color 150ms ease,
+        color 150ms ease;
+}
+.studio-scope-pill:hover {
+    background: var(--user-surface-muted);
+    color: var(--user-ink);
+}
+.studio-scope-pill[aria-pressed="true"] {
+    border-color: var(--user-border);
+    background: var(--user-surface);
+    color: var(--user-ink);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+.dark .studio-scope-pill[aria-pressed="true"] {
+    background: rgba(255, 255, 255, 0.075);
+    border-color: rgba(255, 255, 255, 0.1);
+    box-shadow: none;
+}
+.studio-scope-pill[aria-label="按所属项目筛选"] {
+    margin-inline-start: 4px;
+    max-width: min(24ch, 100% - 4px);
+    border-color: var(--user-border);
+    background: color-mix(in srgb, var(--user-surface) 70%, transparent);
+}
+.studio-scope-pill[aria-label="按所属项目筛选"] > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.studio-scope-pill small {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--user-ink-soft);
+    font-variant-numeric: tabular-nums;
+}
+.studio-scope-pill[aria-pressed="true"] small {
+    color: var(--user-ink-muted);
 }
 .app-user-workspace.app-product-workspace .app-page-header {
     background: transparent;
@@ -62,14 +226,14 @@
    重命名铅笔据此绝对定位到标题行尾；多选、铅笔、更多只在 hover / focus-within 出现，触屏常显。 */
 .app-user-workspace .canvas-collection-grid {
     --canvas-card-gap-x: 20px;
-    --canvas-card-pad: 8px;
-    --canvas-card-media-chip-bg: rgb(12 12 14 / 52%);
+    --canvas-card-pad: 0px;
+    --canvas-card-media-chip-bg: rgb(12 12 14 / 58%);
     --canvas-card-media-chip-ink: #fff;
-    --canvas-card-hover-shadow: 0 18px 36px -22px rgb(0 0 0 / 45%);
+    --canvas-card-hover-shadow: 0 16px 32px -20px rgb(0 0 0 / 38%);
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, max(232px, calc((100% - 4 * var(--canvas-card-gap-x)) / 5))), 1fr));
     align-items: start;
-    gap: 28px var(--canvas-card-gap-x);
+    gap: 26px var(--canvas-card-gap-x);
     margin: 0;
 }
 .canvas-collection-card {
@@ -98,9 +262,32 @@
     position: relative;
     aspect-ratio: 4 / 3;
     overflow: hidden;
-    border-radius: var(--user-radius-media);
+    border-radius: var(--user-radius-card);
     background: var(--user-surface-muted);
+    box-shadow: inset 0 0 0 1px var(--user-border);
     isolation: isolate;
+    transition:
+        box-shadow var(--user-motion),
+        border-color var(--user-motion);
+}
+.canvas-collection-card:is(:hover, :focus-within) .canvas-collection-preview {
+    box-shadow:
+        inset 0 0 0 1px var(--user-border-strong),
+        var(--canvas-card-hover-shadow);
+}
+.canvas-collection-preview .canvas-project-preview-canvas {
+    background-color: var(--user-surface-muted);
+    background-image: radial-gradient(circle, color-mix(in srgb, var(--user-ink) 14%, transparent) 1px, transparent 1.4px);
+    background-position: center;
+    background-size: 18px 18px;
+}
+.canvas-collection-preview .canvas-project-preview-node {
+    border: 1px solid var(--user-border);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--user-surface) 94%, transparent);
+    padding: 6px 9px;
+    color: var(--user-ink);
+    box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.12);
 }
 .canvas-collection-preview-media {
     position: absolute;
@@ -162,20 +349,20 @@
 .canvas-collection-body {
     display: flex;
     flex-direction: column;
-    padding: 12px 4px 2px;
+    padding: 10px 2px 0;
 }
 .canvas-collection-heading-row {
     display: flex;
     min-width: 0;
     height: 22px;
     align-items: center;
-    padding-right: 32px;
+    padding-right: 28px;
 }
 .canvas-collection-title {
     min-width: 0;
     overflow: hidden;
     color: var(--user-ink);
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: 600;
     letter-spacing: -0.01em;
     line-height: 22px;
@@ -185,13 +372,13 @@
 .canvas-collection-title-input {
     width: 100%;
     height: 24px;
-    font-size: 14px;
+    font-size: 13.5px;
 }
 .canvas-collection-footer {
     display: flex;
     min-width: 0;
-    height: 24px;
-    margin-top: 8px;
+    height: 20px;
+    margin-top: 4px;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
@@ -199,22 +386,26 @@
 .canvas-collection-project {
     display: inline-flex;
     min-width: 0;
-    height: 24px;
+    height: 20px;
     flex: 0 1 auto;
     align-items: center;
     gap: 4px;
-    padding: 0 8px 0 8px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--user-accent) 12%, var(--user-surface));
-    color: color-mix(in srgb, var(--user-accent) 78%, var(--user-ink));
-    font-size: var(--fs-caption);
+    padding: 0 7px;
+    border-radius: 6px;
+    background: var(--user-surface-muted);
+    border: 1px solid var(--user-border);
+    color: var(--user-ink-muted);
+    font-size: 11.5px;
     font-weight: 500;
     white-space: nowrap;
 }
 .canvas-collection-project.is-free {
-    background: var(--user-surface-muted);
-    color: var(--user-ink-muted);
-    font-weight: 500;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--user-ink-soft);
+    font-weight: 400;
 }
 .canvas-collection-project svg {
     width: 13px;
@@ -244,39 +435,40 @@
 }
 .canvas-collection-rename {
     position: absolute;
-    right: var(--canvas-card-pad);
-    bottom: 42px;
-    width: 26px;
-    height: 26px;
+    right: 0;
+    bottom: 24px;
+    width: 24px;
+    height: 24px;
 }
 .canvas-collection-rename svg {
-    width: 14px;
-    height: 14px;
+    width: 13.5px;
+    height: 13.5px;
 }
 .canvas-collection-actions {
     position: absolute;
-    top: calc(var(--canvas-card-pad) + var(--space-2));
-    right: calc(var(--canvas-card-pad) + var(--space-2));
+    top: 10px;
+    right: 10px;
     z-index: 3;
     display: flex;
 }
 .canvas-collection-more {
-    background: color-mix(in srgb, var(--user-surface) 86%, transparent);
+    background: color-mix(in srgb, var(--user-surface) 88%, transparent);
     color: var(--user-ink);
     backdrop-filter: blur(8px);
     box-shadow: inset 0 0 0 1px var(--user-border);
 }
 .canvas-collection-select {
     position: absolute;
-    top: calc(var(--canvas-card-pad) + var(--space-2));
-    left: calc(var(--canvas-card-pad) + var(--space-2));
+    top: 10px;
+    left: 10px;
     z-index: 3;
     display: grid;
     width: 28px;
     height: 28px;
     place-items: center;
     border-radius: var(--user-radius-button-sm);
-    background: color-mix(in srgb, var(--user-surface) 86%, transparent);
+    background: color-mix(in srgb, var(--user-surface) 88%, transparent);
+    box-shadow: inset 0 0 0 1px var(--user-border);
     backdrop-filter: blur(8px);
 }
 .canvas-collection-select input {
@@ -386,7 +578,7 @@
     transform: translateY(-2px) scale(1.04);
     box-shadow:
         0 0 0 1px var(--user-border-strong),
-        0 6px 14px -4px rgba(79, 70, 229, 0.14);
+        0 6px 14px -4px rgba(24, 24, 27, 0.12);
 }
 .canvas-project-placeholder-tile svg {
     width: 20px;
@@ -665,17 +857,22 @@
         outline: 2px solid var(--user-accent);
         outline-offset: 2px;
     }
-    /* 画布卡带内嵌封面，需要一圈细描边界定外壳；hover 加深描边并给一层柔和落影（不位移，进入动画占用 transform）。 */
+    /* 画布卡采用封面优先无外框设计：描边与景深直接落在 4:3 封面舞台上，消除外框套内框的后台管理感。 */
     .app-user-workspace .product-collection-card.canvas-collection-card {
-        box-shadow: inset 0 0 0 1px var(--user-border) !important;
-        transition:
-            background var(--user-motion),
-            box-shadow var(--user-motion);
+        overflow: visible;
+        background: transparent !important;
+        box-shadow: none !important;
     }
     .app-user-workspace .product-collection-card.canvas-collection-card:is(:hover, :focus-within) {
-        box-shadow:
-            inset 0 0 0 1px var(--user-border-strong),
-            var(--canvas-card-hover-shadow) !important;
+        background: transparent !important;
+        box-shadow: none !important;
+    }
+    .app-user-workspace .product-collection-card.canvas-collection-card.is-selected {
+        outline: none;
+    }
+    .app-user-workspace .product-collection-card.canvas-collection-card.is-selected .canvas-collection-preview {
+        outline: 2px solid var(--user-accent);
+        outline-offset: 2px;
     }
     .app-user-workspace .asset-library-card {
         padding: var(--space-2);
@@ -778,6 +975,17 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: var(--space-3);
     }
+    .studio-command-bar > .collection-toolbar {
+        flex-basis: 100%;
+        justify-content: space-between;
+    }
+    .studio-command-bar .collection-toolbar-controls > .ant-input-affix-wrapper,
+    .studio-command-bar .collection-toolbar-controls > .ant-input-affix-wrapper:focus-within {
+        width: 100%;
+    }
+    .collection-header-actions > .studio-command-divider {
+        display: none;
+    }
     .collection-toolbar-controls > .ant-input-affix-wrapper {
         width: 100%;
     }
@@ -861,8 +1069,8 @@
 
 .app-product-workspace .library-page > div,
 .app-product-workspace .studio-collection-page > div {
-    width: min(var(--product-content-max), calc(100% - 64px));
-    padding-top: 24px;
+    width: min(var(--product-content-max), calc(100% - 56px));
+    padding-top: 16px;
     padding-bottom: 44px;
 }
 
@@ -1206,9 +1414,9 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
-/* 内容库分段筛选与页面分段切换（含素材库「我的素材 / 官方素材」）：
-   轨道 34px（紧凑 28px）+ 3px 内衬，弹簧滑动选中块，明暗对比清晰。 */
-.app-user-workspace .app-segmented {
+/* 内容库分段筛选与页面分段切换（含素材库、数字人及弹窗/抽屉内所有 SegmentedControl 与 AntD Segmented）：
+   轨道 34px（紧凑 28px）+ 外槽 10px / 滑块 7px，渐变抬升底 + 暗色顶沿微高光。 */
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .app-segmented {
     width: fit-content;
     max-width: 100%;
     height: var(--user-control-height);
@@ -1218,16 +1426,16 @@
     background: var(--user-surface-muted);
     padding: 3px;
 }
-.dark .app-user-workspace .app-segmented {
-    border-color: rgba(196, 214, 255, 0.12);
+.dark :is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .app-segmented {
+    border-color: rgba(255, 255, 255, 0.08);
     background: rgba(255, 255, 255, 0.045);
 }
-.app-user-workspace .app-segmented.is-sm {
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .app-segmented.is-sm {
     height: var(--user-control-height-sm);
     padding: 2px;
     border-radius: 8px;
 }
-.app-user-workspace .app-segmented-thumb {
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .app-segmented-thumb {
     inset-block: 3px;
     border-radius: 7px;
     background: var(--user-surface);
@@ -1235,17 +1443,17 @@
         0 1px 3px rgba(15, 23, 42, 0.09),
         0 0 0 0.5px rgba(15, 23, 42, 0.06);
 }
-.dark .app-user-workspace .app-segmented-thumb {
+.dark :is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .app-segmented-thumb {
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.09));
     box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.16),
         0 2px 8px -2px rgba(0, 0, 0, 0.45);
 }
-.app-user-workspace .app-segmented.is-sm .app-segmented-thumb {
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .app-segmented.is-sm .app-segmented-thumb {
     inset-block: 2px;
     border-radius: 6px;
 }
-.app-user-workspace .app-segmented-item {
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .app-segmented-item {
     min-height: 0;
     gap: 8px;
     border-radius: 7px;
@@ -1257,27 +1465,27 @@
         color var(--product-state) var(--product-ease),
         background var(--product-state) var(--product-ease);
 }
-.app-user-workspace .app-segmented.is-sm .app-segmented-item {
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .app-segmented.is-sm .app-segmented-item {
     padding-inline: 9px;
     border-radius: 6px;
     font-size: var(--fs-caption);
 }
-.app-user-workspace .app-segmented-item svg {
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .app-segmented-item svg {
     width: 14px;
     height: 14px;
     stroke-width: var(--user-button-icon-stroke);
 }
-.app-user-workspace .app-segmented-item:not(:disabled):hover {
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .app-segmented-item:not(:disabled):hover {
     background: transparent;
     color: var(--user-ink);
 }
-.app-user-workspace .app-segmented-item[aria-checked="true"] {
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .app-segmented-item[aria-checked="true"] {
     background: transparent;
     color: var(--user-ink);
     font-weight: 600;
     box-shadow: none;
 }
-.app-product-workspace .app-segmented-count {
+:is(.app-product-workspace, .app-user-overlays, .app-product-overlays) .app-segmented-count {
     min-width: 0;
     padding: 0;
     background: transparent;
@@ -1285,6 +1493,54 @@
     font-size: var(--fs-caption);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
+}
+
+/* AntD Segmented 与自研 SegmentedControl 拉齐为同一套外槽 10px / 滑块 7px 与暗色顶高光契约 */
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .ant-segmented {
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
+    background: var(--user-surface-muted);
+    padding: 3px;
+}
+.dark :is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .ant-segmented {
+    border-color: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.045);
+}
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .ant-segmented.ant-segmented-sm {
+    border-radius: 8px;
+    padding: 2px;
+}
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .ant-segmented .ant-segmented-item {
+    border-radius: 7px;
+    color: var(--user-ink-muted);
+    font-weight: 500;
+}
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .ant-segmented.ant-segmented-sm .ant-segmented-item {
+    border-radius: 6px;
+}
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .ant-segmented :is(.ant-segmented-item-selected, .ant-segmented-thumb) {
+    border-radius: 7px;
+    background: var(--user-surface);
+    color: var(--user-ink);
+    font-weight: 600;
+    box-shadow:
+        0 1px 3px rgba(15, 23, 42, 0.09),
+        0 0 0 0.5px rgba(15, 23, 42, 0.06);
+}
+.dark :is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .ant-segmented :is(.ant-segmented-item-selected, .ant-segmented-thumb) {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.09));
+    color: var(--user-ink);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.16),
+        0 2px 8px -2px rgba(0, 0, 0, 0.45);
+}
+:is(.app-user-workspace, .app-user-overlays, .app-product-overlays) .ant-segmented.ant-segmented-sm :is(.ant-segmented-item-selected, .ant-segmented-thumb) {
+    border-radius: 6px;
+}
+
+body.app-user-overlays .app-modal-root .ant-modal-container,
+body.app-user-overlays .app-modal-root .ant-modal-content {
+    border-radius: 16px;
 }
 
 .app-user-workspace .app-workspace-sidebar-nav.is-collapsed .app-workspace-nav-link {
@@ -1317,8 +1573,8 @@
     gap: 8px;
 }
 .app-user-workspace .app-workspace-sidebar-nav.is-collapsed .app-workspace-nav-link {
-    width: 54px !important;
-    padding: 4px 0 !important;
+    width: 100% !important;
+    padding: var(--space-1) 0 !important;
 }
 .app-user-workspace .app-workspace-sidebar-nav.is-collapsed .app-workspace-nav-main {
     width: 100%;
@@ -1331,13 +1587,6 @@
     height: 18px !important;
     flex: 0 0 18px;
 }
-.app-user-workspace .app-workspace-sidebar-nav.is-collapsed .app-workspace-sidebar-checkin {
-    width: 48px;
-    margin-inline: auto;
-}
-.app-user-workspace .app-workspace-sidebar-nav.is-collapsed .app-workspace-sidebar-notification-spacer {
-    display: none;
-}
 
 .app-user-workspace .app-workspace-nav-link {
     position: relative;
@@ -1347,33 +1596,16 @@
     position: absolute;
     inset: 0;
     z-index: 0;
-    border: 1px solid rgba(129, 140, 248, 0.22);
+    border: 0;
     border-radius: 8px !important;
-    background: rgba(99, 102, 241, 0.16) !important;
+    background: var(--workspace-nav-active, rgba(24, 24, 27, 0.055)) !important;
     box-shadow: none;
     pointer-events: none;
 }
-.app-user-workspace .app-workspace-nav-active-pill::before {
-    content: "";
-    position: absolute;
-    left: 2px;
-    top: 50%;
-    width: 3px;
-    height: 16px;
-    border-radius: 999px;
-    background: var(--user-studio-accent, #818cf8);
-    transform: translateY(-50%);
-}
-html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill {
-    border-color: rgba(79, 70, 229, 0.14);
-    background: rgba(79, 70, 229, 0.085) !important;
-    box-shadow: none;
-}
-html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill::before {
-    background: var(--user-studio-accent, #4f46e5);
-}
-.app-user-workspace .app-workspace-sidebar-nav.is-collapsed .app-workspace-nav-active-pill::before {
-    display: none;
+.dark .app-user-workspace .app-workspace-nav-active-pill {
+    border: 0;
+    background: var(--workspace-nav-active, rgba(255, 255, 255, 0.08)) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 .app-user-workspace .app-workspace-nav-link.is-active {
     color: var(--user-ink) !important;
@@ -1382,10 +1614,6 @@ html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill::before {
 .app-user-workspace .app-workspace-nav-link > :not(.app-workspace-nav-active-pill) {
     position: relative;
     z-index: 1;
-}
-/* 行尾状态标记优先，避免皮肤装饰点透入标签。 */
-.app-user-workspace .app-workspace-nav-link:has(.app-workspace-nav-tag) .app-workspace-nav-active-pill::after {
-    display: none;
 }
 .app-user-workspace .app-workspace-nav-icon {
     display: grid;
@@ -1405,68 +1633,9 @@ html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill::before {
 .app-user-workspace .app-workspace-nav-link.is-active .app-workspace-nav-icon {
     background: transparent;
     box-shadow: none;
-    color: var(--user-studio-accent, #6366f1);
+    color: var(--user-ink);
 }
 
-.creation-floating-prompt {
-    position: absolute;
-    z-index: 40;
-    top: 14px;
-    left: 50%;
-    display: flex;
-    width: min(860px, calc(100% - 96px));
-    min-height: 72px;
-    align-items: center;
-    gap: 16px;
-    border: 1px solid var(--user-border);
-    border-radius: 16px;
-    padding: 8px 12px 8px 24px;
-    background: var(--user-surface-raised);
-    color: var(--user-accent);
-    box-shadow: 0 16px 42px color-mix(in srgb, var(--user-ink) 12%, transparent);
-}
-.creation-floating-prompt > svg {
-    width: 22px;
-    height: 22px;
-    flex: 0 0 22px;
-}
-.creation-floating-prompt input {
-    min-width: 0;
-    flex: 1;
-    border: 0;
-    outline: 0;
-    background: transparent;
-    color: var(--user-ink);
-    font-size: 16px;
-}
-.creation-floating-prompt input::placeholder {
-    color: var(--user-ink-soft);
-}
-.creation-floating-prompt button {
-    display: grid;
-    width: 46px;
-    height: 46px;
-    flex: 0 0 46px;
-    place-items: center;
-    border: 0;
-    border-radius: 16px;
-    background: var(--user-accent-soft);
-    color: var(--user-accent);
-    transition:
-        transform var(--user-motion),
-        background var(--user-motion);
-}
-.creation-floating-prompt button:hover {
-    background: var(--user-surface-hover);
-}
-.creation-floating-prompt button:focus-visible {
-    outline: 2px solid var(--user-accent);
-    outline-offset: 2px;
-}
-.creation-floating-prompt button svg {
-    width: 19px;
-    height: 19px;
-}
 .app-user-workspace .creation-chat-composer.is-thread {
     display: flex;
     flex-direction: column;
@@ -1514,22 +1683,6 @@ html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill::before {
 }
 
 @media (max-width: 720px) {
-    .creation-floating-prompt {
-        top: 8px;
-        width: calc(100% - 24px);
-        min-height: 60px;
-        gap: 8px;
-        padding: 8px 8px 8px 16px;
-        border-radius: 16px;
-    }
-    .creation-floating-prompt input {
-        font-size: 14px;
-    }
-    .creation-floating-prompt button {
-        width: 40px;
-        height: 40px;
-        flex-basis: 40px;
-    }
     .creation-model-picker-surface .creation-model-picker-menu.is-model-list .canvas-model-picker-two-pane {
         grid-template-columns: minmax(0, 1fr);
         min-height: 0;
@@ -1648,6 +1801,9 @@ html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill::before {
 }
 
 @media (max-width: 900px) {
+    .app-product-workspace {
+        --product-content-gutter: var(--space-4);
+    }
     .app-product-workspace .library-page > div,
     .app-product-workspace .studio-collection-page > div {
         width: calc(100% - 32px);
@@ -1669,6 +1825,9 @@ html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill::before {
 }
 
 @media (max-width: 620px) {
+    .app-product-workspace {
+        --product-content-gutter: var(--space-3);
+    }
     .app-product-workspace .library-page > div,
     .app-product-workspace .studio-collection-page > div {
         width: calc(100% - 24px);
@@ -1891,19 +2050,11 @@ html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill::before {
     }
 }
 
-/* 侧栏：与沉降外壳融为一体，不加硬分割线与彩光渐变；选中态由滑动胶囊承载。 */
-.app-user-workspace .app-workspace-nav-group-label {
-    color: var(--user-ink-soft) !important;
-    font-size: 11px !important;
-    font-weight: 600 !important;
-    letter-spacing: 0.04em !important;
-}
-
 /* Final product pass: keep library hover feedback on surfaces instead of lifts or image zoom. */
-:root:not([data-skin="longying-ink"]) .app-user-workspace :is(.drama-library-card, .plugin-card):is(:hover, :focus-within) {
+:root .app-user-workspace :is(.drama-library-card, .plugin-card):is(:hover, :focus-within) {
     transform: none;
 }
-:root:not([data-skin="longying-ink"]) .app-user-workspace :is(.drama-library-cover img, .commerce-result-image-shell img, .wb-tile.is-output > :is(img, video)) {
+:root .app-user-workspace :is(.drama-library-cover img, .commerce-result-image-shell img, .wb-tile.is-output > :is(img, video)) {
     transform: none;
     filter: brightness(1.035) saturate(1.03);
 }

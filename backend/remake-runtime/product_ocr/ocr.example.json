@@ -1,0 +1,6 @@
+{
+  "schema_version": "f51.offline.1",
+  "enabled": false,
+  "root": "./approved-ocr",
+  "policy_sha256": "2e720e20d04cd8eb87a4c537b85c7cac7156debc4d1a2534f125eb42a7db0b77"
+}

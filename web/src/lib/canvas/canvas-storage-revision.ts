@@ -205,13 +205,7 @@ function mergeEntities<T extends { id: string }>(input: {
     const result = [...input.durable];
     const resultPositions = new Map(result.map((item, index) => [item.id, index]));
 
-    const remove = (id: string) => {
-        const index = resultPositions.get(id);
-        if (index === undefined) return;
-        result.splice(index, 1);
-        resultPositions.clear();
-        result.forEach((item, position) => resultPositions.set(item.id, position));
-    };
+    const removedPositions = new Set<number>();
     const set = (item: T) => {
         const index = resultPositions.get(item.id);
         if (index === undefined) {
@@ -234,7 +228,9 @@ function mergeEntities<T extends { id: string }>(input: {
                 input.conflicts.push(input.conflict(id));
                 continue;
             }
-            remove(id);
+            // 每个 ID 只处理一次，保留原下标，批量删除后再统一压实。
+            const index = resultPositions.get(id);
+            if (index !== undefined) removedPositions.add(index);
             input.tombstones[id] = input.nextRevision;
             continue;
         }
@@ -258,6 +254,14 @@ function mergeEntities<T extends { id: string }>(input: {
 
         delete input.tombstones[id];
         set(input.merge(base, local, durable));
+    }
+
+    if (removedPositions.size) {
+        let write = 0;
+        for (let read = 0; read < result.length; read++) {
+            if (!removedPositions.has(read)) result[write++] = result[read];
+        }
+        result.length = write;
     }
 
     if (input.preserveLocalOrder) {

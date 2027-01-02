@@ -1,0 +1,46 @@
+.ec-batch-planning {
+    min-width: 0;
+    border-block: 1px solid var(--user-border);
+    color: var(--user-ink);
+    padding-block: var(--space-3);
+}
+.ec-batch-planning > summary {
+    cursor: pointer;
+    font-weight: 600;
+    line-height: 1.6;
+}
+.ec-batch-planning > summary:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: var(--space-1);
+}
+.ec-batch-planning > :not(summary) {
+    margin-block: var(--space-3) 0;
+}
+.ec-batch-planning > p {
+    line-height: 1.6;
+    color: var(--user-ink-muted);
+    font-size: 13px;
+}
+.ec-batch-plan-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 196px), 1fr));
+    align-items: start;
+    gap: var(--space-3);
+}
+.ec-batch-plan-fields > :is(label, div) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+    color: var(--user-ink-muted);
+    font-size: 13px;
+}
+.ec-batch-plan-fields :is(.ant-select, .ant-input-number) {
+    width: 100%;
+}
+.ec-batch-planning > .ec-batch-notice {
+    max-height: 12rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+}

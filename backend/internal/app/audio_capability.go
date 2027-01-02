@@ -61,6 +61,14 @@ func configureAudioCapability(audio, settings *protocol.AudioCapabilityConfig) e
 			return BadAuthRequest("仅可按开关或枚举选项定价：" + p.Label)
 		}
 	}
+	// The optional per-channel checks supplement the protocol parameters above.
+	if hasAudioRules(settings) {
+		audio.RequiredOptions = settings.RequiredOptions
+		audio.InstructionsMaxChars, audio.LyricsMaxChars = settings.InstructionsMaxChars, settings.LyricsMaxChars
+		audio.PromptMaxChars, audio.PromptLengthUnit = settings.PromptMaxChars, settings.PromptLengthUnit
+		audio.Operations, audio.DefaultOperation = settings.Operations, settings.DefaultOperation
+		audio.Options, audio.Inputs, audio.Defaults = settings.Options, settings.Inputs, settings.Defaults
+	}
 	if err := protocol.ValidateAudioCapability(audio); err != nil {
 		return BadAuthRequest("音频能力配置无效：" + err.Error())
 	}
@@ -156,6 +164,11 @@ func (s *Service) validateAudioTask(input canvasGenerationInput) error {
 			return BadAuthRequest("商品配音和配乐仅支持文本输入，请检查生成模式和文案")
 		}
 	}
+	if channelID == "" && input.Config.CapabilityConfig != nil {
+		if err := validateAudioTaskCapability(input.Config.CapabilityConfig.Audio, input); err != nil {
+			return err
+		}
+	}
 	if channelID != "" {
 		item, err := s.repo.ChannelModelByKey(channelID, providerChannelModelKey(input.Config))
 		if err != nil || item.Capability != "audio" {
@@ -187,7 +200,18 @@ func (s *Service) validateAudioTask(input canvasGenerationInput) error {
 					return err
 				}
 			}
+			input.Config.AudioParameters = values
 			return validateAudioInput(input, profile.Audio)
+		}
+		// A legacy audio adapter may declare model-level limits without a protocol contract.
+		declared, err := DecodeModelCapabilityConfig(item.CapabilityConfigJSON)
+		if err != nil {
+			return BadAuthRequest("当前音频模型能力配置无效")
+		}
+		if declared != nil {
+			if err := validateAudioTaskCapability(declared.Audio, input); err != nil {
+				return err
+			}
 		}
 	}
 	adapter, ok := registry.Resolve(input.Config.InterfaceType)
@@ -235,6 +259,9 @@ func validateEcommerceMusic(audio *protocol.AudioCapabilityConfig, values map[st
 }
 
 func validateAudioInput(input canvasGenerationInput, audio *protocol.AudioCapabilityConfig) error {
+	if err := validateAudioTaskCapability(audio, input); err != nil {
+		return err
+	}
 	request := protocolRequestFromInput(input)
 	// Admission sees resource keys before worker hydration supplies URLs.
 	request.Images = make([]protocol.MediaReference, len(input.ReferenceImages))

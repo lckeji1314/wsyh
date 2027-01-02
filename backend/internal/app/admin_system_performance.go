@@ -37,16 +37,23 @@ type AdminSystemPerformance struct {
 }
 
 type SystemPerformanceAgent struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Mode            string `json:"mode"`
-	Endpoint        string `json:"endpoint"`
-	Healthy         bool   `json:"healthy"`
-	Active          int    `json:"active"`
-	Limit           int    `json:"limit"`
-	Queued          int    `json:"queued"`
-	ConfiguredLimit int    `json:"configuredLimit"`
-	StatusMessage   string `json:"statusMessage,omitempty"`
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	Mode              string `json:"mode"`
+	Endpoint          string `json:"endpoint"`
+	Healthy           bool   `json:"healthy"`
+	Active            int    `json:"active"`
+	Limit             int    `json:"limit"`
+	Queued            int    `json:"queued"`
+	ConfiguredLimit   int    `json:"configuredLimit"`
+	DefaultLimit      int    `json:"defaultLimit"`
+	EffectiveLimit    int    `json:"effectiveLimit,omitempty"`
+	SDKBundleState    string `json:"sdkBundleState,omitempty"`
+	WarmTarget        int    `json:"warmTarget"`
+	WarmReady         int    `json:"warmReady"`
+	WarmStarting      int    `json:"warmStarting"`
+	AdaptiveAdmission bool   `json:"adaptiveAdmission"`
+	StatusMessage     string `json:"statusMessage,omitempty"`
 }
 
 type SystemPerformanceHost struct {
@@ -224,34 +231,63 @@ func (s *Service) collectAgentServices(ctx context.Context) []SystemPerformanceA
 	}
 	endpoint := strings.TrimSpace(os.Getenv("YINGCE_AGENT_URL"))
 	if endpoint == "" {
-		active, limit := agentruntime.ProcessUsage()
+		capacity := agentruntime.Capacity()
+		optimization := agentruntime.OptimizationStatus()
 		message := "本地开发由后端进程直接启动，不单独占用容器。"
 		if cap := agentruntime.ProcessHardCap(); configured > cap {
 			message = fmt.Sprintf("已保存并发 %d，当前受部署硬上限 %d 限制；调整 YINGCE_AGENT_SESSION_CAP 并重启服务后才可提高。", configured, cap)
 		}
+		if capacity.UnderPressure {
+			message += fmt.Sprintf("当前资源紧张，实际运行上限为 %d。", capacity.EffectiveLimit)
+		}
+		if capacity.WarmReady+capacity.WarmStarting > 0 {
+			message += fmt.Sprintf("未绑定用户的预热进程已就绪 %d，初始化中 %d。", capacity.WarmReady, capacity.WarmStarting)
+		}
 		return []SystemPerformanceAgent{{
 			ID: "embedded", Name: "画布 Agent", Mode: "embedded", Endpoint: "本进程",
-			Healthy: true, Active: active, Limit: limit, ConfiguredLimit: configured,
+			Healthy: true, Active: capacity.Active, Limit: capacity.Limit, ConfiguredLimit: configured,
+			DefaultLimit: platform.DefaultRuntimeAgentSessions, EffectiveLimit: min(configured, capacity.EffectiveLimit),
+			SDKBundleState: optimization.SDKBundleState, WarmTarget: optimization.WarmTarget,
+			WarmReady: capacity.WarmReady, WarmStarting: capacity.WarmStarting, AdaptiveAdmission: optimization.AdaptiveAdmission,
+			Queued:        capacity.Queued + s.agentAdmission.waiting(),
 			StatusMessage: message,
 		}}
 	}
 	service := SystemPerformanceAgent{
 		ID: "yingce-agent", Name: "画布 Agent", Mode: "remote", Endpoint: endpoint,
-		ConfiguredLimit: configured,
+		ConfiguredLimit: configured, DefaultLimit: platform.DefaultRuntimeAgentSessions,
 	}
 	status, err := yingceagent.Inspect(ctx, endpoint)
 	if err != nil {
-		service.StatusMessage = "独立 Agent 服务不可达。正在进行的对话会失败，不会自动改回本进程执行。"
+		service.StatusMessage = "独立 Agent 服务不可达，已保留原任务待核对，不会自动改回本进程执行。"
 		return []SystemPerformanceAgent{service}
 	}
 	service.Healthy = status.OK
 	service.Active = status.Active
-	service.Limit = status.Limit
-	service.Queued = status.Queued
-	if status.SessionCap > 0 && configured > status.SessionCap {
-		service.StatusMessage = fmt.Sprintf("已保存并发 %d，当前受部署硬上限 %d 限制；调整 YINGCE_AGENT_SESSION_CAP 并重建 Agent 容器后才可提高。", configured, status.SessionCap)
+	hardCap := agentruntime.ProcessHardCap()
+	if status.SessionCap > 0 {
+		hardCap = min(hardCap, status.SessionCap)
+	}
+	service.Limit = min(status.Limit, hardCap)
+	if status.OK && status.EffectiveLimit > 0 {
+		service.EffectiveLimit = min(configured, service.Limit, status.EffectiveLimit)
+	}
+	service.SDKBundleState = status.SDKBundleState
+	service.WarmTarget = status.WarmTarget
+	service.WarmReady = status.WarmReady
+	service.WarmStarting = status.WarmStarting
+	service.AdaptiveAdmission = status.AdaptiveAdmission
+	service.Queued = status.Queued + s.agentAdmission.waiting()
+	if configured > hardCap {
+		service.StatusMessage = fmt.Sprintf("已保存并发 %d，当前受部署硬上限 %d 限制。请同步调整后端和 Agent 的 YINGCE_AGENT_SESSION_CAP 并重启。", configured, hardCap)
 	} else if status.Limit != configured {
 		service.StatusMessage = "运行中的上限与已保存配置不一致，重新保存一次即可应用。"
+	}
+	if status.UnderPressure && service.EffectiveLimit > 0 {
+		service.StatusMessage += fmt.Sprintf("当前资源紧张，实际运行上限为 %d。", service.EffectiveLimit)
+	}
+	if status.WarmReady+status.WarmStarting > 0 {
+		service.StatusMessage += fmt.Sprintf("未绑定用户的预热进程已就绪 %d，初始化中 %d。", status.WarmReady, status.WarmStarting)
 	}
 	return []SystemPerformanceAgent{service}
 }

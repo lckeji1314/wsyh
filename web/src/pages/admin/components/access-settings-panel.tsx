@@ -1,13 +1,12 @@
 import { App, Button, Form, Input, Skeleton } from "antd";
 import { Switch } from "@/pages/admin/ui/controls";
-import { AlertTriangle, AppWindow, BadgeCheck, Check, ChevronDown, FileText, Globe2, KeyRound, LockKeyhole, Mail, MailCheck, PanelsTopLeft, RefreshCw, RotateCcw, Save, ShieldCheck, UserPlus, UsersRound } from "lucide-react";
+import { AlertTriangle, BadgeCheck, ChevronDown, FileText, Globe2, KeyRound, LockKeyhole, Mail, MailCheck, RefreshCw, RotateCcw, Save, ShieldCheck, UserPlus, UsersRound } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useBlocker } from "react-router";
 
 import { cn } from "@/lib/utils";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { getAdminLinuxDOSetting, getAdminRegistrationSetting, updateAdminLinuxDOSetting, updateAdminRegistrationSetting, type LinuxDOSetting, type RegistrationSetting } from "@/services/api/admin-settings";
-import type { AuthLoginMode } from "@/services/api/auth";
 import { useAuthSettingsStore } from "@/stores/use-auth-settings-store";
 import { AdminStatusBadge, configuredSecretText, SettingsSectionCard } from "./admin-ui";
 import { Select } from "@/components/ui/base/select";
@@ -18,11 +17,6 @@ import { TOTPSettingsSection } from "./totp-settings-section";
 import { getTOTPPolicy, type TOTPPolicy } from "@/services/api/totp";
 import { getAdminCaptchaSetting, type AdminCaptchaSetting } from "@/services/api/captcha";
 import { getVerificationPolicy, saveVerificationPolicy, type VerificationPolicy } from "@/services/api/verification";
-
-const LOGIN_MODES: Array<{ mode: AuthLoginMode; label: string; description: string; short: string }> = [
-    { mode: "modal", label: "弹窗登录（默认）", description: "在当前页面弹出登录框，登录后留在原页面继续操作；直达 /login 的链接也会改为弹窗。", short: "左侧品牌介绍 + 右侧登录表单" },
-    { mode: "page", label: "独立页面", description: "跳转到 /login 独立页面完成登录与注册，左侧展示外观设置中的登录页影片。", short: "整页品牌影片 + 登录卡片" },
-];
 
 const DEFAULT_AGREEMENT_TEMPLATE = `一、服务说明与接受
 欢迎使用本平台提供的 AI 影视与内容创作服务。在注册或使用本平台各项功能前，请务必仔细阅读并理解本协议。请在登录或注册前勾选同意本协议，表示您已阅读并接受本协议的全部条款。
@@ -64,7 +58,6 @@ export default function AccessSettingsPanel() {
     const [savingLinuxDO, setSavingLinuxDO] = useState(false);
     const [savingRegistration, setSavingRegistration] = useState(false);
     const [savingAgreement, setSavingAgreement] = useState(false);
-    const [savingLoginMode, setSavingLoginMode] = useState(false);
     const [savingEmailPolicy, setSavingEmailPolicy] = useState<"" | "emailRequired" | "emailVerificationRequired">("");
     const [savingEmailLogin, setSavingEmailLogin] = useState(false);
     const [dirty, setDirty] = useState(false);
@@ -135,7 +128,7 @@ export default function AccessSettingsPanel() {
         setDraftLinuxDOEnabled(linuxdo.enabled);
     }, [form, linuxdo, loading, registration]);
 
-    const savingAny = savingLinuxDO || savingRegistration || savingLoginMode || savingAgreement || Boolean(savingEmailPolicy) || savingEmailLogin || wechatSaving || captchaSaving || totpSaving;
+    const savingAny = savingLinuxDO || savingRegistration || savingAgreement || Boolean(savingEmailPolicy) || savingEmailLogin || wechatSaving || captchaSaving || totpSaving;
     const loginDirty = dirty || wechatDirty || captchaDirty || totpDirty;
     const unsaved = (dirty && !savingLinuxDO) || (agreementDirty && !savingAgreement) || wechatDirty || wechatSaving || captchaDirty || captchaSaving || totpDirty || totpSaving;
     const blocker = useBlocker(unsaved);
@@ -297,24 +290,6 @@ export default function AccessSettingsPanel() {
         }
     };
 
-    // 打开方式与注册开关同属 registration 配置：只提交 enabled 与 loginMode，协议正文由服务端保留。
-    const changeLoginMode = async (loginMode: AuthLoginMode) => {
-        if (!registration || savingLoginMode || loginMode === (registration.loginMode ?? "modal")) return;
-        setSavingLoginMode(true);
-        try {
-            const data = await updateAdminRegistrationSetting({ enabled: registration.enabled, loginMode });
-            if ((data.setting.loginMode ?? "modal") !== loginMode) throw new Error("服务端返回的登录打开方式与本次保存不一致，请刷新后核对");
-            setRegistration(data.setting);
-            // 当前标签页的登录入口立即使用新方式；其他已打开的页面在下次读取配置时生效。
-            void useAuthSettingsStore.getState().load({ maxAgeMs: 0 });
-            message.success(loginMode === "modal" ? "已切换为弹窗登录" : "已切换为独立页面登录");
-        } catch (error) {
-            message.error(error instanceof Error ? error.message : "更新登录打开方式失败");
-        } finally {
-            setSavingLoginMode(false);
-        }
-    };
-
     const saveLinuxDO = async (values: LinuxDOFormValues) => {
         const expected = normalizeLinuxDOFormValues(values);
         setSavingLinuxDO(true);
@@ -403,7 +378,7 @@ export default function AccessSettingsPanel() {
                         <p>
                             {loginDirty
                                 ? "完成接入信息后保存生效。"
-                                : `新用户注册${registration.enabled ? "已开放" : "已关闭"} · 邮箱登录${verificationPolicy.emailLogin ? "已启用" : "未启用"} · Linux.do ${linuxdo.enabled ? "已启用" : "未启用"} · 微信 ${wechat.enabled ? "已启用" : "未启用"} · ${(registration.loginMode ?? "modal") === "page" ? "独立页面登录" : "弹窗登录"}`}
+                                : `新用户注册${registration.enabled ? "已开放" : "已关闭"} · 邮箱登录${verificationPolicy.emailLogin ? "已启用" : "未启用"} · Linux.do ${linuxdo.enabled ? "已启用" : "未启用"} · 微信 ${wechat.enabled ? "已启用" : "未启用"}`}
                         </p>
                     </div>
                 </div>
@@ -458,7 +433,7 @@ export default function AccessSettingsPanel() {
                                 <strong>注册必须填写邮箱</strong>
                                 <AdminStatusBadge label="切换即保存" tone="info" />
                             </div>
-                            <p>关闭时邮箱选填，用户可只用用户名注册，之后在账号设置中绑定邮箱。用邮箱作账号登录时始终会保存邮箱。</p>
+                            <p>关闭时邮箱选填。若注册策略要求验证邮箱，用户仍需填写邮箱并获取验证码。</p>
                         </div>
                         <Switch
                             checked={Boolean(registration.emailRequired)}
@@ -496,7 +471,7 @@ export default function AccessSettingsPanel() {
                                 <strong>邮箱验证码登录</strong>
                                 <AdminStatusBadge label="切换即保存" tone="info" />
                             </div>
-                            <p>已有账号可用已验证的邮箱登录。允许邮箱注册时，新用户验证邮箱后可继续注册，无需重复获取邮箱验证码。</p>
+                            <p>已验证邮箱的账号可用验证码登录。开放注册时，新用户可从登录弹窗底部进入注册表单。</p>
                             <span>需先开启邮件服务；发送验证码和登录均沿用当前人机验证及发送频率限制。</span>
                         </div>
                         <Switch checked={verificationPolicy.emailLogin} loading={savingEmailLogin} disabled={loading || refreshing || savingAny} onChange={(value) => void changeEmailLogin(value)} aria-label="邮箱验证码登录，切换后立即生效" />
@@ -509,7 +484,7 @@ export default function AccessSettingsPanel() {
                     className="admin-access-section admin-access-linuxdo-section"
                     icon={<KeyRound className="size-4" aria-hidden="true" />}
                     title="2. 是否开放 Linux.do 登录"
-                    description="先决定是否在登录与注册页展示 Linux.do。开启后再填写 OAuth 接入信息。"
+                    description="启用后，请填写 Linux.do 的 OAuth 接入信息。"
                     status={<AdminStatusBadge label={draftLinuxDOEnabled ? (dirty ? "待启用" : "运行中") : dirty && linuxdo.enabled ? "待停用" : "未启用"} tone={dirty ? "warning" : draftLinuxDOEnabled ? "success" : "neutral"} />}
                     footer={
                         <>
@@ -548,14 +523,14 @@ export default function AccessSettingsPanel() {
                             </span>
                             <div className="admin-access-policy-copy">
                                 <div className="flex flex-wrap items-center gap-2">
-                                    <strong>在登录与注册页显示 Linux.do</strong>
+                                    <strong>在登录弹窗显示 Linux.do</strong>
                                     <AdminStatusBadge label="保存后生效" tone="info" />
                                 </div>
                                 <p>开启后显示第三方登录入口；首次登录是否能创建账号仍受上方注册开关控制。</p>
                                 {!draftLinuxDOEnabled ? <span>当前关闭，因此 OAuth 凭据和端点配置已收起。</span> : null}
                             </div>
                             <Form.Item noStyle name="enabled" valuePropName="checked">
-                                <Switch aria-label="在登录与注册页显示 Linux.do" onChange={toggleLinuxDO} />
+                                <Switch aria-label="在登录弹窗显示 Linux.do" onChange={toggleLinuxDO} />
                             </Form.Item>
                         </div>
 
@@ -727,51 +702,6 @@ export default function AccessSettingsPanel() {
                 </SettingsSectionCard>
             </div>
 
-            <div id="admin-access-login-mode" className="admin-settings-anchor">
-                <SettingsSectionCard
-                    className="admin-access-section admin-access-login-mode-section"
-                    icon={<AppWindow className="size-4" aria-hidden="true" />}
-                    title="5. 登录与注册的打开方式"
-                    description="决定用户点击「登录」或访问需要登录的页面时，登录与注册界面以弹窗还是独立页面呈现。"
-                    status={<AdminStatusBadge label="切换即保存" tone="info" />}
-                >
-                    <div className="admin-storage-mode-content">
-                        <div className="admin-storage-mode-grid" role="radiogroup" aria-label="登录与注册的打开方式">
-                            {LOGIN_MODES.map((item) => {
-                                const selected = (registration.loginMode ?? "modal") === item.mode;
-                                return (
-                                    <button
-                                        key={item.mode}
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={selected}
-                                        className={cn("admin-storage-mode-choice", selected && "is-selected")}
-                                        disabled={loading || refreshing || savingLoginMode}
-                                        onClick={() => void changeLoginMode(item.mode)}
-                                    >
-                                        <span className="admin-storage-mode-icon">{item.mode === "modal" ? <AppWindow className="size-4" aria-hidden="true" /> : <PanelsTopLeft className="size-4" aria-hidden="true" />}</span>
-                                        <span className="admin-storage-mode-copy">
-                                            <strong>{item.label}</strong>
-                                            <small>{item.description}</small>
-                                        </span>
-                                        <span className="admin-storage-mode-meta">{item.short}</span>
-                                        {selected ? (
-                                            <span className="admin-storage-mode-selected">
-                                                <Check className="size-3.5" aria-hidden="true" />
-                                                当前方式
-                                            </span>
-                                        ) : null}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                        <div className="admin-storage-history-note">
-                            <ShieldCheck className="size-4" aria-hidden="true" />
-                            <span>两种方式使用同一套登录、注册与找回密码流程，Linux.do 回跳和推广链接 /register?ref= 均可用。需要保留未发送内容的入口（如首页创作输入框）始终使用弹窗。</span>
-                        </div>
-                    </div>
-                </SettingsSectionCard>
-            </div>
             <CaptchaSettingsSection setting={captcha} refreshing={refreshing || savingAny} onSaved={setCaptcha} onDirtyChange={setCaptchaDirty} onSavingChange={setCaptchaSaving} onRefresh={requestRefresh} />
             <TOTPSettingsSection setting={totp} refreshing={refreshing || savingAny} onSaved={setTOTP} onDirtyChange={setTOTPDirty} onSavingChange={setTOTPSaving} onRefresh={requestRefresh} />
         </div>

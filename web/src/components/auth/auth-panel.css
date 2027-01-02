@@ -1,26 +1,76 @@
-/* 登录 / 注册 / 找回密码面板。独立登录页与登录弹窗共用；
-   颜色只消费 --auth-* 与全局语义 token，自定义皮肤的登录配色同样生效。 */
+/* 各认证步骤共享同一个弹窗。输入框、自动填充和焦点都跟随明暗模式。 */
 
 .auth-panel {
-    --auth-outline: color-mix(in srgb, var(--foreground) 16%, transparent);
-    --unified-input-surface: var(--auth-card-bg);
-    --unified-input-surface-hover: color-mix(in srgb, var(--foreground) 2%, var(--auth-card-bg));
+    --auth-outline: color-mix(in srgb, var(--foreground) 13%, transparent);
+    --auth-error: color-mix(in srgb, var(--destructive) 84%, var(--foreground));
+    --auth-control-height: calc(var(--space-10) + var(--space-1));
+    --auth-control-radius: calc(var(--r-md) + var(--space-half));
+    --auth-meta-size: calc((var(--fs-caption) + var(--fs-ui)) / 2);
+    --auth-check-border: color-mix(in srgb, var(--foreground) 42%, transparent);
+    --unified-input-surface: color-mix(in srgb, var(--foreground) 2%, var(--auth-card-bg));
+    --unified-input-surface-hover: color-mix(in srgb, var(--foreground) 1%, var(--auth-card-bg));
     --unified-input-surface-focus: var(--auth-card-bg);
-    --unified-input-placeholder: color-mix(in srgb, var(--foreground) 48%, transparent);
+    --unified-input-placeholder: var(--auth-muted);
     width: 100%;
     min-width: 0;
     container-type: inline-size;
     color: var(--foreground);
 }
 
+.dark .auth-panel {
+    --unified-input-surface: color-mix(in srgb, var(--foreground) 2.5%, var(--auth-card-bg));
+    --unified-input-surface-hover: color-mix(in srgb, var(--foreground) 3.5%, var(--auth-card-bg));
+    --unified-input-surface-focus: color-mix(in srgb, var(--foreground) 5%, var(--auth-card-bg));
+}
+
 .auth-panel-header {
     margin-bottom: var(--space-6);
+    text-align: center;
+}
+
+.auth-panel-header:focus {
+    outline: none;
+}
+
+.auth-panel-logo {
+    display: grid;
+    place-items: center;
+    width: var(--auth-control-height);
+    height: var(--auth-control-height);
+    margin: 0 auto var(--space-4);
+    border: var(--control-border-width) solid color-mix(in srgb, var(--foreground) 11%, transparent);
+    border-radius: var(--space-3);
+    background: var(--auth-card-bg);
+    box-shadow: var(--elevation-card);
+}
+
+.dark .auth-panel-logo {
+    background: color-mix(in srgb, var(--foreground) 5%, var(--auth-card-bg));
+    border-top-color: color-mix(in srgb, var(--foreground) 19%, transparent);
+}
+
+.auth-panel-logo[data-logo-frame-enabled="true"] {
+    overflow: hidden;
+}
+
+.auth-panel-logo-image {
+    width: var(--space-8);
+    height: var(--space-8);
+}
+
+.auth-panel[data-step="login"] .auth-panel-header {
+    margin-bottom: var(--space-8);
+}
+
+.auth-panel[data-step="register"] .auth-panel-logo,
+.auth-panel[data-step="wechat"] .auth-panel-logo {
+    margin-bottom: var(--space-3);
 }
 
 .auth-panel-title {
     margin: 0;
     font-family: var(--font-heading);
-    font-size: clamp(var(--fs-title), 7cqi, calc(var(--fs-title) + var(--space-2)));
+    font-size: clamp(var(--fs-title), 7cqi, calc(var(--fs-title) + var(--space-1)));
     overflow-wrap: anywhere;
     text-wrap: balance;
     font-weight: 650;
@@ -31,8 +81,9 @@
 .auth-panel-description {
     margin: var(--space-2) 0 0;
     color: var(--auth-muted);
-    font-size: var(--fs-ui);
+    font-size: var(--fs-body);
     line-height: var(--lh-body);
+    overflow-wrap: anywhere;
 }
 
 .auth-panel-body {
@@ -79,8 +130,7 @@
 .auth-field {
     display: grid;
     min-width: 0;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
+    grid-template-columns: minmax(0, 1fr);
     row-gap: var(--space-2);
 }
 
@@ -90,24 +140,68 @@
     line-height: var(--lh-body);
 }
 
-.auth-field > .auth-field-action {
-    grid-area: 1 / 2;
-    margin-inline-start: var(--space-2);
+/* 登录和注册的输入框已有占位提示，标签继续供读屏软件使用。 */
+.auth-panel:is([data-step="login"], [data-step="register"]) .auth-field > label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
 
-.auth-field > :not(label, .auth-field-action) {
-    grid-column: 1 / -1;
+.auth-login > .auth-form-fields,
+.auth-login > .auth-form-fields .auth-form-fields {
+    gap: var(--space-5);
 }
 
-/* 只给认证表单最外层控件画细边和聚焦圈，不影响密码框的内层 input。 */
+.auth-login-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+:root .auth-panel .auth-login-options > .auth-form-link {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--auth-muted);
+    font-size: var(--auth-meta-size);
+}
+
+:root .auth-panel .auth-login-options > .auth-form-link:is(:hover, :focus-visible) {
+    color: var(--foreground);
+}
+
+/* 错误留在对应控件下方，发码按钮保持与输入框顶部对齐。 */
+.auth-control {
+    width: 100%;
+    min-width: 0;
+}
+
+.auth-field-error {
+    margin-top: var(--space-1);
+    color: var(--auth-error);
+    font-size: var(--fs-caption);
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+}
+
+.auth-field-error :is(.ant-form-item-explain, .ant-form-item-explain-error) {
+    font: inherit;
+    color: inherit;
+}
+
+/* 聚焦时仅加深输入框本身的单层细边，避免叠加全局焦点光晕。 */
 .auth-panel .ant-input-outlined {
-    min-height: calc(var(--space-10) + var(--space-1));
+    min-height: var(--auth-control-height);
     padding-inline: var(--space-3);
+    border-radius: var(--auth-control-radius) !important;
     border-color: var(--auth-outline) !important;
+    box-shadow: none !important;
     font-size: var(--fs-body);
     transition:
         border-color var(--motion-state),
-        box-shadow var(--motion-state),
         background-color var(--motion-state) !important;
 }
 
@@ -116,30 +210,57 @@
 }
 
 .auth-panel .ant-input-outlined:focus-within {
-    border-color: var(--control-focus-ring) !important;
-    box-shadow: var(--focus-ring-soft) !important;
+    border-color: color-mix(in srgb, var(--foreground) 44%, transparent) !important;
+}
+
+.auth-panel .auth-control[data-invalid] .ant-input-outlined {
+    border-color: color-mix(in srgb, var(--auth-error) 62%, transparent) !important;
+    background: var(--unified-input-surface) !important;
 }
 
 .auth-panel .ant-input-prefix {
+    display: inline-flex;
+    flex: 0 0 var(--space-6);
+    justify-content: center;
     margin-inline-end: var(--space-2);
     color: var(--auth-muted);
 }
 
+.auth-panel .auth-phone-prefix {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    color: inherit;
+    font-size: var(--fs-caption);
+}
+
+.auth-panel .ant-input-password-icon {
+    display: inline-grid;
+    place-items: center;
+    color: var(--auth-muted);
+}
+
+.auth-panel .ant-input-password-icon:focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: var(--space-half);
+    border-radius: var(--r-xs);
+}
+
 .auth-panel .ant-input-prefix svg,
-.auth-providers svg,
-.auth-recovery-recipient svg {
-    width: var(--space-4);
-    height: var(--space-4);
+.auth-panel .ant-input-password-icon svg,
+.auth-providers svg {
+    width: calc(var(--space-4) + var(--space-half));
+    height: calc(var(--space-4) + var(--space-half));
     stroke-width: 1.75;
 }
 
 .auth-panel .auth-form > .ant-btn,
 .auth-panel .auth-code-button,
 .auth-providers .ant-btn {
-    min-height: calc(var(--space-10) + var(--space-1));
+    min-height: var(--auth-control-height);
     height: auto;
     padding-block: var(--space-2);
-    border-radius: var(--r-lg);
+    border-radius: var(--auth-control-radius);
     font-size: var(--fs-body);
     white-space: normal;
 }
@@ -149,40 +270,68 @@
 }
 
 .auth-providers {
+    --button-icon-size: calc(var(--space-4) + var(--space-half));
+    --button-secondary-shadow: var(--elevation-card);
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
-    gap: var(--space-2);
-}
-
-.auth-providers > :last-child:nth-child(odd) {
-    grid-column: 1 / -1;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: clamp(var(--space-2), 3cqi, var(--space-3));
 }
 
 .auth-providers .ant-btn {
+    width: 100%;
+    min-width: 0;
     padding-inline: var(--space-2);
+    gap: var(--space-2);
     font-size: var(--fs-ui);
+    border-color: var(--auth-outline);
+    background: var(--auth-card-bg);
+    color: var(--foreground);
+}
+
+.auth-provider-label {
+    min-width: 0;
+    line-height: var(--lh-heading);
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+}
+
+.auth-providers[data-count="3"] .ant-btn {
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
+}
+
+.auth-providers .ant-btn:hover {
+    background: var(--auth-panel-bg);
+    border-color: color-mix(in srgb, var(--foreground) 30%, transparent);
 }
 
 .auth-panel .auth-agreement-row {
+    --auth-accent: color-mix(in srgb, var(--foreground) 84%, var(--auth-card-bg));
+    min-width: 0;
     flex-wrap: wrap;
+    align-items: center;
     padding: 0;
-    gap: var(--space-1);
+    gap: 0;
     background: none;
     border: none;
-    font-size: var(--fs-caption);
+    font-size: var(--auth-meta-size);
 }
 
 .auth-panel .auth-agreement-row .ant-checkbox-wrapper {
     max-width: 100%;
 }
 
-.auth-panel .auth-agreement-link {
+.auth-panel .auth-agreement-row[data-accepted] .auth-agreement-link {
+    color: var(--auth-accent);
     overflow-wrap: anywhere;
+    text-decoration: underline var(--control-border-width) color-mix(in srgb, var(--foreground) 30%, transparent);
+    text-underline-offset: 3px;
 }
 
-.auth-panel .auth-form > .ant-btn-primary + .auth-form-switch {
-    margin-top: calc(-1 * var(--space-2));
-    font-size: var(--fs-caption);
+.auth-panel .auth-agreement-row[data-accepted] .auth-agreement-link:is(:hover, :focus-visible) {
+    color: var(--foreground);
+    text-decoration-color: currentColor;
 }
 
 /* 方式切换沿用 tablist 语义；滑块只负责视觉反馈。 */
@@ -249,6 +398,7 @@
 
 .auth-code-row {
     display: grid;
+    align-items: start;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--space-3);
 }
@@ -304,7 +454,19 @@
 }
 
 .auth-form-switch {
-    font-size: var(--fs-ui);
+    font-size: var(--fs-body);
+    color: var(--foreground);
+    line-height: var(--lh-body);
+}
+
+.auth-form-switch .auth-form-link.is-strong {
+    text-decoration: underline;
+    text-underline-offset: var(--space-1);
+}
+
+.auth-form-link:disabled {
+    opacity: var(--button-disabled-opacity);
+    cursor: not-allowed;
 }
 
 .auth-form-switch .auth-form-link {
@@ -322,78 +484,8 @@
 }
 
 .auth-form-divider.ant-divider {
-    margin: 0;
+    margin: var(--space-3) 0;
     font-size: var(--fs-caption);
-}
-
-.auth-recovery-steps,
-.auth-recovery-steps li,
-.auth-recovery-steps li span,
-.auth-recovery-recipient {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-}
-
-.auth-recovery-steps {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    color: var(--auth-muted);
-    font-size: var(--fs-ui);
-}
-
-.auth-recovery-steps::before {
-    min-width: var(--space-4);
-    height: var(--control-border-width);
-    flex: 1;
-    background: var(--border);
-    content: "";
-}
-
-.auth-recovery-steps li:first-child {
-    order: -1;
-}
-
-.auth-recovery-steps li span {
-    width: var(--space-6);
-    height: var(--space-6);
-    flex: none;
-    justify-content: center;
-    border-radius: var(--r-full);
-    background: var(--auth-panel-bg);
-    font-size: var(--fs-caption);
-}
-
-.auth-recovery-steps svg {
-    width: var(--space-4);
-    color: var(--foreground);
-}
-
-.auth-recovery-steps [aria-current] {
-    color: var(--foreground);
-    font-weight: 600;
-}
-
-.auth-recovery-steps [aria-current] span {
-    background: var(--foreground);
-    color: var(--auth-card-bg);
-}
-
-.auth-recovery-recipient {
-    padding: var(--space-3);
-    border-radius: var(--r-lg);
-    background: var(--auth-panel-bg);
-    font-size: var(--fs-ui);
-}
-
-.auth-recovery-recipient bdi {
-    flex: 1;
-    overflow-wrap: anywhere;
-}
-
-.auth-recovery-recipient > :not(bdi) {
-    flex: none;
 }
 
 .auth-mail-help {
@@ -423,9 +515,63 @@
         padding-inline: var(--space-half);
     }
 
+    .auth-providers .ant-btn {
+        padding-inline: var(--space-1);
+    }
+
+    .auth-login-options {
+        gap: var(--space-half);
+    }
+
+    .auth-code-button {
+        min-width: calc(var(--space-24) + var(--space-2));
+        padding-inline: var(--space-2);
+        font-size: var(--fs-ui);
+    }
+
+    .auth-providers[data-count="3"] .ant-btn {
+        flex-direction: column;
+        font-size: var(--fs-caption);
+    }
+}
+
+@container (max-width: 285px) {
     .auth-code-row {
         grid-template-columns: minmax(0, 1fr);
         gap: var(--space-2);
+    }
+}
+
+@media (max-height: 740px), (max-width: 480px) {
+    .auth-panel .auth-panel-header,
+    .auth-panel[data-step="login"] .auth-panel-header {
+        margin-bottom: var(--space-5);
+    }
+
+    .auth-panel-logo {
+        margin-bottom: var(--space-3);
+    }
+
+    .auth-form,
+    .auth-login > .auth-form-fields,
+    .auth-login > .auth-form-fields .auth-form-fields {
+        gap: var(--space-4);
+    }
+
+    .auth-form-divider.ant-divider {
+        margin-block: var(--space-1);
+    }
+}
+
+@media (max-height: 700px) {
+    .auth-login,
+    .auth-login > .auth-form-fields,
+    .auth-login > .auth-form-fields .auth-form-fields {
+        gap: var(--space-3);
+    }
+
+    .auth-panel[data-step="login"] .auth-panel-header {
+        margin-bottom: var(--space-4);
     }
 }
 

@@ -1,9 +1,10 @@
-import { Checkbox, Input, Popconfirm } from "antd";
+import { Button, Checkbox, Input, Popconfirm } from "antd";
 import { ChevronDown, ChevronUp, PackageOpen, PencilLine, Save } from "lucide-react";
 import { useId, useState } from "react";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import type { EcommerceDraft } from "@/services/api/ecommerce";
 import { resourceStorageKey } from "@/services/api/resources";
+import { ProductIdentityFields, SKUEditor } from "./sku-editor";
 
 const coreFields = [
     ["productName", "商品名称", "例如：便携式香薰机"],
@@ -30,23 +31,26 @@ type ProductFieldsProps = {
 
 export function ProductFields({ draft, onChange, disabled }: ProductFieldsProps) {
     const filled = extraFields.filter(([key]) => draft[key]?.trim()).length;
-    const field = ([key, label, placeholder]: (typeof coreFields)[number] | (typeof extraFields)[number]) => (
-        <label key={key}>
+    const renderField = ([key, label, placeholder]: (typeof coreFields)[number] | (typeof extraFields)[number]) => (
+        <label key={key} className="ecs-brief-field">
             <span>{label}</span>
             <Input placeholder={placeholder} disabled={disabled} value={draft[key]} onChange={(event) => onChange({ [key]: event.target.value })} />
         </label>
     );
+
     return (
         <div className="ecs-product-fields">
-            <div className="ecs-brief-fields">{coreFields.map(field)}</div>
+            <div className="ecs-brief-fields">{coreFields.map(renderField)}</div>
             <details className="ecs-fold ecs-extra-fold">
                 <summary>
-                    <ChevronDown size={15} className="ecs-fold-chevron" aria-hidden />
+                    <ChevronDown aria-hidden={true} className="ecs-fold-chevron" size={14} />
                     <strong>更多资料</strong>
                     <span>{filled ? `已填 ${filled} 项` : "品牌、材质、规格等"}</span>
                 </summary>
-                <div className="ecs-brief-fields">{extraFields.map(field)}</div>
+                <div className="ecs-brief-fields">{extraFields.map(renderField)}</div>
             </details>
+            <ProductIdentityFields disabled={disabled} draft={draft} onChange={onChange} />
+            <SKUEditor disabled={disabled} draft={draft} onChange={onChange} />
         </div>
     );
 }
@@ -61,28 +65,34 @@ export function ProductBrief({ draft, onChange, disabled, identity, onSave, onNe
     const fieldsId = useId();
     const [editing, setEditing] = useState(true);
     const summary = identity ? [draft.specifications, draft.colors, identity.context].filter(Boolean).join(" · ") : [draft.productName, draft.category].filter(Boolean).join(" · ") || draft.description || "可补充商品名称和已核实的卖点";
-    const placeholder = <PackageOpen size={20} aria-hidden />;
+    const placeholder = <PackageOpen aria-hidden={true} size={18} />;
+
     return (
         <section className="ecs-brief ecs-brief-compact" aria-label="商品档案">
-            <header>
-                {identity?.cover ? (
-                    <span className="ecs-product-cover">
-                        <CachedResourceImage storageKey={resourceStorageKey(identity.cover)} variant="thumbnail" alt="" fallback={placeholder} />
-                    </span>
-                ) : (
-                    placeholder
-                )}
-                <div className={identity ? "ecs-project-line" : undefined}>
+            <header className="ecs-brief-header">
+                <span className={`ecs-product-cover${identity?.cover ? "" : " is-placeholder"}`}>
+                    {identity?.cover ? <CachedResourceImage storageKey={resourceStorageKey(identity.cover)} variant="thumbnail" alt="" fallback={placeholder} /> : placeholder}
+                </span>
+                <div className={identity ? "ecs-project-line" : "ecs-brief-summary"}>
                     <strong title={identity?.name}>{identity?.name || "商品资料"}</strong>
                     <p title={summary}>{summary}</p>
                 </div>
-                <button type="button" className="ecs-brief-edit" aria-expanded={editing} aria-controls={fieldsId} onClick={() => setEditing((value) => !value)}>
-                    {editing ? <ChevronUp size={15} aria-hidden /> : <PencilLine size={15} aria-hidden />}
+                <Button
+                    htmlType="button"
+                    type="text"
+                    size="small"
+                    autoInsertSpace={false}
+                    className="ecs-brief-edit"
+                    aria-expanded={editing}
+                    aria-controls={fieldsId}
+                    icon={editing ? <ChevronUp aria-hidden={true} size={14} /> : <PencilLine aria-hidden={true} size={14} />}
+                    onClick={() => setEditing((value) => !value)}
+                >
                     {editing ? "收起" : "编辑资料"}
-                </button>
+                </Button>
             </header>
-            <div id={fieldsId} hidden={!editing}>
-                <ProductFields draft={draft} onChange={onChange} disabled={disabled} />
+            <div id={fieldsId} className="ecs-brief-body" hidden={!editing}>
+                <ProductFields disabled={disabled} draft={draft} onChange={onChange} />
                 {onSave && (
                     <div className="ecs-profile-options">
                         <strong className="ecs-profile-title">下次用此商品继续创作时</strong>
@@ -101,7 +111,17 @@ export function ProductBrief({ draft, onChange, disabled, identity, onSave, onNe
                                         className={`ecs-profile-check${checked ? " is-checked" : ""}`}
                                         disabled={disabled}
                                         checked={checked}
-                                        onChange={(event) => onChange({ productProfile: { keepStyle: false, keepModel: false, keepInstruction: false, ...draft.productProfile, [key]: event.target.checked } })}
+                                        onChange={(event) =>
+                                            onChange({
+                                                productProfile: {
+                                                    keepStyle: false,
+                                                    keepModel: false,
+                                                    keepInstruction: false,
+                                                    ...draft.productProfile,
+                                                    [key]: event.target.checked,
+                                                },
+                                            })
+                                        }
                                     >
                                         {label}
                                     </Checkbox>
@@ -109,15 +129,14 @@ export function ProductBrief({ draft, onChange, disabled, identity, onSave, onNe
                             })}
                         </div>
                         <div className="ecs-profile-actions">
-                            <button className="ecs-profile-save" type="button" disabled={disabled} onClick={onSave}>
-                                <Save size={14} aria-hidden />
+                            <Button htmlType="button" type="primary" size="small" className="ecs-profile-save" icon={<Save aria-hidden={true} size={14} />} disabled={disabled} onClick={onSave}>
                                 保存商品及草稿
-                            </button>
+                            </Button>
                             {onNewProduct && (
                                 <Popconfirm title="另开项目制作新商品？" description="已保存的商品和作品会保留。若有未保存的修改，请先取消并保存草稿。" okText="另开项目" cancelText="取消" onConfirm={onNewProduct} disabled={disabled}>
-                                    <button className="ecs-profile-switch" type="button" disabled={disabled}>
+                                    <Button htmlType="button" size="small" className="ecs-profile-switch" disabled={disabled}>
                                         更换商品
-                                    </button>
+                                    </Button>
                                 </Popconfirm>
                             )}
                         </div>

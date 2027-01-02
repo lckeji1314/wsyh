@@ -38,6 +38,8 @@ type Repository struct {
 	canvasEditProofs     []model.CanvasEditProof
 	canvasChangeNotifier func(string, string)
 	canvasChanges        map[canvasChange]struct{}
+	agentChangeNotifier  func(userID, runID string, revision int64)
+	agentChanges         map[agentChange]int64
 }
 
 type UserStorageUsage struct {
@@ -60,20 +62,38 @@ func New(db *gorm.DB) *Repository {
 
 func (r *Repository) WithContext(ctx context.Context) *Repository {
 	copy := *r
+	if id, token, held := CloudAgentRunnerFromContext(r.RequestContext()); held {
+		ctx = WithCloudAgentRunner(ctx, id, token, r.RequestContext())
+	}
 	copy.db = r.db.WithContext(ctx)
 	return &copy
+}
+
+// RequestContext preserves deadlines and request-local state across nested
+// transaction handles. The database itself stays inside the repository.
+func (r *Repository) RequestContext() context.Context {
+	return r.db.Statement.Context
 }
 
 // Transaction exposes a repository scoped to one database transaction. Domain
 // services use it when a canvas mutation and its receipt must commit together.
 func (r *Repository) Transaction(fn func(*Repository) error) error {
 	changes := make(map[canvasChange]struct{})
+	var agents map[agentChange]int64
+	if r.agentChangeNotifier != nil {
+		agents = make(map[agentChange]int64)
+	}
 	err := r.db.Transaction(func(tx *gorm.DB) error {
-		return fn(&Repository{db: tx, canvasEditProofs: r.canvasEditProofs, canvasChangeNotifier: r.canvasChangeNotifier, canvasChanges: changes})
+		child := *r
+		child.db, child.canvasChanges, child.agentChanges = tx, changes, agents
+		return fn(&child)
 	})
 	if err == nil {
 		for change := range changes {
 			r.canvasChanged(change.userID, change.canvasID)
+		}
+		for key, revision := range agents {
+			r.agentChanged(key, revision)
 		}
 	}
 	return err

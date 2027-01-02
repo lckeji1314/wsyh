@@ -18,6 +18,7 @@ import (
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/prompts"
+	"yingce/backend/internal/repository"
 )
 
 const cloudAgentEventPayloadLimit = 128 << 10
@@ -127,6 +128,14 @@ func validateCloudAgentRuntime(run *model.CloudAgentExecution, state *cloudAgent
 	if err := validateCloudAgentRuntimeCounters(state); err != nil {
 		return err
 	}
+	if state.PlanRevision < 0 || state.PlanHoldUntilStep < 0 {
+		return errors.New("Agent plan checkpoint has invalid revision")
+	}
+	if state.PlanRevision > 0 {
+		if err := validateAgentPlan(state.Plan); err != nil {
+			return fmt.Errorf("Agent plan checkpoint: %w", err)
+		}
+	}
 	if err := validateCloudAgentRuntimeConfirmations(state); err != nil {
 		return err
 	}
@@ -134,6 +143,9 @@ func validateCloudAgentRuntime(run *model.CloudAgentExecution, state *cloudAgent
 		return err
 	}
 	if err := validateCloudAgentRuntimeToolRepairs(state); err != nil {
+		return err
+	}
+	if err := validateCloudAgentSubagents(run, state); err != nil {
 		return err
 	}
 	if err := validateCloudAgentRuntimeTasks(state); err != nil {
@@ -152,6 +164,9 @@ func validateCloudAgentRuntime(run *model.CloudAgentExecution, state *cloudAgent
 		return err
 	}
 	if err := validateCloudAgentRuntimeApproval(state); err != nil {
+		return err
+	}
+	if err := state.validateScriptCheckpoint(); err != nil {
 		return err
 	}
 	if state.CallIndex == len(state.Calls) && state.Approval != nil {
@@ -545,6 +560,14 @@ func cloudAgentPruneReadCacheForCheckpoint(state *cloudAgentRuntime, limit int) 
 		state.ToolReadReplays = nil
 	}
 	return removed
+}
+
+// 涉及任务、资源或画布配额的检查点只在写事务内持有 storageMu。
+// 回调内使用事务仓库，模型预演和后续调度都要留在锁外。
+func (s *Service) mutateCloudAgentWithStorageLock(repo *repository.Repository, run *model.CloudAgentExecution, mutate func(*model.CloudAgentExecution, *repository.Repository) error) error {
+	s.storageMu.Lock()
+	defer s.storageMu.Unlock()
+	return repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, mutate)
 }
 
 func cloudAgentSave(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {

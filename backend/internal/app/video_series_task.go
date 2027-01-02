@@ -83,6 +83,18 @@ func (s *Service) prepareVideoSeriesPart(userID string, plan VideoSeriesPlan, in
 		return nil, nil, err
 	}
 	resolveMode := func(v *VideoCapabilityConfig) (seriesVideoMode, error) {
+		// 参考时长按本段的完整解码样本算，不能直接使用成片的毫秒差值。
+		// 逻辑模型初选与最终实际线路均需检查，避免切换线路后越过更短的参考上限。
+		if n := plan.Narration; n != nil && n.Mode == "reference" {
+			if n.SampleRate <= 0 || index+1 >= len(n.Boundaries) || len(media.audios) != 1 || v.References.MaxAudios < 1 {
+				return seriesVideoMode{}, ModelCapabilityNotSupported("请为本段选择支持参考音频的模型，或改用后期配音")
+			}
+			samples := n.Boundaries[index+1] - n.Boundaries[index]
+			var totalMs int64
+			if samples <= 0 || !addReferenceDuration(&totalMs, narrationSampleMs(samples, int64(n.SampleRate)), v.References.MaxTotalAudioDuration) {
+				return seriesVideoMode{}, BadAuthRequest("本段配音超过实际模型线路的参考音频时长限制，请重新拆分")
+			}
+		}
 		mode, err := media.mode(v, part.Link)
 		if err == nil && v.providerID == "haryai-video" && media.last != nil && plan.Ratio != "adaptive" {
 			// 此协议只自动转换单首帧；同时指定结束帧时必须显式选择自适应画幅。

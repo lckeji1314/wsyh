@@ -208,6 +208,10 @@ type EcommerceKnowledgeBootstrapReport struct {
 //     and reported, never overwritten;
 //   - any error rolls back the whole run.
 func (s *Service) EnsureBuiltinEcommerceKnowledge() (*EcommerceKnowledgeBootstrapReport, error) {
+	// 先判断是否为全新电商库。下方知识引导本身也会写入 KB15。
+	if err := s.ensureEcommerceCuratedBaselines(); err != nil {
+		return nil, fmt.Errorf("初始化电商方法基线：%w", err)
+	}
 	return s.ensureBuiltinEcommerceKnowledge(ecommerceBuiltinKnowledgeEntries())
 }
 
@@ -232,7 +236,7 @@ func (s *Service) ensureBuiltinEcommerceKnowledge(entries []model.EcommerceKnowl
 			id := ecommerceBuiltinSourceID(spec.Domain)
 			source := &model.EcommerceKnowledgeSource{ID: id, Name: spec.Name, URL: spec.URL, License: "MeiYeAI " + spec.Domain + " Original", Version: versions[id], Status: "ready", LastSyncedAt: &now}
 			if spec.Domain == "KB15" || spec.Domain == "KB16" || spec.Domain == "KB17" {
-				source.License = "MIT / MeiYeAI Original"
+				source.License = "MIT / Apache-2.0 / MeiYeAI Original"
 			}
 			if _, err := tx.EcommerceKnowledgeSource(id); errors.Is(err, gorm.ErrRecordNotFound) {
 				if err := tx.CreateEcommerceKnowledgeSource(source); err != nil {

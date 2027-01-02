@@ -9,6 +9,53 @@ import (
 	"yingce/backend/internal/model"
 )
 
+func TestCloudAgentToolRepairScopesAndPlanProgress(t *testing.T) {
+	run := &model.CloudAgentExecution{ID: "run", Status: "running"}
+	state := &cloudAgentRuntime{Plan: []cloudAgentPlanItem{
+		{ID: "ready", Title: "已完成", Status: "done", ToolName: "canvas_get_state", Verification: "verified", ResultRefs: []string{"prior"}},
+		{ID: "edit", Title: "编辑镜头", Status: "doing", ToolName: "canvas_apply_ops"},
+		{ID: "after", Title: "依赖镜头", Status: "pending", DependsOn: []string{"edit"}},
+		{ID: "independent", Title: "独立步骤", Status: "pending"},
+	}}
+	attempt := func(id, node string, failure bool) {
+		call := cloudAgentCall{ID: id}
+		call.Function.Name = "canvas_apply_ops"
+		call.Function.Arguments = fmt.Sprintf(`{"ops":[{"nodeId":%q}]}`, node)
+		state.CallIndex, state.Calls = 0, []cloudAgentCall{call}
+		var err error
+		if failure {
+			err = cloudAgentFieldError("ops[0].type", "required", "缺少操作类型")
+		}
+		cloudAgentRecordToolResult(run, state, call, nil, err)
+	}
+	attempt("a1", "a", true)
+	attempt("b1", "b", true)
+	if len(state.ToolRepairs) != 2 {
+		t.Fatalf("distinct target budgets were merged: %+v", state.ToolRepairs)
+	}
+	attempt("b2", "b", false)
+	if len(state.ToolRepairs) != 1 {
+		t.Fatalf("other target reset the wrong scope: %+v", state.ToolRepairs)
+	}
+	attempt("a2", "a", true)
+	attempt("a3", "a", true)
+	if run.Status != "running" || state.Plan[1].BlockedReason == "" || state.Plan[0].ResultRefs[0] != "prior" {
+		t.Fatalf("failure was not localized: %+v", state.Plan)
+	}
+	if got := cloudAgentPlanView(state).ReadyIDs; len(got) != 1 || got[0] != "independent" {
+		t.Fatalf("dependent work was released: %v", got)
+	}
+	if err := validateCloudAgentRuntimeToolRepairs(state); err != nil {
+		t.Fatal(err)
+	}
+	state.Plan[1].ID = "edit-next"
+	state.Plan[1].BlockedReason = ""
+	attempt("c1", "a", true)
+	if state.Plan[1].BlockedReason != "" || len(state.ToolRepairs) != 2 {
+		t.Fatalf("new step inherited the old repair group: %+v", state.ToolRepairs)
+	}
+}
+
 func TestCloudAgentToolRepairBudgetAndSafety(t *testing.T) {
 	state := &cloudAgentRuntime{}
 	run := &model.CloudAgentExecution{ID: "run", Status: "running"}

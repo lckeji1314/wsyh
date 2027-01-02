@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/skills"
@@ -23,7 +24,8 @@ const (
 // 链只指定服务端受管的文字模型和技能入口。上一步不能改变计划、模型或执行权限。
 type SkillChainStep struct {
 	SkillID        string `json:"skillId"`
-	VersionID      string `json:"versionId"`
+	ReadRef        string `json:"readRef,omitempty"`
+	VersionID      string `json:"versionId,omitempty"` // 已保存的接力计划仍按原版本复核。
 	Path           string `json:"path"`
 	Model          string `json:"model"`
 	ChannelID      string `json:"channelId,omitempty"`
@@ -47,6 +49,7 @@ type SkillChainPrepareRequest struct {
 type chainVersion struct {
 	SkillID   string `json:"skillId"`
 	VersionID string `json:"versionId"`
+	ReadRef   string `json:"-"`
 	Version   string `json:"version,omitempty"`
 	Implicit  bool   `json:"implicit,omitempty"`
 }
@@ -150,6 +153,9 @@ func checkChainVersions(repo *repository.Repository, userID string, versions []c
 	current := make(map[string]string, len(rows))
 	allowAuto := make(map[string]bool, len(rows))
 	for _, row := range rows {
+		if row.PurchaseRequired {
+			return kernel.SkillPurchaseRequired()
+		}
 		if row.Status != model.SkillStatusEnabled || (row.OwnerID != userID && !row.Added) {
 			continue
 		}
@@ -161,7 +167,12 @@ func checkChainVersions(repo *repository.Repository, userID string, versions []c
 		allowAuto[row.ID] = skills.NormalizeSkillAgentMode(row.AgentMode) == model.UserSkillAgentModeAuto
 	}
 	for _, v := range versions {
-		if v.VersionID == "" || current[v.SkillID] != v.VersionID || (v.Implicit && !allowAuto[v.SkillID]) {
+		version := current[v.SkillID]
+		matches := version != "" && version == v.VersionID
+		if v.ReadRef != "" {
+			matches = skills.SkillReadRef(userID, v.SkillID, version) == v.ReadRef
+		}
+		if !matches || (v.Implicit && !allowAuto[v.SkillID]) {
 			return creationConflict("所选技能已更新、被移除或不可用，请重新选择后开始接力")
 		}
 	}
@@ -189,14 +200,14 @@ func (s *Service) CreateSkillChain(ctx context.Context, userID string, req Skill
 			step.Path = "SKILL.md"
 		}
 		step.Instruction = strings.TrimSpace(step.Instruction)
-		if strings.TrimSpace(step.SkillID) == "" || strings.TrimSpace(step.VersionID) == "" || strings.TrimSpace(step.Model) == "" ||
-			len(step.SkillID) > 120 || len(step.VersionID) > 120 || len(step.Model) > 120 || len(step.ChannelID) > 80 || len(step.LogicalModelID) > 80 ||
+		if strings.TrimSpace(step.SkillID) == "" || step.VersionID != "" || step.ReadRef == "" || strings.TrimSpace(step.Model) == "" ||
+			len(step.SkillID) > 120 || len(step.ReadRef) > 120 || len(step.Model) > 120 || len(step.ChannelID) > 80 || len(step.LogicalModelID) > 80 ||
 			(step.ChannelID == "") == (step.LogicalModelID == "") || strings.TrimSpace(step.ChannelID) != step.ChannelID || strings.TrimSpace(step.LogicalModelID) != step.LogicalModelID ||
 			len(step.Path) > 512 || path.Clean(step.Path) != step.Path || strings.ContainsAny(step.Path, "\\:\x00") || strings.HasPrefix(step.Path, "/") || strings.HasPrefix(step.Path, "../") || step.Path == ".." || step.Path == "." || utf8.RuneCountInString(step.Instruction) > 2000 {
 			return nil, BadAuthRequest(fmt.Sprintf("请检查第 %d 步的技能版本、入口、受管模型与要求", i+1))
 		}
 		req.Steps[i] = step
-		versions = append(versions, chainVersion{SkillID: step.SkillID, VersionID: step.VersionID})
+		versions = append(versions, chainVersion{SkillID: step.SkillID, ReadRef: step.ReadRef})
 	}
 	if err := checkChainVersions(s.repo.WithContext(ctx), userID, versions); err != nil {
 		return nil, err
@@ -404,7 +415,7 @@ func (s *Service) PrepareSkillChainStep(ctx context.Context, userID, id string, 
 	result, err := s.readSelectedSkills(ctx, userID, skills.SkillContextRequest{
 		MaxContextChars: max(1, room*9/10), // 为文件名和 JSON 转义留少量空间。
 		Profile:         "chain", Prompt: plan.Prompt + "\n" + step.Instruction,
-		Roots: []skills.SkillContextRef{{SkillID: step.SkillID, VersionID: step.VersionID, Path: step.Path}},
+		Roots: []skills.SkillContextRef{{SkillID: step.SkillID, VersionID: step.VersionID, ReadRef: step.ReadRef, Path: step.Path}},
 	})
 	if err != nil {
 		return nil, err
@@ -484,7 +495,8 @@ func chainTextRequest(canvasID, prompt string, step SkillChainStep, receipt chai
 		for _, file := range entry.Files {
 			files = append(files, map[string]any{"skillId": entry.SkillID, "path": file.Path, "sha256": file.SHA256, "truncated": file.Truncated})
 			methods = append(methods, map[string]string{"技能": entry.Name, "文件": file.Path, "内容": file.Content})
-			if entry.SkillID == step.SkillID && entry.VersionID == step.VersionID && file.Path == step.Path && strings.TrimSpace(file.Content) != "" {
+			matches := step.ReadRef != "" && step.ReadRef == entry.ReadRef || step.VersionID != "" && step.VersionID == entry.VersionID
+			if entry.SkillID == step.SkillID && matches && file.Path == step.Path && strings.TrimSpace(file.Content) != "" {
 				root = true
 			}
 		}

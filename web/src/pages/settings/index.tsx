@@ -106,13 +106,14 @@ export default function SettingsPage() {
         const navigation = navigationRef.current;
         if (!navigation) return;
         const revealCurrent = () => {
-            if (!window.matchMedia("(max-width: 767px)").matches) return;
             const current = navigation.querySelector<HTMLElement>("[aria-current=page]");
             if (!current) return;
             const bounds = navigation.getBoundingClientRect();
             const item = current.getBoundingClientRect();
             if (item.left < bounds.left) navigation.scrollLeft += item.left - bounds.left;
             else if (item.right > bounds.right) navigation.scrollLeft += item.right - bounds.right;
+            if (item.top < bounds.top) navigation.scrollTop += item.top - bounds.top;
+            else if (item.bottom > bounds.bottom) navigation.scrollTop += item.bottom - bounds.bottom;
         };
         revealCurrent();
         const observer = new ResizeObserver(revealCurrent);
@@ -179,6 +180,7 @@ export default function SettingsPage() {
                 <div className="settings-pane-header">
                     <div className="min-w-0">
                         <h2>{t("settings.sections.models.label")}</h2>
+                        <p>{t("settings.sections.models.description")}</p>
                     </div>
                 </div>
                 <div className="settings-section">
@@ -208,6 +210,7 @@ export default function SettingsPage() {
                 <div className="settings-pane-header">
                     <div className="min-w-0">
                         <h2>{t("settings.sections.agent-memory.label")}</h2>
+                        <p>{t("settings.sections.agent-memory.description")}</p>
                     </div>
                 </div>
                 <div className="settings-section">
@@ -259,11 +262,11 @@ export default function SettingsPage() {
                 </div>
             ) : null}
             <div className="settings-workspace-layout flex min-h-0 flex-1 flex-col md:flex-row">
-                <aside className="settings-nav-panel w-full shrink-0 md:w-[224px]">
+                <aside className="settings-nav-panel min-h-0 w-full shrink-0 md:w-[224px]">
                     <div className="settings-nav-header hidden md:block">
                         <h1>{t("settings.nav")}</h1>
                     </div>
-                    <nav ref={navigationRef} className="settings-nav-list thin-scrollbar flex gap-1 overflow-x-auto px-3 py-2 md:block md:px-3 md:py-2" aria-label={t("settings.nav")}>
+                    <nav ref={navigationRef} className="settings-nav-list thin-scrollbar flex min-h-0 gap-1 overflow-x-auto overscroll-contain px-3 py-2 md:block md:flex-1 md:overflow-x-hidden md:overflow-y-auto" aria-label={t("settings.nav")}>
                         {configSectionGroups.map((group) => {
                             const items = visibleConfigSections.filter((section) => section.group === group);
                             if (!items.length) return null;
@@ -288,7 +291,7 @@ export default function SettingsPage() {
                 </aside>
                 <section className="settings-content flex min-h-0 min-w-0 flex-1 flex-col">
                     <div className="app-workspace-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 md:px-7 md:py-7">
-                        <div className={`settings-pane-root ${activeTab === "prompts" ? "h-full w-full" : "mx-auto w-full max-w-[1140px]"}`}>{panes[activeTab]}</div>
+                        <div className={`settings-pane-root mx-auto w-full max-w-[1140px] ${activeTab === "prompts" ? "h-full" : ""}`}>{panes[activeTab]}</div>
                     </div>
                 </section>
             </div>

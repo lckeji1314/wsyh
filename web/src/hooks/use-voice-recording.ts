@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type VoiceRecordingState = "idle" | "recording" | "paused";
@@ -29,16 +30,16 @@ function pickVoiceRecordingMimeType(): string {
 function formatMicrophoneError(cause: unknown): string {
     if (cause instanceof DOMException) {
         if (cause.name === "NotAllowedError" || cause.name === "PermissionDeniedError") {
-            return "未获得麦克风权限，请在浏览器地址栏允许访问麦克风";
+            return translate("create.sound.allowMic");
         }
         if (cause.name === "NotFoundError" || cause.name === "DevicesNotFoundError") {
-            return "未检测到可用麦克风设备";
+            return translate("create.sound.noMic");
         }
         if (cause.name === "NotReadableError" || cause.name === "TrackStartError") {
-            return "麦克风正被其他应用占用，请释放后重试";
+            return translate("create.sound.micBusy");
         }
     }
-    return cause instanceof Error && cause.message ? cause.message : "无法访问麦克风";
+    return cause instanceof Error && cause.message ? cause.message : translate("create.sound.micError");
 }
 
 /** 样本录制与服务端语音输入共用 MediaRecorder，不为未展示的波形创建 AudioContext 或逐帧采样。 */
@@ -117,7 +118,7 @@ export function useVoiceRecording({ maxDuration = 60, onComplete }: UseVoiceReco
     const start = useCallback(async () => {
         if (pending.current || active.current) return;
         if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-            setError("当前浏览器不支持麦克风录音，请使用新版 Chrome、Edge 或 Safari");
+            setError(translate("create.sound.recordingUnsupported"));
             return;
         }
         const token = ++generation.current;
@@ -166,7 +167,7 @@ export function useVoiceRecording({ maxDuration = 60, onComplete }: UseVoiceReco
             };
             recorder.onstop = () => finish(session, true);
             recorder.onerror = () => {
-                if (mounted.current) setError("录音失败，请检查麦克风后重试");
+                if (mounted.current) setError(translate("create.sound.recordingError"));
                 finish(session, false);
             };
             recorder.start(250);

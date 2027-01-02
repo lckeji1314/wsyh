@@ -63,7 +63,7 @@ func RegisterSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
 
 	r.POST("/skills/scripts/run", withUser(svc, func(c *gin.Context, user *model.User) {
 		var req service.SkillScriptRequest
-		if err := decodeStrictJSON(c, &req, 160<<10); err != nil {
+		if err := decodeStrictJSON(c, &req, 2048); err != nil {
 			failBind(c, err)
 			return
 		}
@@ -101,9 +101,26 @@ func RegisterSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
 				sourceType = "zip"
 			}
 		}
-		skill, err := svc.InstallSkillUpload(user.ID, sourceType, file, service.SkillInstallRequest{
+		input := service.SkillInstallRequest{
 			Name: c.PostForm("name"), Description: c.PostForm("description"), Tag: c.PostForm("tag"), IsPrivate: isPrivate,
-		})
+		}
+		if raw, present := c.GetPostForm("isPaid"); present {
+			paid, parseErr := strconv.ParseBool(strings.TrimSpace(raw))
+			if parseErr != nil {
+				failBind(c, parseErr)
+				return
+			}
+			input.IsPaid = &paid
+		}
+		if raw, present := c.GetPostForm("priceMicrocredits"); present {
+			price, parseErr := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+			if parseErr != nil {
+				failBind(c, parseErr)
+				return
+			}
+			input.PriceMicrocredits = &price
+		}
+		skill, err := svc.InstallSkillUpload(user.ID, sourceType, file, input)
 		if err != nil {
 			failService(c, err)
 			return
@@ -117,10 +134,9 @@ func RegisterSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
 		var req service.SkillGitHubInstallRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("GitHub 技能数据格式无效"))
+		if err := decodeStrictJSON(c, &req, 32<<10); err != nil {
+			failBind(c, err)
 			return
 		}
 		skill, err := svc.InstallGitHubSkill(user.ID, req)
@@ -146,7 +162,8 @@ func RegisterSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
 			PlatformRootID:     c.Query("platformRootId"),
 			PlatformCategoryID: c.Query("platformCategoryId"), PlatformUncategorized: c.Query("platformUncategorized") == "true",
 			Page: page, PageSize: pageSize, Scope: c.DefaultQuery("scope", "public"),
-			Search: c.Query("search"), Tag: c.Query("tag"), Sort: c.DefaultQuery("sort", "popular"),
+			PricingFilter: c.Query("pricingFilter"),
+			Search:        c.Query("search"), Tag: c.Query("tag"), Sort: c.DefaultQuery("sort", "popular"),
 			LibraryCategoryID: c.Query("libraryCategoryId"), LibraryUncategorized: libraryUncategorized,
 		})
 		if err != nil {
@@ -343,8 +360,8 @@ func RegisterSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		var req service.SkillMutationRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("技能数据格式无效"))
+		if err := decodeStrictJSON(c, &req, 1<<20); err != nil {
+			failBind(c, err)
 			return
 		}
 		skill, err := svc.CreateSkill(user.ID, req)
@@ -362,8 +379,8 @@ func RegisterSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		var req service.SkillMutationRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("技能数据格式无效"))
+		if err := decodeStrictJSON(c, &req, 1<<20); err != nil {
+			failBind(c, err)
 			return
 		}
 		skill, err := svc.UpdateSkill(user.ID, c.Param("id"), req)
@@ -395,6 +412,21 @@ func RegisterSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"deleted": true})
 	})
+
+	r.POST("/skills/:id/purchase", withUser(svc, func(c *gin.Context, user *model.User) {
+		var req service.SkillPurchaseRequest
+		if err := decodeStrictJSON(c, &req, 4<<10); err != nil {
+			failBind(c, err)
+			return
+		}
+		result, err := svc.PurchaseSkill(user.ID, c.Param("id"), req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		ok(c, result)
+	}))
 
 	r.POST("/skills/:id/add", setSkillAdded(svc, true))
 	r.DELETE("/skills/:id/add", setSkillAdded(svc, false))

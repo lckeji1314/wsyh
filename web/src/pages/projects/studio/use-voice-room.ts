@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { createClientUUID } from "@/lib/client-id";
-import { positionVoices, voiceScript, type VoiceDraft, type VoiceState, type VoiceOrder } from "@/lib/drama/voice-room";
+import { adoptedVoiceChanged, positionVoices, voiceScript, type VoiceDraft, type VoiceState, type VoiceOrder } from "@/lib/drama/voice-room";
+import { isActiveVoice } from "@/lib/drama/voice-batch";
+import { listVoiceBatches, type VoiceBatchLine } from "@/services/api/drama-voice-batch";
 import { assertCurrentUserSession } from "@/lib/user-scope";
 import type { DramaEpisodeDetail, DramaCast } from "@/services/api/drama";
 import { ApiError } from "@/services/api/request";
@@ -16,6 +19,13 @@ const message = (reason: unknown) => (reason instanceof Error ? reason.message :
 export function useVoiceRoom(projectId: string, detail: DramaEpisodeDetail, cast: DramaCast[]) {
     const editor = useEpisodeCut(projectId, detail, detail.segments.some((s) => s.videoResourceId && (s.videoStatus === "ready" || s.videoStatus === "stale")) ? "segments" : "cut", false);
     const { key, session } = editor;
+    const server = useQuery({
+        queryKey: ["drama", projectId, "voice-batches", session.scope, session.version, detail.episode.id, detail.episode.revision],
+        enabled: !workspaceTeamId && !session.signal.aborted,
+        queryFn: ({ signal }) => listVoiceBatches(projectId, detail.episode.id, AbortSignal.any([signal, session.signal])),
+        refetchInterval: (query) => (query.state.data?.lines?.some(isActiveVoice) ? 4000 : false),
+        retry: 1,
+    });
     const config = useEffectiveConfig();
     const credits = useUserStore((s) => s.features.creditsEnabled);
     const [draft, setDraft] = useState<VoiceDraft>({ people: {}, lines: {} });
@@ -71,14 +81,36 @@ export function useVoiceRoom(projectId: string, detail: DramaEpisodeDetail, cast
     }
     const model = draft.model ?? config.audioModel;
     const script = useMemo(() => voiceScript(detail, cast), [detail, cast]);
-    const rows = useMemo(
-        () =>
-            positionVoices(script.lines, draft, editor.cut.clips).map((row) => {
-                const plan = voicePlan(config, row, model, draft.people[row.actor]);
-                return { ...row, plan, changed: !!row.versions.length && !row.versions.some((v) => v.signature === plan.signature) };
-            }),
-        [config, model, script, draft, editor.cut.clips],
-    );
+    const rows = useMemo(() => {
+        const batches = new Map<string, VoiceBatchLine[]>();
+        for (const line of server.data?.lines ?? []) {
+            const group = batches.get(line.lineId);
+            if (group) group.push(line);
+            else batches.set(line.lineId, [line]);
+        }
+        return positionVoices(script.lines, draft, editor.cut.clips).map((row, index) => {
+            const plan = voicePlan(config, row, model, draft.people[row.actor]);
+            const matching = row.versions.find((version) => version.signature === plan.signature);
+            const changed = row.adopted ? adoptedVoiceChanged(row.adopted.dub, row.versions, plan.signature) : !!row.versions.length && !matching;
+            const previous = batches.get(row.id) ?? [];
+            const queued = previous.some(isActiveVoice);
+            const produced = previous.find((v) => v.status === "succeeded" && !v.stale && v.signature === plan.signature);
+            return { ...row, plan, changed, matching, queued, produced, originalStartMs: script.lines[index].startMs };
+        });
+    }, [config, model, script, draft, editor.cut.clips, server.data]);
+
+    async function importRecording(line: VoiceBatchLine, signal: AbortSignal) {
+        const row = rows.find((item) => item.id === line.lineId);
+        if (!row || line.status !== "succeeded" || !line.taskId || !line.operationId || !line.resourceId || line.shotId !== row.shotId) throw new Error("当前分镜没有可取回的录音");
+        const { taskId, text, signature, model, operationId } = line;
+        const version = await recoverVoice(projectId, key, { taskId, text, signature, model, operationId }, row.name, signal);
+        signal.throwIfAborted();
+        assertCurrentUserSession(session);
+        if (version.asset.id !== line.resourceId) throw new Error("录音资源已变化，请刷新后核对");
+        const previous = current.current.lines[line.lineId]?.versions ?? [];
+        if (!previous.some((item) => item.taskId === taskId) && !(await update(line.lineId, { versions: [version, ...previous] }))) throw new Error("本机保存失败，请重试");
+        return version;
+    }
 
     function close() {
         if (running) return;
@@ -92,7 +124,7 @@ export function useVoiceRoom(projectId: string, detail: DramaEpisodeDetail, cast
             setProblem("团队空间暂不支持音频生成");
             return;
         }
-        const selected = plans.filter((plan) => !current.current.lines[plan.line.id]?.pending);
+        const selected = plans.filter((plan) => !current.current.lines[plan.line.id]?.pending && !rows.some((row) => row.id === plan.line.id && row.queued));
         const invalid = selected.find((p) => p.issue);
         if (invalid) {
             setProblem("镜头 " + invalid.line.number + " · " + invalid.line.name + "：" + invalid.issue);
@@ -129,7 +161,7 @@ export function useVoiceRoom(projectId: string, detail: DramaEpisodeDetail, cast
     async function run(recover?: VoicePlan | VoicePlan[]) {
         if (!ready || locked.current || (recover ? active.current : !batch?.quote || !active.current)) return;
         const plans = recover ? (Array.isArray(recover) ? recover : [recover]) : batch!.plans;
-        if (!recover && plans.some((p) => p.signature !== rows.find((r) => r.id === p.line.id)?.plan.signature || current.current.lines[p.line.id]?.pending)) {
+        if (!recover && plans.some((p) => !rows.some((r) => r.id === p.line.id && !r.queued && r.plan.signature === p.signature) || current.current.lines[p.line.id]?.pending)) {
             close();
             setProblem("分镜、参数或任务状态有变化，请重新确认费用");
             return;
@@ -205,6 +237,8 @@ export function useVoiceRoom(projectId: string, detail: DramaEpisodeDetail, cast
     }
     return {
         editor,
+        server,
+        importRecording,
         draft,
         model,
         rows,

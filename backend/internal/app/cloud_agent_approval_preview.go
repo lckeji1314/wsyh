@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/capability"
 	"yingce/backend/internal/canvas/layout"
 	"yingce/backend/internal/model"
@@ -20,6 +21,7 @@ import (
 // grants capabilities: execution still validates the original call, snapshot,
 // ownership, node registry, locks and budget after approval.
 type cloudAgentApprovalPreview struct {
+	SkillScript *skillScriptCard                `json:"skillScript,omitempty"`
 	Kind        string                          `json:"kind"`
 	Status      string                          `json:"status,omitempty"`
 	Title       string                          `json:"title"`
@@ -49,6 +51,7 @@ type cloudAgentCanvasMutationPlan struct {
 	BeforeJSON         string
 	BeforeSnapshotHash string
 	Preview            cloudAgentApprovalPreview
+	NoChanges          bool
 }
 
 // prepareCloudAgentCanvasMutation is the single dry-run and execution planner.
@@ -68,15 +71,25 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 		return nil, err
 	}
 	beforeHash := cloudAgentCanvasHash(doc)
-	if beforeHash != args.SnapshotHash {
+	scope := agentCanvasTarget(repo)
+	if err := checkAgentTarget(scope, canvas, doc); err != nil {
+		return nil, err
+	}
+	// The server pinned this canvas version and the exact target graph
+	// together. Only accept that earlier hash after the membership, incident
+	// edges, contents and project binding above have all been rechecked.
+	pinned := scope != nil && scope.SnapshotHash != "" && scope.SnapshotHash == args.SnapshotHash
+	if beforeHash != args.SnapshotHash && !pinned {
 		// Pure node additions can be rebased onto the current document, but edits
 		// or connections to existing nodes must not silently overwrite intervening edits.
 		for _, op := range args.Ops {
 			switch op.Type {
-			case "update_node":
+			case "update_node", "remove_node":
 				if !cloudAgentNodeSnapshotMatches(doc, op.ID, args.SnapshotHash) {
 					return nil, cloudAgentFieldError("snapshotHash", "stale_snapshot", "目标节点在你读取之后被修改过，本次未写入；请重新读取画布后再改")
 				}
+			case "disconnect_nodes":
+				return nil, cloudAgentFieldError("snapshotHash", "stale_snapshot", "连线快照已变化，请重新读取后再断开")
 			case "connect_nodes":
 				if !cloudAgentNodeSnapshotMatches(doc, op.FromNodeID, args.SnapshotHash) ||
 					!cloudAgentNodeSnapshotMatches(doc, op.ToNodeID, args.SnapshotHash) {
@@ -85,9 +98,32 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 			}
 		}
 	}
-	items, err := applyCloudAgentCanvasPlan(doc, args.Ops)
+	if err := checkAgentRemovalSources(repo, userID, canvasID, doc, scope, args.Ops); err != nil {
+		return nil, err
+	}
+	items, err := applyCloudAgentCanvasPlan(doc, args.Ops, scope)
 	if err != nil {
 		return nil, err
+	}
+	if scope != nil {
+		if err := placeAgentTargetAdditions(scope, doc, args.Ops); err != nil {
+			return nil, err
+		}
+		before, err := creationDocument(canvas.PayloadJSON)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateAgentTargetDelta(scope, before, doc); err != nil {
+			return nil, err
+		}
+	}
+	includeAgentCanvasPlacement(items, creationMaps(doc["nodes"]))
+	preview := cloudAgentCanvasApprovalPreview(items)
+	unchanged := beforeHash == cloudAgentCanvasHash(doc)
+	if unchanged {
+		preview.Status = "unchanged"
+		preview.Title = "画布内容已符合要求"
+		preview.Description = "目标已是请求的内容，本次没有新的变更，保留上次撤销记录。"
 	}
 	return &cloudAgentCanvasMutationPlan{
 		Args:               args,
@@ -95,13 +131,21 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 		Document:           doc,
 		BeforeJSON:         canvas.PayloadJSON,
 		BeforeSnapshotHash: beforeHash,
-		Preview:            cloudAgentCanvasApprovalPreview(items),
+		Preview:            preview,
+		NoChanges:          unchanged,
 	}, nil
 }
 
-func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp) ([]cloudAgentApprovalPreviewItem, error) {
+func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp, targets ...*CloudAgentTargetScope) ([]cloudAgentApprovalPreviewItem, error) {
 	nodes := creationMaps(doc["nodes"])
 	edges := creationMaps(doc["connections"])
+	var scope *CloudAgentTargetScope
+	if len(targets) != 0 {
+		scope = targets[0]
+	}
+	if err := validateAgentRemovalBatch(ops, scope); err != nil {
+		return nil, err
+	}
 	items := make([]cloudAgentApprovalPreviewItem, 0, len(ops))
 	for opIndex, op := range ops {
 		title, content := "", ""
@@ -119,6 +163,12 @@ func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp) ([]cloud
 		}
 		index := cloudAgentNodeIndex(nodes, op.ID)
 		switch op.Type {
+		case "remove_node", "disconnect_nodes":
+			item, err := agentCanvasRemove(doc, scope, op, &nodes, &edges)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, item)
 		case "add_node":
 			if index >= 0 {
 				return nil, BadAuthRequest("新增节点ID重复")
@@ -240,6 +290,7 @@ func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp) ([]cloud
 			}
 			beforeTitle := cloudAgentApprovalNodeTitle(nodes[index], capability.Label)
 			fields := cloudAgentApprovalPatchLabels(capability.PatchFields, op.Patch)
+			details := agentCanvasPatchDetails(nodes[index], op.Patch)
 			if err := capability.ApplyPatch(nodes[index], op.Patch); err != nil {
 				return nil, BadAuthRequest(err.Error())
 			}
@@ -253,7 +304,7 @@ func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp) ([]cloud
 			}
 			items = append(items, cloudAgentApprovalPreviewItem{
 				Operation: "update_node", NodeID: op.ID, NodeTitle: beforeTitle, ResultTitle: resultTitle,
-				NodeType: capability.Type, NodeTypeLabel: capability.Label, Fields: fields,
+				NodeType: capability.Type, NodeTypeLabel: capability.Label, Fields: fields, Details: details,
 				Summary: fmt.Sprintf("修改%s《%s》的%s", capability.Label, beforeTitle, strings.Join(fields, "、")),
 			})
 		default:
@@ -441,6 +492,12 @@ func cloudAgentCanvasOperationSummaryParts(items []cloudAgentApprovalPreviewItem
 	if counts["connect_nodes"] > 0 {
 		parts = append(parts, fmt.Sprintf("建立 %d 条引用连线", counts["connect_nodes"]))
 	}
+	if counts["disconnect_nodes"] > 0 {
+		parts = append(parts, fmt.Sprintf("断开 %d 条连线", counts["disconnect_nodes"]))
+	}
+	if counts["remove_node"] > 0 {
+		parts = append(parts, fmt.Sprintf("移除 %d 个画布节点（保留原始素材）", counts["remove_node"]))
+	}
 	return parts
 }
 
@@ -599,6 +656,49 @@ func cloudAgentApprovalNodeTitle(node map[string]any, typeLabel string) string {
 		return title
 	}
 	return "未命名" + typeLabel
+}
+
+// Keep structured editors' own verified field labels. A row reference, count
+// or numeric change may be shown, while script and prompt text remain private.
+func enrichTargetApprovalPreview(preview *cloudAgentApprovalPreview, scope *CloudAgentTargetScope, call cloudAgentCall) {
+	if scope == nil || preview == nil || len(preview.Items) == 0 || scope.Mode != "edit" {
+		return
+	}
+	if call.Function.Name != agenttool.CanvasEditBatchTable && call.Function.Name != agenttool.CanvasEditStoryboard {
+		return
+	}
+	var args struct {
+		Action      string         `json:"action"`
+		RowID       string         `json:"rowId"`
+		Patch       map[string]any `json:"patch"`
+		Concurrency int            `json:"concurrency"`
+	}
+	if json.Unmarshal([]byte(call.Function.Arguments), &args) != nil {
+		return
+	}
+	item := &preview.Items[0]
+	if args.RowID != "" && (args.Action == "remove" || args.Action == "update") {
+		item.Details = append(item.Details, "目标行 "+truncateRunes(args.RowID, 80))
+	}
+	if args.Action == "remove" || args.Action == "remove_reference_column" {
+		item.Details = append(item.Details, "本次将移除表格中的内容，请核对受影响的引用和关联")
+	}
+	if args.Action == "set_concurrency" {
+		item.Details = append(item.Details, fmt.Sprintf("表格并发调整为 %d", args.Concurrency))
+	}
+	if dur, ok := args.Patch["durationSeconds"].(float64); ok {
+		item.Details = append(item.Details, fmt.Sprintf("镜头时长修改为 %g 秒", dur))
+	}
+	if refs, ok := args.Patch["inputNodeIds"].([]any); ok {
+		item.Details = append(item.Details, fmt.Sprintf("本行将改用 %d 张输入图片", len(refs)))
+	}
+	if enabled, ok := args.Patch["enabled"].(bool); ok {
+		label := "停用"
+		if enabled {
+			label = "启用"
+		}
+		item.Details = append(item.Details, "将"+label+"本行")
+	}
 }
 
 func cloudAgentApprovalCallHash(call cloudAgentCall) string {

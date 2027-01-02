@@ -16,7 +16,7 @@
 }
 .creation-home .creation-thread-toolbar {
     flex: 0 0 auto;
-    width: min(900px, calc(100% - 56px));
+    width: min(860px, calc(100% - 48px));
     padding: var(--space-3) 0;
     margin: 0 auto;
 }
@@ -264,20 +264,31 @@
 }
 
 .creation-home .creation-thread-stage {
-    width: min(900px, calc(100% - 56px));
+    width: min(860px, calc(100% - 48px));
     min-height: 100%;
     margin: 0 auto;
-    padding: var(--space-8) 0 var(--space-6);
+    padding: var(--space-6) 0 var(--space-8);
 }
 
 .creation-home .creation-thread-composer {
     position: relative;
     z-index: 20;
     bottom: auto;
-    width: min(900px, calc(100% - 56px));
+    width: min(860px, calc(100% - 48px));
     margin: 0 auto;
-    padding: var(--space-2) 0 var(--space-5);
+    padding: var(--space-2) 0 var(--space-4);
     background: transparent;
+}
+.creation-home .creation-thread-composer::before {
+    position: absolute;
+    z-index: -1;
+    right: -24px;
+    bottom: 100%;
+    left: -24px;
+    height: 28px;
+    background: linear-gradient(to top, var(--creation-stage-fade, #f3f4f6), transparent);
+    pointer-events: none;
+    content: "";
 }
 
 .creation-home .creation-user-message {
@@ -395,13 +406,16 @@ html:not(.dark) .creation-home .creation-user-avatar {
 .creation-home .creation-user-message-copy-wrap {
     width: fit-content;
     max-width: 100%;
-    border-radius: var(--r-lg) var(--r-lg) 4px var(--r-lg);
-    background: color-mix(in srgb, var(--creation-accent) 10%, var(--creation-surface));
-    padding: 8px 12px;
-    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.18);
+    border: 1px solid rgba(24, 24, 27, 0.09);
+    border-radius: 16px 16px 4px 16px;
+    background: #ffffff;
+    padding: 10px 15px;
+    box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.06);
 }
-html:not(.dark) .creation-home .creation-user-message-copy-wrap {
-    box-shadow: 0 1px 2px 0 rgb(15 23 42 / 0.08);
+.dark .creation-home .creation-user-message-copy-wrap {
+    border-color: rgba(255, 255, 255, 0.09);
+    background: var(--user-surface-raised);
+    box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.42);
 }
 
 .creation-home .creation-user-message-copy-wrap p {
@@ -477,8 +491,62 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 }
 
 .creation-home .creation-message-content {
-    max-width: 720px;
+    max-width: 740px;
     padding: var(--space-3) 0 0 var(--space-8);
+}
+.creation-home .creation-message-waiting {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--user-ink-muted, var(--creation-muted));
+    font-size: var(--fs-caption);
+}
+.creation-home .creation-text-message-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 740px;
+    padding: 8px 0 0 var(--space-8);
+    transition: opacity 150ms ease;
+}
+.creation-home .creation-text-action-btn {
+    display: inline-flex;
+    height: 27px;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--user-ink-muted, var(--creation-muted));
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+        background-color 140ms ease,
+        border-color 140ms ease,
+        color 140ms ease;
+}
+.creation-home .creation-text-action-btn svg {
+    width: 13px;
+    height: 13px;
+}
+.creation-home .creation-text-action-btn:hover {
+    border-color: var(--user-border, var(--creation-border));
+    background: var(--user-surface, var(--creation-surface));
+    color: var(--user-ink, var(--creation-text));
+}
+.creation-home .creation-text-action-btn.is-copied {
+    color: var(--status-success, #10b981);
+}
+.creation-home .creation-text-action-btn:focus-visible {
+    outline: 2px solid var(--ring, var(--creation-accent));
+    outline-offset: 1px;
+}
+@media (hover: hover) and (pointer: fine) {
+    .creation-home .creation-assistant-message:not(:hover):not(:focus-within) .creation-text-message-actions {
+        opacity: 0.72;
+    }
 }
 /* Keep recent turns, live output and media fully laid out for scroll/focus anchoring. */
 .creation-home .creation-thread-message:nth-last-child(n + 13) .creation-assistant-message.is-text .ai-message-markdown:not(.ai-message-markdown-streaming) {
@@ -531,48 +599,65 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     animation: creation-state-pulse 1.4s ease-in-out infinite;
 }
 .creation-home .creation-message-state.is-pending {
-    background: color-mix(in srgb, var(--status-loading) 12%, transparent);
-    color: var(--status-loading);
+    border: 1px solid rgba(217, 119, 6, 0.24);
+    background: rgba(217, 119, 6, 0.09);
+    color: #b45309;
+}
+.dark .creation-home .creation-message-state.is-pending {
+    border-color: rgba(245, 158, 11, 0.28);
+    background: rgba(245, 158, 11, 0.12);
+    color: #fbbf24;
 }
 .creation-home .creation-message-state.is-syncing,
 .creation-home .creation-message-state.is-sync {
-    background: color-mix(in srgb, var(--status-warning) 13%, transparent);
+    border: 1px solid color-mix(in srgb, var(--status-warning) 26%, transparent);
+    background: color-mix(in srgb, var(--status-warning) 11%, transparent);
     color: var(--status-warning);
 }
 .creation-home .creation-message-state.is-error {
-    background: color-mix(in srgb, var(--status-error) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--status-error) 24%, transparent);
+    background: color-mix(in srgb, var(--status-error) 10%, transparent);
     color: var(--status-error);
 }
 .creation-rail-row-state.is-sync {
     color: var(--palette-status-warning);
 }
 
-/* 生成中卡片：按最终画面比例占位（竖图按最大高度收窄），背景只有缓慢漂移的光晕和一条扫过的光带。 */
+/* 生成中卡片：暗房中性取景器 + 克制暖琥珀场记指示灯，去除冷蓝渐变光晕。 */
 .creation-home .creation-media-pending {
-    --creation-pending-accent: var(--status-loading);
-    --gen-steps-ink: var(--creation-text);
-    --gen-steps-muted: var(--creation-muted);
-    --gen-steps-track: color-mix(in srgb, var(--creation-text) 12%, transparent);
-    --gen-steps-accent: var(--creation-pending-accent);
+    --creation-pending-accent: #d97706;
+    --gen-steps-ink: var(--user-ink, var(--creation-text));
+    --gen-steps-muted: var(--user-ink-muted, var(--creation-muted));
+    --gen-steps-track: color-mix(in srgb, var(--user-ink, var(--creation-text)) 11%, transparent);
+    --gen-steps-accent: var(--user-ink, var(--creation-text));
     position: relative;
     display: grid;
     width: min(var(--creation-media-pending-max-width), calc(100% - var(--space-8)), calc(var(--creation-media-pending-max-height) * var(--creation-media-ratio, 1)));
-    min-height: 168px;
+    min-height: 176px;
     grid-template-rows: auto minmax(0, 1fr) auto;
     align-items: stretch;
     gap: var(--space-2);
     isolation: isolate;
     overflow: hidden;
     margin: var(--space-3) 0 0 var(--space-8);
-    border: 0;
-    border-radius: var(--r-lg);
-    background: var(--creation-surface-muted);
-    box-shadow: inset 0 0 0 1px var(--creation-border);
-    padding: var(--space-3);
+    border: 1px solid rgba(24, 24, 27, 0.09);
+    border-radius: 16px;
+    background: #ffffff;
+    box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.06);
+    padding: 14px 16px;
+}
+.dark .creation-home .creation-media-pending {
+    --creation-pending-accent: #f59e0b;
+    border-color: rgba(255, 255, 255, 0.095);
+    background: #161820;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.05),
+        0 8px 24px -8px rgba(0, 0, 0, 0.5);
 }
 .creation-home .creation-media-pending[data-sync="interrupted"],
 .creation-home .creation-media-pending[data-saving="retrying"] {
     --creation-pending-accent: var(--status-warning);
+    --gen-steps-accent: var(--status-warning);
 }
 
 .creation-home .creation-media-pending-surface {
@@ -580,17 +665,21 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     z-index: -1;
     inset: 0;
     overflow: hidden;
-    background: radial-gradient(120% 90% at 16% 0%, color-mix(in srgb, var(--creation-pending-accent) 20%, transparent), transparent 62%), radial-gradient(90% 80% at 100% 100%, color-mix(in srgb, var(--creation-text) 8%, transparent), transparent 64%);
-    animation: creation-pending-drift 6s ease-in-out infinite alternate;
+    background:
+        radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--user-ink, var(--creation-text)) 3.5%, transparent), transparent 66%),
+        radial-gradient(1px 1px at 12px 12px, color-mix(in srgb, var(--user-ink, var(--creation-text)) 7%, transparent) 1px, transparent 0);
+    background-size:
+        100% 100%,
+        20px 20px;
 }
 .creation-home .creation-media-pending-surface::after {
     position: absolute;
     inset: 0;
-    background: linear-gradient(105deg, transparent 34%, color-mix(in srgb, var(--creation-text) 8%, transparent) 50%, transparent 66%);
+    background: linear-gradient(105deg, transparent 36%, color-mix(in srgb, var(--user-ink, var(--creation-text)) 5%, transparent) 50%, transparent 64%);
     content: "";
     opacity: 0;
     transform: translateX(-100%);
-    animation: creation-pending-sheen 3.4s var(--motion-ease-in-out) infinite;
+    animation: creation-pending-sheen 3.2s var(--motion-ease-in-out) infinite;
 }
 .creation-home .creation-media-pending[data-sync="interrupted"] .creation-media-pending-surface::after,
 .creation-home .creation-media-pending[data-phase="uncertain"] .creation-media-pending-surface::after {
@@ -605,15 +694,21 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     justify-self: start;
     gap: 6px;
     overflow: hidden;
+    border: 1px solid rgba(24, 24, 27, 0.08);
     border-radius: var(--r-full);
-    background: color-mix(in srgb, var(--creation-surface) 72%, transparent);
-    color: var(--creation-muted);
-    padding: 3px 9px 3px 7px;
-    font-size: var(--fs-label);
+    background: var(--user-surface-muted, #f4f4f5);
+    color: var(--user-ink-muted, var(--creation-muted));
+    padding: 3px 10px 3px 8px;
+    font-size: 11.5px;
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
     line-height: 1.4;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+.dark .creation-home .creation-media-pending-spec {
+    border-color: rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.055);
 }
 .creation-home .creation-media-pending-spec svg {
     width: 12px;
@@ -746,32 +841,47 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     outline-offset: 1px;
 }
 
-/* 失败卡片：标题说明发生了什么，正文说明下一步，主按钮只给最该做的那一件事。 */
+/* 失败卡片：1px 实色卡片表面 + 局部克制状态图标，摒弃大面积粉红水洗底色。 */
 .creation-home .creation-media-notice {
-    --creation-notice-tone: var(--creation-muted);
+    --creation-notice-tone: var(--user-ink-muted, var(--creation-muted));
     display: grid;
     width: min(560px, calc(100% - var(--space-8)));
     grid-template-columns: auto minmax(0, 1fr);
-    gap: var(--space-3) var(--space-3);
+    gap: 12px 14px;
     margin: var(--space-3) 0 0 var(--space-8);
-    border-radius: var(--r-lg);
-    background: color-mix(in srgb, var(--creation-notice-tone) 6%, var(--creation-surface));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--creation-notice-tone) 22%, transparent);
-    padding: var(--space-3) var(--space-4) var(--space-4) var(--space-3);
+    border: 1px solid rgba(24, 24, 27, 0.095);
+    border-radius: 16px;
+    background: #ffffff;
+    box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.06);
+    padding: 16px 18px;
+}
+.dark .creation-home .creation-media-notice {
+    border-color: rgba(255, 255, 255, 0.1);
+    background: #171921;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.04),
+        0 8px 24px -8px rgba(0, 0, 0, 0.48);
 }
 .creation-home .creation-media-notice.is-warning {
-    --creation-notice-tone: var(--status-warning);
+    --creation-notice-tone: #d97706;
+}
+.dark .creation-home .creation-media-notice.is-warning {
+    --creation-notice-tone: #f59e0b;
 }
 .creation-home .creation-media-notice.is-error {
-    --creation-notice-tone: var(--status-error);
+    --creation-notice-tone: #dc2626;
+}
+.dark .creation-home .creation-media-notice.is-error {
+    --creation-notice-tone: #f87171;
 }
 .creation-home .creation-media-notice-icon {
     display: grid;
-    width: 32px;
-    height: 32px;
+    width: 34px;
+    height: 34px;
     place-items: center;
-    border-radius: var(--r-full);
-    background: color-mix(in srgb, var(--creation-notice-tone) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--creation-notice-tone) 22%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--creation-notice-tone) 9%, transparent);
     color: var(--creation-notice-tone);
 }
 .creation-home .creation-media-notice-icon svg {
@@ -811,11 +921,24 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     grid-column: 2;
 }
 .creation-home .creation-media-notice-actions button {
-    min-height: var(--space-8);
-    padding: 0 var(--space-3);
-    font-size: var(--fs-caption);
+    min-height: 32px;
+    border: 1px solid rgba(24, 24, 27, 0.1);
+    border-radius: 8px;
+    background: var(--user-surface-muted, #f4f4f5);
+    color: var(--user-ink, var(--creation-text));
+    padding: 0 12px;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+.dark .creation-home .creation-media-notice-actions button {
+    border-color: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.06);
+}
+.creation-home .creation-media-notice-actions button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--user-ink, var(--creation-text)) 9%, var(--user-surface-muted, #f4f4f5));
 }
 .creation-home .creation-media-notice-actions button.is-primary {
+    border-color: transparent;
     background: var(--button-primary-bg);
     color: var(--button-primary-fg);
 }
@@ -828,26 +951,171 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 }
 
 .creation-home .creation-media-result {
-    max-width: 680px;
+    width: 100%;
+    max-width: 720px;
     padding: var(--space-3) 0 0 var(--space-8);
 }
 .creation-home .creation-image-result-grid {
     display: flex;
-    max-width: 680px;
+    width: 100%;
+    max-width: 720px;
     flex-wrap: wrap;
     align-items: flex-start;
-    gap: var(--space-2);
+    gap: 10px;
+}
+.creation-home .creation-image-result-card {
+    position: relative;
+    display: block;
+    flex: 0 0 auto;
+    width: min(332px, 100%, calc(368px * var(--creation-result-ratio, 1)));
+    max-width: 100%;
 }
 /* 结果图块的尺寸由内联比例决定（素材宽高 → 生成时的画面比例），图片加载前就占好位置，不再塌成 0 高度。 */
 .creation-home .creation-image-result {
     position: relative;
     display: block;
-    width: min(320px, 100%, calc(360px * var(--creation-result-ratio, 1)));
+    flex: 0 0 auto;
+    width: min(332px, 100%, calc(368px * var(--creation-result-ratio, 1)));
+}
+.creation-home .creation-image-result-card > .creation-image-result {
+    width: 100%;
     overflow: hidden;
-    border: 0;
-    border-radius: var(--r-lg);
-    background: var(--creation-surface-muted);
+    border: 1px solid rgba(24, 24, 27, 0.09);
+    border-radius: 14px;
+    background: var(--user-surface-muted, var(--creation-surface-muted));
     padding: 0;
+    cursor: zoom-in;
+    box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.07);
+    transition:
+        border-color 160ms ease,
+        box-shadow 160ms ease;
+}
+.dark .creation-home .creation-image-result {
+    border-color: rgba(255, 255, 255, 0.1);
+    background: #161820;
+    box-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.48);
+}
+.creation-home .creation-image-result:hover {
+    border-color: rgba(24, 24, 27, 0.22);
+}
+.dark .creation-home .creation-image-result:hover {
+    border-color: rgba(255, 255, 255, 0.22);
+}
+.creation-home .creation-image-tile-toolbar {
+    max-width: calc(100% - 16px);
+    flex-wrap: wrap;
+    position: absolute;
+    z-index: 3;
+    bottom: 8px;
+    left: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    opacity: 0;
+    transform: translateY(2px);
+    transition:
+        opacity 150ms ease,
+        transform 150ms ease;
+}
+.creation-home .creation-image-result-card:is(:hover, :focus-within) .creation-image-tile-toolbar {
+    opacity: 1;
+    transform: translateY(0);
+}
+@media (hover: none) {
+    .creation-home .creation-image-tile-toolbar {
+        opacity: 1;
+        transform: none;
+    }
+}
+.creation-home .creation-image-tile-btn {
+    display: inline-flex;
+    height: 26px;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 7px;
+    background: rgba(15, 17, 22, 0.78);
+    color: #f4f4f6;
+    padding: 0 8px;
+    font-size: 11.5px;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+    transition:
+        background-color 140ms ease,
+        border-color 140ms ease;
+}
+.creation-home .creation-image-tile-btn.is-icon {
+    width: 26px;
+    padding: 0;
+}
+.creation-home .creation-image-tile-btn svg {
+    width: 12.5px;
+    height: 12.5px;
+}
+.creation-home .creation-image-tile-btn:hover:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.3);
+    background: rgba(15, 17, 22, 0.92);
+    color: #ffffff;
+}
+.creation-home .creation-image-tile-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+.creation-home .creation-media-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 10px;
+}
+.creation-home .creation-media-count {
+    margin-right: 4px;
+    color: var(--user-ink-soft, var(--creation-faint));
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+.creation-home .creation-media-action-btn {
+    display: inline-flex;
+    height: 28px;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid rgba(24, 24, 27, 0.09);
+    border-radius: 8px;
+    background: #ffffff;
+    color: var(--user-ink-muted, var(--creation-muted));
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+    transition:
+        background-color 140ms ease,
+        border-color 140ms ease,
+        color 140ms ease;
+}
+.dark .creation-home .creation-media-action-btn {
+    border-color: rgba(255, 255, 255, 0.095);
+    background: #171921;
+}
+.creation-home .creation-media-action-btn svg {
+    width: 13px;
+    height: 13px;
+}
+.creation-home .creation-media-action-btn:hover:not(:disabled) {
+    border-color: rgba(24, 24, 27, 0.22);
+    background: var(--user-surface-hover, #fafafa);
+    color: var(--user-ink, var(--creation-text));
+}
+.dark .creation-home .creation-media-action-btn:hover:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.2);
+    background: #1e212b;
+    color: #f4f4f6;
+}
+.creation-home .creation-media-action-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 .creation-home .creation-image-result img {
     position: absolute;
@@ -861,6 +1129,13 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 }
 .creation-home .creation-video-result {
     width: min(680px, 100%);
+    border: 1px solid rgba(24, 24, 27, 0.09);
+    border-radius: 14px;
+    box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.07);
+}
+.dark .creation-home .creation-video-result {
+    border-color: rgba(255, 255, 255, 0.1);
+    box-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.48);
 }
 .creation-home .creation-video-result video {
     display: block;

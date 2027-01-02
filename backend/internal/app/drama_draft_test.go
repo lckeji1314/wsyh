@@ -6,6 +6,50 @@ import (
 	"yingce/backend/internal/model"
 )
 
+func TestDramaWebStartRequiresCurrentBudgetAndQuote(t *testing.T) {
+	svc, upstream := newDramaTestService(t)
+	const user = "usr-drama"
+	settings := DramaSettings{ReviewMode: DramaReviewAuto, MediaMode: DramaMediaManual, Models: fakeDramaModels, EpisodeMode: DramaEpisodeModeChapter, ChaptersPerEpisode: 1, VideoContinuity: DramaContinuityScene}
+	settings.AspectRatio = "9:16"
+	req := CreateDramaRequest{Name: "网页报价核对", Settings: settings, Chapters: []DramaChapterInput{{Title: "一", Text: "甲"}}, Start: true}
+	if _, err := svc.CreateDramaFromWeb(user, req); err == nil {
+		t.Fatal("web start without an estimate must not silently choose unlimited spending")
+	}
+	req.Start = false
+	req.BudgetMode = "auto"
+	req.Draft = &DramaDraftForm{SourceText: "甲"}
+	draft, err := svc.CreateDramaFromWeb(user, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.SetDramaRunning(user, draft.Project.ID, true); err == nil {
+		t.Fatal("draft skipped web quote by calling /start")
+	}
+	req.Start = true
+	if _, err = svc.SaveDramaDraftFromWeb(user, draft.Project.ID, req); err == nil {
+		t.Fatal("draft started without a quote")
+	}
+	req.BudgetMode = "manual"
+	req.BudgetMicrocredits = 100
+	req.QuoteRevision = "stale"
+	if _, err = svc.SaveDramaDraftFromWeb(user, draft.Project.ID, req); err == nil {
+		t.Fatal("draft started with an expired quote")
+	}
+	req.Settings = draft.Production.Settings
+	q, err := svc.EstimateDrama(user, DramaEstimateRequest{Settings: req.Settings, ChapterCount: 1, WordCount: 1})
+	if err != nil || q.QuoteRevision == "" || q.QuoteStatus == "" {
+		t.Fatalf("missing quote contract: %+v, %v", q, err)
+	}
+	req.QuoteRevision = q.QuoteRevision
+	if _, err = svc.SaveDramaDraftFromWeb(user, draft.Project.ID, req); err != nil {
+		t.Fatal(err)
+	}
+	row := mustDramaProduction(t, svc, draft.Project.ID)
+	if row.PriceSnapshotJSON == "" || row.BudgetMicrocredits != 100 || row.Status != model.DramaStatusRunning || len(upstream.requests) != 0 {
+		t.Fatal("opening must freeze the accepted rates before any upstream submission")
+	}
+}
+
 // 草稿保存创建页表单，回到创建页可整体替换原文、选章与设置；开工后不能再按草稿修改。
 func TestDramaDraftReplaceThenStart(t *testing.T) {
 	svc, _ := newDramaTestService(t)

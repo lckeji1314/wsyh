@@ -9,7 +9,6 @@ import { AuthSessionHydrator } from "@/components/auth/auth-session-hydrator";
 import { AppFeedbackProvider } from "@/components/layout/app-feedback";
 import { FullScreenLoader } from "@/components/ui/aceternity/full-screen-loader";
 import { getAntThemeConfig } from "@/lib/app-theme";
-import { applySkinTheme } from "@/lib/skin-themes";
 import { appQueryClient } from "@/lib/query-client";
 import { isIsolatedPrevisRepro } from "@/lib/dev-repro";
 import { ClientRootInit } from "@/lib/workspace-route-modules";
@@ -21,9 +20,6 @@ import { i18n } from "@/i18n";
 import { getUILocale, loadUILocale } from "@/i18n/ui-locale";
 import { useLocaleStore } from "@/stores/use-locale-store";
 import { useCanvasTransferStore } from "@/stores/canvas/use-canvas-transfer-store";
-import { applyThemePackCanvas } from "@/themes/apply";
-import { loadThemePack } from "@/themes/load";
-import { useThemePack } from "@/themes/use-theme-pack";
 
 const CanvasTransferDialogs = lazy(() => import("@/components/canvas/canvas-transfer-dialogs"));
 
@@ -51,8 +47,6 @@ export function AppProviders({ children }: { children: ReactNode }) {
     const theme = useActiveTheme();
     const dark = theme === "dark";
     const appearance = useAppearanceStore((state) => state.appearance);
-    const skin = useAppearanceStore((state) => state.appearance.activeSkin);
-    const themePack = useThemePack();
     const locale = useLocaleStore((state) => state.locale);
     const [uiLocale, setUILocale] = useState(() => getUILocale(locale));
     const [localeError, setLocaleError] = useState<unknown>();
@@ -91,19 +85,19 @@ export function AppProviders({ children }: { children: ReactNode }) {
         if (uiLocale) dayjs.locale(uiLocale.dayjs);
     }, [locale, uiLocale]);
 
-    useEffect(() => {
-        void loadThemePack(appearance.activeSkin.id).catch(() => {
-            // 可选主题下载失败时继续使用基础组件，下一次外观刷新再尝试。
-        });
-    }, [appearance]);
-
     useLayoutEffect(() => {
         document.documentElement.classList.toggle("dark", dark);
         document.documentElement.style.colorScheme = theme;
-        applyThemePackCanvas(skin.id);
-        applySkinTheme(skin, theme);
         applyAppearanceMetadata(appearance);
-    }, [appearance, dark, theme, skin, themePack]);
+    }, [appearance, dark, theme]);
+
+    useEffect(() => {
+        if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+        const media = window.matchMedia("(prefers-color-scheme: dark)");
+        const syncBrowserIcon = () => applyAppearanceMetadata(useAppearanceStore.getState().appearance);
+        media.addEventListener("change", syncBrowserIcon);
+        return () => media.removeEventListener("change", syncBrowserIcon);
+    }, []);
 
     // DEV 复现台必须是同源本地确定性场景：AuthSessionHydrator 会打 /api/auth/session，
     // ClientRootInit 会打 /api/model-catalog，没有后端时产生真实 502，与导演台无关却会污染判据。
@@ -130,7 +124,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
         // 两个汉字的按钮（取消、确定）不再被 antd 拉开字距，与其他按钮的文字节奏一致。
         // I18nextProvider 放在最外层，antd 浮层与懒加载模块都能取到同一实例。
         <I18nextProvider i18n={i18n}>
-            <ConfigProvider locale={uiLocale.antd} theme={getAntThemeConfig(dark, skin)} wave={{ disabled: true }} button={{ autoInsertSpace: false }}>
+            <ConfigProvider locale={uiLocale.antd} theme={getAntThemeConfig(dark)} wave={{ disabled: true }} button={{ autoInsertSpace: false }}>
                 <AppFeedbackProvider>
                     <QueryClientProvider client={appQueryClient}>
                         {isolateDevRepro ? (

@@ -25,6 +25,8 @@ type mcpPersona struct {
 type mcpPersonaData struct {
 	Source             string              `json:"source"`
 	Consent            bool                `json:"consent"`
+	IdentityLocked     bool                `json:"identityLocked,omitempty"`
+	VoiceLocked        bool                `json:"voiceLocked,omitempty"`
 	CharacterID        string              `json:"characterId,omitempty"`
 	CharacterVersionID string              `json:"characterVersionId,omitempty"`
 	Identity           string              `json:"identity"`
@@ -55,10 +57,16 @@ type mcpPersonaDefaults struct {
 }
 
 type mcpPersonaOutfit struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	ImageID  string `json:"imageResourceId"`
-	Clothing string `json:"clothing,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	ImageID   string `json:"imageResourceId"`
+	Clothing  string `json:"clothing,omitempty"`
+	Hairstyle string `json:"hairstyle,omitempty"`
+	Posture   string `json:"posture,omitempty"`
+	FrontID   string `json:"frontResourceId,omitempty"`
+	SideID    string `json:"sideResourceId,omitempty"`
+	BackID    string `json:"backResourceId,omitempty"`
+	UseAngles bool   `json:"useAngles,omitempty"`
 }
 
 func (p mcpPersona) requiresConsent() bool {
@@ -68,6 +76,7 @@ func (p mcpPersona) requiresConsent() bool {
 func (p mcpPersona) approval() map[string]any {
 	return map[string]any{"personaId": p.ID, "version": p.Version, "name": mcpEcommerceText(p.Name), "source": p.Source,
 		"characterId": p.CharacterID, "characterVersionId": p.CharacterVersionID, "outfits": p.Outfits,
+		"identityLocked": p.IdentityLocked, "voiceLocked": p.VoiceLocked,
 		"imageResourceId": p.ImageID, "motionResourceId": p.MotionID, "sampleResourceId": p.SampleID,
 		"identity": p.Identity, "appearance": p.Appearance, "performance": p.Performance, "camera": p.Camera,
 		"background": p.Background, "lockBackground": p.LockBackground, "language": p.Language, "voiceInstructions": p.VoiceInstructions,
@@ -121,6 +130,22 @@ func (p *mcpPersona) importCharacter(detail CharacterAssetSummary) {
 		labels := map[string]string{"primary": "主形象", "front": "正面", "side": "侧面", "back": "背面", "turnaround_sheet": "三视图", "expression_sheet": "表情图"}
 		for _, r := range card.Representations {
 			add(r.ResourceID, labels[r.Role], "")
+		}
+		if len(p.Outfits) > 0 {
+			main := &p.Outfits[0]
+			for _, r := range card.Representations {
+				if r.MediaType != "image" || r.ResourceID == main.ImageID {
+					continue
+				}
+				switch r.Role {
+				case "front":
+					main.FrontID = firstNonEmpty(main.FrontID, r.ResourceID)
+				case "side":
+					main.SideID = firstNonEmpty(main.SideID, r.ResourceID)
+				case "back":
+					main.BackID = firstNonEmpty(main.BackID, r.ResourceID)
+				}
+			}
 		}
 	}
 	if len(p.Outfits) > 0 {
@@ -201,6 +226,16 @@ func (s *Service) patchMCPPersona(ctx context.Context, userID string, p *mcpPers
 	if patch["consent"] != nil || patch["audioConsent"] != nil {
 		return BadAuthRequest("请由本人在网站确认使用授权")
 	}
+	if p.IdentityLocked && patch["identityLocked"] != false {
+		for _, field := range []string{"source", "identity", "appearance", "imageResourceId", "outfits", "background", "lockBackground"} {
+			if patch[field] != nil {
+				return BadAuthRequest("形象已锁定，请先解锁再修改造型、身份或背景")
+			}
+		}
+	}
+	if p.VoiceLocked && patch["voiceLocked"] != false && (patch["voiceSelection"] != nil || patch["voiceId"] != nil || patch["presetVoice"] != nil || patch["sampleResourceId"] != nil) {
+		return BadAuthRequest("声线已锁定，请先解锁再修改模型、音色或样本")
+	}
 	if speed, ok := patch["speed"].(float64); ok {
 		patch["speed"] = strconv.FormatFloat(speed, 'f', -1, 64)
 	}
@@ -222,7 +257,7 @@ func (s *Service) patchMCPPersona(ctx context.Context, userID string, p *mcpPers
 	if err != nil || json.Unmarshal(raw, &p.mcpPersonaData) != nil {
 		return BadAuthRequest("数字人档案字段无效")
 	}
-	if selection != nil || ((patch["voiceId"] != nil || patch["presetVoice"] != nil) && (p.VoiceID != "" || p.PresetVoice != "")) {
+	if selection != nil || ((patch["voiceId"] != nil || patch["presetVoice"] != nil || patch["voiceLocked"] == true) && (p.VoiceID != "" || p.PresetVoice != "")) {
 		if selection == nil {
 			if p.VoiceModel == "" {
 				return BadAuthRequest("选择音色时请一并提供 voiceSelection")
@@ -267,6 +302,20 @@ func (s *Service) checkMCPPersona(ctx context.Context, userID string, p mcpPerso
 	}
 	if p.ImageID != "" && refs[p.ImageID] != "image" {
 		return BadAuthRequest("主形象不在当前造型清单中")
+	}
+	if p.IdentityLocked && p.ImageID == "" {
+		return BadAuthRequest("锁定形象前请先选择主图")
+	}
+	if p.VoiceLocked && (p.VoiceModel == "" || (p.VoiceID == "" && p.PresetVoice == "")) {
+		return BadAuthRequest("锁定声线前请先选择配音模型和音色")
+	}
+	// 附加角度可以同时作为独立造型，但不得借它们绕过主形象归属检查。
+	for _, o := range p.Outfits {
+		for _, imageID := range []string{o.FrontID, o.SideID, o.BackID} {
+			if imageID != "" {
+				refs[imageID] = "image"
+			}
+		}
 	}
 	if refs[p.MotionID] != "" || refs[p.SampleID] != "" || (p.SampleID != "" && p.SampleID == p.MotionID) {
 		return BadAuthRequest("造型、声音样本和动作不能使用同一素材")

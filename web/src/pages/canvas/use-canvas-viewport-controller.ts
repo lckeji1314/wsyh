@@ -143,11 +143,12 @@ export function useCanvasViewportController({
         [beginNavigation, setContextMenu, transitionViewportTo],
     );
     const handledAgentFocusRef = useRef<AgentCanvasFocus | null>(null);
-    const pendingAgentFocusRef = useRef<{ nodeIds: Set<string>; created: boolean } | null>(null);
+    const pendingAgentFocusRef = useRef<{ nodeIds: Set<string>; created: boolean; preserveViewport?: boolean } | null>(null);
     const agentFollowCameraRef = useRef(agentFollowCamera);
     agentFollowCameraRef.current = agentFollowCamera;
     const agentFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const pulseTimersRef = useRef(new Map<HTMLElement, ReturnType<typeof setTimeout>>());
+    const [agentFocusIds, setAgentFocusIds] = useState<ReadonlySet<string>>();
 
     const pulseAgentNodes = useCallback(
         (nodes: CanvasNodeData[]) => {
@@ -186,7 +187,7 @@ export function useCanvasViewportController({
         if (!targets.length) return;
         const userBusy =
             container.dataset.canvasNodeDragging === "true" || container.dataset.canvasViewportInteracting === "true" || fitRegions || performance.now() - lastUserViewportInputRef.current < AGENT_FOCUS_USER_IDLE_MS || agentFocusEditingInside(container);
-        if (userBusy || !agentFollowCameraRef.current) {
+        if (pending.preserveViewport || userBusy || !agentFollowCameraRef.current) {
             pulseAgentNodes(targets);
             return;
         }
@@ -221,13 +222,27 @@ export function useCanvasViewportController({
         const pending = pendingAgentFocusRef.current;
         // 合并窗口内新建优先：已有新建批次时，后续纯更新不再扩大取景范围。
         if (!pending || (agentFocus.created && !pending.created)) {
-            pendingAgentFocusRef.current = { nodeIds: new Set(agentFocus.nodes.map((node) => node.id)), created: agentFocus.created };
+            pendingAgentFocusRef.current = { nodeIds: new Set(agentFocus.nodes.map((node) => node.id)), created: agentFocus.created, preserveViewport: pending?.preserveViewport || agentFocus.preserveViewport };
         } else if (agentFocus.created || !pending.created) {
             for (const node of agentFocus.nodes) pending.nodeIds.add(node.id);
         }
+        if (agentFocus.preserveViewport && pendingAgentFocusRef.current) pendingAgentFocusRef.current.preserveViewport = true;
+        // 同一取景窗口内的多次更新共用一批命中壳。保留仍在闪烁的节点，避免后一次更新让前一次动画消失。
+        const retained = new Set(pendingAgentFocusRef.current?.nodeIds);
+        for (const element of pulseTimersRef.current.keys()) {
+            if (element.dataset.nodeId) retained.add(element.dataset.nodeId);
+        }
+        setAgentFocusIds(retained);
         if (agentFocusTimerRef.current) clearTimeout(agentFocusTimerRef.current);
         agentFocusTimerRef.current = setTimeout(() => runAgentFocusRef.current(), AGENT_FOCUS_COALESCE_MS);
     }, [agentFocus]);
+
+    useEffect(() => {
+        if (!agentFocusIds) return;
+        // 留足相机过渡和轻闪的时间，之后恢复静态代理，避免超大批次永久占用 DOM。
+        const timer = setTimeout(() => setAgentFocusIds(undefined), AGENT_FOCUS_COALESCE_MS + 2 * AGENT_FOCUS_PULSE_MS);
+        return () => clearTimeout(timer);
+    }, [agentFocusIds]);
 
     useEffect(() => {
         const pulseTimers = pulseTimersRef.current;
@@ -267,7 +282,12 @@ export function useCanvasViewportController({
         if (!rect.width || !rect.height) return;
         const root = container.closest("main") || container;
         let area = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
-        const panels = [...root.querySelectorAll(".canvas-topbar, .canvas-main-toolbar, .canvas-workspace-zoom-controls, .canvas-workspace-shell, .canvas-project-sidebar"), container.ownerDocument.querySelector(".canvas-agent-panel")];
+        const panels = [
+            ...root.querySelectorAll(
+                ".canvas-topbar .canvas-project-title-slot, .canvas-topbar > .canvas-topbar-view-switch, .canvas-topbar .canvas-topbar-island, .canvas-floating-dock, .canvas-workspace-zoom-controls, .canvas-workspace-rail, .canvas-workspace-shell > aside, .canvas-project-sidebar",
+            ),
+            container.ownerDocument.querySelector(".canvas-agent-panel"),
+        ];
         for (const panel of panels) {
             const box = panel?.getBoundingClientRect();
             if (!box?.width || !box.height) continue;
@@ -381,12 +401,15 @@ export function useCanvasViewportController({
     );
 
     const focusCanvasNode = useCallback(
-        (nodeId: string, { preserveScale = false }: { preserveScale?: boolean } = {}) => {
+        (nodeId: string, { preserveScale = false, showComposer = false }: { preserveScale?: boolean; showComposer?: boolean } = {}) => {
             const node = nodesRef.current.find((item) => item.id === nodeId);
             if (!node) return;
             const currentScale = viewportRef.current.k;
-            const scale = preserveScale ? currentScale : Math.min(1.18, Math.max(currentScale, 0.72));
-            navigateViewport({ x: size.width / 2 - (node.position.x + node.width / 2) * scale, y: size.height / 2 - (node.position.y + node.height / 2) * scale, k: scale });
+            // 仅在新草稿定位时为下方编辑区留位，手动平移与普通节点跳转保留原取景。
+            const editorSpace = showComposer ? Math.min(340, size.height * 0.58) : 0;
+            const preferred = preserveScale ? currentScale : Math.min(1.18, Math.max(currentScale, 0.72));
+            const scale = showComposer ? Math.min(preferred, Math.max(0.25, Math.min((size.height - editorSpace - 112) / node.height, (size.width - 48) / node.width))) : preferred;
+            navigateViewport({ x: size.width / 2 - (node.position.x + node.width / 2) * scale, y: (size.height - editorSpace) / 2 - (node.position.y + node.height / 2) * scale, k: scale });
             selectFocusedNode(node.id);
             setDialogNodeId(node.type === CanvasNodeType.Drawing || node.type === CanvasNodeType.Script ? null : node.id);
         },
@@ -442,6 +465,7 @@ export function useCanvasViewportController({
     );
 
     return {
+        agentFocusIds,
         fitCanvasContent,
         fitCanvasSelection,
         focusCanvasImageNode,

@@ -54,6 +54,7 @@ export default function EagleLibraryPage() {
     const folderPath = useMemo(() => externalFolderPath(folders, selectedFolder), [folders, selectedFolder]);
     const currentFolder = folders.find((folder) => folder.id === selectedFolder);
     const visibleItems = useMemo(() => items.slice((page - 1) * pageSize, page * pageSize), [items, page, pageSize]);
+    const firstDownload = visibleItems.find((item) => item.fileUrl)?.fileUrl;
     const totalBytes = useMemo(() => items.reduce((total, item) => total + (item.bytes || 0), 0), [items]);
 
     useEffect(() => {
@@ -219,6 +220,7 @@ export default function EagleLibraryPage() {
                             onChange={(event) => {
                                 setPage(1);
                                 setKeyword(event.target.value);
+                                if (!event.target.value.trim()) void load(selectedFolder, "");
                             }}
                             onPressEnter={() => void load()}
                         />
@@ -295,9 +297,9 @@ export default function EagleLibraryPage() {
                                     </Button>
                                     <Button
                                         icon={<Download className="size-3.5" />}
+                                        disabled={loading || !firstDownload}
                                         onClick={() => {
-                                            const firstFile = visibleItems.find((item) => item.fileUrl);
-                                            if (firstFile?.fileUrl) window.open(firstFile.fileUrl, "_blank", "noopener,noreferrer");
+                                            if (firstDownload) window.open(firstDownload, "_blank", "noopener,noreferrer");
                                         }}
                                     >
                                         下载当前文件

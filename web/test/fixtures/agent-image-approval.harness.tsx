@@ -28,6 +28,7 @@ const { canvasThemes } = await import("../../src/lib/canvas-theme");
 const { defaultImageCapabilityConfig } = await import("../../src/lib/model-capabilities");
 const { imagePresetForRatio, imageSizeConfigWithPresets } = await import("../../src/lib/image-size-presets");
 const { imageParameterRequest, projectImageParameters } = await import("../../src/lib/image-parameters");
+const { imageQualityLabel } = await import("../../src/lib/image-quality");
 const { createModelChannel, defaultConfig, normalizeConfigSnapshot, useConfigStore } = await import("../../src/stores/use-config-store");
 type AgentMediaSettings = import("../../src/services/api/agent").AgentMediaSettings;
 
@@ -127,8 +128,9 @@ for (const toolName of ["generate_media", "generate_media_batch"])
             selected("2K");
             selected("16:9");
             await submit(imagePresetForRatio("2k", "16:9").size, "2k", "auto");
-            await press("high");
-            selected("high");
+            const qualityLabel = imageQualityLabel("high");
+            await press(qualityLabel);
+            selected(qualityLabel);
             selected("16:9");
             await submit(imagePresetForRatio("2k", "16:9").size, "2k", "high");
             await press("9:16");

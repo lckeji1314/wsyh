@@ -1,8 +1,6 @@
-import { SUPPORTED_LOCALES } from "../src/i18n/locales";
 import { afterAll, expect, test } from "bun:test";
 import { apiClient } from "../src/services/api/request";
 import { agentAvatarBundleFileURL, live2DModelURL, uploadAgentAvatarBundle, uploadLive2D } from "../src/services/api/appearance";
-import { personalAvatarMessages } from "../src/i18n/personal-avatar-messages";
 
 const original = apiClient.defaults.adapter;
 afterAll(() => {
@@ -28,16 +26,4 @@ test("ordinary uploads and playback use authenticated personal endpoints", async
 test("failed personal uploads propagate errors", async () => {
     apiClient.defaults.adapter = async (config) => ({ status: 200, statusText: "OK", headers: {}, config, data: { code: 403, msg: "quota exceeded" } });
     await expect(uploadAgentAvatarBundle(new File(["zip"], "avatar.zip"), "personal")).rejects.toThrow("quota exceeded");
-});
-
-test("all supported languages explain material formats and generic creation steps", () => {
-    expect(Object.keys(personalAvatarMessages)).toHaveLength(SUPPORTED_LOCALES.length);
-    for (const messages of Object.values(personalAvatarMessages)) {
-        expect(Object.keys(messages).sort()).toEqual(Object.keys(personalAvatarMessages["zh-CN"]).sort());
-        expect(messages.bundleHelp).toContain("avatar.json");
-        expect(messages.live2dHelp).toContain(".model3.json");
-        expect(messages.exampleSteps).toContain("MP4");
-
-        expect(Object.keys(messages.states)).toHaveLength(8);
-    }
 });

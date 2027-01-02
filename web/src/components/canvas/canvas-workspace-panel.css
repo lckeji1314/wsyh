@@ -72,9 +72,6 @@
         left: 0;
     }
 }
-.canvas-main-with-workspace .canvas-editor-shell {
-    z-index: 0;
-}
 .canvas-main-with-workspace .canvas-asset-view-layer {
     left: var(--canvas-workspace-inset);
 }

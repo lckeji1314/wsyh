@@ -81,7 +81,7 @@ export function CanvasConfigComposer({ nodeId, canvasId, value, inputs, skillRef
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                     <CanvasPromptFontSizeControl />
-                    {!simple ? <CanvasPresetPicker mode={generationMode} skillReferences={skillReferences} open={presetsOpen} onOpenChange={setPresetsOpen} onSelect={insertPreset} /> : null}
+                    {!simple ? <CanvasPresetPicker mode={generationMode} currentPrompt={prompt} references={references} skillReferences={skillReferences} open={presetsOpen} onOpenChange={setPresetsOpen} onSelect={insertPreset} /> : null}
                     <Button size="small" type="text" aria-label={t("canvasA.configComposer.close")} icon={<X className="size-4" />} onClick={onClose} />
                 </div>
             </header>

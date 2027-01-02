@@ -68,17 +68,35 @@
   },
   {
     "function": {
-      "description": "按最新要求整表替换多步计划。取消项移除，全取消传 []；只按真实回执标完成。计划不是授权，简单任务无需建计划。",
+      "description": "按最新要求整表替换计划，取消传 []。已有计划回传 planRevision 为 baseRevision。dependsOn 填前置 ID。绑定 toolName 的步骤先标 doing，成功回执自动完成。需要独立分析才设 delegate=true，role 选 planner/visual/research/specialist/reviewer，title 写具体任务，不能绑定工具。最多两项 doing，用户确认后按本轮预算计费。",
       "name": "plan_update",
       "parameters": {
         "additionalProperties": false,
         "properties": {
+          "baseRevision": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "items": {
             "items": {
               "additionalProperties": false,
               "properties": {
+                "delegate": {
+                  "type": "boolean"
+                },
+                "dependsOn": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 19,
+                  "type": "array"
+                },
                 "id": {
-                  "description": "短标识，如 1",
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "role": {
+                  "maxLength": 40,
                   "type": "string"
                 },
                 "status": {
@@ -90,7 +108,16 @@
                   "type": "string"
                 },
                 "title": {
-                  "description": "这一项要做什么",
+                  "maxLength": 240,
+                  "type": "string"
+                },
+                "toolName": {
+                  "enum": [
+                    "canvas_get_state",
+                    "canvas_list_node_types",
+                    "canvas_read_storyboard",
+                    "canvas_read_batch_table"
+                  ],
                   "type": "string"
                 }
               },
@@ -272,37 +299,38 @@
   },
   {
     "function": {
-      "description": "读取世界引擎场景摘要；无 sceneId 返回目录和 canvasSnapshotHash，有则返回场景与 snapshotHash。includeTransforms=true 返回坐标；不返回 URL/storage key。",
+      "description": "省略 sceneId 列目录和 canvasSnapshotHash，指定则读场景与 snapshotHash。按需取坐标、光学参数。",
       "name": "previs_scene_read",
       "parameters": {
         "additionalProperties": false,
         "properties": {
+          "includeOptics": {
+            "type": "boolean"
+          },
           "includeTransforms": {
             "type": "boolean"
           },
           "manual": {
-            "description": "可选。说明书主题，首次操作先读 rules",
+            "description": "先读 rules",
             "type": "string"
           },
           "modelQuery": {
-            "description": "单独检索内置 3D 素材，关键词用空格分隔，取前 12 项",
+            "description": "单独查内置素材，空格分词，前12项",
             "maxLength": 80,
             "type": "string"
           },
           "objectIds": {
             "items": {
-              "description": "可选。精读特定对象 ID",
               "type": "string"
             },
             "maxItems": 16,
             "type": "array"
           },
           "sceneId": {
-            "description": "可选。省略返回目录；提供则精读该场景",
             "type": "string"
           },
           "shotId": {
-            "description": "可选。精读特定镜头；需同时提供 sceneId",
+            "description": "需 sceneId",
             "type": "string"
           }
         },
@@ -463,7 +491,7 @@
   },
   {
     "function": {
-      "description": "读取画布中的图片节点并准备文字识别请求。只读，不修改画布、不提交生成任务；返回安全的图片引用与固定 JSON 输出格式，后续文字编辑必须把原图作为参考图并走现有图片生成审批。",
+      "description": "仅准备识别格式。离线识别、改价回读用专业制作 remake.ocr。反推先 canvas_inspect_image，带原图建稿用 remake.canvas_draft。",
       "name": "image_text_detect",
       "parameters": {
         "additionalProperties": false,
@@ -483,7 +511,7 @@
   },
   {
     "function": {
-      "description": "根据图片节点尺寸和标注点生成透明 PNG 标注参考图。保存到当前用户的资源存储，不修改画布；返回当前运行的临时参考ID与有效期，作为编辑流程的第二参考图。",
+      "description": "点或矩形标注，坐标归一化，矩形传左上角和宽高。只读仅校验。AI 改字用 generate_media 带原图、临时标注、逐区要求及模型，单独审批。",
       "name": "image_annotation_render",
       "parameters": {
         "additionalProperties": false,
@@ -492,9 +520,19 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "height": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1,
+                  "type": "number"
+                },
                 "label": {
-                  "description": "标注文字",
+                  "description": "区域说明",
                   "type": "string"
+                },
+                "width": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1,
+                  "type": "number"
                 },
                 "x": {
                   "maximum": 1,
@@ -603,6 +641,26 @@
         "required": [
           "taskId"
         ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "核验本轮已有交付，不提交新任务。选填 callId 或 taskId。",
+      "name": "delivery_verify",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "callId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": [],
         "type": "object"
       }
     },

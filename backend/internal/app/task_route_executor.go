@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 // taskRouteExecutor 负责一次任务执行中的路由提交与失败切换策略。
@@ -14,12 +16,57 @@ type taskRouteExecutor struct {
 }
 
 type taskRouteExecutionPort interface {
-	markRouteAttemptDispatching(attempt *model.RouteAttempt) error
+	dispatchClaimedRoute(task *model.Task, attempt *model.RouteAttempt) error
 	processTask(ctx context.Context, task model.Task) (map[string]interface{}, []map[string]interface{}, error)
 	refreshTaskProviderState(task *model.Task) error
 	finishTaskRouteAttempt(attempt *model.RouteAttempt, task *model.Task, taskErr error)
 	nextRouteAttemptAfterFailure(task *model.Task, attempt *model.RouteAttempt, taskErr error) (*model.RouteAttempt, error)
 	log(userID string, taskID string, level string, message string, payload string) error
+}
+
+// Pass an immutable identity to the provider hooks. In particular, do not
+// retain the task pointer which the executor mutates on route failover.
+type providerDispatchKey struct{}
+type providerDispatch struct {
+	task      model.Task
+	attemptID string
+}
+
+func withProviderDispatch(ctx context.Context, task *model.Task, attempt *model.RouteAttempt) context.Context {
+	ctx = withProviderSubmissionKey(ctx, attempt)
+	if task == nil || attempt == nil || attempt.ID == "" {
+		return ctx
+	}
+	identity := model.Task{
+		ID: task.ID, UserID: task.UserID, RouteRun: task.RouteRun, RouteID: task.RouteID,
+		LeaseOwner: task.LeaseOwner, BillingOrderID: task.BillingOrderID,
+		Attempts: task.Attempts, ProviderRequestID: task.ProviderRequestID,
+	}
+	return context.WithValue(ctx, providerDispatchKey{}, &providerDispatch{task: identity, attemptID: attempt.ID})
+}
+
+func checkClaimedProviderCreate(req *http.Request, kind string) error {
+	ctx := req.Context()
+	dispatch, _ := ctx.Value(providerDispatchKey{}).(*providerDispatch)
+	if dispatch == nil {
+		return nil
+	}
+	if kind == "" {
+		kind = providerRequestKind(req.Method, req.URL.Path)
+	}
+	if kind != "create" {
+		return nil
+	}
+	// A synchronous response ID (e.g. text) is also stored as an accepted
+	// receipt. An adapter without a resume operation must not buy it again.
+	if dispatch.task.ProviderRequestID != "" {
+		return routeDispatchUncertainError{"已受理的任务只允许查询原请求，请核对原订单"}
+	}
+	metadata, _ := ctx.Value(providerAnalyticsKey{}).(providerAnalyticsContext)
+	if metadata.Service == nil || metadata.TaskID != dispatch.task.ID || metadata.UserID != dispatch.task.UserID || metadata.BillingOrderID != dispatch.task.BillingOrderID {
+		return repository.ErrTaskLeaseLost
+	}
+	return metadata.Service.repo.WithContext(ctx).CheckProviderDispatch(&dispatch.task, dispatch.attemptID)
 }
 
 type taskRouteExecutionResult struct {
@@ -44,11 +91,15 @@ func (s *Service) routeExecutor() *taskRouteExecutor {
 func (e *taskRouteExecutor) execute(ctx context.Context, task *model.Task, attempt *model.RouteAttempt) (taskRouteExecutionResult, error) {
 	var execution taskRouteExecutionResult
 	for {
-		if dispatchErr := e.port.markRouteAttemptDispatching(attempt); dispatchErr != nil {
+		if err := ctx.Err(); err != nil {
+			execution.err = err
+			break
+		}
+		if dispatchErr := e.port.dispatchClaimedRoute(task, attempt); dispatchErr != nil {
 			execution.err = dispatchErr
 			break
 		}
-		execution.result, execution.canvasOps, execution.err = e.port.processTask(withProviderSubmissionKey(ctx, attempt), *task)
+		execution.result, execution.canvasOps, execution.err = e.port.processTask(withProviderDispatch(ctx, task, attempt), *task)
 		if stateErr := e.port.refreshTaskProviderState(task); stateErr != nil {
 			if execution.err != nil {
 				return taskRouteExecutionResult{}, stateErr

@@ -12,7 +12,6 @@ COPY README.md /app/README.md
 COPY assets /app/assets
 COPY web ./
 COPY backend/internal/ecommerceagent/platform_knowledge.json /app/backend/internal/ecommerceagent/platform_knowledge.json
-COPY backend/internal/app/appearance_theme_packs.json /app/backend/internal/app/appearance_theme_packs.json
 COPY backend/internal/app/agent_workspace_pages.json /app/backend/internal/app/agent_workspace_pages.json
 COPY backend/internal/app/video_model_presets.json /app/backend/internal/app/video_model_presets.json
 COPY backend/internal/prompts/remake_rules.json /app/backend/internal/prompts/remake_rules.json

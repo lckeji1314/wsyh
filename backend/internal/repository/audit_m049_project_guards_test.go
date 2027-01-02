@@ -25,8 +25,10 @@ func newM049Repository(t *testing.T) *Repository {
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(
+		&model.DramaProduction{},
 		&model.Project{}, &model.CanvasProject{}, &model.CanvasUnitLink{}, &model.ProductionTaskLink{},
 		&model.Task{}, &model.CanvasShare{}, &model.CloudAgentExecution{}, &model.ProjectUnit{},
+		&model.AgentProjectMemory{}, &model.AgentProjectMemoryRevision{},
 		&model.Shot{}, &model.ShotArtifact{}, &model.ShotRevision{}, &model.ShotAssetReference{},
 		&model.WorkflowInstance{}, &model.WorkflowStepInstance{}, &model.WorkflowStepTask{},
 		&model.ProjectAssetLink{}, &model.ProjectAssetFolder{}, &model.ProjectAssetCandidate{},

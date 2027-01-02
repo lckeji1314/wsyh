@@ -15,15 +15,16 @@ const (
 // is an observability and recovery enhancement: persistence failure must not turn
 // an otherwise successful model response into a failed generation task.
 type taskTextStreamPublisher struct {
-	service  *Service
-	userID   string
-	taskID   string
-	mu       sync.Mutex
-	buffer   strings.Builder
-	timer    *time.Timer
-	disabled bool
-	closed   bool
-	sink     func(string) error
+	service   *Service
+	userID    string
+	taskID    string
+	mu        sync.Mutex
+	buffer    strings.Builder
+	timer     *time.Timer
+	firstText bool
+	disabled  bool
+	closed    bool
+	sink      func(string) error
 }
 
 func newTaskTextStreamPublisher(service *Service, userID string, taskID string) *taskTextStreamPublisher {
@@ -40,6 +41,14 @@ func (p *taskTextStreamPublisher) Publish(delta string) {
 		return
 	}
 	p.buffer.WriteString(delta)
+	// A leading whitespace fragment is part of the answer but is not the
+	// first visible token. Keep the ordinary batch policy for all later text.
+	if p.firstText && strings.TrimSpace(delta) != "" {
+		p.firstText = false
+		p.service.RecordAgentStage(p.taskID, "delta_parsed")
+		p.flushLocked()
+		return
+	}
 	if p.buffer.Len() >= taskTextStreamFlushBytes {
 		p.flushLocked()
 		return

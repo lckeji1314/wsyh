@@ -1,8 +1,8 @@
 package app
 
 import (
+	"context"
 	"errors"
-	"log"
 	"time"
 
 	"yingce/backend/internal/model"
@@ -22,6 +22,57 @@ import (
 
 func cloudAgentApprovalFollowUpKey(runID, approvalID string) string {
 	return runID + ":" + approvalID
+}
+
+// A handoff has a single successor. The next owner may only start after the
+// current claim has been released, even on hosts without a recovery scanner.
+type cloudAgentHandoff struct{ next func() }
+type cloudAgentHandoffKey struct{}
+
+func afterCloudAgentHandoff(ctx context.Context, next func()) {
+	if ctx != nil {
+		if h, ok := ctx.Value(cloudAgentHandoffKey{}).(*cloudAgentHandoff); ok {
+			h.next = next
+			return
+		}
+	}
+	next()
+}
+
+func (s *Service) runCloudAgentHandoff(ctx context.Context, userID, runID string, background bool, work func(context.Context) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var handoff cloudAgentHandoff
+	err := s.withAgentRunnerHandoff(ctx, userID, runID, func(owner context.Context) error {
+		err := work(context.WithValue(owner, cloudAgentHandoffKey{}, &handoff))
+		if err == nil && handoff.next != nil {
+			// A successful CAS does not make a delayed follow-up callback an
+			// owner forever. A successor may already have acquired the lease.
+			err = s.repo.ValidateCloudAgentRunner(owner, userID, runID)
+		}
+		if background && err != nil && owner.Err() == nil && !errors.Is(err, repository.ErrCloudAgentRunnerLost) && !errors.Is(err, errAgentRunnerBusy) {
+			s.agentRunnerFailure(owner, userID, runID, err)
+		}
+		return err
+	})
+	if errors.Is(err, errAgentRunnerBusy) {
+		// A fast approval can overlap the closing Pi session. Arrange a
+		// restart on its exit; a remote owner has its own recovery scan.
+		s.piRunnerMu.Lock()
+		if _, live := s.piRunners[runID]; live && !s.piRunnersClosed {
+			if s.piRunnerRestarts == nil {
+				s.piRunnerRestarts = make(map[string]struct{})
+			}
+			s.piRunnerRestarts[runID] = struct{}{}
+		}
+		s.piRunnerMu.Unlock()
+		return nil
+	}
+	if err == nil && ctx.Err() == nil && handoff.next != nil {
+		handoff.next()
+	}
+	return err
 }
 
 // cloudAgentApprovedCallPending 判断审批已批准，但被批准的调用还没执行、也还没提交媒体任务
@@ -78,10 +129,9 @@ func (s *Service) startCloudAgentApprovalFollowUp(userID, runID, approvalID stri
 	go func() {
 		defer s.approvalFollowUpWg.Done()
 		defer s.releaseCloudAgentApprovalFollowUp(key)
-		if err := s.continueApprovedCloudAgentCall(userID, runID, approvalID); err != nil {
-			log.Printf("[Agent] approval follow-up failed run=%s: %v", runID, err)
-			s.failPiRunner(runID, userID, errors.New(cloudAgentUserFailureMessage(runID, err)))
-		}
+		_ = s.runCloudAgentHandoff(context.Background(), userID, runID, true, func(ctx context.Context) error {
+			return s.continueApprovedCloudAgentCallOwned(ctx, userID, runID, approvalID)
+		})
 	}()
 }
 
@@ -101,6 +151,12 @@ func (s *Service) closeCloudAgentApprovalFollowUps() {
 // 每次尝试前都确认调用仍待执行：另一方已经执行过时直接返回，
 // 不会把同批的下一个调用当成本次审批再执行一次。
 func (s *Service) continueApprovedCloudAgentCall(userID, id, approvalID string) error {
+	return s.runCloudAgentHandoff(context.Background(), userID, id, false, func(ctx context.Context) error {
+		return s.continueApprovedCloudAgentCallOwned(ctx, userID, id, approvalID)
+	})
+}
+
+func (s *Service) continueApprovedCloudAgentCallOwned(ctx context.Context, userID, id, approvalID string) error {
 	// Approval only releases the paused tool. Execute it once in the Go business
 	// executor, then give the durable result back to Pi; Go never asks a model
 	// what to do next.
@@ -108,9 +164,16 @@ func (s *Service) continueApprovedCloudAgentCall(userID, id, approvalID string) 
 	batchActive := false
 	for attempt := 0; attempt < 8; attempt++ {
 		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * 20 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(attempt) * 20 * time.Millisecond):
+			}
 		}
-		latest, err := s.repo.CloudAgent(userID, id)
+		if err := s.repo.ValidateCloudAgentRunner(ctx, userID, id); err != nil {
+			return err
+		}
+		latest, err := s.repo.WithContext(ctx).CloudAgent(userID, id)
 		if err != nil {
 			return err
 		}
@@ -121,6 +184,13 @@ func (s *Service) continueApprovedCloudAgentCall(userID, id, approvalID string) 
 		if !cloudAgentApprovedCallPending(latest, &state, approvalID) {
 			return nil
 		}
+		if state.Decisions[state.Approval.ID] != "approve" {
+			return BadAuthRequest("审批记录与原决定不一致，未执行操作")
+		}
+		if err := cloudAgentPiCheckPolicy(&state); err != nil {
+			return err
+		}
+		state.runnerCtx = ctx
 		err = s.advanceCloudAgentTool(latest, &state)
 		if !errors.Is(err, repository.ErrCreationConflict) {
 			if err != nil {
@@ -136,13 +206,13 @@ func (s *Service) continueApprovedCloudAgentCall(userID, id, approvalID string) 
 	}
 	if batchActive {
 		// 批次可能要跑几十分钟：审批请求立即返回，提交、回写与恢复都由后台执行器完成。
-		s.startCloudAgentMediaBatchRunner(userID, id)
+		afterCloudAgentHandoff(ctx, func() { s.startCloudAgentMediaBatchRunner(userID, id) })
 		return nil
 	}
 	if mediaTaskID == "" {
 		// 提交前失败可能记录在重读后的状态上（见 enqueueCloudAgentTask 的回滚分支），
 		// 恢复提示必须基于最新历史，否则会把同批上一个工具的结果当成本次审批的回执。
-		latest, err := s.repo.CloudAgent(userID, id)
+		latest, err := s.repo.WithContext(ctx).CloudAgent(userID, id)
 		if err != nil {
 			return err
 		}
@@ -150,9 +220,17 @@ func (s *Service) continueApprovedCloudAgentCall(userID, id, approvalID string) 
 		if err != nil {
 			return err
 		}
+		if cloudAgentRunTerminal(latest.Status) {
+			return nil
+		}
+		if state.PiResumePrompt != "" && state.PiResumePrompt == cloudAgentApprovalResumePrompt(&state) && state.Approval == nil {
+			afterCloudAgentHandoff(ctx, func() { s.resumeCloudAgentPi(userID, id) })
+			return nil
+		}
+		state.runnerCtx = ctx
 		return s.resumeCloudAgentAfterApproval(userID, id, &state)
 	}
 	// 媒体生成可能要几分钟：审批请求立即返回，等待与回写在后台完成后再恢复运行。
-	s.startApprovedCloudAgentMediaWaiter(userID, id, mediaTaskID)
+	afterCloudAgentHandoff(ctx, func() { s.startApprovedCloudAgentMediaWaiter(userID, id, mediaTaskID) })
 	return nil
 }

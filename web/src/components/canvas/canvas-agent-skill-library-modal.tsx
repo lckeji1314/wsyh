@@ -1,18 +1,29 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, Button, Input } from "antd";
-import { Check, LoaderCircle, Plus, Search, Users, Blocks } from "lucide-react";
+import { Alert, Button, Input, Select } from "antd";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, ChartNoAxesCombined, Check, LoaderCircle, Lock, Plus, RefreshCw, Search, Users, Blocks, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { currentLocale } from "@/i18n";
 
+import { SkillUnlockModal } from "@/components/skills/skill-unlock-modal";
+import { CreditStar } from "@/components/ui/credit-star";
 import { AppModal } from "@/components/ui/product/app-modal";
+import { EmptyState } from "@/components/ui/product/empty-state";
+import { formatCredits } from "@/constant/credits";
 import type { CanvasTheme } from "@/lib/canvas-theme";
-import type { Skill, SkillCategory, SkillLibraryCategory } from "@/services/api/skills";
+import { useSkillAdministrationAccess } from "@/lib/skill-access";
+import { getActiveUserScope, isUserSessionInvalidated, subscribeUserSessionInvalidation } from "@/lib/user-scope";
+import { getAgentSkillUsage, type AgentSkillEvaluation, type AgentSkillUsage } from "@/services/api/agent";
+import { isSkillPaid, resolveSkillInstallState, skillPriceMicrocredits, type Skill, type SkillCategory, type SkillLibraryCategory } from "@/services/api/skills";
+import { useUserStore } from "@/stores/use-user-store";
 import { curationIcon, matchesCuration, effectiveCurationRoot, type useSkillCuration } from "@/components/skills/skill-curation-browser";
 import { AGENT_PINNED_SKILL_LIMIT } from "./canvas-agent-skill-options";
 
 type SkillLibraryTab = "enabled" | "installed" | "market";
 
 type CanvasAgentSkillLibraryModalProps = {
+    userId?: string;
+    usageRunId?: string;
     curationState: ReturnType<typeof useSkillCuration>;
     platformCategory: string;
     onPlatformCategoryChange: (value: string) => void;
@@ -33,10 +44,13 @@ type CanvasAgentSkillLibraryModalProps = {
     onSearch: (value: string) => void;
     onToggle: (skillId: string) => void;
     onInstall: (skill: Skill) => Promise<void>;
+    onUnlocked?: (skill: Skill) => void;
     onLoadMore: () => Promise<void>;
 };
 
 export function CanvasAgentSkillLibraryModal({
+    userId,
+    usageRunId,
     curationState,
     platformCategory,
     onPlatformCategoryChange,
@@ -57,10 +71,15 @@ export function CanvasAgentSkillLibraryModal({
     onSearch,
     onToggle,
     onInstall,
+    onUnlocked,
     onLoadMore,
 }: CanvasAgentSkillLibraryModalProps) {
     const { t } = useTranslation();
+    const isAdmin = useSkillAdministrationAccess();
     const [tab, setTab] = useState<SkillLibraryTab>("market");
+    const [report, setReport] = useState(false);
+    const [unlockingSkill, setUnlockingSkill] = useState<Skill | null>(null);
+    const currentUser = useUserStore((state) => state.user?.id);
     const [libraryCategoryId, setLibraryCategoryId] = useState("all");
     const listRef = useRef<HTMLDivElement>(null);
     const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -75,6 +94,18 @@ export function CanvasAgentSkillLibraryModal({
         }
         wasOpenRef.current = open;
     }, [onCategoryChange, open]);
+
+    useEffect(() => {
+        if (!report) return;
+        if (!open) {
+            setReport(false);
+            return;
+        }
+        const unsubscribe = subscribeUserSessionInvalidation(onClose);
+        return () => {
+            unsubscribe();
+        };
+    }, [onClose, open, report]);
 
     useEffect(() => {
         listRef.current?.scrollTo({ top: 0 });
@@ -116,7 +147,7 @@ export function CanvasAgentSkillLibraryModal({
 
     useEffect(() => {
         const target = loadMoreRef.current;
-        if (tab !== "market" || !target || !hasMore || loading || typeof IntersectionObserver === "undefined") return;
+        if (!open || report || tab !== "market" || !target || !hasMore || loading || typeof IntersectionObserver === "undefined") return;
         const observer = new IntersectionObserver(
             (entries) => {
                 if (entries.some((entry) => entry.isIntersecting)) void onLoadMore();
@@ -125,7 +156,7 @@ export function CanvasAgentSkillLibraryModal({
         );
         observer.observe(target);
         return () => observer.disconnect();
-    }, [hasMore, loading, onLoadMore, tab, visibleSkills.length]);
+    }, [hasMore, loading, onLoadMore, open, report, tab, visibleSkills.length]);
 
     const categoryItems = useMemo(() => {
         const unique = new Map<string, SkillCategory>();
@@ -158,27 +189,35 @@ export function CanvasAgentSkillLibraryModal({
         onCategoryChange("all");
     };
 
-    return (
-        <AppModal
-            rootClassName="canvas-agent-skill-library-modal"
-            open={open}
-            title={null}
-            footer={null}
-            centered
-            width="min(1180px, 66vw)"
-            closable={false}
-            modalRender={(modal) => (
-                <div className="canvas-agent-skill-library-frame">
-                    <button type="button" className="canvas-agent-skill-library-close" aria-label={t("canvasA.skillLibrary.close")} onClick={onClose}>
-                        <kbd>ESC</kbd>
-                        <span>{t("common.close")}</span>
-                    </button>
-                    {modal}
+    if (report && open) {
+        const validScope = userId && userId === currentUser && userId === getActiveUserScope() && !isUserSessionInvalidated();
+        return (
+            <AppModal
+                open
+                centered
+                title={
+                    <div className="flex items-center gap-2">
+                        <Button type="text" size="small" icon={<ArrowLeft className="size-4" />} aria-label="返回技能库" onClick={() => setReport(false)} />
+                        技能评测
+                    </div>
+                }
+                footer={null}
+                width="min(880px, calc(100vw - 32px))"
+                onCancel={onClose}
+            >
+                <div data-canvas-no-zoom data-canvas-wheel-scroll className="thin-scrollbar max-h-[68dvh] overflow-y-auto overscroll-contain">
+                    {validScope && userId && usageRunId ? (
+                        <SkillReport key={JSON.stringify([userId, usageRunId, isAdmin])} userId={userId} runId={usageRunId} installedSkills={installedSkills} isAdmin={isAdmin} />
+                    ) : (
+                        <EmptyState icon={ChartNoAxesCombined} title="请先选择一个已有对话" description="打开对话后，可查看该创作范围的技能评测。" />
+                    )}
                 </div>
-            )}
-            onCancel={onClose}
-            flush
-        >
+            </AppModal>
+        );
+    }
+
+    return (
+        <AppModal rootClassName="canvas-agent-skill-library-modal" open={open} title={null} footer={null} centered width="min(1120px, calc(100vw - 48px))" closable={false} onCancel={onClose} flush>
             <section className="canvas-agent-skill-library-shell" style={{ color: theme.node.text, background: theme.node.panel }} data-canvas-no-zoom data-canvas-wheel-scroll aria-label={t("canvasA.skillLibrary.label")}>
                 <aside className="canvas-agent-skill-library-sidebar">
                     <Input
@@ -191,6 +230,7 @@ export function CanvasAgentSkillLibraryModal({
                         className="canvas-agent-skill-library-search"
                     />
                     <nav className="canvas-agent-skill-library-categories thin-scrollbar" aria-label={t("canvasA.skillLibrary.navLabel")}>
+                        <SkillTab active={false} icon={<ChartNoAxesCombined className="size-4" aria-hidden="true" />} label="技能评测" onClick={() => setReport(true)} />
                         {curationState.error ? <Alert type="warning" title={curationState.error} action={<Button onClick={curationState.retry}>{t("common.retry")}</Button>} /> : null}
                         {curationState.curation?.enabled ? (
                             <div className="canvas-agent-skill-library-category-group" role="group" aria-label={t("canvasA.skillLibrary.platformCategories")}>
@@ -242,10 +282,16 @@ export function CanvasAgentSkillLibraryModal({
                 <div className="canvas-agent-skill-library-content">
                     <header className="canvas-agent-skill-library-header">
                         <h2>{t("canvasA.skillLibrary.title")}</h2>
-                        <button type="button" className="canvas-agent-skill-library-count" onClick={() => changeTab("enabled")} aria-label={t("canvasA.skillLibrary.pinnedCountLabel", { count: selectedCount, limit: AGENT_PINNED_SKILL_LIMIT })}>
-                            {t("canvasA.skillLibrary.pinned")} <strong>{selectedCount}</strong>
-                            <span> / {AGENT_PINNED_SKILL_LIMIT}</span>
-                        </button>
+                        <div className="canvas-agent-skill-library-header-actions">
+                            <button type="button" className="canvas-agent-skill-library-count" onClick={() => changeTab("enabled")} aria-label={t("canvasA.skillLibrary.pinnedCountLabel", { count: selectedCount, limit: AGENT_PINNED_SKILL_LIMIT })}>
+                                {t("canvasA.skillLibrary.pinned")} <strong>{selectedCount}</strong>
+                                <span> / {AGENT_PINNED_SKILL_LIMIT}</span>
+                            </button>
+                            <button type="button" className="canvas-agent-skill-library-close" aria-label={t("canvasA.skillLibrary.close")} onClick={onClose}>
+                                <kbd>ESC</kbd>
+                                <X className="size-4" aria-hidden="true" />
+                            </button>
+                        </div>
                     </header>
 
                     {presets}
@@ -260,8 +306,10 @@ export function CanvasAgentSkillLibraryModal({
                                 categories={categories}
                                 selected={selectedSkillIds.includes(skill.skillId)}
                                 canSelect={selectedCount < AGENT_PINNED_SKILL_LIMIT || selectedSkillIds.includes(skill.skillId)}
+                                isAdmin={isAdmin}
                                 onToggle={() => onToggle(skill.skillId)}
                                 onInstall={() => onInstall(skill)}
+                                onUnlock={() => setUnlockingSkill(skill)}
                             />
                         ))}
                         {loading && visibleSkills.length === 0 ? (
@@ -302,6 +350,16 @@ export function CanvasAgentSkillLibraryModal({
                     </footer>
                 </div>
             </section>
+            {unlockingSkill ? (
+                <SkillUnlockModal
+                    skill={unlockingSkill}
+                    onClose={() => setUnlockingSkill(null)}
+                    onUnlocked={(result) => {
+                        onUnlocked?.(result.skill);
+                        setUnlockingSkill(null);
+                    }}
+                />
+            ) : null}
         </AppModal>
     );
 }
@@ -323,8 +381,10 @@ function SkillLibraryCard({
     categories,
     selected,
     canSelect,
+    isAdmin,
     onToggle,
     onInstall,
+    onUnlock,
 }: {
     skill: Skill;
     rootLabel?: string;
@@ -332,8 +392,10 @@ function SkillLibraryCard({
     categories: SkillCategory[];
     selected: boolean;
     canSelect: boolean;
+    isAdmin: boolean;
     onToggle: () => void;
     onInstall: () => Promise<void>;
+    onUnlock: () => void;
 }) {
     const { t } = useTranslation();
     const [installing, setInstalling] = useState(false);
@@ -344,6 +406,9 @@ function SkillLibraryCard({
     const categoryLabel = rootLabel || categories.find((item) => item.value === skill.tag)?.label || t("canvasA.skillLibrary.other");
     const author = skill.effectiveUser?.name || t("canvasA.skillLibrary.defaultAuthor");
     const addedCount = formatSkillCount(skill.addedCount || 0);
+    const installState = resolveSkillInstallState(skill, isAdmin);
+    const paid = isSkillPaid(skill);
+    const priceText = paid ? formatCredits(skillPriceMicrocredits(skill), 2) : "";
 
     useEffect(() => setCoverFailed(false), [coverUrl]);
 
@@ -387,16 +452,20 @@ function SkillLibraryCard({
                             >
                                 {selected ? t("canvasA.skillLibrary.pinned") : t("canvasA.skillLibrary.pin")}
                             </Button>
+                        ) : installState === "paid_locked" ? (
+                            <Button size="small" icon={<Lock className="size-3.5 text-[var(--user-studio-accent)]" />} onClick={onUnlock}>
+                                {t("canvasA.skillLibrary.unlockWithCredits", { price: priceText })}
+                            </Button>
                         ) : (
                             <Button size="small" icon={<Plus className="size-3.5" />} loading={installing} disabled={installing} onClick={() => void install()}>
-                                {t("canvasA.skillLibrary.add")}
+                                {installState === "paid_unlocked_uninstalled" ? t("canvasA.skillLibrary.installFree") : t("canvasA.skillLibrary.add")}
                             </Button>
                         )}
                     </div>
                 </div>
                 <div className="canvas-agent-skill-card-meta" style={{ color: theme.node.muted }}>
                     <span className="min-w-0 truncate">{author}</span>
-                    {skill.version ? (
+                    {isAdmin && skill.version ? (
                         <>
                             <span aria-hidden="true">·</span>
                             <span className="canvas-agent-skill-card-version">v{skill.version}</span>
@@ -406,6 +475,12 @@ function SkillLibraryCard({
                         <Users className="size-3.5" aria-hidden="true" />
                         {addedCount}
                     </span>
+                    {paid ? (
+                        <span className="inline-flex shrink-0 items-center gap-1 font-medium tabular-nums">
+                            <CreditStar className="size-3 text-[var(--user-studio-accent)]" aria-hidden="true" />
+                            {priceText}
+                        </span>
+                    ) : null}
                 </div>
                 <p title={skill.description || t("canvasA.skillLibrary.noDescription")}>{skill.description || t("canvasA.skillLibrary.noDescription")}</p>
             </div>
@@ -415,4 +490,188 @@ function SkillLibraryCard({
 
 function formatSkillCount(value: number) {
     return new Intl.NumberFormat(currentLocale(), { notation: "compact", maximumFractionDigits: 1 }).format(value);
+}
+
+const taskNames = { drama: "短剧", commerce: "电商", visual: "视觉创作", previs: "世界引擎", writing: "写作", general: "通用" };
+const sourceNames = { personal: "个人", platform: "平台", project: "项目", unknown: "来源未知" };
+const evaluationFlags: Record<string, string> = {
+    insufficient_samples: "样本不足",
+    read_failed: "读取失败",
+    low_quality: "质量待复核",
+    conflict: "约束或版本冲突，待核对",
+    version_unknown: "版本未知",
+};
+
+function evaluationRate(passed: number, count: number) {
+    if (!Number.isSafeInteger(passed) || !Number.isSafeInteger(count) || count <= 0 || passed < 0 || passed > count) return "未知";
+    return `${(passed / count).toLocaleString(currentLocale(), { style: "percent", maximumFractionDigits: 1 })}（${passed}/${count}）`;
+}
+
+// The measures belong to runs involving this skill. Never split a shared
+// bill into fabricated per-skill costs or add totals across versions.
+function evaluationMeasures(row: AgentSkillEvaluation, isAdmin: boolean) {
+    const shared = row.sharedRuns > 0;
+    const measures = [
+        ["参与轮次", shared ? `${row.runs} 轮（共同参与 ${row.sharedRuns} 轮）` : `${row.runs} 轮`],
+        ["技能读取成功率", evaluationRate(row.readSuccesses, row.readAttempts)],
+        ["工具执行成功率", evaluationRate(row.toolSuccesses, row.toolAttempts)],
+        ["结构合规率", evaluationRate(row.structurePassed, row.structureChecks)],
+        ["交付核验通过率", evaluationRate(row.qualityPassed, row.qualityChecks)],
+    ];
+    if (!isAdmin) return measures;
+    const { inputTokens, outputTokens, settledMicrocredits } = row;
+    const usage = !shared && row.usageKnown && inputTokens != null && outputTokens != null && Number.isSafeInteger(inputTokens) && Number.isSafeInteger(outputTokens) && inputTokens >= 0 && outputTokens >= 0;
+    const cost = !shared && row.costKnown && settledMicrocredits != null && Number.isSafeInteger(settledMicrocredits) && settledMicrocredits >= 0;
+    return [
+        ...measures,
+        ["输入 / 输出 Token", usage ? `${inputTokens.toLocaleString(currentLocale())} / ${outputTokens.toLocaleString(currentLocale())}` : shared ? "共同参与，未分摊" : "未知"],
+        ["整轮已结积分", cost ? formatCredits(settledMicrocredits) : shared ? "共同参与，未分摊" : "未知"],
+        [
+            "需关注",
+            (row.flags ?? [])
+                .map((flag) => evaluationFlags[flag])
+                .filter(Boolean)
+                .join("、") || "—",
+        ],
+    ];
+}
+
+function evaluationGroups(usage: AgentSkillUsage, filter: string, search: string, installed: ReadonlyMap<string, Skill>, isAdmin: boolean) {
+    const groups = new Map<string, AgentSkillEvaluation[]>();
+    for (const item of usage.evaluations) {
+        if (filter && item.taskKind !== filter) continue;
+        const key = JSON.stringify([item.skillId, item.source, item.taskKind]);
+        const rows = groups.get(key) ?? [];
+        rows.push(item);
+        groups.set(key, rows);
+    }
+    const keyword = search.trim().toLocaleLowerCase(currentLocale());
+    return Array.from(groups.entries()).filter(
+        ([, rows]) =>
+            !keyword ||
+            rows.some((item) => {
+                const current = installed.get(item.skillId);
+                const version = item.versionId && current?.versionId === item.versionId && current.version ? `v${current.version}` : "";
+                const labels = [item.skillName, current?.skillName, sourceNames[item.source], taskNames[item.taskKind]];
+                if (isAdmin) labels.push(item.skillId, item.versionId, version);
+                return labels.join(" ").toLocaleLowerCase(currentLocale()).includes(keyword);
+            }),
+    );
+}
+
+function SkillReport({ userId, runId, installedSkills, isAdmin }: { userId: string; runId: string; installedSkills: Skill[]; isAdmin: boolean }) {
+    const { t } = useTranslation();
+    const [filter, setFilter] = useState("");
+    const [search, setSearch] = useState("");
+    const [limit, setLimit] = useState(12);
+    const query = useQuery({
+        queryKey: ["agent-skill-usage", userId, runId, isAdmin],
+        queryFn: ({ signal }) => getAgentSkillUsage(runId, signal),
+        gcTime: 0,
+        staleTime: 0,
+        refetchOnWindowFocus: false,
+        retry: false,
+    });
+    const { data } = query;
+    const installed = useMemo(() => new Map(installedSkills.map((skill) => [skill.skillId, skill])), [installedSkills]);
+    const groups = useMemo(() => (data ? evaluationGroups(data, filter, search, installed, isAdmin) : []), [data, filter, search, installed, isAdmin]);
+    if (query.isError) return <Alert type="error" title="技能评测读取失败" description={query.error.message} action={<Button onClick={() => void query.refetch()}>重试</Button>} />;
+    if (!data)
+        return (
+            <div className="canvas-agent-skill-library-state" role="status">
+                正在读取技能评测…
+            </div>
+        );
+    return (
+        <div className="flex flex-col gap-3 text-body text-foreground" aria-busy={query.isFetching}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                    当前范围已统计 {data.scannedRuns} 轮 · 检索 {data.searchCalls} 次 · 无法归因 {data.unattributedRuns} 轮
+                </span>
+                <Button size="small" icon={<RefreshCw aria-hidden="true" className="size-3.5" />} loading={query.isFetching} onClick={() => void query.refetch()}>
+                    刷新
+                </Button>
+            </div>
+            {isAdmin && <p className="text-caption text-muted-foreground">按同类任务比较历史版本。费用和用量来自整轮记录。启用与关闭的对照仅在隔离样本中运行，不能从个人历史推断提升幅度。</p>}
+            {data.evaluations.length === 0 ? (
+                <EmptyState icon={ChartNoAxesCombined} title="暂无可核验的技能样本" description="仅有历史调用次数时，无法判断技能效果。" />
+            ) : (
+                <>
+                    <div className="flex flex-wrap gap-2">
+                        <Input
+                            allowClear
+                            className="min-w-0 flex-1"
+                            aria-label="搜索技能评测"
+                            placeholder={isAdmin ? "技能名称、来源或版本" : t("canvasC.skillLibrary.publicSearch")}
+                            value={search}
+                            onChange={(e) => {
+                                setSearch(e.target.value);
+                                setLimit(12);
+                            }}
+                        />
+                        <Select
+                            aria-label="任务类别"
+                            value={filter}
+                            onChange={(next) => {
+                                setFilter(next);
+                                setLimit(12);
+                            }}
+                            options={[{ value: "", label: "全部任务" }, ...Object.entries(taskNames).map(([value, label]) => ({ value, label }))]}
+                        />
+                    </div>
+                    {!groups.length && <EmptyState size="compact" title="没有符合条件的评测记录" />}
+                    {groups.slice(0, limit).map(([key, rows]) => {
+                        const first = rows[0];
+                        const columns = rows.map((row) => evaluationMeasures(row, isAdmin));
+                        const current = installed.get(first.skillId);
+                        const title = first.skillName || current?.skillName || (isAdmin ? first.skillId : t("canvasC.skillLibrary.result"));
+                        return (
+                            <article key={key} className="min-w-0 border-t border-border pt-3">
+                                <h3 className="mb-2 flex flex-wrap items-baseline gap-2 font-medium">
+                                    <span className="break-all">{title}</span>
+                                    <span className="text-caption font-normal text-muted-foreground">
+                                        {sourceNames[first.source]} · {taskNames[first.taskKind]}
+                                        {current?.agentMode === "auto" && " · 当前允许自动发现"}
+                                        {current?.agentMode === "manual" && " · 当前仅手动指定"}
+                                        {isAdmin && rows.length > 1 ? " · 版本对比" : ""}
+                                    </span>
+                                </h3>
+                                <div className="thin-scrollbar overflow-x-auto" tabIndex={0} role="region" aria-label={isAdmin ? `${title}版本对比` : `${title} ${t("canvasC.skillLibrary.result")}`}>
+                                    <table className="w-full text-right text-caption tabular-nums">
+                                        <thead>
+                                            <tr>
+                                                <th scope="col" className="sticky left-0 bg-background py-2 text-left font-medium">
+                                                    {isAdmin ? "版本" : t("canvasC.skillLibrary.metric")}
+                                                </th>
+                                                {rows.map((item) => (
+                                                    <th key={item.versionId ?? key} title={isAdmin ? item.versionId : undefined} scope="col" className="min-w-40 break-all px-2 py-2 font-medium">
+                                                        {isAdmin ? (item.versionId && current?.versionId === item.versionId && current.version ? `v${current.version} · 当前版本` : item.versionId || "版本未知") : t("canvasC.skillLibrary.result")}
+                                                    </th>
+                                                ))}
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {columns[0].map(([label], index) => (
+                                                <tr key={label} className="border-t border-border">
+                                                    <th scope="row" className="sticky left-0 whitespace-nowrap bg-background py-2 text-left font-normal text-muted-foreground">
+                                                        {label}
+                                                    </th>
+                                                    {columns.map((column, col) => (
+                                                        <td key={rows[col].versionId ?? key} className="px-2 py-2">
+                                                            {column[index][1]}
+                                                        </td>
+                                                    ))}
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </article>
+                        );
+                    })}
+                    {groups.length > limit && <Button onClick={() => setLimit(limit + 12)}>加载更多评测</Button>}
+                </>
+            )}
+        </div>
+    );
 }

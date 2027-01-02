@@ -66,7 +66,7 @@ func newSkillEditTestServiceForDriver(t *testing.T, driver string) (*Service, *g
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Skill{}, &model.SkillVersion{}, &model.SkillFile{}, &model.UserSkillState{}, &model.User{}, &model.UserIdentity{}, &model.SkillCurationAssignment{}, &model.SkillCurationRootAssignment{}); err != nil {
+	if err := db.AutoMigrate(&model.Skill{}, &model.SkillEntitlement{}, &model.SkillVersion{}, &model.SkillFile{}, &model.UserSkillState{}, &model.User{}, &model.UserIdentity{}, &model.SkillCurationAssignment{}, &model.SkillCurationRootAssignment{}, &model.SkillUpdateCandidate{}, &model.AdminNotification{}); err != nil {
 		t.Fatal(err)
 	}
 	// Both principals are administrators; ownership and private visibility remain distinct.

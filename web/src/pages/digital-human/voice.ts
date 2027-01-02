@@ -33,12 +33,19 @@ function voiceChoices(config: AiConfig, model: string, person: DigitalHumanProfi
     const system = managed ? Object.entries(view?.system || {}).map(([value, label]) => ({ value, label })) : presets.map(({ value, label }) => ({ value, label }));
     const profiles = managed ? view.profiles.map((row) => ({ value: "profile:" + row.id, label: row.name + (row.expired ? "（已过期）" : ""), disabled: row.expired })) : [];
     // 只在档案没有指定音色时沿用原有预设。不能把失效的 ID 替换成列表中的第一个音色。
-    const value = person.voiceId || person.presetVoice || presets[0]?.value;
+    const value = person.voiceId || person.presetVoice || (person.voiceLocked ? undefined : presets[0]?.value);
     const profile = profiles.find((row) => row.value === value);
     const preset = system.find((row) => row.value === value);
     const manual = !managed && person.voiceId && !person.voiceId.startsWith("profile:") ? person.voiceId : "";
     const label = value?.startsWith("profile:") ? (person.voiceId === value && !profile?.disabled ? profile?.label : undefined) : preset?.label || manual;
-    const issue = label ? "" : profile?.disabled ? "音色已过期，请在「声线与语速」中重新选择。" : "当前音色不可用，请在「声线与语速」中重新选择。";
+    const issue =
+        person.voiceLocked && (!person.voiceModel || person.voiceModel !== model)
+            ? "锁定的配音模型已不可用，请在「声线」中解锁并重新选择。"
+            : label
+              ? ""
+              : profile?.disabled
+                ? "音色已过期，请在「声线」中重新选择。"
+                : "当前音色不可用，请在「声线」中重新选择。";
     return { managed, system, profiles, manual, value, label, issue };
 }
 
@@ -47,8 +54,10 @@ export function usePersonaVoice(config: AiConfig, model: string, person: Digital
     const library = useQuery(voiceQuery(selection));
     const loading = !!selection && (library.isPending || library.isFetching);
     const error = !!selection && library.isError;
-    const choices = voiceChoices(config, model, person, selection ? library.data : undefined);
-    return { ...choices, loading, error, retry: library.refetch };
+    const view = selection ? library.data : undefined;
+    const choices = voiceChoices(config, model, person, view);
+    const manager = selection && view?.targetId && !error ? { selection, targetId: view.targetId, view } : undefined;
+    return { ...choices, manager, loading, error, retry: library.refetch };
 }
 
 // 历史作品重试也走这里。按整批重新读取一次，避免沿用过期的档案或已切换渠道的缓存。

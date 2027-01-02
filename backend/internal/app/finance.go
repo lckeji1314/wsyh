@@ -173,7 +173,7 @@ func (s *Service) Wallet(user *model.User, entryType string, page int, limit int
 		return nil, err
 	}
 	for index := range entries {
-		if strings.TrimSpace(entries[index].Note) != "" {
+		if entries[index].Type != string(model.CreditLedgerSkillPurchase) && strings.TrimSpace(entries[index].Note) != "" {
 			entries[index].Note = userFacingTaskError(entries[index].Note)
 		}
 		if entries[index].PaymentProviderID != "" {

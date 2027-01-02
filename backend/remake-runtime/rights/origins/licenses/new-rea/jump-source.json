@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/JuneYaooo/rea-video",
+  "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+  "source": "rea_video/shots.py",
+  "sha256": "cb5076479fbb8f82e1e733550b5a7d701287f2d2fa0497d8c900c6a5e6b51945",
+  "license": "Apache-2.0",
+  "copyright": "Copyright 2026 JuneYaooo",
+  "parts": {
+    "JUMP constants": "00de2fe6d2c7e378297c3b522f738f30f54b0cfe3e5e8d56e6ecd7fffbf250f4",
+    "_returns": "36e968ca6fbf99fe30aed47a8d49dc803811229e060755d6803d498813e78c71",
+    "_jump_cut": "241b0d3d257f3b50ea15ef14d061014d6b1dc971fbd8a386df78c785e266d3c6"
+  },
+  "changes": "Extracted constants and two pure functions. Independent bounded frame adapter. No media I/O or upstream service."
+}

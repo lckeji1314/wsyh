@@ -128,7 +128,7 @@ export function TeamWalletPane() {
                                     key: "name",
                                     render: (_, entry) => {
                                         const member = members.data?.find((item) => item.id === entry.membershipId);
-                                        return member?.displayName || member?.username || entry.userId;
+                                        return <span className="wrap-anywhere">{member?.displayName || member?.username || entry.userId}</span>;
                                     },
                                 },
                                 { title: "可用", key: "available", render: (_, entry) => teamCredits(entry.account.availableMicrocredits) },

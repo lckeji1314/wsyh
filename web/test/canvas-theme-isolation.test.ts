@@ -15,13 +15,14 @@ describe("canvas theme ownership", () => {
         expect(css.match(/--background:\s*(#[a-f0-9]+);/i)?.[1].toUpperCase()).toBe("#FFFFFF");
         const lightWorkspace = css.match(/\.app-user-workspace,\s*\.app-user-overlays\s*\{([^}]*)\}/)?.[1] ?? "";
         const darkWorkspace = css.match(/\.dark \.app-user-workspace,\s*\.dark \.app-user-overlays\s*\{([^}]*)\}/)?.[1] ?? "";
-        expect(lightWorkspace).toContain("--user-shell-bg: #eef1f7;");
-        expect(lightWorkspace).toContain("--user-page-bg: #f8fafd;");
-        expect(darkWorkspace).toContain("--user-shell-bg: #08090e;");
-        expect(darkWorkspace).toContain("--user-page-bg: #0f1117;");
+        expect(lightWorkspace).toContain("--user-shell-bg: #f7f7f8;");
+        expect(lightWorkspace).toContain("--user-page-bg: #fcfcfd;");
+        expect(darkWorkspace).toContain("--user-shell-bg: #0b0b0d;");
+        expect(darkWorkspace).toContain("--user-page-bg: #101113;");
+        expect(darkWorkspace).toContain("--user-stage-ring: inset 0 1px 0 rgba(255, 255, 255, 0.075);");
         for (const workspace of [lightWorkspace, darkWorkspace]) expect(workspace).not.toMatch(/--(?:background|workspace-canvas):/);
         expect(css).toContain("--workspace-canvas: var(--background)");
-        expect(css).not.toContain("--workspace-canvas: #f4f4f5");
+        expect(css).not.toContain("--workspace-canvas: #eceef1");
         expect(css).toContain("--background: #0f0f11");
     });
 

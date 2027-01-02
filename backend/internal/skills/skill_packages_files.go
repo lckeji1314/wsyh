@@ -17,20 +17,70 @@ import (
 	"yingce/backend/internal/model"
 )
 
-func (s *Service) SkillPackageFiles(userID string, skillID string) ([]SkillPackageFileItem, error) {
+func internalSkillPath(filePath string) bool {
+	clean, err := normalizeSkillPath(filePath)
+	if err != nil {
+		return true
+	}
+	for _, part := range strings.Split(path.Dir(clean), "/") {
+		if strings.EqualFold(part, "scripts") || strings.EqualFold(part, "tests") {
+			return true
+		}
+	}
+	return false
+}
+
+func publicSkillFile(file model.SkillFile) bool {
+	if internalSkillPath(file.Path) || file.Kind == "code" {
+		return false
+	}
+	// 历史包将 .mjs 等未识别脚本也记作 binary，只交付可识别的文档和媒体。
+	switch skillFileKind(file.Path) {
+	case "markdown", "text", "image", "audio", "video":
+		return true
+	}
+	name := strings.ToLower(path.Base(file.Path))
+	return strings.HasSuffix(name, ".markdown") || name == "license" || name == "notice" || name == "copying" || name == "third_party_notices"
+}
+
+// 先用完整包进行授权和一致性核验，再裁剪本次交付目录。执行器和后台审核仍读取原快照。
+func (s *Service) skillPackageForDelivery(userID, skillID string) (*skillPackageSnapshot, error) {
 	snapshot, err := s.loadSkillPackageSnapshot(userID, skillID)
 	if err != nil {
 		return nil, err
 	}
-	items := make([]SkillPackageFileItem, 0, len(snapshot.files))
-	for _, file := range snapshot.files {
-		items = append(items, skillFileItem(file))
+	admin, err := s.IsAdministrator(userID)
+	if err != nil {
+		return nil, err
 	}
-	return items, nil
+	if admin {
+		return snapshot, nil
+	}
+	files := make([]model.SkillFile, 0, len(snapshot.files))
+	for _, file := range snapshot.files {
+		if snapshot.skill.OwnerID != userID && !publicSkillFile(file) {
+			continue
+		}
+		file.SHA256 = ""
+		files = append(files, file)
+	}
+	snapshot.files = files
+	version := *snapshot.version
+	version.ID, version.VersionLabel, version.ContentHash = "", "", ""
+	snapshot.version = &version
+	return snapshot, nil
+}
+
+func (s *Service) SkillPackageFiles(userID string, skillID string) ([]SkillPackageFileItem, error) {
+	snapshot, err := s.skillPackageForDelivery(userID, skillID)
+	if err != nil {
+		return nil, err
+	}
+	return skillFileItems(snapshot), nil
 }
 
 func (s *Service) SkillPackageFile(userID string, skillID string, filePath string) (*SkillPackageFileContent, error) {
-	snapshot, err := s.loadSkillPackageSnapshot(userID, skillID)
+	snapshot, err := s.skillPackageForDelivery(userID, skillID)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +103,7 @@ func (s *Service) skillPackageFileContent(snapshot *skillPackageSnapshot, filePa
 }
 
 func (s *Service) SkillPackageRawFile(userID string, skillID string, filePath string) ([]byte, string, string, error) {
-	snapshot, err := s.loadSkillPackageSnapshot(userID, skillID)
+	snapshot, err := s.skillPackageForDelivery(userID, skillID)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -69,7 +119,7 @@ func (s *Service) skillPackageRawFile(snapshot *skillPackageSnapshot, filePath s
 }
 
 func (s *Service) SkillPackageBundle(userID string, skillID string) (*SkillPackageBundle, error) {
-	snapshot, err := s.loadSkillPackageSnapshot(userID, skillID)
+	snapshot, err := s.skillPackageForDelivery(userID, skillID)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +135,7 @@ func (s *Service) SkillPackageBundle(userID string, skillID string) (*SkillPacka
 }
 
 func (s *Service) SearchSkillPackage(userID string, skillID string, query string) ([]SkillFileSearchResult, error) {
-	snapshot, err := s.loadSkillPackageSnapshot(userID, skillID)
+	snapshot, err := s.skillPackageForDelivery(userID, skillID)
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +183,9 @@ func (s *Service) readSkillPackageSnapshotFile(snapshot *skillPackageSnapshot, f
 func (s *Service) loadSkillPackageSnapshot(userID string, skillID string) (*skillPackageSnapshot, error) {
 	skill, err := s.visibleSkill(userID, skillID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireSkillUnlocked(userID, skill); err != nil {
 		return nil, err
 	}
 	return s.skillPackageSnapshot(skill)

@@ -1,0 +1,200 @@
+.drama-rehearsal {
+    display: grid;
+    gap: var(--space-3);
+    color: var(--foreground);
+    font-size: var(--fs-label);
+    max-height: min(760px, calc(100dvh - 148px));
+    overflow: auto;
+}
+.drama-rehearsal-summary,
+.drama-rehearsal-tools,
+.drama-rehearsal-transport > div,
+.drama-rehearsal-tail,
+.drama-rehearsal-list > header,
+.drama-rehearsal-notes > header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+.drama-rehearsal-summary strong,
+.drama-rehearsal-notes > header strong {
+    margin-inline-end: auto;
+}
+.drama-rehearsal-summary span,
+.drama-rehearsal-tools small,
+.drama-rehearsal-notes > header span,
+.drama-rehearsal-tail span,
+.drama-rehearsal-list small,
+.drama-rehearsal-list time {
+    font-size: var(--fs-tiny);
+    color: var(--drama-muted);
+}
+.drama-rehearsal-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(254px, 32%);
+    gap: var(--space-4);
+    min-height: min(490px, 64dvh);
+}
+.drama-rehearsal-player {
+    display: grid;
+    grid-template-rows: minmax(218px, 1fr) auto minmax(100px, 145px);
+    min-height: 0;
+}
+.drama-rehearsal-screen {
+    background: var(--color-neutral-950);
+    color: var(--color-neutral-50);
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) minmax(0, auto);
+    padding: var(--space-4);
+    text-align: center;
+}
+.drama-rehearsal-screen > img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    opacity: 0.32;
+    z-index: -1;
+}
+.drama-rehearsal-screen > .drama-sg-thumb-empty {
+    position: absolute;
+    inset: auto var(--space-2) var(--space-2) auto;
+    color: var(--color-neutral-300);
+}
+.drama-rehearsal-screen > header {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-4);
+    font-size: var(--fs-tiny);
+    color: var(--color-neutral-300);
+    font-variant-numeric: tabular-nums;
+}
+.drama-rehearsal-screen section {
+    align-self: center;
+    max-height: 100%;
+    overflow: auto;
+    padding: var(--space-3);
+    font-size: var(--fs-body);
+}
+.drama-rehearsal-screen p,
+.drama-rehearsal-notes p {
+    margin: var(--space-2) 0 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    line-height: 1.6;
+}
+.drama-rehearsal-screen > footer {
+    font-size: var(--fs-body);
+    max-height: 72px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+}
+.drama-rehearsal-transport {
+    padding-block: var(--space-3);
+    border-bottom: 1px solid var(--drama-line);
+}
+.drama-rehearsal-transport input[type="range"] {
+    width: 100%;
+    display: block;
+    margin-bottom: var(--space-2);
+    accent-color: var(--workspace-accent);
+    cursor: pointer;
+}
+.drama-rehearsal-transport time {
+    margin-inline-end: auto;
+    font-variant-numeric: tabular-nums;
+}
+.drama-rehearsal .ant-checkbox-wrapper {
+    font-size: var(--fs-tiny);
+}
+.drama-rehearsal-notes {
+    overflow: auto;
+    padding-block: var(--space-3);
+}
+.drama-rehearsal-tail {
+    margin-top: var(--space-2);
+}
+.drama-rehearsal-tail img {
+    width: 76px;
+    height: 50px;
+    object-fit: contain;
+    border-radius: var(--radius-sm);
+    background: var(--drama-sunken);
+}
+.drama-rehearsal-advice,
+.drama-rehearsal-list b {
+    color: var(--drama-warn);
+}
+.drama-rehearsal-list {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-left: 1px solid var(--drama-line);
+    padding-inline-start: var(--space-3);
+}
+.drama-rehearsal-list > header {
+    justify-content: space-between;
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--drama-line);
+}
+.drama-rehearsal-list > div {
+    position: relative;
+    overflow: auto;
+    flex: 1 1 0;
+}
+.drama-rehearsal-list button {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    width: 100%;
+    align-items: center;
+    padding: var(--space-2);
+    border-bottom: 1px solid var(--drama-line);
+    gap: var(--space-2);
+    text-align: start;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+.drama-rehearsal-list button > span {
+    min-width: 0;
+}
+.drama-rehearsal-list button :is(small, strong) {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}
+.drama-rehearsal-list button:hover {
+    background: var(--drama-sunken);
+}
+.drama-rehearsal-list button[aria-current="true"] {
+    background: color-mix(in oklab, var(--foreground) 7%, transparent);
+    box-shadow: inset 2px 0 var(--foreground);
+}
+.drama-root .drama-rehearsal-list button:focus-visible {
+    outline-offset: -2px;
+}
+.drama-rehearsal-tools {
+    border-top: 1px solid var(--drama-line);
+    padding-top: var(--space-3);
+}
+.drama-rehearsal-tools small {
+    flex: 1 1 280px;
+}
+@media (max-width: 760px) {
+    .drama-rehearsal-main {
+        grid-template-columns: minmax(0, 1fr);
+        min-height: auto;
+    }
+    .drama-rehearsal-list {
+        height: 224px;
+        border: 0;
+        padding-inline-start: 0;
+    }
+}

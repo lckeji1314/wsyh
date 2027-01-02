@@ -5,7 +5,7 @@ import { canvasConnectionPath } from "@/lib/canvas/canvas-connection-path";
 import { canvasConnectionCurveIntersectsRect } from "@/lib/canvas/canvas-connection-selection";
 import { canvasBoxSelectThresholdMet, canvasDragThresholdMet, createCanvasDragSnapper } from "@/lib/canvas/canvas-drag-geometry";
 import { applyFrameDrop, buildCanvasFrameDropIndex, findFrameDropTargetFromIndex, isCopyDropFrame, isFrameNode } from "@/lib/canvas/canvas-frame";
-import { applyCanvasNodeDragPreview, applyCanvasNodeSelectionPreview, applyCanvasSelectionPreview } from "@/lib/canvas/canvas-live-viewport";
+import { applyCanvasEdgeSelectionPreview, applyCanvasNodeDragPreview, applyCanvasNodeSelectionPreview, applyCanvasSelectionPreview } from "@/lib/canvas/canvas-live-viewport";
 import { sameStringSet } from "@/lib/canvas/canvas-project-domain";
 import { applyCanvasSelectionStrategy, createCanvasSelectionBounds, createCanvasSelectionSpatialIndexCache, resolveCanvasSelectionPreviewDelta, resolveCanvasSelectionStrategy } from "@/lib/canvas/canvas-selection";
 import { buildCanvasSpatialIndex, type CanvasSpatialBounds } from "@/lib/canvas/canvas-spatial-index";
@@ -172,6 +172,7 @@ type BoxSession = PointerSession & {
     selecting: boolean;
     initialSelection: Set<string>;
     initialConnectionSelection: Set<string>;
+    previewConnections?: Set<string>;
     strategy: SelectionBox["strategy"];
     query?: ReturnType<typeof createEdgeQuery>;
 };
@@ -218,6 +219,9 @@ export function useCanvasSelectionController(options: UseCanvasSelectionControll
     const selectionBoundsElementRef = useRef<HTMLDivElement>(null);
     const [selectionIndex] = useState(createCanvasSelectionSpatialIndexCache);
     const [selectionBox, setSelectionBox] = useState<(SelectionBox & { initialConnectionSelection: ReadonlySet<string> }) | null>(null);
+    // Keep only the committed rectangle. Additive and subtractive selections
+    // have no single bounding rectangle that represents the user's intent.
+    const [committedBox, setCommittedBox] = useState<{ ids: Set<string>; rect: { x: number; y: number; width: number; height: number } } | null>(null);
     const [frameDropTargetId, setFrameDropTargetId] = useState<string | null>(null);
     const [dragPreview, setDragPreview] = useState<{ x: number; y: number; nodeIds: Set<string> } | null>(null);
 
@@ -295,12 +299,24 @@ export function useCanvasSelectionController(options: UseCanvasSelectionControll
                     session.query = createEdgeQuery(current);
                 edgeHits = session.query!.hits(bounds);
             }
+            const edges = applyCanvasSelectionStrategy(session.initialConnectionSelection, edgeHits, session.strategy);
             if (commit) {
                 // 页面切换单选时也会清空多选连线，最终命中结果必须在之后写入。
                 current.setSelectedConnectionId(null);
                 selectNodes(applyCanvasSelectionStrategy(session.initialSelection, hits, session.strategy));
+                setCommittedBox(
+                    session.strategy === "replace" && hits.size
+                        ? {
+                              ids: current.selectedNodeIdsRef.current,
+                              rect: { x: bounds.left, y: bounds.top, width: bounds.right - bounds.left, height: bounds.bottom - bounds.top },
+                          }
+                        : null,
+                );
+                setEdges(edges);
+            } else if (!session.previewConnections || !sameStringSet(session.previewConnections, edges)) {
+                session.previewConnections = edges;
+                applyCanvasEdgeSelectionPreview(session.host, edges);
             }
-            setEdges(applyCanvasSelectionStrategy(session.initialConnectionSelection, edgeHits, session.strategy));
         },
         [selectNodes, selectionIndex, setEdges],
     );
@@ -360,6 +376,7 @@ export function useCanvasSelectionController(options: UseCanvasSelectionControll
                 setFrameDropTargetId(null);
             } else if (session.kind === "box") {
                 applyCanvasNodeSelectionPreview(session.host, null);
+                applyCanvasEdgeSelectionPreview(session.host, null);
                 setSelectionBox(null);
             }
             if (session.pointerId !== null && session.owner.hasPointerCapture?.(session.pointerId)) session.owner.releasePointerCapture(session.pointerId);
@@ -370,9 +387,8 @@ export function useCanvasSelectionController(options: UseCanvasSelectionControll
     const cancelSelectionBox = useCallback(() => {
         const session = sessionRef.current;
         if (!session) return;
-        if (session.kind === "box" && session.selecting) setEdges(session.initialConnectionSelection);
         release(session);
-    }, [release, setEdges]);
+    }, [release]);
 
     const deselectCanvas = useCallback(() => {
         finishNudge(false);
@@ -444,6 +460,7 @@ export function useCanvasSelectionController(options: UseCanvasSelectionControll
             const next = strategy === "replace" && selected.has(nodeId) ? new Set(selected) : applyCanvasSelectionStrategy(selected, new Set([nodeId]), strategy);
             current.onNodeInteractionStart(copying || strategy !== "replace");
             selectNodes(next);
+            setCommittedBox(null);
             if (!next.has(nodeId)) return;
             if (clickedNode?.metadata?.locked) {
                 if (!copying && strategy === "replace") current.onNodeClick(clickedNode);
@@ -666,5 +683,5 @@ export function useCanvasSelectionController(options: UseCanvasSelectionControll
         };
     }, [enabled, projectId, handlePointerMove, finishSelection, cancelSelectionBox, finishNudge, paint]);
 
-    return { cancelSelectionBox, deselectCanvas, dragPreview, frameDropTargetId, handleCanvasMouseDown, handleNodeMouseDown, isNodeDragging: Boolean(dragPreview), nodeDraggingRef, nudgeSelection, selectionBoundsElementRef, selectionBox };
+    return { cancelSelectionBox, committedBox, deselectCanvas, dragPreview, frameDropTargetId, handleCanvasMouseDown, handleNodeMouseDown, isNodeDragging: Boolean(dragPreview), nodeDraggingRef, nudgeSelection, selectionBoundsElementRef, selectionBox };
 }

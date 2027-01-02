@@ -24,10 +24,14 @@ test("add-node submenu uses a four-column medium-size grid", () => {
     const styles = readFileSync(new URL("../src/components/canvas/canvas-create-menu.css", import.meta.url), "utf8");
     expect(menu).toMatch(/aria-label=\{t\("canvasA\.createMenu\.nodesGroup"\)\} className="[^"]*\bgrid grid-cols-4\b/);
     expect(canvasAZh.createMenu.nodesGroup).toBe("创作节点");
-    expect(menu).toContain("size-9 shrink-0");
+    expect(menu).toContain('className="canvas-create-pinned__icon shrink-0">{command.icon}</span>');
     expect(context).toMatch(/kind="create"[\s\S]*?width=\{360\}/);
     expect(styles).toMatch(/\.canvas-create-menu__pinned\s*\{[^}]+grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/);
-    expect(styles).toMatch(/\.canvas-create-pinned__icon\s*\{[^}]+width:\s*36px;[^}]+height:\s*36px/);
+    const icon = styles.match(/\.canvas-create-pinned__icon\s*\{([^}]+)\}/)?.[1] || "";
+    expect(icon).toMatch(/\bwidth:\s*34px;/);
+    expect(icon).toMatch(/\bheight:\s*34px;/);
+    expect(icon).toMatch(/\bflex-shrink:\s*0;/);
+    expect(styles).toMatch(/\.canvas-create-pinned__icon > svg\s*\{[^}]+width:\s*18px;[^}]+height:\s*18px;/);
 });
 
 test("hover never changes row height; descriptions live in a fixed-height detail area", () => {

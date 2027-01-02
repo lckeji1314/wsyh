@@ -23,6 +23,9 @@ type AgentSkillCatalogRow struct {
 	FileCount         int        `gorm:"column:file_count"`
 	SortWeight        int        `gorm:"column:sort_weight"`
 	OwnerID           string     `gorm:"column:owner_id"`
+	IsPaid            bool       `gorm:"column:is_paid"`
+	PriceMicrocredits int64      `gorm:"column:price_microcredits"`
+	PurchaseRequired  bool       `gorm:"column:purchase_required"`
 	InitialAddedCount int64      `gorm:"column:initial_added_count"`
 	Added             bool       `gorm:"column:added"`
 	AgentMode         string     `gorm:"column:agent_mode"`
@@ -40,10 +43,19 @@ type SkillFilePathRow struct {
 }
 
 const agentSkillCatalogColumns = "skills.id, skills.status, skills.name, skills.description, skills.tag, skills.current_version_id, skills.version_label, " +
-	"skills.content_hash, skills.file_count, skills.sort_weight, skills.owner_id, skills.initial_added_count, " +
+	"skills.content_hash, skills.file_count, skills.sort_weight, skills.owner_id, skills.initial_added_count, skills.is_paid, skills.price_microcredits, " +
 	"COALESCE(user_skill_states.added, false) AS added, " +
 	"user_skill_states.agent_mode, COALESCE(user_skill_states.agent_use_count, 0) AS agent_use_count, " +
 	"user_skill_states.agent_last_used_at, user_skill_states.created_at AS installed_at"
+
+// 安装记录不代表购买权益。可见性由外层查询限定，此处只判断当前用户是否还需购买。
+func skillPurchaseRequiredSQL(userID string) (string, []any) {
+	return `(skills.is_paid = TRUE AND skills.price_microcredits > 0
+		AND COALESCE(skills.owner_id, '') <> ?
+		AND NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND role = ? AND status = ?)
+		AND NOT EXISTS (SELECT 1 FROM skill_entitlements WHERE skill_id = skills.id AND user_id = ? AND source IN (?, ?)))`,
+		[]any{userID, userID, model.UserRoleAdmin, model.UserStatusActive, userID, model.SkillEntitlementPurchase, model.SkillEntitlementAdminGrant}
+}
 
 // AgentSkillCatalogRows 返回用户技能库中启用的技能（自建 + 已安装的公开技能），口径与“我的技能”一致。
 func (r *Repository) AgentSkillCatalogRows(userID string) ([]AgentSkillCatalogRow, error) {
@@ -59,9 +71,11 @@ func (r *Repository) AgentSkillCatalogRows(userID string) ([]AgentSkillCatalogRo
 }
 
 func (r *Repository) installedAgentSkills(userID string) *gorm.DB {
+	locked, args := skillPurchaseRequiredSQL(userID)
 	return r.db.Model(&model.Skill{}).
 		Joins("LEFT JOIN user_skill_states ON user_skill_states.skill_id = skills.id AND user_skill_states.user_id = ?", userID).
 		Scopes(readableSkills).
+		Where("NOT "+locked, args...).
 		Where("skills.owner_id = ? OR (user_skill_states.added = ? AND skills.is_private = ?)", userID, true, false)
 }
 
@@ -91,8 +105,9 @@ func (r *Repository) AgentSkillCatalogRowsByIDs(userID string, ids []string) ([]
 		return nil, nil
 	}
 	var rows []AgentSkillCatalogRow
+	locked, args := skillPurchaseRequiredSQL(userID)
 	err := r.db.Model(&model.Skill{}).
-		Select(agentSkillCatalogColumns).
+		Select(agentSkillCatalogColumns+", "+locked+" AS purchase_required", args...).
 		Joins("LEFT JOIN user_skill_states ON user_skill_states.skill_id = skills.id AND user_skill_states.user_id = ?", userID).
 		Scopes(readableSkills).Where("skills.id IN ?", ids).
 		Where("skills.owner_id = ? OR skills.is_private = ?", userID, false).
@@ -110,8 +125,9 @@ func (r *Repository) MarketSkillCatalogRows(userID string, limit int) ([]AgentSk
 		limit = 2000
 	}
 	var rows []AgentSkillCatalogRow
+	locked, args := skillPurchaseRequiredSQL(userID)
 	err := r.db.Model(&model.Skill{}).
-		Select(agentSkillCatalogColumns).
+		Select(agentSkillCatalogColumns+", "+locked+" AS purchase_required", args...).
 		Joins("LEFT JOIN user_skill_states ON user_skill_states.skill_id = skills.id AND user_skill_states.user_id = ?", userID).
 		Where("skills.status = ? AND skills.is_private = ? AND skills.owner_id <> ?", 1, false, userID).
 		Where("COALESCE(user_skill_states.added, ?) = ?", false, false).

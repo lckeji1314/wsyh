@@ -1,18 +1,21 @@
-import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, referenceMediaLimitError } from "@/lib/model-capabilities";
 import { modelPromptLengthError } from "@/lib/model-selection";
 import { remakeRules } from "./prompt-rules";
 import { digitalHumanPrompt, personaIssue } from "@/lib/digital-human/profile";
+import type { ThinkingRequest } from "@/lib/text-thinking";
 import { assertCurrentUserSession, captureUserSession } from "@/lib/user-scope";
 import { saveCreativeRecord, type CreativeRecord } from "@/services/api/creative-library";
 import type { AiConfig } from "@/stores/use-config-store";
 import { canRetryRemakeJob, prepareRemakeJob, remakeImageInputs, remakeModelOptions, submitRemakeJob, waitRemakeJob, type RemakeJob, type PreparedRemakeJob } from "./generation-adapter";
 import { fillTemplatePlan } from "./templates";
+import type { RemakeReviewMap } from "./results";
+import { prepareShotClip, shotReferenceRange, shotReferenceSettings, type VideoReferenceSettings } from "./shot-reference";
 import type { RemakeDraft, RemakeKind, RemakePlan, RemakeShot, RemakeTemplate } from "./types";
 
 export type ProductBatch = { templates: CreativeRecord<RemakeTemplate>[]; products: { resourceId: string; name: string }[] };
 export type ReferenceMode = "prompt" | "source" | "references" | "first" | "pair";
-export type ProductionSettings = { model: string; range: "shots" | "full"; mode: ReferenceMode; ratio?: string; seconds?: string; resolution?: string; useMotion?: boolean };
-type OutputVersion = { job: RemakeJob; taskId: string; operationId: string; resourceId?: string; text?: string; price: number };
+export type ProductionSettings = { model: string; thinkingLevel?: ThinkingRequest; range: "shots" | "full"; mode: ReferenceMode; ratio?: string; seconds?: string; resolution?: string; useMotion?: boolean; videoReference?: VideoReferenceSettings };
+type OutputVersion = { job: RemakeJob; taskId: string; operationId: string; resourceId?: string; generatedResourceId?: string; text?: string; price: number };
 export type ProductionRow = {
     id: string;
     title: string;
@@ -29,8 +32,10 @@ export type ProductionRow = {
     template?: { id: string; version: number };
     expectedDurationMs?: number;
     versions?: OutputVersion[];
+    generatedResourceId?: string;
+    pendingComposite?: OutputVersion;
 };
-export type ProductionData = { type: "production"; draft: RemakeDraft; settings: ProductionSettings; rows: ProductionRow[] };
+export type ProductionData = { type: "production"; draft: RemakeDraft; settings: ProductionSettings; rows: ProductionRow[]; reviews?: RemakeReviewMap };
 export type ProductionRecord = CreativeRecord<ProductionData>;
 export type ProductionQuote = { entries: { id: string; job: RemakeJob; price: number; repair?: boolean; prepared: PreparedRemakeJob }[]; total: number };
 
@@ -188,6 +193,7 @@ function composeJob(base: AiConfig, draft: RemakeDraft, plan: RemakePlan, shot: 
     const { kind } = plan;
     const { mode, model } = settings;
     const job: RemakeJob = { model, kind, prompt: "" };
+    if (kind === "text" && settings.thinkingLevel) job.thinkingLevel = settings.thinkingLevel;
     const persona = draft.persona;
     if (persona) {
         const issue = personaIssue(persona);
@@ -249,12 +255,18 @@ function composeJob(base: AiConfig, draft: RemakeDraft, plan: RemakePlan, shot: 
         return "图" + (index + 1) + "用于" + [anchor, ...roles].filter(Boolean).join("、") + "。";
     });
     const originalVideo = !!job.videoResourceId && mode === "source";
+    const referenceRange = originalVideo && shot && settings.videoReference?.scope === "shot" ? shotReferenceRange(shot, settings.videoReference) : undefined;
     const content = joinSections([
         kind === "text" && "基于下列分析和改编要求重写文案，直接输出成稿，不复述分析或编造事实。",
         kind === "text" && original?.text && "原文素材：" + original.text,
         ...bindings,
         originalVideo && "原片只参考节奏、景别与运镜，主体以当前方案及替换素材为准，不带入原片中的无关人物、商品或标识。",
-        originalVideo && shot && shot.endMs > shot.startMs && "原片取材区间 " + shot.startMs / 1000 + "–" + shot.endMs / 1000 + " 秒。",
+        originalVideo &&
+            shot &&
+            shot.endMs > shot.startMs &&
+            (referenceRange
+                ? "参考片段内取材区间 " + (shot.startMs - referenceRange.startMs) / 1000 + "–" + (shot.endMs - referenceRange.startMs) / 1000 + " 秒，区间外仅供衔接参考。"
+                : "原片取材区间 " + shot.startMs / 1000 + "–" + shot.endMs / 1000 + " 秒。"),
         !originalVideo && !!job.videoResourceId && "动作参考视频只提供姿态与节奏，人物身份按本次造型。",
         product && "只展示本次商品「" + product.name + "」，不用案例中的品牌、价格和功效承诺。商品细节以本次实拍图为准。",
         common,
@@ -293,6 +305,8 @@ export function durationIssue(row: ProductionRow) {
 }
 
 export function buildProduction(base: AiConfig, draft: RemakeDraft, settings: ProductionSettings, batch?: ProductBatch, shotId?: string): ProductionData {
+    const sourceShots = !batch && (shotId || settings.range === "shots") && settings.mode === "source" && draft.source.kind === "video" && draft.plan.kind === "video" && draft.plan.shots.length;
+    settings = { ...settings, videoReference: sourceShots ? shotReferenceSettings(draft, settings.videoReference) : undefined };
     const rows: ProductionRow[] = [];
     const append = (plan: RemakePlan, template?: CreativeRecord<RemakeTemplate>, product?: { resourceId: string; name: string }) => {
         const selected = shotId && !batch ? plan.shots.filter((s) => s.id === shotId) : settings.range === "shots" && plan.shots.length ? plan.shots : [undefined];
@@ -329,6 +343,12 @@ export function buildProduction(base: AiConfig, draft: RemakeDraft, settings: Pr
 
 export function reviseJob(base: AiConfig, row: ProductionRow, note: string): RemakeJob {
     const job = { ...row.job };
+    if (job.regionRepair) {
+        delete job.regionRepair;
+        job.imageResourceIds = row.resourceId ? [row.resourceId] : [];
+        job.revisionImageId = row.resourceId;
+        job.prompt = "参考图 1 是当前采用的作品，保留未指定修改的部分。";
+    }
     if (row.state !== "done" || !note.trim()) throw new Error("先选择已完成的作品并填写修改要求");
     if (job.kind === "text" && row.text) {
         job.prompt = ["只修订标出的问题，其余段落保留原词、顺序与语气。仅输出完整修订稿。", "本版成稿", row.text, "本次修改", note.trim()].join("\n");
@@ -369,12 +389,27 @@ export async function quoteProduction(base: AiConfig, data: ProductionData, ids:
         signal.throwIfAborted();
         const row = data.rows.find((item) => item.id === id);
         if (!row || (repair ? row.state !== "done" : !["ready", "failed"].includes(row.state))) throw new Error("项目状态已更新，请重新选择");
-        const job = repair ?? row.job;
+        let job = repair ?? row.job;
         const issue = durationIssue({ ...row, job });
         if (issue) throw new Error(issue);
         progress(entries.length + 1);
         if (!job.prompt.trim() || /\{\{[^{}]+\}\}/u.test(job.prompt)) throw new Error("第 " + id + " 项提示词为空或含未填的模板字段");
         try {
+            // 只准备此次核价的行。已提交过的行保留实际引用的片段，重试和返修不重裁。
+            const reference = data.settings.videoReference;
+            if (reference?.scope === "shot" && data.settings.mode === "source" && job.kind === "video") {
+                const shot = data.draft.plan.shots.find((item) => item.id === row.shotId);
+                const sourceId = data.draft.source.resourceId;
+                if (!shot || !sourceId || !job.videoResourceId) throw new Error("未找到镜头对应的原片，请返回方案重新选择");
+                const range = shotReferenceRange(shot, reference);
+                const refs = modelCapabilityConfigFor(base, job.model).video?.references;
+                const limit = refs && referenceMediaLimitError("video", refs, [range.endMs - range.startMs]);
+                if (limit) throw new Error(limit);
+                if (job.videoResourceId === sourceId) {
+                    const clip = await prepareShotClip(sourceId, range, signal, reference.sourceDurationMs);
+                    job = { ...job, videoResourceId: clip.id };
+                }
+            }
             const prepared = await prepareRemakeJob(base, job, signal);
             const { price } = prepared;
             if (!Number.isSafeInteger(price) || price < 0 || !Number.isSafeInteger(total + price)) throw new Error("报价无效");
@@ -390,15 +425,33 @@ export async function quoteProduction(base: AiConfig, data: ProductionData, ids:
 
 function completedVersion(row: ProductionRow): OutputVersion {
     if (row.state !== "done" || !row.taskId || !row.operationId || row.price === undefined) throw new Error("作品版本信息不完整");
-    return { job: row.job, taskId: row.taskId, operationId: row.operationId, price: row.price, resourceId: row.resourceId, text: row.text };
+    return { job: row.job, taskId: row.taskId, operationId: row.operationId, price: row.price, resourceId: row.resourceId, generatedResourceId: row.generatedResourceId, text: row.text };
+}
+
+// 锁定选区的模型原图不可作为可交付成品。继续展示上一版，直到使用者确认合成预览。
+function stageComposite(row: ProductionRow): ProductionRow {
+    const protection = row.job.regionRepair?.protection;
+    if (!protection) return row;
+    const versions = row.versions ?? [];
+    const previous = versions.at(-1);
+    if (!previous || previous.resourceId !== protection.sourceResourceId || !row.resourceId) throw new Error("未找到此次局部返修的原图，请核对制作记录");
+    return { ...row, ...previous, generatedResourceId: previous.generatedResourceId, versions: versions.slice(0, -1), pendingComposite: completedVersion(row) };
+}
+
+export function resolveComposite(row: ProductionRow, resourceId?: string): ProductionRow {
+    const version = row.pendingComposite;
+    if (!version?.resourceId || version.job.regionRepair?.protection?.sourceResourceId !== row.resourceId) throw new Error("当前版本已变化，请重新核对返修预览");
+    if (!resourceId) return { ...row, pendingComposite: undefined };
+    return { ...row, ...version, pendingComposite: undefined, generatedResourceId: version.resourceId, resourceId, versions: [...(row.versions ?? []), completedVersion(row)] };
 }
 
 export function adoptVersion(row: ProductionRow, taskId: string): ProductionRow {
+    if (row.pendingComposite) throw new Error("请先处理本项的局部返修预览");
     const versions = [...(row.versions ?? [])];
     const chosen = versions.find((v) => v.taskId === taskId);
     if (!chosen || row.state === "pending") throw new Error("请选择可用版本");
     if (row.state === "done") versions.push(completedVersion(row));
-    return { ...row, ...chosen, resourceId: chosen.resourceId, text: chosen.text, state: "done", error: undefined, versions: versions.filter((item) => item.taskId !== taskId) };
+    return { ...row, ...chosen, resourceId: chosen.resourceId, generatedResourceId: chosen.generatedResourceId, text: chosen.text, state: "done", error: undefined, versions: versions.filter((item) => item.taskId !== taskId) };
 }
 
 type RunOptions = {
@@ -409,11 +462,12 @@ type RunOptions = {
     shouldPause: () => boolean;
     onSaved: (record: ProductionRecord) => void;
     progress: (text: string) => void;
+    onTextDelta?: (operationId: string, text: string) => void;
 };
 
 // 先在服务器用版本号抢占当前行，再向模型网关提交。回执不明时停在 pending，仅以操作号查询。
 // 仅存可重现的任务参数，不持久化携带渠道协议的提交包，也不在刷新后自动继续付费。
-export async function runProduction({ data, current, quote, signal, shouldPause, onSaved, progress }: RunOptions) {
+export async function runProduction({ data, current, quote, signal, shouldPause, onSaved, progress, onTextDelta }: RunOptions) {
     const session = captureUserSession();
     let record = current;
     let rows = data.rows;
@@ -451,8 +505,15 @@ export async function runProduction({ data, current, quote, signal, shouldPause,
         signal.throwIfAborted();
         progress("正在同步第 " + row.id + " 项");
         try {
-            const result = await waitRemakeJob(operationId, row.taskId, signal);
-            await save({ ...row, ...result, state: "done", error: undefined });
+            const preview =
+                row.job.kind === "text" && onTextDelta
+                    ? (text: string) => {
+                          if (!signal.aborted) onTextDelta(operationId, text);
+                      }
+                    : undefined;
+            const result = await waitRemakeJob(operationId, row.taskId, signal, preview);
+            if (result.text) preview?.(result.text);
+            await save(stageComposite({ ...row, ...result, state: "done", error: undefined }));
         } catch (error) {
             if (!canRetryRemakeJob(error)) throw error;
             await save({ ...row, state: "failed", error: "任务已终止，可修改后重新核价" });
@@ -476,6 +537,7 @@ export async function runProduction({ data, current, quote, signal, shouldPause,
             state: "pending",
             operationId: prepared.operationId,
             taskId: undefined,
+            generatedResourceId: undefined,
             resourceId: undefined,
             text: undefined,
             error: undefined,

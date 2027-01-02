@@ -48,16 +48,16 @@ const AddNode = createLucideIcon("AddNode", [
     ["path", { d: "m12 13 9 2.5-4 1.8-2 4.2Z", key: "pointer" }],
 ]);
 const ToolTray = createLucideIcon("ToolTray", [["path", { d: "M2 11h20v6c0 2-1.6 3.5-3.5 3.5h-13C3.6 20.5 2 19 2 17ZM5 11V5l2-2 2 2v6m4 0V4h5a2 2 0 0 1 2 2v5m-7-4h3", key: "tools" }]]);
-const workspaceEntries: { id: WorkspaceTab | "editor"; label: string; icon: LucideIcon; group?: boolean }[] = [
-    { id: "nodes", label: "节点列表", icon: NodeStack },
-    { id: "assets", label: "素材广场", icon: MaterialShapes },
-    { id: "library", label: "资产库", icon: AssetFolder },
-    { id: "create", label: "添加节点", icon: AddNode, group: true },
-    { id: "commands", label: "全部功能", icon: ToolTray },
-    { id: "director", label: "导演台", icon: PersonStanding },
-    { id: "editor", label: "编辑器", icon: Clapperboard },
-    { id: "tasks", label: "任务", icon: ListChecks, group: true },
-    { id: "history", label: "历史", icon: History },
+const workspaceEntries: { id: WorkspaceTab | "editor"; label: string; shortLabel: string; icon: LucideIcon; group?: boolean }[] = [
+    { id: "nodes", label: "节点列表", shortLabel: "节点", icon: NodeStack },
+    { id: "assets", label: "素材广场", shortLabel: "素材", icon: MaterialShapes },
+    { id: "library", label: "资产库", shortLabel: "资产", icon: AssetFolder },
+    { id: "create", label: "添加节点", shortLabel: "添加", icon: AddNode, group: true },
+    { id: "commands", label: "全部功能", shortLabel: "功能", icon: ToolTray },
+    { id: "director", label: "导演台", shortLabel: "导演", icon: PersonStanding },
+    { id: "editor", label: "编辑器", shortLabel: "剪辑", icon: Clapperboard },
+    { id: "tasks", label: "任务", shortLabel: "任务", icon: ListChecks, group: true },
+    { id: "history", label: "历史", shortLabel: "历史", icon: History },
 ];
 
 function useWorkspacePreview() {
@@ -351,7 +351,7 @@ export function CanvasWorkspacePanel({
     const markKeyboard = (event: KeyboardEvent<HTMLElement>) => {
         if (event.key === "Tab" || event.key === "Enter" || event.key === " ") event.currentTarget.dataset.inputModality = "keyboard";
     };
-    const tasks = useCanvasWorkspaceTasks(projectId, visible && (tab === "tasks" || history));
+    const tasks = useCanvasWorkspaceTasks(projectId, visible && (tab === "tasks" || history), tab === "tasks");
     const entries = workspaceEntries.filter(({ id }) => {
         if (id === "nodes" || id === "assets" || id === "tasks" || id === "history") return true;
         if (!actions) return false;
@@ -378,12 +378,7 @@ export function CanvasWorkspacePanel({
                     ) : history ? (
                         <CanvasWorkspaceHistoryPanel tasks={tasks.allTasks} refreshing={tasks.refreshing} onRefresh={() => void tasks.refetch()} onCancelTask={onCancelTask} />
                     ) : (
-                        <CanvasWorkspaceTaskPanel
-                            tasks={history ? tasks.allTasks : tasks.tasks.filter((t) => t.status === "queued" || t.status === "running")}
-                            refreshing={tasks.refreshing}
-                            onRefresh={() => void tasks.refetch()}
-                            onCancelTask={onCancelTask}
-                        />
+                        <CanvasWorkspaceTaskPanel tasks={tasks.tasks} refreshing={tasks.refreshing} onRefresh={() => void tasks.refetch()} onCancelTask={onCancelTask} />
                     )}
                 </>
             )}
@@ -430,11 +425,13 @@ export function CanvasWorkspacePanel({
                         <BrandLogo className="size-6" />
                     </Link>
                     <div className="canvas-workspace-rail-items">
-                        {entries.map(({ id, label, icon: Icon, group }) => (
+                        {entries.map(({ id, label, shortLabel, icon: Icon, group }) => (
                             <button
                                 key={id}
                                 type="button"
                                 className="canvas-workspace-rail-button"
+                                aria-label={label}
+                                title={label}
                                 data-workspace-tab={id}
                                 data-group-start={group || undefined}
                                 aria-haspopup={id === "editor" ? "dialog" : undefined}
@@ -460,7 +457,7 @@ export function CanvasWorkspacePanel({
                                 }}
                             >
                                 <Icon />
-                                <span>{label}</span>
+                                <span aria-hidden="true">{shortLabel}</span>
                             </button>
                         ))}
                     </div>
@@ -478,6 +475,7 @@ export function CanvasWorkspacePanel({
                         title={open ? "收起面板，扩大画布" : "展开工作区面板"}
                     >
                         <PanelLeftOpen />
+                        <span aria-hidden="true">{open ? "收起" : "展开"}</span>
                     </button>
                 </nav>
                 {visible ? (

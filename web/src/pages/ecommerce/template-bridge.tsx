@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, InputNumber, Select } from "antd";
-import { BookmarkPlus, Clapperboard, Images, LayoutTemplate } from "lucide-react";
+import { ArrowUpRight, BookmarkPlus, Clapperboard, Images, LayoutTemplate, PackageOpen } from "lucide-react";
 import { Link } from "react-router";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { EmptyState } from "@/components/ui/product/empty-state";
@@ -10,20 +10,18 @@ import { fillTemplatePlan, isTemplate, reusableTemplate, templateIssue } from "@
 import type { RemakePlan, RemakeShot, RemakeTemplate } from "@/lib/remake/types";
 import { assertCurrentUserSession, captureUserSession, getActiveUserScope } from "@/lib/user-scope";
 import { workspaceTeamId } from "@/lib/workspace-routes";
-import { listCreativeRecords, saveCreativeRecord, type CreativeRecord } from "@/services/api/creative-library";
+import { getCreativeRecord, listCreativeRecords, saveCreativeRecord, type CreativeRecord } from "@/services/api/creative-library";
 import type { EcommerceDraft, EcommercePlan } from "@/services/api/ecommerce";
-import { refreshResource } from "@/services/api/resources";
+import { assertHandoffProject, assertHandoffReference, handoffIdentity, handoffShotIssue, skuForHandoff, templateProduct, type CommerceHandoff } from "./handoff-identity";
 import { commerceAllowsText } from "./creative-controls";
 import { assertCommerceClaimsGrounded, parsePlannerOutput } from "./planner";
 import { CommerceRemakeBatch } from "./remake-batch";
-import { readScriptShots, shotClaimIssue, type VideoScriptDraft } from "./video-script-plan";
+import { readScriptShots, type VideoScriptDraft } from "./video-script-plan";
 import "./remake.css";
 
 type SaveInput = { kind: "image"; draft: EcommerceDraft; plan: EcommercePlan } | { kind: "video"; draft: EcommerceDraft; script: VideoScriptDraft };
-type BridgeProps = {
+type BridgeProps = CommerceHandoff & {
     kind: "image" | "video";
-    projectId: string;
-    draft: EcommerceDraft;
     plan: EcommercePlan | null;
     uploader: ReactNode;
     disabled: boolean;
@@ -149,14 +147,13 @@ function previewRows(plan: RemakePlan, includeGlobal: boolean): PreviewRow[] {
     }));
 }
 
-function imageProposal(draft: EcommerceDraft, rows: PreviewRow[]) {
+function imageProposal(draft: EcommerceDraft, rows: PreviewRow[], skuId?: string) {
     if (!draft.imageModel) throw new Error("请先为当前商品选择图片模型");
     if (!rows.length || rows.length > 30) throw new Error("商品图片每轮支持 1 到 30 张，请在智能复刻中调整模板");
     const subject = draft.productName.trim() || "主图中的商品";
     const next: EcommerceDraft = {
         ...draft,
-        imageType: rows.length === 1 ? "main" : "set",
-        count: rows.length,
+        ...templateProduct(draft, rows.length, skuId),
         productionGroups: undefined,
         typeOptions: undefined,
         referenceMode: "product",
@@ -170,10 +167,11 @@ function imageProposal(draft: EcommerceDraft, rows: PreviewRow[]) {
         noText: draft.noText || draft.cloneOptions?.copyMode === "none" || !rows.some((r) => r.copy.trim()),
     };
     const images = rows.map((row, index) => {
-        const imageType = index === 0 ? "main" : "secondary";
+        const imageType = skuId ? "sku" : index === 0 ? "main" : "secondary";
         return {
             id: createClientUUID(),
             imageType,
+            ...(skuId ? { skuId } : {}),
             platform: next.platform,
             language: next.language,
             imageModel: next.imageModel,
@@ -188,7 +186,7 @@ function imageProposal(draft: EcommerceDraft, rows: PreviewRow[]) {
             negativePrompt: "",
             copy: commerceAllowsText(next, imageType) ? row.copy.trim() : "",
             prompt: row.prompt.trim(),
-            fidelity: "保持当前商品主图的真实外观、材质与包装",
+            fidelity: skuId ? "以所选 SKU 专图为准，保持该款的真实颜色、规格与包装" : "保持当前商品主图的真实外观、材质与包装",
         };
     });
     const candidate = { productSummary: subject, confirmedFacts: [], uncertainFacts: [], visualStrategy: "依据模板的构图与光线展示当前商品", qualityChecks: ["核对商品外观与已确认信息"], images };
@@ -200,14 +198,15 @@ function videoProposal(draft: EcommerceDraft, plan: EcommercePlan | null, rows: 
     if (!rows.length || rows.length > 12) throw new Error("电商编辑器支持 1 至 12 镜。更多镜头请在智能复刻中继续编辑");
     const shots = readScriptShots(JSON.stringify({ shots: rows.map((row) => ({ goal: "商品展示", description: row.prompt, camera: row.camera, seconds: row.seconds, voiceover: row.copy, source: 1 })) }), [primary]);
     for (const [index, shot] of shots.entries()) {
-        const issue = shotClaimIssue(shot, draft, plan);
+        const issue = handoffShotIssue(shot, draft, plan);
         if (issue) throw new Error("第" + (index + 1) + "镜" + issue);
     }
     return { shots, activeShotId: shots[0].id, duration: shots.reduce((sum, shot) => sum + shot.seconds, 0), platform: draft.platform, brief: draft.instruction };
 }
 
-function TemplateReview({ props, template, templates }: { props: BridgeProps; template: SavedTemplate; templates: SavedTemplate[] }) {
+function TemplateReview({ props, template, templates, toolbar }: { props: BridgeProps; template: SavedTemplate; templates: SavedTemplate[]; toolbar: ReactNode }) {
     const { kind, draft, projectId, plan, disabled, uploader } = props;
+    const [skuId, setSkuId] = useState("");
     const [fields, setFields] = useState<Record<string, string>>({});
     const [changes, setChanges] = useState<Record<number, Partial<PreviewRow>>>({});
     const [confirm, setConfirm] = useState(false);
@@ -223,8 +222,10 @@ function TemplateReview({ props, template, templates }: { props: BridgeProps; te
             mounted.current = false;
         };
     }, []);
-    const primary = draft.references.find((ref) => ref.role === "primary")?.resourceId;
-    const product = draft.productName.trim() || "主图中的商品";
+    const sku = skuId ? draft.skus.find((item) => item.id === skuId) : undefined;
+    const primary = skuId ? sku?.resourceId : draft.references.find((ref) => ref.role === "primary")?.resourceId;
+    const product = [draft.productName.trim() || "主图中的商品", sku?.name, sku?.color, sku?.spec].filter(Boolean).join(" · ");
+    const modified = Object.keys(changes).length > 0;
     const slots = template.data.slots.filter((k) => k !== "商品" && k !== "主体");
     const filled = useMemo(() => fillTemplatePlan(template.data.plan, { ...fields, 商品: product, 主体: product }), [template, fields, product]);
     const rows = previewRows(filled, template.data.origin !== "commerce").map((row, index) => ({ ...row, ...changes[index] }));
@@ -235,7 +236,9 @@ function TemplateReview({ props, template, templates }: { props: BridgeProps; te
         setError("");
     };
     const invalid = !primary
-        ? "先上传当前商品主图，再采用模板。"
+        ? skuId
+            ? "请先为所选 SKU 绑定专属商品图。"
+            : "先上传当前商品主图，再采用模板。"
         : isVideo && rows.some((row) => !Number.isSafeInteger(row.seconds) || row.seconds < 1 || row.seconds > 60)
           ? "请将每个镜头调整为 1 到 60 秒。"
           : rows.length > (isVideo ? 12 : 30)
@@ -253,14 +256,18 @@ function TemplateReview({ props, template, templates }: { props: BridgeProps; te
         setConfirm(false);
         try {
             const session = captureUserSession();
-            const media = await refreshResource(primary);
+            skuForHandoff(draft, skuId);
+            // Image adoption saves the current local edit with the same project revision.
+            // Video adoption only updates a script, so its facts must already be persisted.
+            const [fresh] = await Promise.all([getCreativeRecord<RemakeTemplate>(template.id, session.signal), assertHandoffReference(primary, session.signal)]);
+            if (fresh.kind !== "template" || fresh.id !== template.id || fresh.version !== template.version) throw new Error("模板已更新，请重新选择最新版本");
+            await assertHandoffProject(props, session.signal, { allowLocalDraft: !isVideo });
             assertCurrentUserSession(session);
             if (!mounted.current) return;
             if (latest.current.disabled || latest.current.draft !== draft || latest.current.plan?.visualStrategy !== plan?.visualStrategy) throw new Error("商品或设置已改变，请重新核对后采用");
-            if (media.id !== primary || media.kind !== "image" || media.status !== "ready") throw new Error("当前商品主图不可用，请重新选择");
             if (isVideo) props.onAdoptScript(videoProposal(draft, plan, rows, primary));
             else {
-                const next = imageProposal(draft, rows);
+                const next = imageProposal(draft, rows, skuId || undefined);
                 await props.onAdoptImage(next.draft, next.plan);
             }
         } catch (err) {
@@ -273,27 +280,28 @@ function TemplateReview({ props, template, templates }: { props: BridgeProps; te
     return (
         <section className="ecs-body ecs-remake" data-canvas-wheel-scroll>
             <div className="ecs-main" data-canvas-wheel-scroll>
+                {toolbar}
                 <section className="ecs-remake-section ecs-remake-summary" inert={busy}>
-                    <header>
-                        <LayoutTemplate size={17} />
-                        <h3>{template.name}</h3>
-                        <span>
-                            v{template.version} · {rows.length} {isVideo ? "镜" : "张"}
-                        </span>
+                    <header className="ecs-remake-head">
+                        <div className="ecs-remake-head-copy">
+                            <LayoutTemplate size={17} aria-hidden />
+                            <h3>{template.name}</h3>
+                            <span className="ecs-remake-count-pill">
+                                v{template.version} · {rows.length} {isVideo ? "镜" : "张"}
+                            </span>
+                        </div>
                     </header>
-                    <p>{isVideo ? "使用当前商品主图作为首帧。镜头时长按电商规则取整，采用后可调整。" : "沿用当前商品的画幅、模型和平台要求。留空全部配文可制作无字图片。"}</p>
-                    <ol>
+                    <p>{isVideo ? (skuId ? "使用所选 SKU 专图作为首帧。" : "使用当前商品主图作为首帧。") + "镜头时长按电商规则取整，采用后可调整。" : "沿用当前商品的画幅、模型和平台要求。留空全部配文可制作无字图片。"}</p>
+                    <ol className="ecs-template-shots">
                         {rows.map((r, index) => {
-                            const printable = isVideo || commerceAllowsText({ ...draft, typeOptions: undefined }, index === 0 ? "main" : "secondary");
+                            const printable = isVideo || commerceAllowsText({ ...draft, typeOptions: undefined }, skuId ? "sku" : index === 0 ? "main" : "secondary");
                             const label = "第" + (index + 1) + (isVideo ? "镜" : "张");
                             return (
-                                <li key={index} className="ecs-remake-section">
-                                    <strong>
-                                        {label}
-                                        {isVideo && (
-                                            <InputNumber aria-label={label + "时长"} min={1} max={60} precision={0} value={r.seconds} onChange={(n) => edit(index, { seconds: n ?? 1 })} suffix="秒" style={{ marginInlineStart: "var(--space-2)" }} />
-                                        )}
-                                    </strong>
+                                <li key={index} className="ecs-remake-section ecs-template-shot-card">
+                                    <div className="ecs-template-shot-head">
+                                        <strong>{label}</strong>
+                                        {isVideo && <InputNumber aria-label={label + "时长"} min={1} max={60} precision={0} value={r.seconds} onChange={(n) => edit(index, { seconds: n ?? 1 })} suffix="秒" />}
+                                    </div>
                                     <Input.TextArea aria-label={label + "画面说明"} value={r.prompt} autoSize={{ minRows: 2, maxRows: 6 }} onChange={(e) => edit(index, { prompt: e.target.value })} />
                                     {isVideo && <Input aria-label={label + "运镜"} placeholder="运镜（可选）" value={r.camera} onChange={(e) => edit(index, { camera: e.target.value })} />}
                                     {printable && (
@@ -311,29 +319,66 @@ function TemplateReview({ props, template, templates }: { props: BridgeProps; te
                         <header>
                             <h3>使用当前商品</h3>
                         </header>
-                        <p>{product}</p>
+                        <div className="ecs-template-product-chip">
+                            <PackageOpen size={15} aria-hidden />
+                            <span>{product}</span>
+                        </div>
                         {uploader}
+                        {!!draft.skus.length && (
+                            <label className="ecs-field">
+                                <span>套用款式</span>
+                                <Select
+                                    aria-label="套用款式"
+                                    value={skuId}
+                                    disabled={busy || modified}
+                                    onChange={(id) => {
+                                        setSkuId(id);
+                                        setFields({});
+                                        setConfirm(false);
+                                        setError("");
+                                    }}
+                                    options={[
+                                        { value: "", label: "通用方案 · 使用商品主图" },
+                                        ...draft.skus.filter((item) => !!item.id).map((item) => ({ value: item.id, label: [item.name, item.color, item.spec, !item.resourceId && "缺专图"].filter(Boolean).join(" · "), disabled: !item.resourceId })),
+                                    ]}
+                                />
+                                <small>{modified ? "切换款式前请先撤销本次编辑。" : skuId ? "仅为所选款式生成方案，其他款式资料仍保留。" : "通用方案不绑定 SKU。请选择款式以使用对应专图。"}</small>
+                            </label>
+                        )}
                         {slots.map((key) => (
                             <label key={key} className="ecs-field">
                                 <span>{key}</span>
                                 <Input value={Object.hasOwn(fields, key) ? fields[key] : ""} onChange={(e) => setFields({ ...fields, [key]: e.target.value })} disabled={Object.keys(changes).length > 0} />
                             </label>
                         ))}
-                        {!!slots.length && !!Object.keys(changes).length && <Button onClick={() => setChanges({})}>撤销本次编辑，重新填入变量</Button>}
+                        {(!!slots.length || !!draft.skus.length) && modified && <Button onClick={() => setChanges({})}>撤销本次编辑，重新填入变量</Button>}
                         <p className="ecs-note">模板只提供创作结构。请核对商品名称、画面与文案，移除未核实的卖点。</p>
                     </section>
                 </div>
                 <div className="ecs-remake-footer">
                     {invalid && <p role="status">{invalid}</p>}
                     {error && <p role="alert">{error}</p>}
-                    <Button type="primary" loading={applying} disabled={busy || !!invalid} onClick={() => setConfirm(true)}>
-                        {isVideo ? "采用并编辑分镜" : "采用并编辑图片方案"}
-                    </Button>
-                    <CommerceRemakeBatch disabled={busy} projectId={projectId} draft={draft} templates={templates} selected={template} />
-                    <p>{template.data.slots.some((slot) => slot === "商品" || slot === "主体") ? "批量使用已保存的模板，不包含本次临时编辑。" : "批量套用需要模板包含商品或主体变量。"}</p>
+                    <div className="ecs-remake-footer-actions">
+                        <Button type="primary" loading={applying} disabled={busy || !!invalid} onClick={() => setConfirm(true)}>
+                            {isVideo ? "采用并编辑分镜" : "采用并编辑图片方案"}
+                        </Button>
+                        <CommerceRemakeBatch
+                            key={skuId}
+                            disabled={busy}
+                            projectId={projectId}
+                            projectRevision={props.projectRevision}
+                            activeRoundId={props.activeRoundId}
+                            skuId={skuId || undefined}
+                            draft={draft}
+                            templates={templates}
+                            selected={template}
+                        />
+                    </div>
+                    <p className="ecs-note">{template.data.slots.some((slot) => slot === "商品" || slot === "主体") ? "批量使用已保存的模板，不包含本次临时编辑。" : "批量套用需要模板包含商品或主体变量。"}</p>
                 </div>
             </aside>
             <AppModal open={confirm} title="采用当前预览？" centered onCancel={() => setConfirm(false)} onOk={() => void adopt()} okButtonProps={{ disabled: busy || !!invalid }} okText="确认采用" cancelText="保留原稿">
+                {!!draft.skus.length && <p>{sku ? "仅套用 " + product : "通用方案，仅使用商品主图。"}</p>}
                 采用后将替换当前{isVideo ? "分镜" : "图片方案"}及未生成的编辑。已生成作品保留，本次不会提交生成任务。
             </AppModal>
         </section>
@@ -348,35 +393,63 @@ export function CommerceTemplateBridge(props: BridgeProps) {
         enabled: !workspaceTeamId,
     });
     const templates = (library.data || []).filter(({ data }) => isTemplate(data) && data.kind === props.kind);
-    const selected = templates.find((t) => t.id === selectedId) || (!selectedId ? templates[0] : undefined);
-    if (workspaceTeamId) return <p role="status">请在个人空间使用复刻模板。</p>;
-    if (library.isPending) return <p role="status">正在读取复刻模板…</p>;
+    const selected = templates.find((t) => t.id === selectedId) || templates[0];
+    if (workspaceTeamId)
+        return (
+            <div className="ecs-template-state">
+                <div className="ecs-template-state-card">
+                    <p role="status">请在个人空间使用复刻模板。</p>
+                </div>
+            </div>
+        );
+    if (library.isPending)
+        return (
+            <div className="ecs-template-state">
+                <div className="ecs-template-state-card">
+                    <p role="status">正在读取复刻模板…</p>
+                </div>
+            </div>
+        );
     if (library.isError)
         return (
-            <div role="alert">
-                {errorMessage(library.error)} <Button onClick={() => void library.refetch()}>重试</Button>
+            <div className="ecs-template-state">
+                <div className="ecs-template-state-card ecs-template-state-error" role="alert">
+                    <span>{errorMessage(library.error)}</span>
+                    <Button size="small" onClick={() => void library.refetch()}>
+                        重试
+                    </Button>
+                </div>
             </div>
         );
     if (!templates.length) {
         const isVideo = props.kind === "video";
-        return <EmptyState role="status" className="min-h-0 flex-1 justify-center-safe overflow-y-auto max-[360px]:max-h-52" size="compact" icon={isVideo ? Clapperboard : Images} title={isVideo ? "暂无视频模板" : "暂无图片模板"} />;
+        return (
+            <div className="ecs-template-state">
+                <div className="ecs-template-state-card">
+                    <EmptyState role="status" size="compact" icon={isVideo ? Clapperboard : Images} title={isVideo ? "暂无视频模板" : "暂无图片模板"} description="在参考案例分析、方案审阅或视频分镜中点击「保存为模板」，即可在此复用到任意商品。" />
+                </div>
+            </div>
+        );
     }
-    return (
-        <>
-            <div className="ecs-remake-row" style={{ paddingBlock: "var(--space-2)" }}>
+    const toolbar = (
+        <div className="ecs-template-toolbar">
+            <div className="ecs-template-toolbar-select">
+                <span className="ecs-template-toolbar-label">当前模板</span>
                 <Select
                     aria-label="选择复刻模板"
                     showSearch={{ optionFilterProp: "label" }}
                     disabled={props.disabled}
                     placeholder="选择模板"
-                    style={{ width: "min(100%, 26rem)" }}
                     options={templates.map((item) => ({ label: item.name + " · v" + item.version, value: item.id }))}
                     value={selected?.id}
                     onChange={setSelectedId}
                 />
-                <Link to={selected ? "/remake?templateId=" + encodeURIComponent(selected.id) : "/remake"}>在智能复刻中打开</Link>
             </div>
-            {selected && <TemplateReview key={[selected.id, selected.version, props.draft.productName, props.draft.references.find((item) => item.role === "primary")?.resourceId].join(":")} props={props} template={selected} templates={templates} />}
-        </>
+            <Link className="ecs-remake-link-pill" to={selected ? "/remake?templateId=" + encodeURIComponent(selected.id) : "/remake"}>
+                在智能复刻中打开
+                <ArrowUpRight size={13} aria-hidden />
+            </Link>
+        </div>
     );
+    return <TemplateReview key={JSON.stringify([props.projectId, props.projectRevision, props.activeRoundId, selected.id, selected.version, handoffIdentity(props.draft)])} props={props} template={selected} templates={templates} toolbar={toolbar} />;
 }

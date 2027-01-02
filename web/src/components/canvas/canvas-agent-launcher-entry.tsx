@@ -1,7 +1,7 @@
 import { memo, useEffect, useState, type CSSProperties } from "react";
 import { ArrowUp } from "lucide-react";
+import lumiAvatarUrl from "@/assets/lumi-avatar.webp?no-inline";
 import type { CanvasTheme } from "@/lib/canvas-theme";
-import { AgentOrb } from "@/components/ui/agent-orb";
 import { useAgentLauncherPosition } from "./use-agent-launcher-position";
 
 const prompts = ["描述你想创作的短剧", "把想法变成分镜", "为角色生成参考图", "整理剪辑素材"];
@@ -30,8 +30,8 @@ export const EmptyCanvasAgentLauncher = memo(function EmptyCanvasAgentLauncher({
             onFocus={onMouseEnter}
             onBlur={onMouseLeave}
         >
-            <span className="canvas-agent-empty-orb">
-                <AgentOrb size={27} />
+            <span className="canvas-agent-empty-orb" aria-hidden="true">
+                <img src={lumiAvatarUrl} alt="" width={28} height={28} decoding="async" draggable={false} />
             </span>
             <span className="canvas-agent-empty-copy">{prompts[promptIndex]}</span>
             <span className="canvas-agent-empty-arrow" aria-hidden="true">

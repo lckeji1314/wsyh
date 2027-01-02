@@ -15,7 +15,32 @@ func (s *Service) finishCloudAgentCleanup(ctx context.Context, run *model.CloudA
 	if !run.CleanupPending || !cloudAgentRunTerminal(run.Status) {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	repo := s.repo.WithCloudAgentRunnerContext(ctx)
+	if err := repo.CheckCloudAgentRunner(run.UserID, run.ID); err != nil {
+		return err
+	}
+	// A status read is not permission to cancel later. Use the task lifecycle
+	// transaction so a takeover between the read and the CAS stops the old runner.
+	var authorize func(*repository.Repository) error
+	if _, _, bound := repository.CloudAgentRunnerFromContext(ctx); bound {
+		authorize = func(tx *repository.Repository) error {
+			return tx.WithCloudAgentRunnerContext(ctx).CheckCloudAgentRunner(run.UserID, run.ID)
+		}
+	}
 	state, decodeErr := cloudAgentDecode(run)
+	state.runnerCtx = ctx
+	if decodeErr == nil && run.Status == "cancelled" && state.ProductionPending != "" {
+		// A control-plane cancellation joins neither the provider nor the
+		// current runner. A subsequent leased scan reads only the original
+		// job before releasing the resources used by that job.
+		if _, _, owned := repository.CloudAgentRunnerFromContext(ctx); !owned {
+			return nil
+		}
+		return s.recoverProductionReceipt(ctx, run, &state)
+	}
 	activeID, mediaID, canvasID := run.ActiveTaskID, run.MediaTaskID, run.CanvasID
 	if decodeErr == nil {
 		activeID, mediaID, canvasID = state.ActiveTaskID, state.MediaTaskID, state.Request.CanvasID
@@ -36,7 +61,30 @@ func (s *Service) finishCloudAgentCleanup(ctx context.Context, run *model.CloudA
 	}
 	seen := map[string]bool{}
 	awaitingMedia := false
-	for _, id := range []string{run.ID, activeID, mediaID} {
+	cleanupIDs := []string{run.ID, activeID, mediaID}
+	// Professional checks live on the owning commerce project and are not
+	// regular canvas task IDs. A reused check belongs to its original owner.
+	var checks map[string]string
+	if decodeErr != nil || len(state.Request.ProfessionalSources) != 0 {
+		var err error
+		checks, err = s.professionalQualityCleanup(run)
+		if err != nil {
+			return err
+		}
+		for id := range checks {
+			cleanupIDs = append(cleanupIDs, id)
+		}
+	}
+	children := map[string]string{}
+	if decodeErr == nil {
+		for _, child := range state.Subagents {
+			if child.TaskID != "" && (child.Status == "running" || child.Status == "cancelled") {
+				cleanupIDs = append(cleanupIDs, child.TaskID)
+				children[child.TaskID] = child.ApprovalID
+			}
+		}
+	}
+	for _, id := range cleanupIDs {
 		if id == "" || seen[id] {
 			continue
 		}
@@ -51,6 +99,9 @@ func (s *Service) finishCloudAgentCleanup(ctx context.Context, run *model.CloudA
 		if err != nil {
 			return err
 		}
+		if approvalID, child := children[id]; child && (task.AgentRunID != run.ID || task.ApprovalID != approvalID || task.Operation != cloudAgentStepOperation) {
+			return errors.New("子任务清理归属不一致")
+		}
 		if id == mediaID && s.cloudAgentMediaContinuesAfterStop(run, task) {
 			// 用户停止本轮只停止 Agent 后续步骤。已提交上游的媒体任务可能已经计费，
 			// 取消也拿不回费用，所以保留它并等结果回写画布；调度器会重入这里完成收尾。
@@ -58,11 +109,26 @@ func (s *Service) finishCloudAgentCleanup(ctx context.Context, run *model.CloudA
 			continue
 		}
 		if task.Status == model.TaskStatusQueued || task.Status == model.TaskStatusRunning {
+			if approvalID, ownCheck := checks[id]; ownCheck {
+				if approvalID == "" || task.AgentRunID != run.ID || task.ApprovalID != approvalID || !isEcommerceQualityTask(task) {
+					return errors.New("商品检查与原审批不一致，已停止清理")
+				}
+				unsent, checkErr := s.professionalQualityUnsent(task)
+				if checkErr != nil {
+					return checkErr
+				}
+				if !unsent {
+					continue
+				}
+			}
 			source := model.TaskCancellationParentFailed
 			if run.Status == "cancelled" {
 				source = model.TaskCancellationParentCancelled
 			}
-			if _, err = s.taskLifecycle().cancelTaskWithIntent(ctx, run.UserID, id, model.TaskCancellationIntent{Source: source}); err != nil {
+			if _, err = s.taskLifecycle().cancelTaskWithAuthorization(run.UserID, id, model.TaskCancellationIntent{Source: source}, nil, authorize); err != nil {
+				if errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+					return err
+				}
 				// Completion may win the cancellation race. Re-read rather than
 				// treating a truthful terminal result as a permanent cleanup error.
 				latest, readErr := s.repo.TaskForUser(run.UserID, id)
@@ -87,14 +153,18 @@ func (s *Service) finishCloudAgentCleanup(ctx context.Context, run *model.CloudA
 			if err != nil {
 				return err
 			}
-			if s.cloudAgentMediaContinuesAfterStop(run, task) || cloudAgentTaskTerminal(task.Status) {
+			if !cloudAgentBatchOwnsTask(run, state.MediaBatch, id, task) ||
+				s.cloudAgentMediaContinuesAfterStop(run, task) || cloudAgentTaskTerminal(task.Status) {
 				continue
 			}
 			source := model.TaskCancellationParentFailed
 			if run.Status == "cancelled" {
 				source = model.TaskCancellationParentCancelled
 			}
-			if _, err = s.taskLifecycle().cancelTaskWithIntent(ctx, run.UserID, id, model.TaskCancellationIntent{Source: source}); err != nil {
+			if _, err = s.taskLifecycle().cancelTaskWithAuthorization(run.UserID, id, model.TaskCancellationIntent{Source: source}, nil, authorize); err != nil {
+				if errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+					return err
+				}
 				latest, readErr := s.repo.TaskForUser(run.UserID, id)
 				if readErr != nil || !cloudAgentTaskTerminal(latest.Status) {
 					return err
@@ -103,7 +173,7 @@ func (s *Service) finishCloudAgentCleanup(ctx context.Context, run *model.CloudA
 		}
 		if state.MediaBatch.inFlight() > 0 || state.MediaBatch.active() {
 			// 批次执行器把在途条目的最终状态回写画布后，会再次进入这里完成收尾。
-			s.startCloudAgentMediaBatchRunner(run.UserID, run.ID)
+			afterCloudAgentHandoff(ctx, func() { s.startCloudAgentMediaBatchRunner(run.UserID, run.ID) })
 			return nil
 		}
 	}
@@ -128,6 +198,7 @@ func (s *Service) finishCloudAgentCleanup(ctx context.Context, run *model.CloudA
 	// control-plane CAS and canvas terminal write must still be able to commit.
 	var mediaTask *model.Task
 	var policy RuntimePolicySetting
+	allowWriteback := decodeErr == nil
 	if mediaID != "" && canvasID != "" {
 		var err error
 		mediaTask, err = s.repo.TaskForUser(run.UserID, mediaID)
@@ -137,22 +208,36 @@ func (s *Service) finishCloudAgentCleanup(ctx context.Context, run *model.CloudA
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			mediaTask = nil
 		}
+		if mediaTask != nil && decodeErr != nil {
+			// An unscoped legacy run can still settle its exact task/node
+			// binding. The initial request alone cannot reconstruct a scoped
+			// run's latest graph after edits or a media draft were committed.
+			_, initial, readErr := s.cloudAgentTask(run.UserID, run.ID)
+			req := initial.Request
+			allowWriteback = readErr == nil && req.IdempotencyKey != "" &&
+				cloudAgentID(run.UserID, req.IdempotencyKey) == run.ID &&
+				req.CanvasID == canvasID && req.TargetScope == nil && mediaTask.ProjectID == canvasID &&
+				mediaTask.AgentRunID == run.ID
+			state.Request = req
+		}
 		policy, err = s.RuntimePolicy()
 		if err != nil {
 			return err
 		}
 	}
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-		if mediaTask != nil {
+	return s.mutateCloudAgentWithStorageLock(repo, run, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+		if mediaTask != nil && !allowWriteback {
+			// Without a trusted scope a late media result must stay in the task
+			// center. Do not infer permission from the last known canvas ID.
+			current.FailureMessage = "无法复核原操作目标，结果已保留在任务中心"
+		} else if mediaTask != nil {
 			targetNodeID := ""
 			if taskContext := taskClientContext(mediaTask.InputJSON); taskContext != nil {
 				targetNodeID = taskContext.NodeID
 			}
-			if _, err := completeCloudAgentMediaNode(repo, run.UserID, canvasID, targetNodeID, mediaTask, policy); err != nil {
+			if _, err := completeCloudAgentMediaNode(repoForAgentTarget(repo, &state), run.UserID, canvasID, targetNodeID, mediaTask, policy); err != nil {
 				var appErr *AppError
-				if !errors.Is(err, gorm.ErrRecordNotFound) && !(errors.As(err, &appErr) && (appErr.Status == 400 || appErr.Status == 409)) {
+				if !errors.Is(err, gorm.ErrRecordNotFound) && !(errors.As(err, &appErr) && (appErr.Status == 400 || appErr.Status == 409 || appErr.Status == 403)) {
 					return err
 				}
 				current.FailureMessage = cloudAgentSafeToolError(err) + "；任务记录保留在任务中心"

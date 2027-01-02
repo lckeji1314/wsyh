@@ -27,7 +27,7 @@ test("空图片位可从实际生成面板补图，补图后仍需手动提交",
     useConfigStore.setState({ config });
     useUserStore.setState((state) => ({ features: { ...state.features, customChannelsEnabled: true, creditsEnabled: false } }));
     const source: CanvasNodeData = { id: "clip", type: CanvasNodeType.Video, title: "样片", position: { x: 0, y: 0 }, width: 320, height: 180, metadata: { content: "clip.mp4", durationMs: 6000 } };
-    const draft = buildVideoRemakeDraft(source.id, [source], [], config);
+    const draft = buildVideoRemakeDraft(source.id, [source], [], config, { resourceId: "clip", prompt: "0–6 秒｜运镜线索 · 缓慢推进" });
     const submissions: string[] = [];
     function Panel({ durationMs }: { durationMs: number }) {
         const [imageUploaded, setImageUploaded] = useState(false);

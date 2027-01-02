@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import type { ImageCapabilityConfig } from "@/lib/model-capabilities";
 import type { CapabilitySpec, OptionConstraint } from "@/services/api/logical-models";
 import { DEFAULT_IMAGE_RATIOS, imageConfigPresetForRatio, imageSizeConfigWithPresets } from "./image-size-presets";
@@ -73,6 +74,52 @@ export function normalizeImageParameters(parameters?: ImageParameter[] | null, i
 // plugin-defined and travel as typed values without a frontend whitelist.
 export const imageHostControls = new Set(["size", "imageResolution", "quality", "transparentBackground", "count"]);
 
+// 只翻译内置参数的标准文案。保留第三方插件的自定义标签、说明和请求值。
+const imageParameterLabels: Record<string, string[]> = {
+    size: ["create.imageOptions.frameSize", "create.imageOptions.frameRatio", "canvasPage.imageCollage.aspect", "canvasA.assetView.size", "library.tasks.params.size"],
+    imageResolution: ["library.tasks.params.resolution", "create.imageOptions.genericResolution"],
+    quality: ["create.composer.imageQuality"],
+    count: ["library.tasks.params.count", "create.composer.imageCount"],
+    transparentBackground: ["canvasPage.imageCollage.colors.transparent"],
+    speed: ["create.imageOptions.speed"],
+    reference: ["create.imageOptions.reference"],
+    layerSize: ["create.imageOptions.layerSize", "create.imageOptions.layerOutputSize"],
+    maxImages: ["create.imageOptions.maxImages", "create.imageOptions.maxOutputImages"],
+    seed: ["create.modelSettings.fields.seed"],
+    temperature: ["create.imageOptions.temperature"],
+    raw: ["create.imageOptions.raw"],
+    mjQuality: ["create.imageOptions.detailQuality"],
+    stylize: ["create.imageOptions.stylize"],
+    chaos: ["create.imageOptions.variation"],
+    weird: ["create.imageOptions.weirdness"],
+    negative_prompt: ["create.imageOptions.exclude"],
+    tile: ["create.imageOptions.tile"],
+    iw: ["create.imageOptions.imageWeight"],
+    cref: ["create.imageOptions.characterReference"],
+    sref: ["create.imageOptions.styleReference"],
+    dref: ["create.imageOptions.detailReference"],
+    cw: ["create.imageOptions.characterWeight"],
+    sw: ["create.imageOptions.styleWeight"],
+    dw: ["create.imageOptions.detailWeight"],
+    hd: ["create.imageOptions.hd"],
+    outputFormat: ["create.imageOptions.outputFormat"],
+    outputCompression: ["create.imageOptions.compression"],
+    layerDecomposition: ["create.imageOptions.decomposeLayers"],
+    background: ["create.imageOptions.background"],
+    textRecognition: ["create.imageOptions.textRecognition"],
+};
+
+export function imageParameterLabel({ name, label }: Pick<ImageParameter, "name" | "label">) {
+    if (!Object.hasOwn(imageParameterLabels, name)) return label;
+    const key = imageParameterLabels[name].find((candidate) => translate(candidate, { lng: "zh-CN" }) === label);
+    return key ? translate(key) : label;
+}
+
+export function imageParameterDescription({ name, description }: ImageParameter) {
+    const key = name === "layerSize" ? "create.imageOptions.layerHint" : name === "maxImages" ? "create.imageOptions.maxImagesHint" : undefined;
+    return key && description === translate(key, { lng: "zh-CN" }) ? translate(key) : description;
+}
+
 export function commonImageParameter(name: string): ImageParameter | undefined {
     const fields: Record<string, ImageParameter> = {
         size: { name, label: "画幅 / 尺寸", type: "string", binding: "aspectRatio", pricing: true },
@@ -91,11 +138,12 @@ export function imageParameterRequest(profile: ImageCapabilityConfig, config: { 
         try {
             parsed = JSON.parse(config.imageParameters);
         } catch {
-            throw new Error("图片扩展参数格式无效，请重新设置");
+            throw new Error(translate("create.imageOptions.invalidExtendedParams"));
         }
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("图片扩展参数必须是对象");
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(translate("create.imageOptions.expectedObject"));
         for (const field of profile.parameters) {
-            if (field.enabled !== false && !imageHostControls.has(field.name) && Object.hasOwn(parsed, field.name) && !imageParameterAccepts(field, (parsed as Record<string, unknown>)[field.name])) throw new Error(`${field.label}超出模型支持范围`);
+            if (field.enabled !== false && !imageHostControls.has(field.name) && Object.hasOwn(parsed, field.name) && !imageParameterAccepts(field, (parsed as Record<string, unknown>)[field.name]))
+                throw new Error(translate("create.audioSettings.invalid", { label: imageParameterLabel(field) }));
         }
     }
     const values = parseImageParameters(config.imageParameters);
@@ -118,7 +166,7 @@ export function imageParameterRequest(profile: ImageCapabilityConfig, config: { 
         for (const field of profile.parameters) {
             if (field.enabled === false) continue;
             const value = values[field.name] ?? field.default;
-            if ((value !== undefined && !imageParameterAccepts(field, value)) || (field.required && (value === undefined || value === ""))) throw new Error(`${field.label}超出模型支持范围或尚未填写`);
+            if ((value !== undefined && !imageParameterAccepts(field, value)) || (field.required && (value === undefined || value === ""))) throw new Error(translate("create.imageOptions.invalidOrMissing", { label: imageParameterLabel(field) }));
         }
     }
     return normalizeImageParameters(profile.parameters, values);

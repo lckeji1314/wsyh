@@ -15,6 +15,7 @@ export function selectCanvasVisibleNodes({
     forcedIds,
     budget,
     includeIds,
+    onOverscanTruncated,
 }: {
     index: CanvasSpatialIndex<string>;
     nodeById: ReadonlyMap<string, CanvasNodeData>;
@@ -23,6 +24,7 @@ export function selectCanvasVisibleNodes({
     retain: CanvasSpatialBounds;
     hiddenIds: ReadonlySet<string>;
     includeIds?: ReadonlySet<string>;
+    onOverscanTruncated?: () => void;
     retainedIds: ReadonlySet<string>;
     forcedIds: ReadonlySet<string>;
     budget: number;
@@ -39,5 +41,7 @@ export function selectCanvasVisibleNodes({
         if (forcedIds.has(id) || intersectsCanvasBounds(bounds, view)) visible.push(node);
         else if (retainedIds.has(id) || intersectsCanvasBounds(bounds, enter)) overscan.push(node);
     }
-    return [...visible, ...overscan.slice(0, Math.max(0, budget - visible.length))];
+    const available = Math.max(0, budget - visible.length);
+    if (overscan.length > available) onOverscanTruncated?.();
+    return [...visible, ...overscan.slice(0, available)];
 }

@@ -15,10 +15,7 @@ type AuthSettingsStore = {
 
 let inflight: Promise<AuthSettings | null> | null = null;
 
-/**
- * 公开登录配置（登录方式、注册开关、服务协议、打开方式）。不属于任何账号，
- * 切换账号无需清空；登录入口、路由守卫和登录表单共用同一份，避免重复请求。
- */
+/** 认证弹窗共享公开登录配置。只在表单需要登录方式、注册策略和协议时加载。 */
 export const useAuthSettingsStore = create<AuthSettingsStore>((set, get) => ({
     settings: null,
     status: "idle",

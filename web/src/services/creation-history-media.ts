@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import type { CreationMessage } from "@/pages/create/creation-types";
 import { getImageBlob } from "./image-storage";
 import { getMediaBlob } from "./file-storage";
@@ -7,7 +8,7 @@ import { historyMessagePayload } from "./creation-history-payload";
 export function creationHistoryMedia(scope: string, signal: AbortSignal, active: () => boolean) {
     const uploaded = new Map<string, string>();
     const assertActive = () => {
-        if (signal.aborted || !active()) throw new DOMException("账号已切换", "AbortError");
+        if (signal.aborted || !active()) throw new DOMException(translate("create.flow.accountChanged"), "AbortError");
     };
     async function remoteKey(key = "", fallback = "", type = "") {
         assertActive();
@@ -20,11 +21,11 @@ export function creationHistoryMedia(scope: string, signal: AbortSignal, active:
         if (key) blob = key.startsWith("image:") ? await getImageBlob(key) : await getMediaBlob(key);
         if (!blob && /^(blob:|data:)/.test(fallback)) {
             const response = await fetch(fallback, { signal });
-            if (!response.ok) throw new Error("本地历史媒体读取失败");
+            if (!response.ok) throw new Error(translate("create.handoff.mediaReadFailed"));
             blob = await response.blob();
         }
         assertActive();
-        if (!blob) throw new Error("历史媒体缺少可迁移的本地文件或稳定资源引用，本机原记录已保留");
+        if (!blob) throw new Error(translate("create.handoff.mediaUnavailable"));
         const kind = (blob.type || type).startsWith("video/") ? "video" : (blob.type || type).startsWith("audio/") ? "audio" : (blob.type || type).startsWith("image/") ? "image" : "file";
         // Original local keys make retries idempotent across page reloads; inline data uses a digest.
         const digest = key || Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer())), (n) => n.toString(16).padStart(2, "0")).join("");

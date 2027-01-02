@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
 	"strings"
 )
 
@@ -12,14 +13,14 @@ import (
 // 不修复就会在 validateCanonicalAgentHistory 以「缺少结果 / 没有对应的工具调用」判死整轮；
 // 新一轮又会继承同一份会话，之后每一轮都失败：
 //   - 同一步里排在前面的调用进入审批，运行时中止本轮（agent-runtime.mjs 的 session.abort()），
-//     后面的调用既没执行也没有结果；
+//     后面的调用在旧版中没有结果，Pi 1.6 起会补写 Operation aborted；
 //   - 取消、崩溃或远程运行时断线时停在半批调用中间；工具事务可能已经提交，运行时却没收到回执；
 //   - 补齐的「未执行」结果已经落库，真实结果随后才追加到历史末尾，同一调用出现两份结果；
 //   - 调用所在的 assistant 消息不在了，只剩结果。
 //
 // 修复规则：
-//   - 缺结果的调用优先补服务端已保存的真实回执（同一调用声明之后、同一工具名），
-//     否则补结构化的「未执行」结果；不能把已提交的媒体任务说成没执行，否则模型会重复生成。
+//   - 缺结果时优先补同一批声明下服务端已保存的真实回执。没有暂停证据时只提示核验，
+//     不能把可能已提交的媒体任务说成没执行，否则模型会重复生成。
 //   - 已有结果只是审批暂停或「未执行」占位、服务端又有真实回执时，换成真实回执。
 //   - 同一调用的重复结果只留一份，真实结果优先于占位。
 //   - 找不到调用的结果不再当工具结果发送，原文转成一条运行状态数据消息放在该批结果之后。
@@ -32,7 +33,9 @@ import (
 // 重发指引必须按对象区分：分镜等工具的 snapshotHash 是节点级的，同批第一个调用只改变
 // 它自己目标对象的快照——修改同一对象的剩余调用要用回执里的最新快照更新参数；修改其他
 // 对象的调用原快照仍然有效，照原参数重发即可，把回执快照填进去反而必然撞锁。
-const cloudAgentPiUnansweredCallText = `{"error":"该工具调用未被执行：同一步里排在前面的操作进入了用户审批（或本轮被中断），它从未运行。如仍需要它的结果，请重新调用；若它携带 snapshotHash 且与恢复提示回执修改的是同一对象，用回执里的最新 snapshotHash 更新参数；目标对象不同或没有回执时，按原参数重发；重发仍被快照拒绝就先重新读取目标对象再改。","errorClass":"approval_deferred","errorClassLabel":"审批暂停未执行","requiredAction":"resend"}`
+const cloudAgentPiUnansweredCallText = `{"error":"该工具调用未被执行：同一步里前面的操作暂停，后续调用未启动。仅在恢复后原任务仍有效且需要它的结果时重新调用。若它携带 snapshotHash 且与恢复提示回执修改的是同一对象，用回执里的最新 snapshotHash 更新参数；目标对象不同或没有回执时，按原参数重发；重发仍被快照拒绝就先重新读取目标对象再改。","errorClass":"approval_deferred","errorClassLabel":"审批暂停未执行","requiredAction":"resend"}`
+
+const cloudAgentPiUnknownResultText = `{"error":"没有收到工具执行回执，无法确认是否已提交。请核验原任务或目标状态，禁止直接重复提交。","errorClass":"result_unknown","requiredAction":"verify_external_state"}`
 
 // cloudAgentPiApprovalPauseText 是工具进入审批时交给运行时的占位结果。
 const cloudAgentPiApprovalPauseText = "操作正在等待用户审批。"
@@ -46,33 +49,55 @@ const (
 // repairRuntimeUnansweredCalls 修复运行时（Pi）消息里的配对问题；serverHistory 是服务端
 // 规范历史，用来找回已提交但运行时没收到的回执。
 func repairRuntimeUnansweredCalls(messages, serverHistory []map[string]any) []map[string]any {
-	return repairToolHistory(messages, runtimeToolHistory, cloudAgentServerToolReceipts(serverHistory))
+	return repairToolHistory(messages, runtimeToolHistory, toolHistoryReferences(serverHistory, canonicalToolHistory, false))
 }
 
 // repairCanonicalUnansweredCalls 是同一修复在服务端规范历史上的版本。
 // cloudAgentPiCanonicalForModelRequest 在服务端历史更长或运行时历史不可用时采用它。
 // Responses 的 function_call 条目不在这里修复，原样交给协议校验。
 func repairCanonicalUnansweredCalls(messages []map[string]any) []map[string]any {
+	return repairCanonicalUnansweredCallsWithRuntime(messages, nil)
+}
+
+// 服务端历史有额外页面观察或图片时，只从已修复的 Pi 历史接回确认未执行的后项。
+func repairCanonicalUnansweredCallsWithRuntime(messages, repairedRuntime []map[string]any) []map[string]any {
 	for _, message := range messages {
 		if stringField(message, "type") == "function_call" {
 			return messages
 		}
 	}
-	return repairToolHistory(messages, canonicalToolHistory, nil)
+	return repairToolHistory(messages, canonicalToolHistory, toolHistoryReferences(repairedRuntime, runtimeToolHistory, true))
 }
 
 type toolHistoryCall struct {
-	ID   string
-	Name string
+	ID, Name  string
+	arguments any
+	result    int
+	missing   bool
 }
 
-type toolHistoryReceipt struct {
-	Name string
-	Text string
+type toolHistoryReference struct {
+	calls   []toolHistoryCall
+	results map[string]string
 }
 
-func (r toolHistoryReceipt) matches(call toolHistoryCall) bool {
-	return r.Name == "" || call.Name == "" || r.Name == call.Name
+func (r toolHistoryReference) matches(calls []toolHistoryCall) bool {
+	if len(calls) != len(r.calls) {
+		return false
+	}
+	for i, call := range calls {
+		ref := r.calls[i]
+		if call.ID != ref.ID || call.Name == "" || call.Name != ref.Name {
+			return false
+		}
+		// Pi 保存参数对象，服务端保存模型原始 JSON 字符串；审批改动只影响执行参数。
+		left, _ := canonicalAgentJSONValue(call.arguments).(map[string]any)
+		right, _ := canonicalAgentJSONValue(ref.arguments).(map[string]any)
+		if left == nil || right == nil || !reflect.DeepEqual(left, right) {
+			return false
+		}
+	}
+	return true
 }
 
 // toolHistoryFormat 描述一种消息格式里调用和结果的读写方式。运行时与服务端历史
@@ -85,28 +110,26 @@ type toolHistoryFormat struct {
 	result      func(message map[string]any) (id string, isResult, valid bool)
 	withText    func(message map[string]any, text string) map[string]any
 	placeholder func(call toolHistoryCall) map[string]any
-	receipt     func(call toolHistoryCall, text string) map[string]any
 }
 
-func repairToolHistory(messages []map[string]any, format toolHistoryFormat, receipts map[string]toolHistoryReceipt) []map[string]any {
+func repairToolHistory(messages []map[string]any, format toolHistoryFormat, references []toolHistoryReference) []map[string]any {
 	out := make([]map[string]any, 0, len(messages)+1)
 	changed := false
+	var batches [][]toolHistoryCall
 	var batch []toolHistoryCall
-	open := map[string]toolHistoryCall{}
+	open := map[string]*toolHistoryCall{}
 	answered := map[string]int{}
 	var orphans []string
 	closeBatch := func() {
-		for _, call := range batch {
+		for i := range batch {
+			call := &batch[i]
 			if _, pending := open[call.ID]; !pending {
 				continue
 			}
 			delete(open, call.ID)
 			changed = true
-			if receipt, ok := receipts[call.ID]; ok && receipt.matches(call) {
-				out = append(out, format.receipt(call, receipt.Text))
-			} else {
-				out = append(out, format.placeholder(call))
-			}
+			call.result, call.missing = len(out), true
+			out = append(out, format.placeholder(*call))
 			answered[call.ID] = len(out) - 1
 		}
 		batch = nil
@@ -125,10 +148,7 @@ func repairToolHistory(messages []map[string]any, format toolHistoryFormat, rece
 			}
 			if call, pending := open[id]; pending {
 				delete(open, id)
-				if receipt, ok := receipts[id]; ok && receipt.matches(call) && cloudAgentToolResultIsPlaceholder(text) {
-					message = format.withText(message, receipt.Text)
-					changed = true
-				}
+				call.result = len(out)
 				out = append(out, message)
 				answered[id] = len(out) - 1
 				continue
@@ -152,54 +172,118 @@ func repairToolHistory(messages []map[string]any, format toolHistoryFormat, rece
 			}
 			message = kept
 		}
-		for _, call := range calls {
+		if len(calls) > 0 {
+			batches = append(batches, calls)
+		}
+		for i, call := range calls {
 			delete(answered, call.ID)
-			open[call.ID] = call
+			open[call.ID] = &calls[i]
 		}
 		batch = calls
 		out = append(out, message)
 	}
 	closeBatch()
+	// 压缩会移除历史前缀。按末尾工具批次对齐，避免不同步骤复用同一 ID 时串接回执。
+	for i, j := len(batches)-1, len(references)-1; i >= 0 && j >= 0; i, j = i-1, j-1 {
+		if references[j].reconcile(out, batches[i], format) {
+			changed = true
+		}
+	}
 	if !changed {
 		return messages
 	}
 	return out
 }
 
-// cloudAgentToolResultIsPlaceholder 识别不含执行事实的占位结果：审批暂停时交给运行时的
-// 占位，以及补齐的「未执行」结果。
-func cloudAgentToolResultIsPlaceholder(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	return trimmed == cloudAgentPiApprovalPauseText || trimmed == cloudAgentPiMediaBatchPauseText || trimmed == cloudAgentPiUnansweredCallText ||
-		strings.Contains(trimmed, `"errorClass":"`+cloudAgentToolErrorApprovalDeferred+`"`)
+func (r toolHistoryReference) reconcile(out []map[string]any, calls []toolHistoryCall, format toolHistoryFormat) bool {
+	changed, paused, pausedID := false, false, ""
+	for _, call := range calls {
+		message := out[call.result]
+		text := runtimeContentText(message["content"])
+		details, _ := message["details"].(map[string]any)
+		// 先记住原始暂停事实，再把暂停占位替换成真实回执。旧会话可能没有 details。
+		if cloudAgentToolPauseText(text) && (details == nil || details["paused"] == true) {
+			pausedID, paused = call.ID, details["paused"] == true
+		}
+		// 已执行的工具也可能返回同一错误。除真实回执外，只有同批内的暂停
+		// 与运行时“未进入 execute”两个标记同时成立才可覆盖它。
+		aborted := text == "Operation aborted" && message["isError"] == true
+		if !aborted && !cloudAgentToolResultIsPlaceholder(text) {
+			continue
+		}
+		replacement := r.results[call.ID]
+		legacySkipped := call.missing && pausedID != ""
+		sdkSkipped := aborted && paused && details["deferredByCallId"] == pausedID
+		if replacement == "" && (legacySkipped || sdkSkipped) {
+			replacement = cloudAgentPiUnansweredCallText
+		}
+		if replacement == "" || replacement == text {
+			continue
+		}
+		// 正常历史无需重新解析所有参数。在本批第一次替换前核对整批声明。
+		if !changed && !r.matches(calls) {
+			return false
+		}
+		out[call.result] = format.withText(message, replacement)
+		changed = true
+	}
+	return changed
 }
 
-// cloudAgentServerToolReceipts 收集服务端历史里已保存的真实工具回执。只认出现在其调用
-// 声明之后的结果；同一 ID 再次被声明时以最新一次为准，避免把别的轮次的回执接到这次调用上。
-func cloudAgentServerToolReceipts(history []map[string]any) map[string]toolHistoryReceipt {
-	receipts := map[string]toolHistoryReceipt{}
-	declared := map[string]string{}
+func cloudAgentToolPauseText(text string) bool {
+	return text == cloudAgentPiApprovalPauseText || text == cloudAgentPiProductionPauseText || text == cloudAgentPiMediaBatchPauseText ||
+		text == cloudAgentPiMediaPauseText || text == "等待浏览器页面回执"
+}
+
+// 只认最外层错误码，避免工具读到的正文中提及 approval_deferred 就被判为占位。
+func cloudAgentToolResultIsPlaceholder(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if cloudAgentToolPauseText(trimmed) || trimmed == cloudAgentPiUnansweredCallText || trimmed == cloudAgentPiUnknownResultText {
+		return true
+	}
+	if !strings.Contains(trimmed, cloudAgentToolErrorApprovalDeferred) {
+		return false
+	}
+	var result struct {
+		ErrorClass string `json:"errorClass"`
+	}
+	return json.Unmarshal([]byte(trimmed), &result) == nil && result.ErrorClass == cloudAgentToolErrorApprovalDeferred
+}
+
+// 每份回执只关联到它之前最近一次声明该 ID 的批次。反向投影到服务端时只取延期标记。
+func toolHistoryReferences(history []map[string]any, format toolHistoryFormat, deferredOnly bool) []toolHistoryReference {
+	var refs []toolHistoryReference
+	declared := map[string]int{}
 	for _, message := range history {
-		calls, _, _ := canonicalToolHistory.calls(message)
-		for _, call := range calls {
-			declared[call.ID] = call.Name
-			delete(receipts, call.ID)
+		calls, _, _ := format.calls(message)
+		if len(calls) > 0 {
+			for _, call := range calls {
+				declared[call.ID] = len(refs)
+			}
+			refs = append(refs, toolHistoryReference{calls: calls, results: map[string]string{}})
 		}
-		id, isResult, valid := canonicalToolHistory.result(message)
+		id, isResult, valid := format.result(message)
 		if !isResult || !valid {
 			continue
 		}
-		name, ok := declared[id]
+		index, ok := declared[id]
 		if !ok {
 			continue
 		}
 		text := runtimeContentText(message["content"])
-		if _, exists := receipts[id]; exists || strings.TrimSpace(text) == "" || cloudAgentToolResultIsPlaceholder(text) {
+		results := refs[index].results
+		if deferredOnly {
+			if text == cloudAgentPiUnansweredCallText {
+				results[id] = text
+			}
 			continue
 		}
-		receipts[id] = toolHistoryReceipt{Name: name, Text: text}
+		if _, exists := results[id]; exists || strings.TrimSpace(text) == "" || text == "Operation aborted" || cloudAgentToolResultIsPlaceholder(text) {
+			continue
+		}
+		results[id] = text
 	}
-	return receipts
+	return refs
 }
 
 func cloudAgentOrphanToolResultsMessage(results []string) map[string]any {
@@ -247,7 +331,7 @@ var runtimeToolHistory = toolHistoryFormat{
 				continue
 			}
 			seen[id] = true
-			calls = append(calls, toolHistoryCall{ID: id, Name: stringField(part, "name")})
+			calls = append(calls, toolHistoryCall{ID: id, Name: stringField(part, "name"), arguments: part["arguments"]})
 			kept = append(kept, value)
 		}
 		if !rewrite {
@@ -279,12 +363,9 @@ var runtimeToolHistory = toolHistoryFormat{
 			"role":       "toolResult",
 			"toolCallId": call.ID,
 			"toolName":   call.Name,
-			"content":    []interface{}{map[string]interface{}{"type": "text", "text": cloudAgentPiUnansweredCallText}},
+			"content":    []interface{}{map[string]interface{}{"type": "text", "text": cloudAgentPiUnknownResultText}},
 			"isError":    true,
 		}
-	},
-	receipt: func(call toolHistoryCall, text string) map[string]any {
-		return map[string]any{"role": "toolResult", "toolCallId": call.ID, "toolName": call.Name, "content": text, "isError": cloudAgentToolContentIsError(text)}
 	},
 }
 
@@ -305,7 +386,7 @@ var canonicalToolHistory = toolHistoryFormat{
 			}
 			seen[id] = true
 			function, _ := call["function"].(map[string]interface{})
-			calls = append(calls, toolHistoryCall{ID: id, Name: stringField(function, "name")})
+			calls = append(calls, toolHistoryCall{ID: id, Name: stringField(function, "name"), arguments: function["arguments"]})
 			kept = append(kept, call)
 		}
 		if !rewrite {
@@ -335,9 +416,6 @@ var canonicalToolHistory = toolHistoryFormat{
 		return copied
 	},
 	placeholder: func(call toolHistoryCall) map[string]any {
-		return map[string]any{"role": "tool", "tool_call_id": call.ID, "content": cloudAgentPiUnansweredCallText}
-	},
-	receipt: func(call toolHistoryCall, text string) map[string]any {
-		return map[string]any{"role": "tool", "tool_call_id": call.ID, "content": text}
+		return map[string]any{"role": "tool", "tool_call_id": call.ID, "content": cloudAgentPiUnknownResultText}
 	},
 }

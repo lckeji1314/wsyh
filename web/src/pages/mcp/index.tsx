@@ -1,5 +1,5 @@
 import { Alert, App, Button, Checkbox, Skeleton, Tabs } from "antd";
-import { ArrowRight, Check, Cloud, Copy, ExternalLink, MonitorSmartphone, Plug, RefreshCw, ShieldCheck, Terminal } from "lucide-react";
+import { ArrowRight, Check, Cloud, Copy, ExternalLink, MonitorSmartphone, RefreshCw, ShieldCheck } from "lucide-react";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -41,8 +41,6 @@ const STATUS_TONES: Record<string, MCPStatusTone> = {
     expired: "muted",
     cancelled: "muted",
 };
-
-const SUPPORTED_CLIENTS = ["Codex", "Claude Code", "Antigravity", "DeepSeek Harness"] as const;
 
 function errorText(error: unknown) {
     return error instanceof Error ? error.message : "请求未完成，请重试。";
@@ -524,19 +522,13 @@ function ConnectionChoices() {
     return (
         <div className="mcp-connection-choices" role="group" aria-label="接入方式">
             <div className="mcp-connection-choice" aria-current="true">
-                <Cloud aria-hidden className="size-4" />
-                <div>
-                    <strong>远程接入</strong>
-                    <p>让外部 AI 访问网站上的创作工具。无需安装连接器，按下方步骤操作。</p>
-                </div>
+                <Cloud aria-hidden className="size-3.5" />
+                <strong>远程接入</strong>
             </div>
-            <Link className="mcp-connection-choice" to="/mcp?tab=devices&guide=desktop">
-                <MonitorSmartphone aria-hidden className="size-4" />
-                <div>
-                    <strong>本机连接</strong>
-                    <p>安装创作连接器并配对电脑，可接入本机 AI 客户端，也可让网站调用剪映和 ComfyUI。</p>
-                </div>
-                <ArrowRight aria-hidden className="size-4" />
+            <Link className="mcp-connection-choice" to="/mcp?tab=devices&guide=desktop" title="安装创作连接器并配对电脑，接入本机 AI 客户端或调用剪映与 ComfyUI">
+                <MonitorSmartphone aria-hidden className="size-3.5" />
+                <strong>本机连接</strong>
+                <ArrowRight aria-hidden className="size-3.5" />
             </Link>
         </div>
     );
@@ -683,50 +675,30 @@ function MCPWorkspace({ userId }: { userId: string }) {
     return (
         <WorkspacePage className="studio-collection-page app-user-workspace mcp-workspace-page">
             <div className={tab === "devices" ? "mcp-devices-pane" : "mcp-access-pane"}>
-                <header className="mcp-hero-banner">
-                    <div className="mcp-hero-top">
-                        <div className="mcp-hero-title-group">
-                            <div className="mcp-hero-title-row">
-                                <span className="mcp-hero-icon" aria-hidden>
-                                    <Plug className="size-4.5" strokeWidth={1.9} />
-                                </span>
-                                <h1>MCP 接入</h1>
-                            </div>
-                            <p className="mcp-hero-description">{localEnabled ? "远程接入让外部 AI 使用网站功能，本机连接让网站使用你配对的电脑。两种连接分别授权。" : "让外部 AI 通过远程服务使用你授权的画布、技能和素材。"}</p>
-                        </div>
-                        {showRemoteSetup && (
-                            <div className="mcp-endpoint-box" aria-label="MCP 服务端点">
-                                <span className="mcp-endpoint-label">远程服务端点</span>
-                                <code className="mcp-endpoint-code" title={endpoint}>
-                                    {endpoint}
-                                </code>
-                                <Button type="text" size="small" aria-label="复制 MCP 服务端点" icon={endpointCopied ? <Check aria-hidden className="size-3.5" /> : <Copy aria-hidden className="size-3.5" />} onClick={() => void copyEndpoint()} />
-                            </div>
-                        )}
-                    </div>
-                    {showRemoteSetup && (
-                        <div className="mcp-hero-meta-bar">
-                            <div className="mcp-client-chips" aria-label="支持远程接入的客户端">
-                                <span className="mcp-client-chips-label">支持远程接入</span>
-                                {SUPPORTED_CLIENTS.map((client) => (
-                                    <span key={client} className="mcp-client-chip">
-                                        <Terminal aria-hidden className="size-3" />
-                                        {client}
-                                    </span>
-                                ))}
-                            </div>
-                            <span className="mcp-hero-safety-hint">
-                                <ShieldCheck aria-hidden className="size-3.5" />
-                                媒体生成与积分扣费须经本站独立审批
-                            </span>
-                        </div>
-                    )}
-                </header>
+                <h1 className="sr-only">MCP 接入</h1>
 
                 <Tabs
+                    className="mcp-console-tabs"
                     activeKey={tab}
                     onChange={(next) => openView(next === "approvals" ? (operationCount === 0 && workCount > 0 ? "works" : "operations") : next)}
                     destroyOnHidden
+                    tabBarExtraContent={
+                        showRemoteSetup ? (
+                            <div className="mcp-console-extra">
+                                <span className="mcp-hero-safety-hint">
+                                    <ShieldCheck aria-hidden className="size-3.5" />
+                                    独立计费审批
+                                </span>
+                                <div className="mcp-endpoint-box" aria-label="MCP 服务端点">
+                                    <span className="mcp-endpoint-label">Endpoint</span>
+                                    <code className="mcp-endpoint-code" title={endpoint}>
+                                        {endpoint}
+                                    </code>
+                                    <Button type="text" size="small" aria-label="复制 MCP 服务端点" icon={endpointCopied ? <Check aria-hidden className="size-3.5" /> : <Copy aria-hidden className="size-3.5" />} onClick={() => void copyEndpoint()} />
+                                </div>
+                            </div>
+                        ) : null
+                    }
                     items={[
                         {
                             key: "connect",
@@ -742,8 +714,7 @@ function MCPWorkspace({ userId }: { userId: string }) {
                                         <>
                                             {deviceCheck === "closed" && <Alert showIcon type="info" title="本地设备暂未开放" description="如需配对电脑，请联系管理员开启本地连接。你仍可使用下方的远程接入。" />}
                                             {deviceCheck === "error" && <Alert showIcon type="warning" title="暂时无法确认本地设备开放状态" description="请刷新页面重试，或使用下方的远程接入。" />}
-                                            {localEnabled && <ConnectionChoices />}
-                                            <QuickConnect userId={userId} />
+                                            <QuickConnect userId={userId} modeSwitcher={localEnabled ? <ConnectionChoices /> : undefined} />
                                         </>
                                     )}
                                 </div>

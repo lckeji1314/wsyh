@@ -1,0 +1,85 @@
+.ecs-translation-results {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    padding-block: var(--space-4);
+    border-top: 1px solid var(--user-border);
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    overflow-wrap: anywhere;
+}
+
+.ecs-translation-result-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.ecs-translation-result-source {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 210px;
+}
+
+.ecs-translation-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+}
+
+.ecs-translation-pair figure {
+    margin: 0;
+    min-width: 0;
+}
+
+.ecs-translation-pair figcaption {
+    margin-bottom: var(--space-1);
+}
+
+.ecs-translation-pair figure > div {
+    max-height: min(46dvh, 520px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--r-lg);
+    background: var(--user-surface-muted);
+}
+
+.ecs-translation-pair figure > div:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+.ecs-translation-pair .cached-resource-image-shell {
+    display: block;
+    height: auto;
+}
+
+.ecs-translation-pair img {
+    width: 100%;
+    height: auto;
+    display: block;
+}
+
+.ecs-translation-results small,
+.ecs-translation-pair figcaption {
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+
+.ecs-translation-results [role="alert"] {
+    color: var(--status-error);
+}
+
+.ecs-translation-results summary {
+    cursor: pointer;
+}
+
+.ecs-translation-results ol {
+    list-style: decimal;
+    padding-inline-start: var(--space-6);
+    max-height: 24dvh;
+    overflow: auto;
+    line-height: 1.7;
+    white-space: pre-wrap;
+}

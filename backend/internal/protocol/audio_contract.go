@@ -8,11 +8,33 @@ import (
 // AudioCapabilityConfig describes inputs and delivered output independently of
 // the upstream endpoint name. Provider fields remain in providerOptions.
 type AudioCapabilityConfig struct {
-	Output           string                          `json:"output"`
-	PromptRequired   *bool                           `json:"promptRequired,omitempty"`
-	References       AudioReferenceConfig            `json:"references"`
-	ReferenceByModel map[string]AudioReferenceConfig `json:"referenceByModel,omitempty"`
-	Parameters       []AudioParameter                `json:"parameters,omitempty"`
+	RequiredOptions      []string                        `json:"requiredOptions,omitempty"`
+	InstructionsMaxChars int                             `json:"instructionsMaxChars,omitempty"`
+	LyricsMaxChars       int                             `json:"lyricsMaxChars,omitempty"`
+	Operations           []string                        `json:"operations,omitempty"`
+	DefaultOperation     string                          `json:"defaultOperation,omitempty"`
+	PromptMaxChars       int                             `json:"promptMaxChars,omitempty"`
+	PromptLengthUnit     string                          `json:"promptLengthUnit,omitempty"`
+	Inputs               map[string]InputConstraint      `json:"inputs,omitempty"`
+	Options              map[string]OptionConstraint     `json:"options,omitempty"`
+	Defaults             map[string]any                  `json:"defaults,omitempty"`
+	Output               string                          `json:"output"`
+	PromptRequired       *bool                           `json:"promptRequired,omitempty"`
+	References           AudioReferenceConfig            `json:"references"`
+	ReferenceByModel     map[string]AudioReferenceConfig `json:"referenceByModel,omitempty"`
+	Parameters           []AudioParameter                `json:"parameters,omitempty"`
+}
+
+type InputConstraint struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
+}
+
+type OptionConstraint struct {
+	Values []any    `json:"values,omitempty"`
+	Min    *float64 `json:"min,omitempty"`
+	Max    *float64 `json:"max,omitempty"`
+	Step   *float64 `json:"step,omitempty"`
 }
 
 type AudioReferenceConfig struct {

@@ -4,7 +4,7 @@ import { withSkillLibraryAccess } from "./skills";
 
 export type SkillChainStep = {
     skillId: string;
-    versionId: string;
+    readRef: string;
     path?: string;
     model: string;
     instruction?: string;

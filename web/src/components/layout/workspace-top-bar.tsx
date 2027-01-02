@@ -1,71 +1,54 @@
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
-import { currentLocale } from "@/i18n";
 
 import { SystemAnnouncementCenter } from "@/components/layout/system-announcement-center";
 import { preloadWorkspaceWalletModal } from "@/components/layout/app-top-nav";
 import { WorkspaceAccountMenu } from "@/components/layout/workspace-account-menu";
 import { WorkspaceTopBarExtensionSlot } from "@/components/layout/workspace-top-bar-extension";
 import { LanguageMenu } from "@/components/layout/language-menu";
+import { useWorkspaceCredits } from "@/components/layout/workspace-sidebar-checkin";
 import { CreditStar } from "@/components/ui/credit-star";
 import { useUserStore } from "@/stores/use-user-store";
-import { useWalletBalance } from "@/hooks/use-wallet-balance";
-import { useSpaceCreditOverview } from "@/hooks/use-space-credit-overview";
 import { openWorkspaceWallet } from "@/lib/workspace-wallet";
-import { teamIdFromPath } from "@/lib/team-query-keys";
 
-export function WorkspaceTopBar({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onToggleSidebar: () => void }) {
-    const { t } = useTranslation();
-    const user = useUserStore((state) => state.user);
-    const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
-    const { pathname } = useLocation();
-    const teamId = teamIdFromPath(pathname);
-    const { availableMicrocredits } = useWalletBalance(user?.id, creditsEnabled && !teamId);
-    const overview = useSpaceCreditOverview();
-    const data = overview.isError ? undefined : overview.data;
-    const scopedCredit = data?.spaces.find((space) => space.teamId === teamId);
-    const spaceTitle = teamId ? "本空间积分" : "个人积分";
-    const microcredits = teamId ? scopedCredit?.availableMicrocredits : availableMicrocredits;
-    const balance = microcredits == null ? "—" : (microcredits / 1_000_000).toLocaleString(currentLocale(), { maximumFractionDigits: 2 });
-    const exactBalance = microcredits == null ? "—" : (microcredits / 1_000_000).toLocaleString(currentLocale(), { maximumFractionDigits: 6 });
-    const creditLabel = `${spaceTitle} ${exactBalance}，${teamId ? "查看团队积分" : "打开积分中心"}`;
-    const secondaryActions = (
-        <div className="app-workspace-secondary-actions">
-            <LanguageMenu />
-            {user ? <SystemAnnouncementCenter userId={user.id} className="app-workspace-topbar-icon-button" autoOpen /> : null}
-        </div>
-    );
+function MobileWalletBalance() {
+    const { teamId, balance, creditLabel } = useWorkspaceCredits();
+    const preload = () => {
+        if (!teamId) void preloadWorkspaceWalletModal();
+    };
 
     return (
+        <button type="button" className="app-workspace-topbar-credit-pill" aria-haspopup={teamId ? undefined : "dialog"} aria-label={creditLabel} title={creditLabel} onPointerEnter={preload} onFocus={preload} onClick={() => openWorkspaceWallet()}>
+            <CreditStar className="app-workspace-credit-icon" />
+            <strong>{balance}</strong>
+        </button>
+    );
+}
+
+function MobileWorkspaceActions() {
+    const user = useUserStore((state) => state.user);
+    const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
+    return (
+        <div className="app-workspace-topbar-actions">
+            {user && creditsEnabled ? <MobileWalletBalance /> : null}
+            {user ? <SystemAnnouncementCenter key={user.id} userId={user.id} className="app-workspace-topbar-icon-button" autoOpen /> : <LanguageMenu />}
+            <WorkspaceAccountMenu />
+        </div>
+    );
+}
+
+export function WorkspaceTopBar({ mobileViewport, sidebarOpen, onToggleSidebar }: { mobileViewport: boolean; sidebarOpen: boolean; onToggleSidebar: () => void }) {
+    const { t } = useTranslation();
+    // 扩展槽是对话工具栏的 Portal 挂载点。桌面由 CSS 隐藏空顶栏，保留挂载点以便进入对话时立即显示。
+    return (
         <header className="app-workspace-topbar">
-            <button type="button" className="app-workspace-mobile-menu app-workspace-topbar-icon-button" aria-expanded={sidebarOpen} aria-label={sidebarOpen ? t("shell.collapseSidebar") : t("shell.expandSidebar")} onClick={onToggleSidebar}>
-                {sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
-            </button>
+            {mobileViewport && (
+                <button type="button" className="app-workspace-mobile-menu app-workspace-topbar-icon-button" aria-expanded={sidebarOpen} aria-label={sidebarOpen ? t("shell.collapseSidebar") : t("shell.expandSidebar")} onClick={onToggleSidebar}>
+                    {sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
+                </button>
+            )}
             <WorkspaceTopBarExtensionSlot />
-            <div className="app-workspace-topbar-actions">
-                {creditsEnabled && user ? (
-                    <button
-                        type="button"
-                        className="app-workspace-topbar-credit-pill"
-                        aria-haspopup={teamId ? undefined : "dialog"}
-                        aria-label={creditLabel}
-                        title={creditLabel}
-                        onPointerEnter={() => {
-                            if (!teamId) void preloadWorkspaceWalletModal();
-                        }}
-                        onFocus={() => {
-                            if (!teamId) void preloadWorkspaceWalletModal();
-                        }}
-                        onClick={() => openWorkspaceWallet()}
-                    >
-                        <CreditStar className="app-workspace-credit-icon" />
-                        <strong>{balance}</strong>
-                    </button>
-                ) : null}
-                {secondaryActions}
-                <WorkspaceAccountMenu />
-            </div>
+            {mobileViewport && <MobileWorkspaceActions />}
         </header>
     );
 }

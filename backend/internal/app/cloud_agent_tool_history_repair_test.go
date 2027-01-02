@@ -144,8 +144,68 @@ func TestRepairRuntimeHistoryIgnoresReceiptFromOtherTool(t *testing.T) {
 		{"role": "tool", "tool_call_id": "call_0", "content": `{"nodes":[]}`},
 	}
 	repaired := repairRuntimeUnansweredCalls(messages, server)
-	if !strings.Contains(runtimeContentText(repaired[1]["content"]), cloudAgentToolErrorApprovalDeferred) {
+	if runtimeContentText(repaired[1]["content"]) != cloudAgentPiUnknownResultText {
 		t.Fatalf("receipt from another tool was attached: %#v", repaired[1])
+	}
+}
+
+func TestRepairRuntimeHistoryBindsReceiptToBatch(t *testing.T) {
+	const first = `{"taskSubmitted":true,"taskId":"old"}`
+	const latest = `{"taskSubmitted":true,"taskId":"new"}`
+	declaration := map[string]any{"role": "assistant", "content": []any{runtimeToolCallPart("media", "generate_media")}}
+	paused := map[string]any{"role": "toolResult", "toolCallId": "media", "content": cloudAgentPiApprovalPauseText, "isError": true}
+	messages := []map[string]any{declaration, paused, {"role": "user", "content": "新的请求"}, declaration, paused}
+	server := []map[string]any{
+		canonicalCallMessage("media"), {"role": "tool", "tool_call_id": "media", "content": first},
+		canonicalCallMessage("media"), {"role": "tool", "tool_call_id": "media", "content": latest},
+	}
+	got := repairRuntimeUnansweredCalls(messages, server)
+	if runtimeContentText(got[1]["content"]) != first || runtimeContentText(got[4]["content"]) != latest {
+		t.Fatalf("reused call id crossed batches: %#v", got)
+	}
+	got = repairRuntimeUnansweredCalls(messages[3:], server)
+	if runtimeContentText(got[1]["content"]) != latest {
+		t.Fatalf("compacted transcript lost current receipt: %#v", got)
+	}
+}
+
+func TestRepairRuntimeHistoryMatchesOriginalArguments(t *testing.T) {
+	const real = `{"taskSubmitted":true,"taskId":"paid","details":{"errorClass":"approval_deferred"}}`
+	call := runtimeToolCallPart("media", "generate_media")
+	call["arguments"] = map[string]any{"nodeId": "video", "settings": map[string]any{"size": "HD"}}
+	messages := []map[string]any{{"role": "assistant", "content": []any{call}}}
+	server := []map[string]any{
+		{"role": "assistant", "tool_calls": []any{map[string]any{"id": "media", "function": map[string]any{
+			"name": "generate_media", "arguments": `{ "settings": { "size": "HD" }, "nodeId": "video" }`,
+		}}}},
+		{"role": "tool", "tool_call_id": "media", "content": real},
+	}
+	repaired := repairRuntimeUnansweredCalls(messages, server)
+	if runtimeContentText(repaired[1]["content"]) != real {
+		t.Fatalf("argument order or nested errorClass hid the real receipt: %#v", repaired)
+	}
+}
+
+func TestRepairCanonicalHistoryPreservesProvenDeferredOnly(t *testing.T) {
+	const paid = `{"taskSubmitted":true,"taskId":"paid"}`
+	messages := []map[string]any{
+		{"role": "assistant", "content": []any{runtimeToolCallPart("a", "generate_media"), runtimeToolCallPart("b", "generate_media")}},
+		{"role": "toolResult", "toolCallId": "a", "content": cloudAgentPiApprovalPauseText, "details": map[string]any{"paused": true}},
+		{"role": "toolResult", "toolCallId": "b", "isError": true, "content": "Operation aborted", "details": map[string]any{"deferredByCallId": "a"}},
+	}
+	server := []map[string]any{
+		canonicalCallMessage("a", "b"), {"role": "tool", "tool_call_id": "a", "content": paid},
+		{"role": "user", "content": "页面观察"}, {"role": "user", "content": "图片观察"},
+	}
+	pi := repairRuntimeUnansweredCalls(messages, server)
+	got := repairCanonicalUnansweredCallsWithRuntime(server, pi)
+	if len(got) != 5 || got[1]["content"] != paid || got[2]["content"] != cloudAgentPiUnansweredCallText || got[4]["content"] != "图片观察" {
+		t.Fatalf("longer server transcript lost execution evidence: %#v", got)
+	}
+	late := append(server, map[string]any{"role": "tool", "tool_call_id": "b", "content": "actual"})
+	got = repairCanonicalUnansweredCallsWithRuntime(late, pi)
+	if got[2]["content"] != "actual" {
+		t.Fatalf("deferred marker replaced late receipt: %#v", got)
 	}
 }
 

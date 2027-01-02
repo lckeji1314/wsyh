@@ -628,7 +628,7 @@ func (s *Service) backfillDramaSegmentTail(userID string, segment model.DramaSeg
 	var fields map[string]any
 	if resource == nil || err != nil {
 		fields = map[string]any{"video_status": model.DramaMediaFailed, "video_error": "采用的视频已不存在，请重新采用或重新生成本段"}
-	} else if facts, inspectErr := s.inspectDramaVideo(userID, resource, segment.VideoContentDurationMs); inspectErr != nil {
+	} else if facts, inspectErr := s.inspectDramaVideoForSegment(userID, resource, segment.VideoContentDurationMs, &segment); inspectErr != nil {
 		fields = map[string]any{"video_status": model.DramaMediaFailed, "video_error": truncateRunes("采用的视频处理失败："+inspectErr.Error(), 500)}
 	} else {
 		seconds := segment.VideoSeconds
@@ -674,14 +674,24 @@ func (s *Service) dramaBudgetExhausted(production *model.DramaProduction) (bool,
 	return spent >= production.BudgetMicrocredits, nil
 }
 
-// ensureDramaCanvasBudget 在画布任务创建时检查关联作品的预算；未关联短剧或不限预算时放行。
-func (s *Service) ensureDramaCanvasBudget(projectID string) error {
-	production, err := s.repo.DramaProduction(projectID)
+// 不能依靠可编辑的项目类型判断预算归属，按实际制作记录校验。
+func (s *Service) checkTaskDramaBudget(project *model.Project, task *model.Task) error {
+	production, err := s.repo.DramaProduction(project.ID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if task != nil && task.DramaBillingProjectID != nil {
+			empty := ""
+			task.DramaBillingProjectID = &empty
+		}
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if production.UserID != project.UserID {
+		return NotFound("短剧作品不存在")
+	}
+	if task != nil {
+		task.DramaBillingProjectID = &production.ProjectID
 	}
 	exhausted, err := s.dramaBudgetExhausted(production)
 	if err != nil {

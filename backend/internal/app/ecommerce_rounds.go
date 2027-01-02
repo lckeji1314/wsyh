@@ -103,7 +103,7 @@ func (s *Service) bindEcommerceReusedImages(project *model.EcommerceProject, dra
 	if len(pending) == 0 {
 		return nil
 	}
-	bind := func(candidates []model.EcommercePlanTask, rawDraft string) {
+	bind := func(candidates []model.EcommercePlanTask, rawDraft string) error {
 		for _, original := range candidates {
 			target := pending[original.TaskID]
 			if target == nil {
@@ -117,15 +117,39 @@ func (s *Service) bindEcommerceReusedImages(project *model.EcommerceProject, dra
 			if json.Unmarshal(source, &saved) != nil || !sameEcommerceProductForReuse(draft, saved) {
 				continue
 			}
+			// Ordinary reuse cannot turn a SKU-specific result into a generic
+			// image, or relabel existing marketing copy as a different language.
+			if target.SkuID != "" || original.SkuID != "" || target.Language != original.Language {
+				continue
+			}
+			if draft.Language != "" && draft.Language != original.Language {
+				if original.Language == "" || !saved.NoText || strings.TrimSpace(original.Copy) != "" || strings.TrimSpace(target.Copy) != "" {
+					return BadAuthRequest("不能跨语言复用带字作品，请选择本语言版本或无字原图")
+				}
+				rows, err := s.repo.EcommerceActiveDeliveryRows(project.UserID, []string{original.TaskID})
+				if err != nil {
+					return err
+				}
+				if len(rows) > 0 {
+					return BadAuthRequest("原作品已有文字排版，请按目标语言重新排版")
+				}
+			}
+			target.Copy = original.Copy
+			target.LayoutMode = original.LayoutMode
 			target.SourceDraft, target.ProductReferenceIDs = source, original.ProductReferenceIDs
 			target.ReferenceScreen = original.ReferenceScreen
 			target.LayoutReferenceID = original.LayoutReferenceID
 			delete(pending, original.TaskID)
 		}
+		return nil
 	}
-	bind(previous.PreviousImages, project.DraftJSON)
+	if err := bind(previous.PreviousImages, project.DraftJSON); err != nil {
+		return err
+	}
 	if advancing {
-		bind(previous.Images, project.DraftJSON)
+		if err := bind(previous.Images, project.DraftJSON); err != nil {
+			return err
+		}
 	}
 	before := 0
 	for len(pending) > 0 {
@@ -136,7 +160,9 @@ func (s *Service) bindEcommerceReusedImages(project *model.EcommerceProject, dra
 		for _, round := range rounds {
 			var plan model.EcommercePlan
 			if json.Unmarshal([]byte(round.PlanJSON), &plan) == nil {
-				bind(plan.Images, round.DraftJSON)
+				if err := bind(plan.Images, round.DraftJSON); err != nil {
+					return err
+				}
 			}
 			if len(pending) == 0 {
 				return nil
@@ -283,6 +309,12 @@ func (s *Service) UpdateEcommerceRoundImage(userID, projectID, roundID, imageID 
 					return nil, err
 				}
 				if err := validateEcommerceProductSelections(source, image); err != nil {
+					return nil, err
+				}
+				// Historical edits follow the same identity and version protection as current slots.
+				historical := &model.EcommerceProject{ID: projectID, UserID: userID, ActiveRoundID: round.ID, PlanJSON: round.PlanJSON, DraftJSON: round.DraftJSON}
+				update := &SaveEcommerceProjectRequest{Draft: source, Plan: &model.EcommercePlan{Images: []model.EcommercePlanTask{image}}}
+				if err := s.validateEcommerceBoundImageIdentity(historical, update); err != nil {
 					return nil, err
 				}
 				versionPlan.Images[i] = image

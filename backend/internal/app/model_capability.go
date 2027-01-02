@@ -71,10 +71,16 @@ type ImageLayeringCapabilityConfig struct {
 }
 
 type ImageReferenceConfig struct {
-	PromptMaxChars int   `json:"promptMaxChars"`
-	MaxImages      int   `json:"maxImages"`
-	MaxImageBytes  int64 `json:"maxImageBytes"`
-	MaskSupported  bool  `json:"maskSupported"`
+	PromptMaxChars      int     `json:"promptMaxChars"`
+	MaxImages           int     `json:"maxImages"`
+	MaxImageBytes       int64   `json:"maxImageBytes"`
+	MinImageWidth       int     `json:"minImageWidth,omitempty"`
+	MinImageHeight      int     `json:"minImageHeight,omitempty"`
+	MaxImageWidth       int     `json:"maxImageWidth,omitempty"`
+	MaxImageHeight      int     `json:"maxImageHeight,omitempty"`
+	MinImageAspectRatio float64 `json:"minImageAspectRatio,omitempty"`
+	MaxImageAspectRatio float64 `json:"maxImageAspectRatio,omitempty"`
+	MaskSupported       bool    `json:"maskSupported"`
 }
 
 type ImageSizeConfig struct {
@@ -116,6 +122,7 @@ type VideoCapabilityConfig struct {
 	providerModel      string
 	referenceContract  *protocolcontract.VideoReferenceContract
 	attachmentsOnly    bool
+	Combinations       []VideoCombination                         `json:"combinations,omitempty"`
 	References         VideoReferenceConfig                       `json:"references"`
 	Duration           VideoDurationConfig                        `json:"duration"`
 	DurationSupported  *bool                                      `json:"durationSupported,omitempty"`
@@ -181,16 +188,22 @@ type VideoScreenSpecConfig struct {
 }
 
 type VideoReferenceConfig struct {
-	PromptMaxChars        int   `json:"promptMaxChars"`
-	MinImages             int   `json:"minImages"`
-	MaxImages             int   `json:"maxImages"`
-	MaxImageBytes         int64 `json:"maxImageBytes"`
-	MaxVideos             int   `json:"maxVideos"`
-	MaxVideoBytes         int64 `json:"maxVideoBytes"`
-	MaxTotalVideoDuration *int  `json:"maxTotalVideoDurationSeconds,omitempty"`
-	MaxAudios             int   `json:"maxAudios"`
-	MaxAudioBytes         int64 `json:"maxAudioBytes"`
-	MaxTotalAudioDuration *int  `json:"maxTotalAudioDurationSeconds,omitempty"`
+	PromptMaxChars        int     `json:"promptMaxChars"`
+	MinImages             int     `json:"minImages"`
+	MaxImages             int     `json:"maxImages"`
+	MaxImageBytes         int64   `json:"maxImageBytes"`
+	MinImageWidth         int     `json:"minImageWidth,omitempty"`
+	MinImageHeight        int     `json:"minImageHeight,omitempty"`
+	MaxImageWidth         int     `json:"maxImageWidth,omitempty"`
+	MaxImageHeight        int     `json:"maxImageHeight,omitempty"`
+	MinImageAspectRatio   float64 `json:"minImageAspectRatio,omitempty"`
+	MaxImageAspectRatio   float64 `json:"maxImageAspectRatio,omitempty"`
+	MaxVideos             int     `json:"maxVideos"`
+	MaxVideoBytes         int64   `json:"maxVideoBytes"`
+	MaxTotalVideoDuration *int    `json:"maxTotalVideoDurationSeconds,omitempty"`
+	MaxAudios             int     `json:"maxAudios"`
+	MaxAudioBytes         int64   `json:"maxAudioBytes"`
+	MaxTotalAudioDuration *int    `json:"maxTotalAudioDurationSeconds,omitempty"`
 }
 
 // DefaultVideoPromptMaxChars 是普通视频模型提示词字符数的默认上限。
@@ -288,6 +301,11 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 		}
 	}
 	if capability == "audio" {
+		if input != nil && input.Audio != nil {
+			if err := validateAudioCapabilityConfig(input.Audio); err != nil {
+				return nil, err
+			}
+		}
 		if registry != nil {
 			if adapter, ok := registry.Resolve(protocol); ok && adapter.Metadata().Audio != nil {
 				audio := adapter.Metadata().Audio.ForModel(modelName)
@@ -604,11 +622,26 @@ func CapabilitySpecFromModelCapabilityConfig(config *ModelCapabilityConfig, capa
 	// 未声明音频合同的旧协议沿用原路由；新协议按真实输入能力投影。
 	if capability == "audio" {
 		if config != nil && config.Audio != nil {
-			spec.Audio = config.Audio
+			if config.Audio.Output != "" {
+				spec.Audio = config.Audio
+			}
 			r := config.Audio.References
 			addInputConstraint(spec.Inputs, "audio", r.MinAudios, r.MaxAudios)
 			addInputConstraint(spec.Inputs, "image", 0, r.MaxImages)
 			addInputConstraint(spec.Inputs, "video", 0, r.MaxVideos)
+			audio := config.Audio
+			spec.PromptMaxChars = audio.PromptMaxChars
+			spec.PromptLengthUnit = audio.PromptLengthUnit
+			spec.RequiredOptions = append([]string(nil), audio.RequiredOptions...)
+			spec.InstructionsMaxChars = audio.InstructionsMaxChars
+			spec.LyricsMaxChars = audio.LyricsMaxChars
+			spec.Operations = append([]string(nil), audio.Operations...)
+			for name, constraint := range audio.Inputs {
+				spec.Inputs[name] = constraint
+			}
+			for name, constraint := range audio.Options {
+				spec.Options[name] = constraint
+			}
 		}
 		return spec, nil
 	}
@@ -677,6 +710,10 @@ func CapabilitySpecFromModelCapabilityConfig(config *ModelCapabilityConfig, capa
 		}
 		video := config.Video
 		spec.Operations = append([]string(nil), video.Operations...)
+		if len(video.Combinations) > 0 {
+			spec.Combinations = append([]VideoCombination(nil), video.Combinations...)
+			spec.DefaultVideoResolution = video.DefaultResolution
+		}
 		addInputConstraint(spec.Inputs, "image", video.References.MinImages, video.References.MaxImages)
 		addInputConstraint(spec.Inputs, "video", 0, video.References.MaxVideos)
 		addInputConstraint(spec.Inputs, "audio", 0, video.References.MaxAudios)

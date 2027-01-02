@@ -192,7 +192,7 @@ const responseChannels: Record<string, keyof TextState> = {
     "response.reasoning_summary_text": "reasoning",
 };
 
-export function consumeResponseStreamText(state: ResponseStreamState, chunk: string, onDelta?: TextSink, onReasoning?: TextSink, flush = false) {
+export function consumeResponseStreamText(state: ResponseStreamState, chunk: string, onDelta?: TextSink, onReasoning?: TextSink, flush = false, onToolArgumentsDelta?: TextSink) {
     consumeJsonEvents(
         state,
         chunk,
@@ -201,6 +201,17 @@ export function consumeResponseStreamText(state: ResponseStreamState, chunk: str
             const failure = responseErrorMessage(event);
             if (failure) state.error = failure;
             const type = text(event.type);
+            if (onToolArgumentsDelta && (type === "response.function_call_arguments.delta" || type === "response.function_call_arguments.done")) {
+                const index = typeof event.output_index === "number" ? event.output_index : 0;
+                const preview = (state.toolPreview ??= { index, arguments: "" });
+                if (index === preview.index) {
+                    const next = type.endsWith(".done") ? text(event.arguments) : preview.arguments + text(event.delta);
+                    if (next && next !== preview.arguments) {
+                        preview.arguments = next;
+                        onToolArgumentsDelta(next);
+                    }
+                }
+            }
             const separator = type.lastIndexOf(".");
             const field = Object.hasOwn(responseChannels, type.slice(0, separator)) ? responseChannels[type.slice(0, separator)] : undefined;
             const action = type.slice(separator + 1);
@@ -215,7 +226,7 @@ export function consumeResponseStreamText(state: ResponseStreamState, chunk: str
     );
 }
 
-export function consumeChatCompletionStreamText(state: ChatCompletionStreamState, chunk: string, onDelta?: TextSink, onReasoning?: TextSink, flush = false) {
+export function consumeChatCompletionStreamText(state: ChatCompletionStreamState, chunk: string, onDelta?: TextSink, onReasoning?: TextSink, flush = false, onToolArgumentsDelta?: TextSink) {
     consumeJsonEvents(
         state,
         chunk,
@@ -235,11 +246,14 @@ export function consumeChatCompletionStreamText(state: ChatCompletionStreamState
                 const index = typeof call.index === "number" ? call.index : fallback;
                 const previous = state.toolCalls.get(index);
                 const fn = record(call.function);
+                const fragment = text(fn.arguments);
+                const args = (previous?.arguments || "") + fragment;
                 state.toolCalls.set(index, {
                     id: text(call.id) || previous?.id || "",
                     name: text(fn.name) || previous?.name || "",
-                    arguments: (previous?.arguments || "") + text(fn.arguments),
+                    arguments: args,
                 });
+                if (index === 0 && fragment) onToolArgumentsDelta?.(args);
             }
         },
         flush,

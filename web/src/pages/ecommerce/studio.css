@@ -114,7 +114,7 @@
     width: 30px;
     height: 30px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-md);
     background: transparent;
     color: var(--user-ink-muted);
     cursor: pointer;
@@ -395,7 +395,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     min-height: 48px;
     padding: 10px 16px;
     border: 1px solid var(--user-border);
-    border-radius: 12px;
+    border-radius: var(--r-md);
     background: var(--user-surface-muted);
     color: var(--user-ink);
     cursor: pointer;
@@ -424,7 +424,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     min-height: 48px;
     padding: 10px 14px;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--r-md);
     background: transparent;
     color: var(--user-ink);
     cursor: pointer;
@@ -450,7 +450,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     min-height: 38px;
     padding: 8px 12px;
     border: 1px solid var(--user-border);
-    border-radius: 9px;
+    border-radius: var(--r-md);
     background: var(--user-surface-muted);
     color: var(--user-ink);
 }
@@ -650,7 +650,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     width: 100%;
     padding: 9px 10px;
     border: 1px solid transparent;
-    border-radius: 9px;
+    border-radius: var(--r-md);
     background: transparent;
     color: var(--user-ink);
     cursor: pointer;
@@ -752,7 +752,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     min-height: 54px;
     padding: 9px;
     border: 1px solid var(--user-border);
-    border-radius: 9px;
+    border-radius: var(--r-md);
     background: var(--user-surface-muted);
     color: var(--user-ink);
     cursor: pointer;
@@ -1289,7 +1289,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     min-height: 39px;
     gap: 9px;
     padding: 7px 10px;
-    border-radius: 9px;
+    border-radius: var(--r-md);
 }
 .commerce-language-trigger strong,
 .commerce-language-options button strong {
@@ -1607,7 +1607,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     width: 24px;
     height: 24px;
     border: 1px solid var(--user-border);
-    border-radius: 50%;
+    border-radius: 6px;
     background: var(--user-surface);
     color: var(--user-ink);
 }
@@ -1718,7 +1718,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     min-height: 38px;
     padding: 8px 10px;
     border: 0;
-    border-radius: 9px;
+    border-radius: var(--r-md);
     background: transparent;
     color: var(--user-ink-muted);
     cursor: pointer;
@@ -1770,7 +1770,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     min-height: 32px;
     padding: 6px 9px;
     border: 1px solid var(--user-border);
-    border-radius: 9px;
+    border-radius: var(--r-md);
     background: var(--user-surface-muted);
     color: var(--user-ink);
     cursor: pointer;
@@ -1865,7 +1865,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     height: 19px;
     padding: 0;
     border: 1px solid var(--user-border);
-    border-radius: 50%;
+    border-radius: 6px;
     background: var(--user-surface);
     color: var(--user-ink);
     cursor: pointer;
@@ -1969,7 +1969,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     height: 48px;
     padding: 6px;
     border: 1px solid color-mix(in srgb, var(--user-accent) 45%, var(--user-border));
-    border-radius: 15px;
+    border-radius: var(--r-md);
     background: color-mix(in srgb, var(--user-surface) 88%, transparent);
     color: var(--user-ink);
     box-shadow:
@@ -2424,7 +2424,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     height: 17px;
     padding: 0;
     border: 0;
-    border-radius: 50%;
+    border-radius: 6px;
     background: var(--user-surface);
     color: var(--user-ink);
     cursor: pointer;
@@ -2476,7 +2476,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     min-height: 54px;
     padding: 9px 8px;
     border: 1px solid color-mix(in srgb, var(--user-ink) 13%, var(--user-border));
-    border-radius: 12px;
+    border-radius: var(--r-md);
     background: color-mix(in srgb, var(--user-ink) 5%, var(--user-surface));
     color: var(--user-ink-muted);
     font-size: 12px;
@@ -2546,7 +2546,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
 .commerce-material-categories button {
     min-height: 37px;
     padding: 7px 13px;
-    border-radius: 9px;
+    border-radius: var(--r-md);
     transition:
         background 0.22s ease,
         color 0.22s ease,
@@ -2766,7 +2766,7 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
 }
 .commerce-request-message > small {
     padding: 2px 8px;
-    border-radius: 999px;
+    border-radius: 6px;
     background: var(--user-surface-muted);
 }
 .commerce-assistant-intro {
@@ -2819,12 +2819,12 @@ html:not(.dark) .commerce-platform-logo[data-monochrome="true"] {
     overflow-wrap: anywhere;
 }
 
-:root:not([data-skin="longying-ink"]) .commerce-direction-message .flylep-direction-card {
+:root .app-user-workspace .commerce-direction-message .flylep-direction-card {
     border-color: color-mix(in srgb, var(--user-border) 72%, transparent);
     box-shadow: none;
 }
-:root:not([data-skin="longying-ink"]) .commerce-direction-message .flylep-direction-card:hover,
-:root:not([data-skin="longying-ink"]) .commerce-direction-message .flylep-direction-card.is-chosen {
+:root .app-user-workspace .commerce-direction-message .flylep-direction-card:hover,
+:root .app-user-workspace .commerce-direction-message .flylep-direction-card.is-chosen {
     background: color-mix(in srgb, var(--user-surface-muted) 78%, transparent);
-    border-color: color-mix(in srgb, #6366f1 34%, var(--user-border));
+    border-color: var(--user-border-strong);
 }

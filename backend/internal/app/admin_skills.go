@@ -6,11 +6,15 @@ import (
 )
 
 type (
-	AdminSkillListRequest       = skills.AdminSkillListRequest
-	AdminSkillItem              = skills.AdminSkillItem
-	AdminSkillList              = skills.AdminSkillList
-	AdminSkillInfoRequest       = skills.AdminSkillInfoRequest
-	AdminSkillPackageEditResult = skills.AdminSkillPackageEditResult
+	AdminSkillListRequest         = skills.AdminSkillListRequest
+	AdminSkillItem                = skills.AdminSkillItem
+	AdminSkillList                = skills.AdminSkillList
+	AdminSkillPurchaseListRequest = skills.AdminSkillPurchaseListRequest
+	AdminSkillPurchases           = skills.AdminSkillPurchases
+	AdminSkillGrantRequest        = skills.AdminSkillGrantRequest
+	AdminSkillGrantResult         = skills.AdminSkillGrantResult
+	AdminSkillInfoRequest         = skills.AdminSkillInfoRequest
+	AdminSkillPackageEditResult   = skills.AdminSkillPackageEditResult
 )
 
 // 后台技能管理：读取不写审计，所有写操作在成功后记录管理员审计事件。
@@ -20,6 +24,26 @@ func (s *Service) AdminSkills(actor *model.User, req AdminSkillListRequest) (*Ad
 		return nil, err
 	}
 	return s.skillDomain().AdminSkills(actor, req)
+}
+
+func (s *Service) AdminSkillPurchases(actor *model.User, id string, req AdminSkillPurchaseListRequest) (*AdminSkillPurchases, error) {
+	if err := s.RequireAdmin(actor); err != nil {
+		return nil, err
+	}
+	return s.skillDomain().AdminSkillPurchases(actor, id, req)
+}
+
+func (s *Service) AdminGrantSkill(actor *model.User, id string, req AdminSkillGrantRequest) (*AdminSkillGrantResult, error) {
+	if err := s.RequireAdmin(actor); err != nil {
+		return nil, err
+	}
+	event, err := newAdminAuditEvent(actor, "skill.grant", "skill", id, "免费授权付费技能", map[string]any{
+		"userIds": req.UserIDs, "autoInstall": req.AutoInstall == nil || *req.AutoInstall,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.skillDomain().GrantSkill(actor, id, req, event)
 }
 
 func (s *Service) AdminSkillDetail(actor *model.User, id string) (*AdminSkillItem, error) {
@@ -37,7 +61,11 @@ func (s *Service) AdminUpdateSkillInfo(actor *model.User, id string, req AdminSk
 	if err != nil {
 		return nil, err
 	}
-	if err := s.appendAdminAudit(actor, "skill.update_info", "skill", item.SkillID, "修改技能基本信息："+item.SkillName, map[string]any{"tag": item.Tag, "sourceType": item.SourceType}); err != nil {
+	if err := s.appendAdminAudit(actor, "skill.update_info", "skill", item.SkillID, "修改技能基本信息："+item.SkillName, map[string]any{
+		"tag": item.Tag, "sourceType": item.SourceType, "isPaid": item.IsPaid, "priceMicrocredits": item.PriceMicrocredits,
+		"customAuthorName": item.CustomAuthorName, "isPrivate": item.IsPrivate, "initialAddedCount": item.InitialAddedCount,
+		"initialLikeCount": item.InitialLikeCount, "initialPurchaseCount": item.InitialPurchaseCount,
+	}); err != nil {
 		return nil, err
 	}
 	return item, nil

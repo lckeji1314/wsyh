@@ -1,0 +1,63 @@
+{
+  "repository": "gavin-sparkols/photo-editing",
+  "commit": "fd0456a2715608c072d327574ff59cd7632fc7f8",
+  "files": {
+    "LICENSE": {
+      "sha256": "569506e4b2d4f8707fbf81e982e75d06e4b5bd0efcad9603512799f4c59cf533",
+      "git_blob": "ba0ece2aa8b1c2e590224d6cf9397a972db97f84",
+      "retained": {}
+    },
+    "text_inpaint.py": {
+      "sha256": "0a48b9e964fdb349ab46684560f8c134004b596740d56194905b0e9b6c569c19",
+      "git_blob": "9f16cee34f6ba200ac10858f60a2931cb5ba8d4e",
+      "retained": {
+        "_as_numpy_poly": {
+          "lines": [
+            13,
+            17
+          ],
+          "sha256": "5c38fdcae2ff9c9b70df13fa836ff69c69fed47def04ea9771e6b97b2b496f3e"
+        },
+        "_bgr_to_hex": {
+          "lines": [
+            32,
+            33
+          ],
+          "sha256": "08ee7cca70d7439eed944ba914752dc1088228ee7158b780a2a2d1c5b58ff44d"
+        },
+        "_estimate_text_style_bgr": {
+          "lines": [
+            36,
+            128
+          ],
+          "sha256": "c40cc3da810979c8e02421728c9c45499bd4efc2361459375176f50003997dcb"
+        },
+        "_font_size_block": {
+          "lines": [
+            131,
+            148
+          ],
+          "sha256": "07424cbdcfe6290133092e59746ed9b7ccf1a8a55ea3a4506200c83302025ce0"
+        },
+        "_polys_list": {
+          "lines": [
+            151,
+            157
+          ],
+          "sha256": "637202f4339c82da74900d2c68a4f69c98de6449b117a59afa96759bebf6435e"
+        },
+        "build_text_layout": {
+          "lines": [
+            195,
+            257
+          ],
+          "sha256": "34604f7dc91b5e17bdbf86e8086228dfcedcd166c83d0bc35d4206db14747b91"
+        }
+      }
+    }
+  },
+  "outputs": {
+    "licenses/photo.LICENSE": "569506e4b2d4f8707fbf81e982e75d06e4b5bd0efcad9603512799f4c59cf533",
+    "vendor10/photo.py": "51758283b42efcd1b75720dffb35ad76fc2ead22b0b3b85c11decc42cbb6f383"
+  }
+}

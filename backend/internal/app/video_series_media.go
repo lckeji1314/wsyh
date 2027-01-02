@@ -115,6 +115,13 @@ func (s *Service) prepareVideoSeriesMerge(userID string, plan VideoSeriesPlan, s
 	if err := s.requireStoredFileCapacityForTask(userID, model.TaskTypeTimelineRender, policy); err != nil {
 		return nil, err
 	}
+	if plan.Narration != nil {
+		timeline, err := s.narrationTimeline(userID, plan, state)
+		if err != nil {
+			return nil, err
+		}
+		return s.createVideoSeriesMergeTask(userID, plan, state, timeline, metadata)
+	}
 
 	const trackID = "series"
 	timeline := renderProject{Version: 2, Fit: renderFitPad, Tracks: []renderTrack{{ID: trackID, Kind: "video"}}}
@@ -157,6 +164,10 @@ func (s *Service) prepareVideoSeriesMerge(userID string, plan VideoSeriesPlan, s
 			return nil, err
 		}
 	}
+	return s.createVideoSeriesMergeTask(userID, plan, state, timeline, metadata)
+}
+
+func (s *Service) createVideoSeriesMergeTask(userID string, plan VideoSeriesPlan, state VideoSeriesState, timeline renderProject, metadata map[string]any) (*model.Task, error) {
 	if state.DurationLimitMs > 0 && timeline.DurationMs > state.DurationLimitMs {
 		return nil, BadAuthRequest(fmt.Sprintf("合并后的时长超过 %d 秒上限，请缩短续拍时长", state.DurationLimitMs/1000))
 	}

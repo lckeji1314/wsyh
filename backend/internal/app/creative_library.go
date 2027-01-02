@@ -106,6 +106,19 @@ func creativeResourceIDs(input CreativeRecordInput) ([]string, error) {
 		if err := validateCreativePersona(person); err != nil {
 			return nil, err
 		}
+		segments, _ := data["segments"].([]any)
+		for _, raw := range segments {
+			segment, _ := raw.(map[string]any)
+			if segment["person"] != nil {
+				actor, _ := segment["person"].(map[string]any)
+				if err := validateCreativePersona(actor); err != nil {
+					return nil, err
+				}
+			}
+			if product, _ := segment["productResourceId"].(string); product != "" && segment["productConsent"] != true {
+				return nil, BadAuthRequest("请确认本段商品图的使用授权")
+			}
+		}
 	case "remake":
 		draft, _ := data["draft"].(map[string]any)
 		if draft["persona"] != nil {

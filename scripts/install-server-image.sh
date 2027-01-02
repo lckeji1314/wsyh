@@ -8,6 +8,7 @@ CANVAS_HTTP_PORT="${CANVAS_HTTP_PORT:-3000}"
 REQUESTED_IMAGE_TAG="${CANVAS_IMAGE_TAG:-}"
 CANVAS_IMAGE_TAG="${REQUESTED_IMAGE_TAG#v}"
 IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-ghcr.io/ddcat-ai/open-ai-canvas}"
+FRESH_INSTALL=0
 CANVAS_BACKEND_IMAGE=""
 CANVAS_WEB_IMAGE=""
 COMPOSE_FILE="docker-compose.deploy.yml"
@@ -155,6 +156,7 @@ CANVAS_ALLOW_PRIVATE_UPSTREAMS=false
 CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS=
 CANVAS_CORS_ORIGINS=
 EOF
+    FRESH_INSTALL=1
 }
 
 set_env_value() {
@@ -193,6 +195,46 @@ install_host_updater() {
     docker compose --env-file .env -f "$COMPOSE_FILE" up -d --no-deps --force-recreate --wait --wait-timeout 600 backend
 }
 
+# Only the fresh .env created by this invocation is eligible. Installed
+# settings, including an explicit 0, are never rewritten during an update.
+configure_new_agent_runtime() {
+    [[ "$FRESH_INSTALL" == 1 ]] || return 0
+    local backend_label agent_label
+    local label='{{.Os}} {{index .Config.Labels "io.wsyh.agent.sdk-verified-v1"}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
+    backend_label="$(docker image inspect --format "$label" "$1" 2>/dev/null || true)"
+    agent_label="$(docker image inspect --format "$label" "$2" 2>/dev/null || true)"
+    if [[ "$backend_label" != "$agent_label" || ! "$agent_label" =~ ^linux[[:space:]]1[[:space:]][0-9a-f]{40}$ ]]; then
+        step "两份镜像缺少同版本 SDK 验证标记，保留原始运行配置"
+        return 0
+    fi
+    # A custom Compose template or external service may resolve to a
+    # different runtime. Do not infer support from a local image alone.
+    if [[ -n ${YINGCE_AGENT_URL:-} ]] ||
+        ! grep -Eq '^[[:space:]]+YINGCE_AGENT_SDK_BUNDLE:' "$COMPOSE_FILE" ||
+        ! grep -Eq '^[[:space:]]+YINGCE_AGENT_MODEL_RUNTIME:' "$COMPOSE_FILE"; then
+        step "Agent 服务或模板未确认支持本次加速，保留原始运行配置"
+        return 0
+    fi
+    if [[ -n ${YINGCE_AGENT_SDK_BUNDLE+x} || -n ${YINGCE_AGENT_MODEL_RUNTIME+x} ||
+          -n ${YINGCE_AGENT_PREWARM+x} || -n ${YINGCE_AGENT_PREWARM_TARGET+x} ]] ||
+        grep -Eq '^YINGCE_AGENT_(SDK_BUNDLE|MODEL_RUNTIME|PREWARM|PREWARM_TARGET)=' .env; then
+        step "已指定 Agent 运行设置，跳过自动配置"
+        return 0
+    fi
+    local warm=0
+    if [[ "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 0)" =~ ^([2-9]|[1-9][0-9]+)$ ]] &&
+        awk '/^MemTotal:/ { total=$2 } /^MemAvailable:/ { available=$2 }
+             END { exit !(total >= 8388608 && available >= 2097152) }' /proc/meminfo &&
+        grep -Eq '^[[:space:]]+YINGCE_AGENT_PREWARM:' "$COMPOSE_FILE"; then
+        warm=1
+    fi
+    set_env_value .env YINGCE_AGENT_SDK_BUNDLE 1
+    set_env_value .env YINGCE_AGENT_MODEL_RUNTIME memory
+    set_env_value .env YINGCE_AGENT_PREWARM "$warm"
+    set_env_value .env YINGCE_AGENT_PREWARM_TARGET 1
+    step "双镜像已验证 SDK 与内存配置，按资源设置预热开关为 $warm"
+}
+
 start_services() {
     step "拉取并启动 GHCR 网页与后端镜像"
     if ! docker compose --env-file .env -f "$COMPOSE_FILE" pull; then
@@ -208,6 +250,7 @@ start_services() {
     set_env_value .env CANVAS_BACKEND_IMAGE "$backend_digest"
     set_env_value .env CANVAS_WEB_IMAGE "$web_digest"
     set_env_value .env CANVAS_YINGCE_AGENT_IMAGE "$agent_digest"
+    configure_new_agent_runtime "$backend_digest" "$agent_digest"
     docker compose --env-file .env -f "$COMPOSE_FILE" up -d --remove-orphans --wait --wait-timeout 600
 }
 

@@ -21,6 +21,7 @@ import { getIsolatedAdminAntTheme } from "../theme/admin-ant-theme";
 import { AdminTooltip } from "../ui/controls";
 import { AdminDensityProvider, useAdminDensity } from "./admin-density";
 import { AdminGlobalSearch } from "./admin-global-search";
+import { AdminNotificationButton } from "./admin-notification-button";
 import "@/styles/admin-ui.css";
 import "../theme/admin-tokens.css";
 import "../theme/admin-chrome.css";
@@ -75,6 +76,7 @@ const adminNavigation: AdminNavigationGroup[] = [
                 tabs: [
                     { path: "/admin", label: "运行总览", exact: true, keywords: "统计 仪表盘 收入 使用量 dashboard analytics" },
                     { path: "/admin/traffic", label: "访问统计", keywords: "访问 访客 页面 操作 流量 PV UV traffic" },
+                    { path: "/admin/quality-issues", label: "质量问题", keywords: "质量 质检 短剧 电商 复刻 生成 任务 异常 修复 复核" },
                     { path: "/admin/settings/system-performance", label: "系统性能", keywords: "性能 监控 CPU 内存 缓存 队列" },
                 ],
             },
@@ -117,10 +119,10 @@ const adminNavigation: AdminNavigationGroup[] = [
                 path: "/admin/payments",
                 label: "支付与兑换",
                 shortLabel: "支付",
-                keywords: "支付 充值 订单 商品 会员卡 兑换码 激活码 支付宝 微信 对账",
+                keywords: "支付 充值 订单 商品 存储扩容 兑换码 激活码 支付宝 微信 对账",
                 icon: <CreditCard className="size-4" />,
                 tabs: [
-                    { path: "/admin/payments", label: "支付充值", searchOnly: true, keywords: "支付 充值 订单 商品 会员卡 对账" },
+                    { path: "/admin/payments", label: "支付充值", searchOnly: true, keywords: "支付 充值 订单 商品 存储扩容 对账" },
                     { path: "/admin/redemption-codes", label: "兑换码", searchOnly: true, keywords: "兑换码 激活码 批次 核销" },
                 ],
             },
@@ -161,6 +163,7 @@ const adminNavigation: AdminNavigationGroup[] = [
                 icon: <Wand2 className="size-4" />,
                 tabs: [
                     { path: "/admin/skills", label: "技能列表", keywords: "技能 skill 上架 下架 GitHub" },
+                    { path: "/admin/skill-updates", label: "更新审核", keywords: "技能 更新 审核 候选 版本 GitHub 内置 电商 提醒" },
                     { path: "/admin/skill-curation", label: "技能分类", keywords: "技能 分类 策展 推荐 归类" },
                     { path: "/admin/agent-lessons", label: "Agent 记忆", keywords: "Agent 记忆 经验 文件" },
                 ],
@@ -241,7 +244,7 @@ const adminNavigation: AdminNavigationGroup[] = [
                 path: "/admin/settings/appearance",
                 label: "站点及外观",
                 shortLabel: "外观",
-                keywords: "站点 外观 品牌 主题 Logo 皮肤 SEO 更新公告 页脚 ICP",
+                keywords: "站点 外观 品牌 Logo 画布配置 SEO 更新公告 页脚 ICP",
                 icon: <Palette className="size-4" />,
             },
             {
@@ -393,7 +396,7 @@ function AdminShellLayout() {
     };
 
     return (
-        <ConfigProvider theme={getIsolatedAdminAntTheme(dark, appearance.activeSkin)} getPopupContainer={(node) => adminPopupContainer(node)}>
+        <ConfigProvider theme={getIsolatedAdminAntTheme(dark)} getPopupContainer={(node) => adminPopupContainer(node)}>
             <AppFeedbackProvider>
                 <AdminSidebarToggleContext.Provider value={{ collapsed, toggle: toggleCollapsed }}>
                     <main id="admin-root" data-admin-root data-admin-density={density} className="admin-shell flex h-full min-h-0 overflow-hidden">
@@ -538,6 +541,7 @@ export function AdminPageFrame({
                         </>
                     ) : null}
                     <div className="admin-global-icon-group hidden items-center gap-0.5 lg:flex">
+                        <AdminNotificationButton />
                         <AdminAgentButton />
                         <AdminDensityButton />
                         <AdminThemeButton />
@@ -642,6 +646,7 @@ function MobileAdminNavigation() {
                 </button>
             </Dropdown>
             <div className="flex shrink-0 items-center gap-1">
+                <AdminNotificationButton className="admin-mobile-navigation-action" />
                 <AdminThemeButton />
                 <button type="button" className="admin-mobile-navigation-action admin-mobile-agent-entry" aria-label="打开 Agent 助手" title="打开 Agent 助手" onClick={() => useGlobalAgentStore.getState().openAgent()}>
                     <Bot className="size-4" />

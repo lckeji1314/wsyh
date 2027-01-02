@@ -1,7 +1,46 @@
 import { parseSrt, serializeSrtEntries } from "@/lib/timeline/srt-parser";
-import { CUT_FPS, type CutCue } from "./episode-cut";
+import { CUT_FPS, cutFrameSize, type CutCaptionStyle, type CutCue } from "./episode-cut";
+import { layoutCutCaption } from "./cut-caption";
 
 export { cutDialogueCaptions as cutCaptionTrack } from "./episode-cut";
+
+export type CutCaptionIssue = {
+    cue: CutCue;
+    kind: "time" | "overlap" | "duplicate" | "overflow" | "unmeasured";
+    reason: string;
+};
+
+/** 时间线剪短后保留的旧字幕也须检查。提醒创作者核对，绝不自动删除重复台词。 */
+export function inspectCutCaptions(cues: CutCue[], duration: number, ratio: string, style?: CutCaptionStyle, context?: Pick<CanvasRenderingContext2D, "font" | "measureText"> | null) {
+    if (!cues.length) return [];
+    const frame = cutFrameSize(ratio);
+    const issues: CutCaptionIssue[] = [];
+    const measure = context === undefined ? document.createElement("canvas").getContext("2d") : context;
+    if (!measure) issues.push({ cue: cues[0], kind: "unmeasured", reason: "无法测量文字，字幕安全区尚未检查" });
+    let previous: CutCue | undefined;
+    let previousText = "";
+    for (const cue of cues) {
+        if (cue.startMs < 0 || cue.endMs > duration || Math.ceil((cue.startMs * CUT_FPS) / 1000) >= Math.ceil((cue.endMs * CUT_FPS) / 1000)) {
+            issues.push({ cue, kind: "time", reason: "字幕超出当前剪辑或不足一帧" });
+        }
+        const normalized = cue.text
+            .normalize("NFKC")
+            .replace(/[\s\p{P}]/gu, "")
+            .toLowerCase();
+        if (previous) {
+            if (cue.startMs < previous.endMs) issues.push({ cue, kind: "overlap", reason: "与上一条字幕重叠" });
+            if (normalized && normalized === previousText && cue.startMs - previous.endMs <= 500) {
+                issues.push({ cue, kind: "duplicate", reason: "与上一句台词重复，请核对是否为有意重复" });
+            }
+        }
+        if (measure && layoutCutCaption(measure, cue.text, frame.width, frame.height, style).overflow) {
+            issues.push({ cue, kind: "overflow", reason: "文字超出画面安全区，建议拆句" });
+        }
+        previous = cue;
+        previousText = normalized;
+    }
+    return issues;
+}
 
 export function editedCueTrack(current: CutCue[], changed: CutCue[], duration: number) {
     const ids = new Set(changed.map((cue) => cue.id));

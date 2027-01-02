@@ -2,21 +2,20 @@
 
 import { type AdminAppearance, type AppearanceAssetSlot } from "@/services/api/appearance";
 import { type ReactNode, type RefObject, useEffect, useMemo } from "react";
-import { Image as ImageIcon, MonitorPlay, Upload } from "lucide-react";
+import { Image as ImageIcon, Upload } from "lucide-react";
 import { Button, Skeleton } from "antd";
 import { DEFAULT_PUBLIC_APPEARANCE } from "@/stores/use-appearance-store";
 import { cn } from "@/lib/utils";
-import { isSkinButtonFill, type SkinDefinition } from "@/lib/skin-themes";
 
-export type DraftFiles = Record<AppearanceAssetSlot, File | null>;
+export type LogoSlot = Extract<AppearanceAssetSlot, "logo" | "logo-dark">;
 
-export type ResetState = Record<AppearanceAssetSlot, boolean>;
+export type DraftFiles = Record<LogoSlot, File | null>;
 
-export const FILE_RULES: Record<AppearanceAssetSlot, { accept: string; maxBytes: number; label: string }> = {
+export type ResetState = Record<LogoSlot, boolean>;
+
+export const FILE_RULES: Record<LogoSlot, { accept: string; maxBytes: number; label: string }> = {
     logo: { accept: "image/png,image/jpeg,image/webp", maxBytes: 5 << 20, label: "浅色模式 Logo" },
     "logo-dark": { accept: "image/png,image/jpeg,image/webp", maxBytes: 5 << 20, label: "深色模式 Logo" },
-    poster: { accept: "image/png,image/jpeg,image/webp", maxBytes: 10 << 20, label: "视频封面" },
-    video: { accept: "video/mp4,video/webm", maxBytes: 256 << 20, label: "品牌视频" },
 };
 
 export function AssetPicker({
@@ -31,21 +30,23 @@ export function AssetPicker({
     disabled,
     emptyLabel,
 }: {
-    slot: AppearanceAssetSlot;
+    slot: LogoSlot;
     title: string;
     description: string;
     configured: boolean;
     file: File | null;
     inputRef: RefObject<HTMLInputElement | null>;
-    onSelect: (slot: AppearanceAssetSlot, file?: File) => void;
-    onReset: (slot: AppearanceAssetSlot) => void;
+    onSelect: (slot: LogoSlot, file?: File) => void;
+    onReset: (slot: LogoSlot) => void;
     disabled: boolean;
     emptyLabel?: string;
 }) {
     const rule = FILE_RULES[slot];
     return (
         <div className="admin-appearance-asset-row">
-            <span className="admin-appearance-asset-icon">{slot === "video" ? <MonitorPlay /> : <ImageIcon />}</span>
+            <span className="admin-appearance-asset-icon">
+                <ImageIcon />
+            </span>
             <span className="admin-appearance-asset-copy">
                 <strong>{title}</strong>
                 <small>{description}</small>
@@ -67,20 +68,15 @@ export function AssetPicker({
 export function useAppearancePreviews(setting: AdminAppearance | null, files: DraftFiles, resets: ResetState) {
     const logoObjectURL = useObjectURL(files.logo);
     const darkLogoObjectURL = useObjectURL(files["logo-dark"]);
-    const videoObjectURL = useObjectURL(files.video);
-    const posterObjectURL = useObjectURL(files.poster);
     return useMemo(() => {
-        if (!setting) return { logoLight: DEFAULT_PUBLIC_APPEARANCE.logoUrl, logoDark: DEFAULT_PUBLIC_APPEARANCE.darkLogoUrl, video: DEFAULT_PUBLIC_APPEARANCE.authVideoUrl, poster: DEFAULT_PUBLIC_APPEARANCE.authVideoPosterUrl };
-        const customVideo = Boolean(files.video || (!resets.video && setting.authVideoResourceId));
+        if (!setting) return { logoLight: DEFAULT_PUBLIC_APPEARANCE.logoUrl, logoDark: DEFAULT_PUBLIC_APPEARANCE.darkLogoUrl };
         const lightLogo = logoObjectURL || (!resets.logo && setting.logoResourceId ? setting.public.logoUrl : "");
         const darkLogo = darkLogoObjectURL || (!resets["logo-dark"] && setting.darkLogoResourceId ? setting.public.darkLogoUrl : "");
         return {
             logoLight: lightLogo || darkLogo || DEFAULT_PUBLIC_APPEARANCE.logoUrl,
             logoDark: darkLogo || lightLogo || DEFAULT_PUBLIC_APPEARANCE.darkLogoUrl,
-            video: videoObjectURL || (resets.video ? DEFAULT_PUBLIC_APPEARANCE.authVideoUrl : setting.public.authVideoUrl),
-            poster: posterObjectURL || (resets.poster ? (customVideo ? "" : DEFAULT_PUBLIC_APPEARANCE.authVideoPosterUrl) : setting.public.authVideoPosterUrl),
         };
-    }, [darkLogoObjectURL, files.video, logoObjectURL, posterObjectURL, resets, setting, videoObjectURL]);
+    }, [darkLogoObjectURL, logoObjectURL, resets, setting]);
 }
 
 export function LogoThemePreview({ label, icon, src, dark, frameEnabled }: { label: string; icon: ReactNode; src: string; dark: boolean; frameEnabled: boolean }) {
@@ -134,24 +130,6 @@ export function normalizeSingleLine(value: string) {
 
 export function hasUnsupportedControlCharacter(value: string) {
     return Array.from(value).some((character) => character !== "\n" && /[\u0000-\u001f\u007f]/.test(character));
-}
-
-export function validateSkinDrafts(themes: SkinDefinition[], selectedID: string) {
-    if (!themes.length || themes.length > 16) return "皮肤主题数量必须为 1 到 16 套";
-    const ids = new Set<string>();
-    for (const theme of themes) {
-        if (!/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(theme.id) || ids.has(theme.id)) return "皮肤主题 ID 无效或重复";
-        ids.add(theme.id);
-        if (!theme.name.trim() || Array.from(theme.name.trim()).length > 40) return "皮肤主题名称必须为 1 到 40 个字符";
-        if (Array.from(theme.description.trim()).length > 100) return "皮肤主题说明不能超过 100 个字符";
-        const invalidColor = [...Object.values(theme.tokens.light), ...Object.values(theme.tokens.dark)].some((color) => !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(color));
-        if (invalidColor) return `主题“${theme.name}”存在无效颜色，请使用 6 或 8 位十六进制色值`;
-        if (!isSkinButtonFill(theme.tokens.buttons.light) || !isSkinButtonFill(theme.tokens.buttons.dark)) return `主题“${theme.name}”的主按钮参数无效，请检查颜色和渐变角度（0–360°）`;
-        if (theme.tokens.components.controlHeightSmall > theme.tokens.components.controlHeight || theme.tokens.components.controlHeight > theme.tokens.components.controlHeightLarge) return `主题“${theme.name}”的控件高度顺序无效`;
-        if (theme.tokens.components.motionFast > theme.tokens.components.motionNormal) return `主题“${theme.name}”的快速动效不能慢于常规动效`;
-    }
-    if (!ids.has("classic") || !ids.has(selectedID)) return "默认主题或当前启用主题不存在";
-    return "";
 }
 
 export function formatBytes(bytes: number) {

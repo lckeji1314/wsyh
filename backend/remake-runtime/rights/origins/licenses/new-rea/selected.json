@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/JuneYaooo/rea-video",
+  "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+  "source": "rea_video/transitions.py",
+  "source_sha256": "f869eff2e0aa72c38dd8b803ad42771321c0a3846e9aa47dc3b23186f07e4b14",
+  "copyright": "Copyright 2026 JuneYaooo",
+  "license": "Apache-2.0",
+  "license_path": "LICENSE",
+  "notice_path": "NOTICE",
+  "change": "Subset extraction. Standalone imports and attribution header. GRID retained. Unmodified functions consume engine-supplied arrays. No upstream decoding.",
+  "target": "engine/detection/photometric.py",
+  "functions": {
+    "_f": "e8c01ee719bed3d7e858eb572b6d742c44bbcaaff23274d236952750e7b83833",
+    "block_diff": "faef1e2422afe3200cccb93d088d87a24c17594f5120d3375c1401d5c27e01c0",
+    "motion_explains": "5930421e40415683b0a5611cf9956c5c919f209c308c6f75327938028c3b03d2",
+    "same_structure": "b182f5e8ec8c4986ee60825ac083e727701167faf008ccea9bc021565a49416c",
+    "progress": "fc31b13eacc6a42f8d34426d41b1d65f5756b25834f215e8051898aebebbde33"
+  }
+}

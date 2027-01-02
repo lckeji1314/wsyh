@@ -1,0 +1,12 @@
+{
+  "protocol": "1",
+  "scripts": [
+    {
+      "path": "scripts/edit_tool.py",
+      "title": "短剧剪辑工具",
+      "type": "edit_tool",
+      "requires": ["ffmpeg", "ffprobe", "node", "remotion"],
+      "readPackageFiles": []
+    }
+  ]
+}

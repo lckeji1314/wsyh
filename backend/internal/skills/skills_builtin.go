@@ -1,10 +1,12 @@
 package skills
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -66,6 +68,8 @@ type builtinSkillPackage struct {
 	archive skillPackageArchive
 }
 
+const curatedReleaseSetting = "skills.curated.release-content-v1"
+
 // EnsureBuiltinSkills syncs embedded Markdown packages to the catalog and version tables.
 // User relationships remain in their own table and are not changed by catalog updates.
 func (s *Service) EnsureBuiltinSkills() error {
@@ -81,8 +85,24 @@ func (s *Service) EnsureBuiltinSkills() error {
 	}
 
 	ids := make([]string, 0, len(packages))
+	release := make(map[string]string)
 	for _, item := range packages {
 		ids = append(ids, item.skill.ID)
+		if item.skill.SourceType == "github" {
+			release[item.skill.ID] = item.archive.ContentHash
+		}
+	}
+	// 精选包有发行版与远端两条来源。单独记住已检查的发行内容，避免服务重启后
+	// 把原内置包误报为已采用的 GitHub 版本或管理员回滚版本的更新。
+	stamp, err := s.repo.SystemSettingOptional(curatedReleaseSetting)
+	if err != nil {
+		return err
+	}
+	var previous map[string]string
+	if stamp != nil {
+		if err := json.Unmarshal([]byte(stamp.ValueJSON), &previous); err != nil || previous == nil {
+			return fmt.Errorf("内置精选技能发行记录无效")
+		}
 	}
 	existing, err := s.repo.SkillsByIDsAnyStatus(ids)
 	if err != nil {
@@ -114,14 +134,39 @@ func (s *Service) EnsureBuiltinSkills() error {
 				return err
 			}
 		}
+		// 旧库可能只有正文，没有版本行。先冻结原文，不能借补齐档案直接采用新脚本。
+		if current.CurrentVersionID == "" && current.AdminContentEditedAt == nil && strings.TrimSpace(current.Instruction) != "" {
+			legacy, err := archiveFromMarkdown([]byte(current.Instruction), item.skill.Name, item.skill.Description)
+			if err != nil {
+				return fmt.Errorf("读取内置技能 %s 原文失败: %w", current.ID, err)
+			}
+			if err := s.addSkillArchiveVersion(&current, legacy, current.SourceType, current.SourceURL, current.SourceRef, current.SourceSubdir, current.SourceCommit, current.AutoUpdate, repository.SkillVersionWrite{RequireUneditedContent: true}); err != nil {
+				return fmt.Errorf("保留内置技能 %s 原文失败: %w", current.ID, err)
+			}
+		}
 		if item.skill.SourceType == "github" {
 			if err := s.repo.UpdateCuratedSkillInfo(item.skill); err != nil {
 				return err
 			}
-			continue
-		}
-		if err := s.repo.UpdateBuiltinSkill(&item.skill); err != nil {
+			if previous[current.ID] == item.archive.ContentHash && current.CurrentVersionID != "" {
+				continue
+			}
+			if previous[current.ID] == "" && current.ContentHash != item.archive.ContentHash {
+				// 首次升级还没有发行记录，已存在于历史中的内置包不能倒推成新版本。
+				known, err := s.repo.SkillHasVersionContent(current.ID, item.archive.ContentHash)
+				if err != nil {
+					return err
+				}
+				if known {
+					continue
+				}
+			}
+		} else if err := s.repo.UpdateBuiltinSkill(&item.skill); err != nil {
 			return err
+		}
+		if current.AdminInfoEditedAt == nil {
+			// 展示信息已按内置定义刷新，候选提醒沿用管理员此刻看到的名称和简介。
+			current.Name, current.Description = item.skill.Name, item.skill.Description
 		}
 		if current.ContentHash == item.archive.ContentHash && current.CurrentVersionID != "" {
 			continue
@@ -129,9 +174,26 @@ func (s *Service) EnsureBuiltinSkills() error {
 		if current.AdminContentEditedAt != nil {
 			continue
 		}
-		current.Instruction = item.skill.Instruction
-		if err := s.addSkillArchiveVersion(&current, item.archive, "builtin", "", "", "", "", false, repository.SkillVersionWrite{RequireUneditedContent: true}); err != nil {
-			return fmt.Errorf("同步内置技能 %s 文件包失败: %w", item.skill.ID, err)
+		if current.CurrentVersionID == "" {
+			// 没有任何历史正文或版本时才初始化首个文件包。
+			current.Instruction = item.skill.Instruction
+			if err := s.addSkillArchiveVersion(&current, item.archive, current.SourceType, current.SourceURL, current.SourceRef, current.SourceSubdir, item.skill.SourceCommit, current.AutoUpdate, repository.SkillVersionWrite{RequireUneditedContent: true}); err != nil {
+				return fmt.Errorf("同步内置技能 %s 文件包失败: %w", item.skill.ID, err)
+			}
+			continue
+		}
+		// 内置技能包有变化时只暂存候选并提醒管理员，审核通过前保持在线版本不变。
+		if err := s.stagePackageUpdateCandidate(context.Background(), &current, item.archive, model.SkillUpdateSourceBuiltin, item.skill.SourceCommit); err != nil {
+			return fmt.Errorf("暂存内置技能 %s 更新候选失败: %w", item.skill.ID, err)
+		}
+	}
+	if !maps.Equal(previous, release) {
+		raw, err := json.Marshal(release)
+		if err != nil {
+			return err
+		}
+		if err := s.repo.SaveSystemSetting(&model.SystemSetting{Key: curatedReleaseSetting, ValueJSON: string(raw), UpdatedBy: "yingce-system"}); err != nil {
+			return err
 		}
 	}
 	return s.repo.RetireBuiltinSkillCatalog("skills.retired-pre-curated-catalog-v1", retiredBuiltinSkillIDs)

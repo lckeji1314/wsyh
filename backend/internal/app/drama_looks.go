@@ -32,21 +32,20 @@ func dramaLookRanges(looks []model.DramaCast) []production.LookRange {
 }
 
 // dramaResolveShotLook 为一个镜头里的出镜角色挑出实际使用的造型行 ID：
-// 镜头明确指定了造型名（lookChoices[角色名]）时用它，否则用本集默认造型；都没有时用角色本体（返回空串）。
+// 只有未指定造型的镜头使用章节默认。新造型名由调用方根据本轮剧本中的外观提示建档。
 // chapters 是本集的章节序号（从 1 起），用于计算默认造型。
 func dramaResolveShotLook(character model.DramaCast, looks []model.DramaCast, chosenLookName string, chapters []int) string {
-	if name := strings.TrimSpace(chosenLookName); name != "" && production.IsBaseLookName(name) {
+	name := strings.TrimSpace(chosenLookName)
+	if name == "" {
+		return production.DefaultLook(dramaLookRanges(looks), chapters)
+	}
+	if production.IsBaseLookName(name) {
 		return ""
 	}
-	if len(looks) == 0 {
-		return ""
-	}
-	if name := strings.TrimSpace(chosenLookName); name != "" && !production.IsBaseLookName(name) {
-		for _, look := range looks {
-			if production.NormalizeName(look.LookName) == production.NormalizeName(name) {
-				return look.ID
-			}
+	for _, look := range looks {
+		if look.ParentID == character.ID && production.NormalizeName(look.LookName) == production.NormalizeName(name) {
+			return look.ID
 		}
 	}
-	return production.DefaultLook(dramaLookRanges(looks), chapters)
+	return ""
 }

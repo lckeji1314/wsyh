@@ -605,6 +605,10 @@ export function ImageContent({
                     <div role="status" className="absolute bottom-2 left-2 right-2 rounded bg-black/75 px-2 py-1 text-xs text-amber-300">
                         部分合成：{node.metadata.imageLayerGroup.incomplete.completed}/{node.metadata.imageLayerGroup.incomplete.total} 层已通过{node.metadata.imageLayerGroup.incomplete.missingBackground ? "，缺少完整背景" : ""}，展开可查看并重试失败层
                     </div>
+                ) : node.metadata?.imageGrid?.status === "not-detected" && node.metadata.imageGrid.notice ? (
+                    <div role="status" title={node.metadata.imageGrid.notice} className="pointer-events-none absolute bottom-2 left-2 right-2 rounded bg-black/75 px-2 py-1 text-xs text-amber-300">
+                        {node.metadata.imageGrid.notice}
+                    </div>
                 ) : null}
                 {node.metadata?.imageLayerGroup?.compositeStatus === "updating" || node.metadata?.imageLayerGroup?.compositeStatus === "error" ? (
                     <div role="status" className="absolute inset-0 grid place-items-center bg-black/60 p-4 text-center text-xs text-white">
@@ -658,7 +662,8 @@ export function RetainedCanvasImage({
     // 当前这次加载实际请求的地址；只有它占用了下载并发位时骨架才播放微光。
     const [attemptSrc, setAttemptSrc] = useState("");
     const activeSnapshot = useCallback(() => isCanvasImageActive(attemptSrc), [attemptSrc]);
-    const downloading = useSyncExternalStore(subscribeCanvasImageActivity, activeSnapshot, () => false);
+    const subscribeActivity = useCallback((listener: () => void) => subscribeCanvasImageActivity(attemptSrc, listener), [attemptSrc]);
+    const downloading = useSyncExternalStore(subscribeActivity, activeSnapshot, () => false);
     const displayedRef = useRef(displayed);
     displayedRef.current = displayed;
     const originalWidth = originalSize.width;

@@ -22,6 +22,7 @@ type taskTerminalCoordinator struct {
 	outputs           taskOutputLifecycle
 	userFacingMessage func(error) string
 	logFailedAttempt  func(model.Task, error)
+	observeTerminal   func(*model.Task, string)
 }
 
 type taskTerminalRepository interface {
@@ -73,6 +74,7 @@ func newTaskTerminalCoordinator(s *Service) *taskTerminalCoordinator {
 		outputs:           s,
 		userFacingMessage: s.UserFacingErrorMessage,
 		logFailedAttempt:  s.ensureFailedProviderAttemptLogged,
+		observeTerminal:   s.observeTaskQuality,
 	}
 }
 
@@ -97,6 +99,7 @@ func (c *taskTerminalCoordinator) markPreparationFailure(task *model.Task, stage
 	if terminalErr := c.markTerminalState(task); terminalErr != nil {
 		return errors.Join(err, terminalErr)
 	}
+	defer c.observeFailure(task)
 	var billingErr error
 	if billingUncertain {
 		billingErr = c.billing.MarkBillingUncertain(task.BillingOrderID, task.Error)
@@ -158,6 +161,7 @@ func (c *taskTerminalCoordinator) handleExecutionFailure(task *model.Task, err e
 	if terminalErr := c.markTerminalState(task); terminalErr != nil {
 		return errors.Join(err, terminalErr)
 	}
+	defer c.observeFailure(task)
 	c.finalizeReplay(task, model.TaskStatusFailed, "文本回放草稿归并失败")
 	var billingErr error
 	if providerSucceeded || (!channelSlotFailedBeforeRequest && c.billing.BillingFailureRequiresReview(task.BillingOrderID, err)) {
@@ -210,6 +214,7 @@ func (c *taskTerminalCoordinator) handleResultPersistenceFailure(task *model.Tas
 	if terminalErr := c.markTerminalState(task); terminalErr != nil {
 		return false, errors.Join(saveErr, terminalErr)
 	}
+	defer c.observeFailure(task)
 	c.finalizeReplay(task, model.TaskStatusFailed, "文本回放草稿归并失败")
 	billingErr := c.billing.MarkBillingUncertain(task.BillingOrderID, "上游已成功但任务结果未保存："+task.Error)
 	_ = c.logger.log(task.UserID, task.ID, "error", "任务结果保存失败", task.Error)
@@ -321,6 +326,13 @@ func (c *taskTerminalCoordinator) markTerminalState(task *model.Task) error {
 		}
 	}
 	return nil
+}
+
+// 仅成功写回的失败态登记问题，且先完成退款与账务核对再发站内提醒。
+func (c *taskTerminalCoordinator) observeFailure(task *model.Task) {
+	if c.observeTerminal != nil {
+		c.observeTerminal(task, task.InputJSON)
+	}
 }
 
 func (c *taskTerminalCoordinator) finalizeReplay(task *model.Task, status model.TaskStatus, message string) {

@@ -69,6 +69,7 @@ function SourceComposer({
     text,
     onText,
     loading,
+    saving,
     notice,
     footer,
     onClose,
@@ -82,6 +83,7 @@ function SourceComposer({
     text: string;
     onText: (text: string, fileName?: string) => void;
     loading?: boolean;
+    saving?: boolean;
     notice?: ReactNode;
     footer: ReactNode;
     onClose: () => void;
@@ -92,20 +94,33 @@ function SourceComposer({
         event.preventDefault();
         setDragOver(false);
         const dropped = event.dataTransfer.files?.[0];
-        if (dropped) void file.read(dropped);
+        if (dropped && !saving && !loading) void file.read(dropped);
     };
     return (
-        <AppModal open={open} onCancel={onClose} footer={null} title={null} closable={false} flush centered width="min(1120px, calc(100vw - 48px))" rootClassName="drama-root" aria-label={title}>
+        <AppModal
+            open={open}
+            onCancel={() => {
+                if (!saving) onClose();
+            }}
+            footer={null}
+            title={null}
+            closable={false}
+            flush
+            centered
+            width="min(1120px, calc(100vw - 48px))"
+            rootClassName="drama-root"
+            aria-label={title}
+        >
             <div className="drama-composer">
                 <header className="drama-composer-head">
                     <div className="min-w-0">
                         <strong>{title}</strong>
                         <span>{subtitle}</span>
                     </div>
-                    <Button type="text" icon={<X className="size-4" />} aria-label="关闭" onClick={onClose} />
+                    <Button type="text" icon={<X className="size-4" />} aria-label="关闭" disabled={saving} onClick={onClose} />
                 </header>
                 <div className="drama-composer-body">
-                    <aside className="drama-composer-side thin-scrollbar">
+                    <aside className="drama-composer-side thin-scrollbar" inert={saving || loading}>
                         {side}
                         <div className="drama-composer-field">
                             <span className="drama-composer-label">素材类型</span>
@@ -137,7 +152,7 @@ function SourceComposer({
                         <Input.TextArea
                             className="drama-composer-text thin-scrollbar"
                             value={loading ? "" : text}
-                            disabled={loading}
+                            disabled={loading || saving}
                             placeholder={loading ? "正在读取原文…" : `${SOURCE_FORMAT_LABEL[format].placeholder}\n\n也可以把 TXT / Markdown 文件拖到这里。`}
                             aria-label="本集原文"
                             onChange={(event) => onText(event.target.value)}
@@ -272,22 +287,37 @@ export function SourceEditModal({
     const queryClient = useQueryClient();
     const queryKey = ["drama", projectId, "chapter", chapter?.id || ""];
     const query = useQuery({ queryKey, queryFn: ({ signal }) => getDramaChapter(projectId, chapter!.id, signal), enabled: open && Boolean(chapter), staleTime: 300_000 });
-    const original = query.data?.chapter.sourceText || "";
+    // 编辑期间后台刷新只更新缓存，保留用户开始编辑的原文和版本。
+    const [base, setBase] = useState<typeof query.data>();
+    const editing = base && base.chapter.id === chapter?.id ? base.chapter : undefined;
+    const stale = editing && query.data && editing.updatedAt !== query.data.chapter.updatedAt;
+    const original = editing?.sourceText || "";
     const [text, setText] = useState("");
     const [format, setFormat] = useState<DramaSourceFormat>(episodeFormat);
     const [rescript, setRescript] = useState(false);
     useEffect(() => {
-        if (!open) return;
-        setText(original);
+        if (!open) {
+            setBase(undefined);
+            return;
+        }
+        if (editing || !query.data || query.data.chapter.id !== chapter?.id) return;
+        setBase(query.data);
+        setText(query.data.chapter.sourceText);
         setFormat(episodeFormat);
         setRescript(false);
-    }, [episodeFormat, open, original]);
+    }, [chapter?.id, editing, episodeFormat, open, query.data]);
     const limit = passthrough && format === "storyboard" ? MAX_CHAPTER_WORDS : Math.max(EPISODE_SOURCE_CHARS, sourceChars(original));
     const chars = sourceChars(text);
     const changed = text !== original || format !== episodeFormat;
     const save = useMutation({
         mutationFn: async () => {
-            if (chapter && text !== original) await updateDramaChapter(projectId, chapter.id, { text });
+            if (!editing?.updatedAt) throw new Error("请重新读取原文后再保存");
+            if (text !== original) {
+                const saved = await updateDramaChapter(projectId, editing.id, { text, expectedUpdatedAt: editing.updatedAt });
+                queryClient.setQueryData(queryKey, saved);
+                setBase(saved);
+                setText(saved.chapter.sourceText);
+            }
             if (format !== episodeFormat) await updateDramaEpisode(projectId, episodeId, { sourceFormat: format });
         },
         onSuccess: () => {
@@ -295,18 +325,30 @@ export function SourceEditModal({
             message.success(rescript ? "原文已保存" : "原文已保存，当前分镜保持不变");
             onSaved(rescript);
         },
-        onError: (error) => message.error(error instanceof Error ? error.message : "保存失败"),
+        onError: (error) => {
+            void queryClient.invalidateQueries({ queryKey });
+            message.error(error instanceof Error ? error.message : "保存失败");
+        },
     });
     return (
         <SourceComposer
             open={open}
             title={chapter ? `编辑原文 · ${chapter.title}` : "编辑原文"}
-            subtitle="保存原文会保留当前分镜。勾选重新改编后，已有分镜可先与新稿对比，再决定是否替换。"
+            subtitle={query.isError && !editing ? "原文读取失败，请关闭后重试。" : "保存原文会保留当前分镜。勾选重新改编后，已有分镜可先与新稿对比，再决定是否替换。"}
             format={format}
             onFormat={setFormat}
             text={text}
             onText={(value) => setText(value)}
-            loading={query.isLoading}
+            loading={query.isLoading || !editing}
+            saving={save.isPending}
+            notice={
+                stale ? (
+                    <div className="drama-composer-notice" role="alert">
+                        <AlertTriangle className="size-4 shrink-0" />
+                        其他窗口已修改这一章。编辑区保留了你的输入，请先复制要保留的内容，再关闭并重新打开原文。
+                    </div>
+                ) : null
+            }
             onClose={onClose}
             footer={
                 <>
@@ -315,8 +357,10 @@ export function SourceEditModal({
                     </Checkbox>
                     <CharCounter chars={chars} limit={limit} />
                     <span className="flex-1" />
-                    <Button onClick={onClose}>取消</Button>
-                    <Button type="primary" loading={save.isPending} disabled={!changed || !chars || chars > limit || query.isLoading} onClick={() => save.mutate()}>
+                    <Button disabled={save.isPending} onClick={onClose}>
+                        取消
+                    </Button>
+                    <Button type="primary" loading={save.isPending} disabled={!editing?.updatedAt || stale || !changed || !chars || chars > limit || query.isLoading} onClick={() => save.mutate()}>
                         {rescript ? (passthrough && format === "storyboard" ? "保存并导入" : "保存并重新改编") : "保存原文"}
                     </Button>
                 </>

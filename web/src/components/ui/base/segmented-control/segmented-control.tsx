@@ -44,14 +44,14 @@ export interface SegmentedControlProps<V extends string = string> {
 
 const SIZE_CLASS: Record<SegmentedSize, { track: string; thumb: string; item: string }> = {
     sm: {
-        track: "h-7 rounded-md p-0.5",
-        thumb: "rounded-sm",
-        item: "px-2 text-xs",
+        track: "h-7 rounded-[8px] p-0.5",
+        thumb: "rounded-[6px]",
+        item: "px-2.5 text-xs",
     },
     md: {
-        track: "h-8 rounded-lg p-0.5",
-        thumb: "rounded-md",
-        item: "px-3 text-sm",
+        track: "h-[34px] rounded-[10px] p-[3px]",
+        thumb: "rounded-[7px]",
+        item: "px-3 text-[13px]",
     },
 };
 
@@ -125,7 +125,7 @@ export function SegmentedControl<V extends string = string>({ value, onChange, o
             aria-label={ariaLabel}
             className={["app-segmented relative inline-flex bg-surface-tertiary", size === "sm" ? "is-sm" : "", SIZE_CLASS[size].track, block ? "flex w-full" : "", disabled ? "opacity-60" : "", className].join(" ")}
         >
-            {thumb !== null && !disabled && (
+            {thumb !== null && (
                 <span
                     aria-hidden="true"
                     className={[
@@ -136,7 +136,7 @@ export function SegmentedControl<V extends string = string>({ value, onChange, o
                 />
             )}
             {options.map((option, index) => {
-                const selected = index === selectedIndex && !disabled;
+                const selected = index === selectedIndex;
                 return (
                     <button
                         key={option.value}

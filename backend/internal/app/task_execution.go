@@ -21,6 +21,7 @@ func (s *Service) processTask(ctx context.Context, task model.Task) (map[string]
 	}
 	task.InputJSON = decryptedInput
 	ctx = withTaskExecutionID(ctx, task.ID)
+	ctx = s.withNarrationDispatch(ctx, &task)
 	ctx = withProviderAnalytics(ctx, s, task)
 	ctx = context.WithValue(ctx, mediaExecutionTaskKey{}, task)
 	if task.Type == voiceTaskType {

@@ -21,6 +21,16 @@ export type TextThinkingConfig = {
     intensity: { kind: ThinkingIntensityKind; field?: string; values?: Partial<Record<ThinkingLevel, string>>; budgets?: Partial<Record<ThinkingLevel, number>> };
 };
 
+export const THINKING_LEVEL_LABEL_KEYS: Record<ThinkingLevel | "auto", string> = {
+    auto: "canvasB.common.default",
+    off: "create.audioSettings.choices.off",
+    minimal: "create.composer.levelMinimal",
+    low: "create.composer.levelLow",
+    medium: "create.composer.levelMedium",
+    high: "create.composer.levelHigh",
+    max: "create.composer.levelMax",
+};
+
 export const THINKING_LEVEL_LABELS: Record<ThinkingLevel, string> = {
     off: "关闭",
     minimal: "极简",

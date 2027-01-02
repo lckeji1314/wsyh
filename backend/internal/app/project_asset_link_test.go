@@ -112,3 +112,104 @@ func TestLinkProjectAssetMissingResourceKeepsFailingClosed(t *testing.T) {
 		t.Fatal("LinkProjectAsset succeeded for missing resource, want error")
 	}
 }
+
+func TestCloudAgentProjectAssetSource(t *testing.T) {
+	s, db := newProjectAssetLinkTestService(t)
+	if err := db.AutoMigrate(&model.VoiceProfile{}, &model.CharacterVoiceBinding{}); err != nil {
+		t.Fatal(err)
+	}
+	primary := model.Asset{ID: "person", UserID: "u", Category: model.AssetCategoryCharacter, PrimaryVersionID: "v1", Status: model.AssetVersionStatusConfirmed}
+	for _, row := range []any{
+		&model.Project{ID: "p", UserID: "u", Name: "短剧", Status: model.ProjectStatusActive},
+		&model.Project{ID: "p2", UserID: "u", Name: "另一部", Status: model.ProjectStatusActive},
+		&primary,
+		&model.ProjectAssetLink{ID: "link", ProjectID: "p", AssetID: primary.ID},
+		&model.AssetVersion{ID: "v1", AssetID: primary.ID, Status: model.AssetVersionStatusConfirmed, Version: 1, DefinitionJSON: `{"appearance":"黑发","activeOutfitId":"造型一","outfits":[{"id":"造型一","clothing":"青衣","resourceId":"image"}]}`},
+		&model.AssetRepresentation{ID: "portrait", AssetVersionID: "v1", Role: "primary", ResourceID: "image", MediaType: "image"},
+		&model.AssetRepresentation{ID: "outfit", AssetVersionID: "v1", Role: "outfit:1", ResourceID: "image", MediaType: "image", MetadataJSON: `{"outfitId":"造型一"}`},
+		&model.Resource{ID: "image", UserID: "u", Kind: "image", Status: model.ResourceStatusReady},
+		&model.CharacterVoiceBinding{ID: "binding", AssetVersionID: "v1", VoiceProfileID: "voice"},
+		&model.VoiceProfile{ID: "voice", UserID: "u", Status: "active", VoiceKey: "private", Language: "普通话", Timbre: "清朗"},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &model.AgentProjectMemory{
+		AgentProjectMemoryScope: model.AgentProjectMemoryScope{UserID: "u", OwnerKey: "u", ProjectKind: "project", ProjectID: "p"},
+		SubjectKind:             "character", SubjectID: "person", Facet: "appearance",
+	}
+	src := AgentMemorySource{Type: "asset", ID: primary.ID}
+	original, value, err := s.resolveProjectMemory(m, src)
+	if err != nil || value != "黑发" || original.Source.ResourceID != "image" || !original.Adopted || original.Signature == "" {
+		t.Fatalf("invalid character metadata: %+v %q %v", original, value, err)
+	}
+	m.Facet = "clothing"
+	if _, text, err := s.resolveProjectMemory(m, src); err != nil || text != "青衣" {
+		t.Fatalf("active outfit missing: %q %v", text, err)
+	}
+	m.ProjectID = "p2"
+	if _, _, err := s.resolveProjectMemory(m, src); err == nil {
+		t.Fatal("asset leaked into an unlinked project")
+	}
+	m.ProjectID, m.Facet = "p", "voice"
+	if voice, text, err := s.resolveProjectMemory(m, src); err != nil || text != "普通话 清朗" || voice.Source.ResourceID != "" {
+		t.Fatalf("invalid voice metadata: %+v %q %v", voice, text, err)
+	}
+	if err := db.Model(&model.VoiceProfile{}).Where("id = ?", "voice").Update("status", "disabled").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.resolveProjectMemory(m, src); err == nil {
+		t.Fatal("disabled voice remained valid")
+	}
+	m.Facet = "appearance"
+	if err := db.Create(&model.AssetVersion{ID: "v2", AssetID: primary.ID, Status: model.AssetVersionStatusDraft, Version: 2, DefinitionJSON: `{"appearance":"红发"}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	primary.PrimaryVersionID, primary.Status = "v2", model.AssetVersionStatusDraft
+	if err := db.Save(&primary).Error; err != nil {
+		t.Fatal(err)
+	}
+	if current, text, err := s.resolveProjectMemory(m, original.Source); err != nil || text != value || current.Source.Version != original.Source.Version {
+		t.Fatalf("draft replaced adopted version: %q %v", text, err)
+	}
+	if err := db.Model(&model.AssetVersion{}).Where("id = ?", "v2").Update("status", model.AssetVersionStatusConfirmed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.resolveProjectMemory(m, original.Source); err == nil {
+		t.Fatal("superseded version remained valid")
+	}
+}
+
+func TestCloudAgentProjectShotSource(t *testing.T) {
+	s, db := newProjectAssetLinkTestService(t)
+	if err := db.AutoMigrate(&model.ShotRevision{}, &model.ShotArtifact{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{
+		&model.Project{ID: "p", UserID: "u", Name: "短剧", Status: model.ProjectStatusActive},
+		&model.Shot{ID: "shot", UnitID: "unit", ProjectID: "p", CurrentRevisionID: "rev"},
+		&model.ShotRevision{ID: "rev", ShotID: "shot", ContinuityNotes: "左手持伞", CameraAngle: "平视"},
+		&model.ShotArtifact{ID: "selected", ProjectID: "p", UnitID: "unit", ShotID: "shot", RevisionID: "rev", Selected: true, Status: "ready", Type: "image", ResourceID: "still"},
+		&model.Resource{ID: "still", UserID: "u", Kind: "image", Status: model.ResourceStatusReady},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &model.AgentProjectMemory{
+		AgentProjectMemoryScope: model.AgentProjectMemoryScope{UserID: "u", OwnerKey: "u", ProjectKind: "project", ProjectID: "p"},
+		SubjectKind:             "shot", SubjectID: "shot", Facet: "continuity",
+	}
+	src := AgentMemorySource{Type: "shot", ID: "shot", VariantID: "selected"}
+	evidence, text, err := s.resolveProjectMemory(m, src)
+	if err != nil || text != "左手持伞 平视" || evidence.Adopted || evidence.Source.ResourceID != "still" {
+		t.Fatalf("invalid shot metadata: %+v %q %v", evidence, text, err)
+	}
+	if err := db.Model(&model.ShotArtifact{}).Where("id = ?", "selected").Update("status", "stale").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.resolveProjectMemory(m, evidence.Source); err == nil {
+		t.Fatal("stale shot artifact remained valid")
+	}
+}

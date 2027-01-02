@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { groupModelsByDisplayName, isDirectSystemModel, type DisplayModelGroup } from "@/lib/model-selection";
 import { compareDisplayMembers, displayGroupComparator } from "./model-display-order";
 import { modelIcon, modelOptionName, PUBLIC_MODEL_CATALOG_ID, resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
@@ -17,7 +18,7 @@ export function modelChannelLabel(config: AiConfig, value: string) {
     const channel = resolveModelChannel(config, value);
     const cost = channel.modelCosts?.find((item) => item.model === modelOptionName(value));
     if (channel.scope === "system") return cost?.channelLabel?.trim() || modelOptionName(value);
-    return cost?.channelLabel?.trim() || channel.name || "未命名渠道";
+    return cost?.channelLabel?.trim() || channel.name || translate("account.settings.channels.unnamed");
 }
 
 function modelSortOrder(config: AiConfig, value: string | undefined) {
@@ -29,16 +30,18 @@ function modelSortOrder(config: AiConfig, value: string | undefined) {
 // 一级按已设置的模型展示名跨渠道聚合，空值归入未分类；二级保留独立调用与售价。
 export function groupModelsForPicker(config: AiConfig, options: string[]): ModelPickerGroup[] {
     const groups = new Map<string, ModelPickerGroup>();
+    // 分组键和后台排序仍按目录原始名称匹配，排序完成后才本地化占位名称。
+    const uncategorized = "未分类";
     for (const channel of config.channels) {
         const models = options.filter((value) => resolveModelChannel(config, value).id === channel.id);
         const directModels = models.filter((value) => isDirectSystemModel(config, value));
         for (const value of directModels) {
             const cost = channel.modelCosts?.find((item) => item.model === modelOptionName(value));
-            const label = cost?.displayName?.trim() || "未分类";
+            const label = cost?.displayName?.trim() || uncategorized;
             const key = JSON.stringify(["product", label]);
             let group = groups.get(key);
             if (!group) {
-                group = { key, label, icon: modelIcon(config, value), scope: "平台服务", kind: "product", models: [] };
+                group = { key, label, icon: modelIcon(config, value), scope: translate("create.modelMenu.platform"), kind: "product", models: [] };
                 groups.set(key, group);
             }
             group.models.push({ key: value, label: modelChannelLabel(config, value), models: [value] });
@@ -48,9 +51,9 @@ export function groupModelsForPicker(config: AiConfig, options: string[]): Model
             const key = JSON.stringify(["channel", channel.id]);
             groups.set(key, {
                 key,
-                label: channel.scope === "system" ? "系统模型" : channel.name || "未命名渠道",
+                label: channel.scope === "system" ? translate("account.settings.models.systemModel") : channel.name || translate("account.settings.channels.unnamed"),
                 icon: modelIcon(config, otherModels[0]),
-                scope: channel.id === PUBLIC_MODEL_CATALOG_ID ? "" : "我的模型",
+                scope: channel.id === PUBLIC_MODEL_CATALOG_ID ? "" : translate("create.modelMenu.mine"),
                 kind: "channel",
                 models: groupModelsByDisplayName(config, otherModels),
             });
@@ -77,6 +80,9 @@ export function groupModelsForPicker(config: AiConfig, options: string[]): Model
             if (rightIndex === undefined) return -1;
             return leftIndex - rightIndex;
         });
+    }
+    for (const group of result) {
+        if (group.kind === "product" && group.label === uncategorized) group.label = translate("account.settings.models.uncategorized");
     }
     return result;
 }

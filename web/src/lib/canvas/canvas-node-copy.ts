@@ -189,6 +189,14 @@ export function cloneCopiedPrevisScenes(copies: CanvasNodeData[], scenes: Previs
             shot.normalNodeId = remapOwnedNodeId(shot.normalNodeId, nodeIds);
         }
         scene.activeShotId = shots.get(source.activeShotId) ?? scene.shots[0].id;
+        if (scene.dramaSource) {
+            // 制作台按预演镜头 ID 区分原镜和追加机位，剧集自身的 sourceDramaShotId 保持不变。
+            scene.dramaSource.shots = scene.dramaSource.shots.flatMap((shot) => {
+                const id = shots.get(shot.id);
+                return id ? [{ ...shot, id }] : [];
+            });
+            scene.dramaSource.referenceNodeIds = scene.dramaSource.referenceNodeIds?.flatMap((id) => reference(id) ?? []);
+        }
         if (scene.environment?.sourceNodeId) scene.environment.sourceNodeId = reference(scene.environment.sourceNodeId);
         for (const object of scene.objects) {
             if (object.sourceNodeId) object.sourceNodeId = reference(object.sourceNodeId);

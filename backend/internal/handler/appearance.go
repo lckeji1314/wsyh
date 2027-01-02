@@ -90,9 +90,8 @@ func RegisterAppearanceRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 512<<10)
 		req := current.AppearanceSetting
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if err := decodeStrictJSON(c, &req, 512<<10); err != nil {
 			failBind(c, err)
 			return
 		}

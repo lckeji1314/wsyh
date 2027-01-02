@@ -3,7 +3,9 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -80,6 +82,7 @@ type cloudAgentPrevisPatchOperation struct {
 	PathID *string `json:"pathId"`
 
 	CameraID    *string  `json:"cameraId"`
+	ShotID      string   `json:"shotId"`
 	Duration    *float64 `json:"duration"`
 	FPS         *int     `json:"fps"`
 	ShotSize    string   `json:"shotSize"`
@@ -172,19 +175,19 @@ func cloudAgentPrevisSceneCreateSchema() map[string]any {
 func cloudAgentPrevisPatchOperationSchema() map[string]any {
 	vec3 := map[string]any{"type": "array", "minItems": 3, "maxItems": 3, "items": map[string]any{"type": "number"}}
 	properties := map[string]any{
-		"type":               map[string]any{"type": "string", "enum": []string{"scene_update", "world_update", "object_array_add", "actor_travel", "camera_move", "camera_move_remove", "shot_add", "shot_update", "shot_remove", "object_add", "object_update", "object_remove", "object_keyframe_upsert", "object_keyframe_remove", "object_motion_path_set", "object_motion_path_clear", "actor_motion_add", "actor_motion_remove", "camera_add", "camera_update", "camera_remove", "camera_keyframe_upsert", "camera_keyframe_remove", "light_add", "light_update", "light_remove"}},
-		"id":                 map[string]any{"type": "string", "maxLength": 80, "description": "目标或新建资源 ID"},
+		"type":               map[string]any{"type": "string", "enum": []string{"scene_update", "world_update", "object_array_add", "actor_travel", "camera_move", "camera_move_remove", "shot_add", "shot_update", "shot_remove", "object_add", "object_update", "object_remove", "object_visibility", "object_replace_model", "object_keyframe_upsert", "object_keyframe_remove", "object_motion_path_set", "object_motion_path_clear", "actor_motion_add", "actor_motion_remove", "camera_add", "camera_update", "camera_remove", "camera_keyframe_upsert", "camera_keyframe_remove", "light_add", "light_update", "light_remove"}},
+		"id":                 map[string]any{"type": "string", "maxLength": 80},
 		"name":               map[string]any{"type": "string", "maxLength": cloudAgentPrevisTextLimit},
 		"title":              map[string]any{"type": "string", "maxLength": cloudAgentPrevisTextLimit},
 		"kind":               map[string]any{"type": "string", "enum": []string{"prop", "layout", "actor", "primitive"}},
 		"primitive":          map[string]any{"type": "string", "enum": []string{"box", "sphere", "cylinder", "plane", "character"}},
-		"archetype":          map[string]any{"type": "string", "enum": []string{"adult", "child", "elderly", "man", "woman", "monster"}, "description": "演员体型原型"},
+		"archetype":          map[string]any{"type": "string", "enum": []string{"adult", "child", "elderly", "man", "woman", "monster"}},
 		"characterAssetId":   map[string]any{"type": "string", "maxLength": 120},
 		"characterVersionId": map[string]any{"type": "string", "maxLength": 120},
 		"referenceNodeId":    map[string]any{"type": "string", "maxLength": 120},
 		"characterName":      map[string]any{"type": "string", "maxLength": cloudAgentPrevisTextLimit},
-		"pose":               map[string]any{"type": "string", "enum": cloudAgentPrevisPoseIDs, "description": "演员姿态"},
-		"color":              map[string]any{"type": "string", "maxLength": 9, "pattern": `^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$`, "description": "十六进制颜色"},
+		"pose":               map[string]any{"type": "string", "enum": cloudAgentPrevisPoseIDs},
+		"color":              map[string]any{"type": "string", "maxLength": 9, "pattern": `^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$`},
 		"parentId":           map[string]any{"type": "string", "maxLength": 80},
 		"visible":            map[string]any{"type": "boolean"},
 		"motion":             map[string]any{"type": "string", "enum": cloudAgentPrevisMotionIDs, "description": "actor_motion_add 动作；time=开始秒，duration=时长，intensity=幅度0.2-2；remove 用 keyframeId 传动作 id"},
@@ -201,6 +204,7 @@ func cloudAgentPrevisPatchOperationSchema() map[string]any {
 		"startDelay":           map[string]any{"type": "number", "minimum": 0, "maximum": 60},
 		"orientToPath":         map[string]any{"type": "boolean"},
 		"cameraId":             map[string]any{"type": "string", "maxLength": 80},
+		"shotId":               map[string]any{"type": "string", "maxLength": 80},
 		"duration":             map[string]any{"type": "number", "minimum": 0.1, "maximum": 60},
 		"fps":                  map[string]any{"type": "integer", "minimum": 1, "maximum": 60},
 		"shotSize":             map[string]any{"type": "string", "enum": cloudAgentPrevisShotSizeIDs},
@@ -551,6 +555,9 @@ func cloudAgentPrevisValidateScene(scene map[string]any) error {
 		if err := cloudAgentPrevisValidateSceneCamera(id, camera); err != nil {
 			return err
 		}
+		if err := cloudAgentPrevisValidateOptics(camera, objectByID); err != nil {
+			return err
+		}
 	}
 	for id, shot := range shotByID {
 		if err := cloudAgentPrevisValidateSceneShot(id, shot, cameraByID); err != nil {
@@ -606,6 +613,20 @@ func cloudAgentPrevisValidateSceneObject(id string, object map[string]any, objec
 	if motionPath, ok := object["motionPath"].(map[string]any); ok {
 		if err := cloudAgentPrevisValidateMotionPath(motionPath); err != nil {
 			return err
+		}
+	}
+	for _, track := range creationMaps(object["boneTracks"]) {
+		for _, keyframe := range creationMaps(track["keyframes"]) {
+			if err := cloudAgentPrevisValidateTimeBezier(keyframe["timeBezier"]); err != nil {
+				return err
+			}
+		}
+	}
+	if raw := object["visibleRange"]; raw != nil {
+		interval, _ := raw.(map[string]any)
+		start, end := numberValue(interval["start"], -1), numberValue(interval["end"], -1)
+		if !(start >= 0 && end > start && end <= 60) {
+			return BadAuthRequest("对象 " + id + " 的入画和出画时间无效")
 		}
 	}
 	return cloudAgentPrevisValidateSceneObjectParent(id, object, objectByID)
@@ -698,6 +719,9 @@ func cloudAgentPrevisValidateKeyframes(keyframes any, label string, allowLift bo
 		if err := cloudAgentPrevisValidateTransform(keyframe["transform"], label+" "+stringValue(keyframe["id"])); err != nil {
 			return err
 		}
+		if err := cloudAgentPrevisValidateTimeBezier(keyframe["timeBezier"]); err != nil {
+			return err
+		}
 		if !allowLift {
 			continue
 		}
@@ -711,6 +735,24 @@ func cloudAgentPrevisValidateKeyframes(keyframes any, label string, allowLift bo
 }
 
 func cloudAgentPrevisValidateSceneObjectParent(id string, object map[string]any, objectByID map[string]map[string]any) error {
+	if raw := object["binding"]; raw != nil {
+		binding, _ := raw.(map[string]any)
+		parentID, _ := binding["parentId"].(string)
+		parent := objectByID[parentID]
+		if parent == nil || parent["id"] == id || parent["binding"] != nil || !cloudAgentPrevisBindableProp(object) ||
+			(!cloudAgentPrevisBindableProp(parent) && !cloudAgentPrevisIsActorMap(parent)) {
+			return BadAuthRequest("对象 " + id + " 的组合或挂点引用无效")
+		}
+		if bone := binding["bone"]; bone != nil {
+			name, _ := bone.(string)
+			if !cloudAgentPrevisIsActorMap(parent) || validateCloudAgentID(name, "挂点骨骼", 80) != nil {
+				return BadAuthRequest("对象 " + id + " 的骨骼挂点无效")
+			}
+		}
+		if !cloudAgentPrevisBindingMatrixValid(binding["reference"]) {
+			return BadAuthRequest("对象 " + id + " 缺少可逆的挂点参考矩阵")
+		}
+	}
 	parentID := stringValue(object["parentId"])
 	if parentID == "" {
 		return nil
@@ -720,6 +762,92 @@ func cloudAgentPrevisValidateSceneObjectParent(id string, object map[string]any,
 	}
 	if objectByID[parentID] == nil || parentID == id {
 		return BadAuthRequest("世界引擎对象 parentId 无效")
+	}
+	return nil
+}
+
+func cloudAgentPrevisBindableProp(object map[string]any) bool {
+	kind := stringValue(object["kind"])
+	return !boolValue(object["modelScene"], false) && (kind == "prop" || kind == "model" || (kind == "primitive" && !cloudAgentPrevisIsActorMap(object)))
+}
+
+// Three.Matrix4 按列存储。绑定参考矩阵是仿射变换，解除绑定时须可逆。
+func cloudAgentPrevisBindingMatrixValid(value any) bool {
+	values, ok := value.([]any)
+	if !ok || len(values) != 16 {
+		return false
+	}
+	var m [16]float64
+	for i, value := range values {
+		m[i] = numberValue(value, math.NaN())
+		if math.IsNaN(m[i]) || math.IsInf(m[i], 0) {
+			return false
+		}
+	}
+	det := m[0]*(m[5]*m[10]-m[6]*m[9]) - m[4]*(m[1]*m[10]-m[2]*m[9]) + m[8]*(m[1]*m[6]-m[2]*m[5])
+	return m[3] == 0 && m[7] == 0 && m[11] == 0 && m[15] == 1 && math.Abs(det) > 1e-12 && !math.IsInf(det, 0)
+}
+
+func cloudAgentPrevisValidateOptics(camera map[string]any, objectByID map[string]map[string]any) error {
+	if raw := camera["sensor"]; raw != nil {
+		sensor, _ := raw.(map[string]any)
+		for _, axis := range []string{"width", "height"} {
+			if err := cloudAgentPrevisFiniteInRange(numberValue(sensor[axis], math.NaN()), "传感器 "+axis, 1, 100); err != nil {
+				return err
+			}
+		}
+		if fit := sensor["fit"]; fit != nil && fit != "horizontal" && fit != "vertical" {
+			return BadAuthRequest("传感器画幅适配方式无效")
+		}
+	}
+	if target := camera["focusSubjectId"]; target != nil {
+		if id, ok := target.(string); !ok || objectByID[id] == nil {
+			return BadAuthRequest("摄影机的对焦对象不在当前场景中")
+		}
+	}
+	if anchor := camera["focusAnchor"]; anchor != nil {
+		if err := cloudAgentPrevisValidateEnum(stringValue(anchor), "摄影机对焦部位", "eyes", "head", "chest", "leftHand", "rightHand", "center", "custom"); err != nil {
+			return err
+		}
+	}
+	if err := cloudAgentPrevisValidateNumberList(camera["focusOffset"], "摄影机对焦偏移", 3, -100, 100); err != nil {
+		return err
+	}
+	if ratio := camera["subjectHeightRatio"]; ratio != nil {
+		if err := cloudAgentPrevisFiniteInRange(numberValue(ratio, math.NaN()), "主体高度占比", 0.05, 2); err != nil {
+			return err
+		}
+	}
+	for _, key := range []string{"guides", "depthOfField"} {
+		if _, ok := camera[key].(bool); camera[key] != nil && !ok {
+			return BadAuthRequest("摄影机 " + key + " 必须是布尔值")
+		}
+	}
+	raw := camera["lensKeys"]
+	if raw == nil {
+		return nil
+	}
+	keys, ok := raw.([]any)
+	if !ok || len(keys) > 256 {
+		return BadAuthRequest("光学关键帧必须为不超过 256 项的数组")
+	}
+	previous := -1.0
+	for _, rawKey := range keys {
+		key, _ := rawKey.(map[string]any)
+		t := numberValue(key["time"], -1)
+		if !(t > previous && t >= 0 && t <= 60) {
+			return BadAuthRequest("光学关键帧时间必须严格递增且在 0–60 秒内")
+		}
+		previous = t
+		if err := cloudAgentPrevisFiniteInRange(numberValue(key["focalLength"], math.NaN()), "光学关键帧焦段", 1, 300); err != nil {
+			return err
+		}
+		if err := cloudAgentPrevisFiniteInRange(numberValue(key["aperture"], math.NaN()), "光学关键帧光圈", 0.7, 32); err != nil {
+			return err
+		}
+		if err := cloudAgentPrevisFiniteInRange(numberValue(key["focusDistance"], math.NaN()), "光学关键帧对焦距离", 0.1, 200); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -820,18 +948,34 @@ func cloudAgentPrevisValidateSceneLight(light map[string]any) error {
 }
 
 func cloudAgentPrevisValidateSceneParentGraph(objectByID map[string]map[string]any) error {
-	// Parent links are a small directed graph. Walk every chain to reject cycles.
+	// 旧的 parentId 与工作台挂点可能并存，两类边必须一起检查。
+	visiting, done := map[string]bool{}, map[string]bool{}
+	var visit func(string) error
+	visit = func(id string) error {
+		if id == "" || done[id] {
+			return nil
+		}
+		if visiting[id] {
+			return BadAuthRequest("世界引擎对象 parentId 不能形成环")
+		}
+		item := objectByID[id]
+		if item == nil {
+			return BadAuthRequest("世界引擎对象 parentId 引用不存在对象")
+		}
+		visiting[id] = true
+		binding, _ := item["binding"].(map[string]any)
+		for _, ref := range []any{item["parentId"], binding["parentId"]} {
+			if err := visit(stringValue(ref)); err != nil {
+				return err
+			}
+		}
+		done[id] = true
+		delete(visiting, id)
+		return nil
+	}
 	for id := range objectByID {
-		seen := map[string]bool{}
-		for current := id; current != ""; {
-			if seen[current] {
-				return BadAuthRequest("世界引擎对象 parentId 不能形成环")
-			}
-			seen[current] = true
-			current = stringValue(objectByID[current]["parentId"])
-			if current != "" && objectByID[current] == nil {
-				return BadAuthRequest("世界引擎对象 parentId 引用不存在对象")
-			}
+		if err := visit(id); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -1069,6 +1213,9 @@ func cloudAgentPrevisEnsureWorkstationNode(doc map[string]any, scene map[string]
 		return nodeID, shotID, true, nil
 	}
 
+	if agentRemovalProtected(bound) {
+		return "", "", false, creationConflict("世界引擎工作站已锁定或仍在执行任务，未修改场景")
+	}
 	metadata, _ := bound["metadata"].(map[string]any)
 	if metadata == nil {
 		metadata = map[string]any{}
@@ -1180,7 +1327,13 @@ func prepareCloudAgentPrevisApplyPatch(repo *repository.Repository, userID, canv
 		return nil, &cloudAgentFieldArgumentError{error: &cloudAgentArgumentError{creationConflict("世界引擎场景已变化，本次未写入；请重新读取并重新申请审批")}, Field: "snapshotHash", Issue: "stale_snapshot"}
 	}
 	items := make([]cloudAgentApprovalPreviewItem, 0, len(args.Operations))
+	cameraOnly := true
 	for index, operation := range args.Operations {
+		if !strings.HasPrefix(operation.Type, "camera_") && !strings.HasPrefix(operation.Type, "shot_") {
+			isCameraPath := (operation.Type == "object_motion_path_set" || operation.Type == "object_motion_path_clear") &&
+				cloudAgentPrevisFindByID(creationMaps(scene["objects"]), operation.ID) == nil
+			cameraOnly = cameraOnly && isCameraPath
+		}
 		if err := cloudAgentPrevisValidateCharacterBindingInCanvas(doc, operation); err != nil {
 			return nil, err
 		}
@@ -1190,9 +1343,23 @@ func prepareCloudAgentPrevisApplyPatch(repo *repository.Repository, userID, canv
 		}
 		items = append(items, item)
 	}
-	cloudAgentPrevisGroundScene(scene)
+	check := scene
+	if cameraOnly {
+		// Validation normalizes legacy object colours, sizes and lighting.
+		// A camera-only operation must not silently rewrite any of these.
+		check = maps.Clone(scene)
+		for _, field := range []string{"objects", "lights"} {
+			items := slices.Clone(creationMaps(scene[field]))
+			for i, item := range items {
+				items[i] = maps.Clone(item)
+			}
+			check[field] = items
+		}
+	} else {
+		cloudAgentPrevisGroundScene(scene)
+	}
 	scene["updatedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
-	if err := cloudAgentPrevisValidateScene(scene); err != nil {
+	if err := cloudAgentPrevisValidateScene(check); err != nil {
 		return nil, err
 	}
 	if err := cloudAgentPrevisScenesSize(scenes); err != nil {
@@ -1221,8 +1388,8 @@ func itemsToDetails(items []cloudAgentApprovalPreviewItem) []string {
 }
 
 func cloudAgentPrevisMutationApprovalPreview(operation, sceneID, title string, details []string) cloudAgentApprovalPreview {
-	if len(details) > 12 {
-		details = details[:12]
+	if len(details) > cloudAgentPrevisMaxOperations+1 {
+		details = details[:cloudAgentPrevisMaxOperations+1]
 	}
 	return cloudAgentApprovalPreview{Kind: "previs_mutation", Title: "确认世界引擎修改", Description: fmt.Sprintf("Agent 准备修改世界引擎场景《%s》。批准后才会写入当前画布。", truncateRunes(title, cloudAgentPrevisTextLimit)), Items: []cloudAgentApprovalPreviewItem{{Operation: operation, NodeID: sceneID, NodeTitle: truncateRunes(title, cloudAgentPrevisTextLimit), Details: details, Summary: fmt.Sprintf("修改世界引擎场景《%s》", truncateRunes(title, cloudAgentPrevisTextLimit))}}}
 }
@@ -1419,9 +1586,22 @@ func cloudAgentPrevisUpsertKeyframe(item map[string]any, operation cloudAgentPre
 	if err := cloudAgentPrevisValidateEasing(operation.Easing); err != nil {
 		return err
 	}
-	transform, err := cloudAgentPrevisKeyframeTransform(item, operation)
-	if err != nil {
-		return err
+	if operation.Target != nil {
+		if operation.Type != "camera_keyframe_upsert" {
+			return BadAuthRequest("仅摄影机关键帧支持 target")
+		}
+		if err := cloudAgentPrevisValidateVec3(*operation.Target, "关键帧 target"); err != nil {
+			return err
+		}
+	}
+	curve := operation.Params["timeBezier"]
+	if len(operation.Params) != 0 {
+		if len(operation.Params) != 1 || curve == nil || operation.Easing != "" {
+			return BadAuthRequest("关键帧 params 仅允许 timeBezier，与 easing 二选一")
+		}
+		if err := cloudAgentPrevisValidateTimeBezier(curve); err != nil {
+			return err
+		}
 	}
 	keyframes := creationMaps(item["keyframes"])
 	keyframeID := ""
@@ -1451,6 +1631,20 @@ func cloudAgentPrevisUpsertKeyframe(item map[string]any, operation cloudAgentPre
 			}
 		}
 	}
+	base := item
+	if match >= 0 {
+		// A curve-only correction must not reset a frame's position or aim.
+		base = keyframes[match]
+		for i, frame := range keyframes {
+			if i != match && math.Abs(numberValue(frame["time"], math.NaN())-*operation.Time) < 0.001 {
+				return BadAuthRequest("目标时间已有其他关键帧")
+			}
+		}
+	}
+	transform, err := cloudAgentPrevisKeyframeTransform(base, operation)
+	if err != nil {
+		return err
+	}
 	if match < 0 {
 		if keyframeID == "" {
 			used := make(map[string]bool, len(keyframes))
@@ -1466,19 +1660,22 @@ func cloudAgentPrevisUpsertKeyframe(item map[string]any, operation cloudAgentPre
 			}
 		}
 		keyframe := map[string]any{"id": keyframeID, "time": *operation.Time, "transform": transform}
-		if operation.Easing != "" {
-			keyframe["easing"] = operation.Easing
-		}
+		match = len(keyframes)
 		keyframes = append(keyframes, keyframe)
 	} else {
 		keyframes[match]["id"] = keyframeIDOrExisting(keyframeID, keyframes[match])
 		keyframes[match]["time"] = *operation.Time
 		keyframes[match]["transform"] = transform
-		if operation.Easing == "" {
-			delete(keyframes[match], "easing")
-		} else {
-			keyframes[match]["easing"] = operation.Easing
-		}
+	}
+	if operation.Target != nil {
+		keyframes[match]["target"] = cloudAgentPrevisVec3(*operation.Target)
+	}
+	if curve != nil {
+		delete(keyframes[match], "easing")
+		keyframes[match]["timeBezier"] = curve
+	} else if operation.Easing != "" {
+		delete(keyframes[match], "timeBezier")
+		keyframes[match]["easing"] = operation.Easing
 	}
 	for i := range keyframes {
 		for j := i + 1; j < len(keyframes); j++ {
@@ -1522,6 +1719,49 @@ func cloudAgentPrevisRemoveKeyframe(item map[string]any, operation cloudAgentPre
 // cloudAgentPrevisFocalToFov 按 36mm 传感器宽度换算水平视角，与前端 previsHorizontalFov 一致。
 func cloudAgentPrevisFocalToFov(focalLength float64) float64 {
 	return 2 * math.Atan(36.0/(2*math.Max(1, focalLength))) * 180 / math.Pi
+}
+
+// 冗余水平视场角与前端 previsGateWidth 对齐。自适应画幅在服务器没有视口时按 16:9。
+func cloudAgentPrevisCameraFov(scene, camera map[string]any, focalLength float64) float64 {
+	sensor, ok := camera["sensor"].(map[string]any)
+	if !ok {
+		return cloudAgentPrevisFocalToFov(focalLength)
+	}
+	ratio := "auto"
+	found := false
+	for _, shot := range creationMaps(scene["shots"]) {
+		if stringValue(shot["cameraId"]) != stringValue(camera["id"]) {
+			continue
+		}
+		active := stringValue(shot["id"]) == stringValue(scene["activeShotId"])
+		if !found || active {
+			ratio = stringValue(shot["aspectRatio"])
+			found = true
+		}
+		if active {
+			break
+		}
+	}
+	aspect := 9.0 / 16
+	if ratio == "auto" {
+		aspect = 16.0 / 9
+	} else if w, h, ok := strings.Cut(ratio, ":"); ok {
+		width, _ := strconv.ParseFloat(w, 64)
+		height, _ := strconv.ParseFloat(h, 64)
+		if width > 0 && height > 0 {
+			aspect = width / height
+		}
+	}
+	width := numberValue(sensor["width"], 36)
+	fromHeight := numberValue(sensor["height"], 24) * aspect
+	switch stringValue(sensor["fit"]) {
+	case "horizontal":
+	case "vertical":
+		width = fromHeight
+	default:
+		width = math.Min(width, fromHeight)
+	}
+	return 2 * math.Atan(width/(2*math.Max(1, focalLength))) * 180 / math.Pi
 }
 
 var cloudAgentPrevisPathSpeeds = map[string]float64{"slow": 0.7, "walk": 1.4, "run": 3.5}
@@ -1824,6 +2064,9 @@ func cloudAgentPrevisApplyObjectCatalogParams(existing map[string]any, operation
 
 func cloudAgentPrevisRemoveObject(items []map[string]any, id string) ([]map[string]any, error) {
 	for _, candidate := range items {
+		if binding, ok := candidate["binding"].(map[string]any); ok && stringValue(binding["parentId"]) == id {
+			return nil, BadAuthRequest("存在跟随该对象的道具，请先在世界引擎中解除绑定再删除")
+		}
 		if stringValue(candidate["parentId"]) == id {
 			return nil, BadAuthRequest("存在子对象时不能删除父对象")
 		}
@@ -1880,6 +2123,8 @@ var cloudAgentPrevisPatchHandlers = map[string]cloudAgentPrevisPatchHandler{
 	"object_add":               cloudAgentPrevisApplyObjectOperation,
 	"object_update":            cloudAgentPrevisApplyObjectOperation,
 	"object_remove":            cloudAgentPrevisApplyObjectOperation,
+	"object_visibility":        cloudAgentPrevisApplyVisibility,
+	"object_replace_model":     cloudAgentPrevisReplaceModel,
 	"object_array_add":         cloudAgentPrevisApplyObjectArrayOperation,
 	"object_motion_path_set":   cloudAgentPrevisApplyObjectMotionPathOperation,
 	"object_motion_path_clear": cloudAgentPrevisApplyObjectMotionPathOperation,
@@ -1914,7 +2159,7 @@ func cloudAgentPrevisApplyPatchOperation(scene map[string]any, operation cloudAg
 	if !ok {
 		return cloudAgentApprovalPreviewItem{}, BadAuthRequest("不支持的世界引擎语义操作")
 	}
-	return handler(&cloudAgentPrevisPatchContext{
+	ctx := &cloudAgentPrevisPatchContext{
 		scene:     scene,
 		objects:   creationMaps(scene["objects"]),
 		cameras:   creationMaps(scene["cameras"]),
@@ -1922,7 +2167,137 @@ func cloudAgentPrevisApplyPatchOperation(scene map[string]any, operation cloudAg
 		shots:     creationMaps(scene["shots"]),
 		operation: operation,
 		index:     index,
-	})
+	}
+	if ctx.editsCamera() {
+		return ctx.editShotCamera(handler)
+	}
+	if operation.ShotID != "" || operation.Params["allLinkedShots"] != nil {
+		return cloudAgentApprovalPreviewItem{}, BadAuthRequest("shotId 和 allLinkedShots 仅用于修改镜头的摄影机")
+	}
+	return handler(ctx)
+}
+
+func (ctx *cloudAgentPrevisPatchContext) editsCamera() bool {
+	switch ctx.operation.Type {
+	case "camera_update", "camera_keyframe_upsert", "camera_keyframe_remove", "camera_move", "camera_move_remove":
+		return true
+	case "object_motion_path_set", "object_motion_path_clear":
+		return cloudAgentPrevisFindByID(ctx.objects, ctx.operation.ID) == nil && cloudAgentPrevisFindByID(ctx.cameras, ctx.operation.ID) != nil
+	}
+	return false
+}
+
+// Use the requested shot's duration and aspect ratio without moving the
+// user's active shot. A shared camera is never silently edited in place.
+func (ctx cloudAgentPrevisPatchContext) editShotCamera(handler cloudAgentPrevisPatchHandler) (cloudAgentApprovalPreviewItem, error) {
+	var empty cloudAgentApprovalPreviewItem
+	op := &ctx.operation
+	all := false
+	if value, provided := op.Params["allLinkedShots"]; provided {
+		if value != true || op.ShotID != "" || op.CameraID != nil {
+			return empty, BadAuthRequest("修改所有共用镜头时仅传 params.allLinkedShots=true，不可同时指定 shotId 或 cameraId")
+		}
+		all = true
+		op.Params = maps.Clone(op.Params)
+		delete(op.Params, "allLinkedShots")
+	}
+	var target map[string]any
+	linked := 0
+	for _, shot := range ctx.shots {
+		if stringValue(shot["cameraId"]) != op.ID {
+			continue
+		}
+		linked++
+		if op.ShotID == stringValue(shot["id"]) || (op.ShotID == "" && (target == nil || numberValue(shot["duration"], 0) < numberValue(target["duration"], 0))) {
+			target = shot
+		}
+	}
+	if op.ShotID != "" && target == nil {
+		return empty, BadAuthRequest("指定镜头不存在或已更换摄影机，请重新读取场景")
+	}
+	if target == nil {
+		if all || op.CameraID != nil {
+			return empty, BadAuthRequest("摄影机没有关联镜头")
+		}
+		return handler(&ctx)
+	}
+	source := ctx.scene
+	ctx.scene = maps.Clone(source)
+	ctx.scene["activeShotId"] = target["id"]
+	if linked == 1 || all {
+		if op.CameraID != nil && *op.CameraID != op.ID {
+			return empty, BadAuthRequest("仅为共用摄影机拆分单镜时指定新 cameraId")
+		}
+		item, err := handler(&ctx)
+		if err == nil && linked > 1 {
+			item.Summary += fmt.Sprintf("，将同时影响共用该机位的 %d 个镜头", linked)
+		}
+		return item, err
+	}
+	if op.ShotID == "" || op.CameraID == nil {
+		return empty, BadAuthRequest("多镜共用摄影机，单镜修改须提供 shotId 和新的 cameraId。明确修改所有关联镜头时传 params.allLinkedShots=true")
+	}
+	if err := validateCloudAgentID(*op.CameraID, "新摄影机 ID", 80); err != nil {
+		return empty, err
+	}
+	if len(ctx.cameras) >= cloudAgentPrevisMaxCameras || cloudAgentPrevisFindByID(ctx.cameras, *op.CameraID) != nil || cloudAgentPrevisFindByID(ctx.objects, *op.CameraID) != nil {
+		return empty, BadAuthRequest("摄影机数量已达上限或新 cameraId 已占用")
+	}
+	original := cloudAgentPrevisFindByID(ctx.cameras, op.ID)
+	if original == nil {
+		return empty, BadAuthRequest("原摄影机不存在")
+	}
+	// Nested keyframes, curves and motion segments are mutable. A shallow
+	// copy here would change the camera on the other side of the cut.
+	raw, err := json.Marshal(original)
+	if err != nil {
+		return empty, err
+	}
+	var camera map[string]any
+	if err := json.Unmarshal(raw, &camera); err != nil {
+		return empty, err
+	}
+	oldID := op.ID
+	op.ID = *op.CameraID
+	camera["id"] = op.ID
+	camera["name"] = truncateRunes(stringValue(camera["name"]), cloudAgentPrevisTextLimit-6) + "（单镜副本）"
+	ctx.cameras = append(slices.Clone(ctx.cameras), camera)
+	ctx.scene["cameras"] = ctx.cameras
+	ctx.shots = slices.Clone(ctx.shots)
+	for i, shot := range ctx.shots {
+		if stringValue(shot["id"]) == op.ShotID {
+			ctx.shots[i] = maps.Clone(shot)
+			ctx.shots[i]["cameraId"] = op.ID
+		}
+	}
+	ctx.scene["shots"] = ctx.shots
+	item, err := handler(&ctx)
+	if err != nil {
+		return empty, err
+	}
+	// Re-key inherited frames only after applying any operation addressed
+	// to the original track. Path frames retain their owner prefix.
+	for _, field := range []string{"keyframes", "moves"} {
+		inherited := make(map[string]bool)
+		for _, frame := range creationMaps(original[field]) {
+			inherited[stringValue(frame["id"])] = true
+		}
+		for _, frame := range creationMaps(camera[field]) {
+			id := stringValue(frame["id"])
+			if !inherited[id] {
+				continue
+			}
+			prefix := "-" + field + "-"
+			if field == "keyframes" && strings.HasPrefix(id, oldID+"-path-") {
+				prefix = "-path-"
+			}
+			frame["id"] = op.ID + prefix + creationHash(id)[:20]
+		}
+	}
+	source["cameras"] = ctx.cameras
+	target["cameraId"] = op.ID
+	item.Summary += "，仅镜头《" + truncateRunes(stringValue(target["name"]), 48) + "》使用副本 " + op.ID
+	return item, nil
 }
 
 func cloudAgentPrevisApplySceneUpdate(ctx *cloudAgentPrevisPatchContext) (cloudAgentApprovalPreviewItem, error) {
@@ -1995,10 +2370,116 @@ func cloudAgentPrevisApplyActorMotionOperation(ctx *cloudAgentPrevisPatchContext
 
 func cloudAgentPrevisApplyObjectOperation(ctx *cloudAgentPrevisPatchContext) (cloudAgentApprovalPreviewItem, error) {
 	item, err := cloudAgentPrevisApplyObjectPatch(&ctx.objects, ctx.operation, ctx.index)
-	if err == nil {
-		ctx.scene["objects"] = ctx.objects
+	if err != nil {
+		return item, err
 	}
-	return item, err
+	ctx.scene["objects"] = ctx.objects
+	if ctx.operation.Type == "object_remove" {
+		// 只移除本次被删对象的关联。其他历史运镜和光学轨道保持原样。
+		focusCount, moveCount := 0, 0
+		for _, camera := range ctx.cameras {
+			if stringValue(camera["focusSubjectId"]) == ctx.operation.ID {
+				delete(camera, "focusSubjectId")
+				delete(camera, "subjectHeightRatio")
+				focusCount++
+			}
+			moves := creationMaps(camera["moves"])
+			kept := slices.DeleteFunc(moves, func(move map[string]any) bool {
+				return stringValue(move["subjectId"]) == ctx.operation.ID
+			})
+			if len(kept) < len(moves) {
+				moveCount += len(moves) - len(kept)
+				camera["moves"] = kept
+			}
+		}
+		if focusCount > 0 || moveCount > 0 {
+			item.Summary += fmt.Sprintf("，解除 %d 台机位的追焦并移除 %d 段关联运镜", focusCount, moveCount)
+		}
+	}
+	return item, nil
+}
+
+func cloudAgentPrevisApplyVisibility(ctx *cloudAgentPrevisPatchContext) (cloudAgentApprovalPreviewItem, error) {
+	op := ctx.operation
+	item := cloudAgentPrevisFindByID(ctx.objects, op.ID)
+	if item == nil {
+		return cloudAgentApprovalPreviewItem{}, BadAuthRequest("目标对象不存在")
+	}
+	if len(op.Params) != 0 || op.Visible != nil || (op.Time == nil) != (op.Duration == nil) {
+		return cloudAgentApprovalPreviewItem{}, BadAuthRequest("定时显隐须同时传 time 和 duration，同时省略可清除区间。全局显隐请用 object_update")
+	}
+	name := stringValue(item["name"])
+	summary := "清除《" + name + "》的定时显隐"
+	if op.Time == nil {
+		delete(item, "visibleRange")
+	} else {
+		start, end := *op.Time, *op.Time+*op.Duration
+		if !(start >= 0 && *op.Duration >= 0.1 && end <= cloudAgentPrevisShotDuration(ctx.scene)+1e-9 && end <= 60+1e-9) {
+			return cloudAgentApprovalPreviewItem{}, BadAuthRequest("显隐区间超出当前镜头时长")
+		}
+		end = min(end, cloudAgentPrevisShotDuration(ctx.scene), 60.0)
+		item["visibleRange"] = map[string]any{"start": start, "end": end}
+		summary = fmt.Sprintf("设置《%s》在 %.3g–%.3g 秒内可见", name, start, end)
+	}
+	summary += "，作用于本场景各镜头的局部时间，保留总显隐开关"
+	return cloudAgentApprovalPreviewItem{Operation: op.Type, NodeID: op.ID, NodeTitle: name, Summary: summary}, nil
+}
+
+// Keep the replacement boundary aligned with planPrevisLibraryReplacement.
+// Never detach an existing rig or redirect a personal asset or character.
+func cloudAgentPrevisReplaceModel(ctx *cloudAgentPrevisPatchContext) (cloudAgentApprovalPreviewItem, error) {
+	var empty cloudAgentApprovalPreviewItem
+	op := ctx.operation
+	item := cloudAgentPrevisFindByID(ctx.objects, op.ID)
+	if item == nil || stringValue(item["kind"]) != "model" || len(op.Params) != 0 {
+		return empty, BadAuthRequest("替换仅支持已有内置模型，请指定对象 id 和目标 propId")
+	}
+	models := cloudAgentPrevisModels().byID
+	from, to := models[stringValue(item["libraryId"])], models[op.PropID]
+	if from == nil || to == nil || from == to || from.Scene != to.Scene {
+		return empty, BadAuthRequest("请从目录选择另一个同类型的内置模型，不能混用布景和单件模型")
+	}
+	for _, field := range []string{"assetId", "url", "storageKey", "sourceNodeId", "parentId", "activeMotionClipId"} {
+		if stringValue(item[field]) != "" {
+			return empty, BadAuthRequest("对象含素材、动作或绑定引用，不能直接替换")
+		}
+	}
+	for _, target := range ctx.objects {
+		binding, _ := target["binding"].(map[string]any)
+		if stringValue(binding["parentId"]) == op.ID || stringValue(target["parentId"]) == op.ID {
+			return empty, BadAuthRequest("模型仍有挂接对象，请先解除绑定")
+		}
+	}
+	rig, _ := item["rig"].(map[string]any)
+	if from.Clips != 0 || stringValue(rig["status"]) == "ready" || item["characterBinding"] != nil || item["binding"] != nil {
+		return empty, BadAuthRequest("模型含角色、绑定或动作数据，请单独添加新模型")
+	}
+	for _, field := range []string{"motionClips", "boneTracks", "motions", "boneOverrides", "initialBoneRotations"} {
+		if value := item[field]; value != nil {
+			switch data := value.(type) {
+			case []any:
+				if len(data) == 0 {
+					continue
+				}
+			case []map[string]any:
+				if len(data) == 0 {
+					continue
+				}
+			case map[string]any:
+				if len(data) == 0 {
+					continue
+				}
+			}
+			return empty, BadAuthRequest("模型含动作数据，请单独添加新模型")
+		}
+	}
+	if stringValue(item["name"]) == from.Name {
+		item["name"] = to.Name
+	}
+	delete(item, "rig")
+	to.project(item)
+	summary := fmt.Sprintf("将模型《%s》替换为《%s》，保留原对象 ID、变换与镜头引用", from.Name, to.Name)
+	return cloudAgentApprovalPreviewItem{Operation: op.Type, NodeID: op.ID, NodeTitle: stringValue(item["name"]), Summary: summary}, nil
 }
 
 func cloudAgentPrevisApplyObjectArrayOperation(ctx *cloudAgentPrevisPatchContext) (cloudAgentApprovalPreviewItem, error) {
@@ -2023,6 +2504,7 @@ func cloudAgentPrevisApplyObjectMotionPathOperation(ctx *cloudAgentPrevisPatchCo
 		return cloudAgentApprovalPreviewItem{}, BadAuthRequest("目标对象或摄影机不存在")
 	}
 	summary := fmt.Sprintf("清除《%s》的路径动画", stringValue(item["name"]))
+	previous, _ := item["motionPath"].(map[string]any)
 	if ctx.operation.Type == "object_motion_path_set" {
 		var err error
 		if summary, err = cloudAgentPrevisSetMotionPath(ctx.scene, item, ctx.operation, cloudAgentPrevisShotDuration(ctx.scene), locked); err != nil {
@@ -2031,6 +2513,9 @@ func cloudAgentPrevisApplyObjectMotionPathOperation(ctx *cloudAgentPrevisPatchCo
 	} else {
 		delete(item, "motionPath")
 		item["keyframes"] = []map[string]any{}
+	}
+	if previous["bezierHandles"] != nil || previous["timeBezier"] != nil {
+		summary += "，原贝塞尔路径及其整条变换轨道将被替换"
 	}
 	return cloudAgentApprovalPreviewItem{Operation: ctx.operation.Type, NodeID: ctx.operation.ID, NodeTitle: stringValue(item["name"]), Summary: summary}, nil
 }
@@ -2252,6 +2737,9 @@ func cloudAgentPrevisApplyCameraAdd(ctx *cloudAgentPrevisPatchContext) (cloudAge
 	if err != nil {
 		return cloudAgentApprovalPreviewItem{}, err
 	}
+	if err := ctx.editOptics(camera); err != nil {
+		return cloudAgentApprovalPreviewItem{}, err
+	}
 	ctx.scene["cameras"] = append(ctx.cameras, camera)
 	return cloudAgentApprovalPreviewItem{Operation: operation.Type, NodeID: operation.ID, NodeTitle: name, Summary: fmt.Sprintf("新增摄影机《%s》", name)}, nil
 }
@@ -2294,6 +2782,160 @@ func cloudAgentPrevisNewCamera(operation cloudAgentPrevisPatchOperation, name st
 	}, nil
 }
 
+// Keep this list closed, even though params is shared by many operations.
+// Existing optics and animation tracks survive edits to unrelated properties.
+func (ctx *cloudAgentPrevisPatchContext) editOptics(camera map[string]any) error {
+	params := ctx.operation.Params
+	if len(params) == 0 {
+		return nil
+	}
+	next := maps.Clone(camera)
+	for name, value := range params {
+		if value == nil {
+			return BadAuthRequest("摄影机参数不能为空")
+		}
+		switch name {
+		case "sensor":
+			sensor, ok := value.(map[string]any)
+			if !ok {
+				return BadAuthRequest("传感器需要 width 和 height")
+			}
+			for key, v := range sensor {
+				if v == nil || (key != "width" && key != "height" && key != "fit") {
+					return BadAuthRequest("传感器只接受 width、height、fit")
+				}
+			}
+		case "focusSubjectId":
+			id, ok := value.(string)
+			if !ok {
+				return BadAuthRequest("追焦对象须为场景对象 ID")
+			}
+			if id == "" {
+				if params["focusAnchor"] != nil || params["focusOffset"] != nil || params["subjectHeightRatio"] != nil {
+					return BadAuthRequest("关闭追焦时不可同时指定主体参数")
+				}
+				for _, key := range []string{"focusSubjectId", "focusAnchor", "focusOffset", "subjectHeightRatio"} {
+					delete(next, key)
+				}
+				continue
+			}
+		case "aperture":
+			if err := cloudAgentPrevisFiniteInRange(numberValue(value, math.NaN()), "光圈", 0.7, 32); err != nil {
+				return err
+			}
+		case "focusDistance":
+			if err := cloudAgentPrevisFiniteInRange(numberValue(value, math.NaN()), "对焦距离", 0.1, 200); err != nil {
+				return err
+			}
+		case "lensKey":
+			// Apply after all base values, independent of map iteration order.
+			continue
+		case "focusAnchor", "focusOffset", "subjectHeightRatio", "guides", "depthOfField":
+			// The scene validator checks ranges and object ownership below.
+		default:
+			return BadAuthRequest("不支持该摄影机光学参数")
+		}
+		next[name] = value
+	}
+	if (params["focusAnchor"] != nil || params["focusOffset"] != nil || params["subjectHeightRatio"] != nil) && stringValue(next["focusSubjectId"]) == "" {
+		return BadAuthRequest("指定对焦部位或构图比例需要有效的追焦主体")
+	}
+	objects, err := cloudAgentPrevisIDSet(ctx.objects, "导演对象 ID")
+	if err != nil {
+		return err
+	}
+	if err := cloudAgentPrevisValidateOptics(next, objects); err != nil {
+		return err
+	}
+	if value := params["lensKey"]; value != nil {
+		key, ok := value.(map[string]any)
+		if !ok || ctx.operation.Type != "camera_update" {
+			return BadAuthRequest("请在 camera_update 的 params.lensKey 中指定光学关键帧")
+		}
+		if err := cloudAgentPrevisEditLensKey(next, key, cloudAgentPrevisShotDuration(ctx.scene)); err != nil {
+			return err
+		}
+		if err := cloudAgentPrevisValidateOptics(next, objects); err != nil {
+			return err
+		}
+	}
+	if params["sensor"] != nil {
+		next["fov"] = cloudAgentPrevisCameraFov(ctx.scene, next, numberValue(next["focalLength"], 35))
+	}
+	clear(camera)
+	maps.Copy(camera, next)
+	return nil
+}
+
+// As in editPrevisLensKey, interpolate values not provided by the caller.
+// Validate the original track first so an invalid entry cannot be dropped.
+func cloudAgentPrevisEditLensKey(camera, patch map[string]any, duration float64) error {
+	at := numberValue(patch["time"], math.NaN())
+	if err := cloudAgentPrevisFiniteInRange(at, "光学关键帧时间", 0, duration); err != nil {
+		return err
+	}
+	keys := creationMaps(camera["lensKeys"])
+	i := 0
+	for i < len(keys) && numberValue(keys[i]["time"], 0) < at-1e-6 {
+		i++
+	}
+	matched := i < len(keys) && math.Abs(numberValue(keys[i]["time"], 0)-at) <= 1e-6
+	if _, remove := patch["remove"]; remove {
+		if !matched || len(patch) != 2 || patch["remove"] != true {
+			return BadAuthRequest("删除光学关键帧仅需传已有 time 和 remove=true")
+		}
+		keys = slices.Delete(keys, i, i+1)
+	} else {
+		if len(patch) < 2 || (!matched && len(keys) >= 256) {
+			return BadAuthRequest("光学关键帧需填写属性且总数不能超过 256")
+		}
+		frame := map[string]any{"time": at}
+		left, right, t := camera, camera, 0.0
+		switch {
+		case matched:
+			frame = maps.Clone(keys[i])
+			left, right = keys[i], keys[i]
+		case len(keys) == 0:
+		case i == 0:
+			left, right = keys[0], keys[0]
+		case i == len(keys):
+			left, right = keys[i-1], keys[i-1]
+		default:
+			left, right = keys[i-1], keys[i]
+			start := numberValue(left["time"], 0)
+			t = (at - start) / (numberValue(right["time"], 0) - start)
+		}
+		for _, field := range []string{"focalLength", "aperture", "focusDistance"} {
+			a, b := numberValue(left[field], math.NaN()), numberValue(right[field], math.NaN())
+			frame[field] = a + t*(b-a)
+		}
+		for name, value := range patch {
+			switch name {
+			case "time":
+			case "focalLength", "aperture", "focusDistance":
+				frame[name] = value
+			default:
+				return BadAuthRequest("光学关键帧仅支持焦段、光圈与焦距")
+			}
+		}
+		if matched {
+			keys[i] = frame
+		} else {
+			keys = slices.Insert(keys, i, frame)
+		}
+	}
+	if len(keys) == 0 {
+		delete(camera, "lensKeys")
+	} else {
+		raw := make([]any, len(keys))
+		for i, frame := range keys {
+			raw[i] = frame
+		}
+		camera["lensKeys"] = raw
+	}
+	return nil
+}
+
 func cloudAgentPrevisApplyCameraUpdate(ctx *cloudAgentPrevisPatchContext) (cloudAgentApprovalPreviewItem, error) {
 	camera := cloudAgentPrevisFindByID(ctx.cameras, ctx.operation.ID)
 	if camera == nil {
@@ -2309,7 +2951,7 @@ func cloudAgentPrevisApplyCameraUpdate(ctx *cloudAgentPrevisPatchContext) (cloud
 		}
 		camera["focalLength"] = *operation.FocalLength
 		// 焦段与 fov 必须同时写：只改焦段时旧客户端仍按 fov 取景，画面会不变。
-		camera["fov"] = cloudAgentPrevisFocalToFov(*operation.FocalLength)
+		camera["fov"] = cloudAgentPrevisCameraFov(ctx.scene, camera, *operation.FocalLength)
 	}
 	if operation.Target != nil {
 		if err := cloudAgentPrevisValidateVec3(*operation.Target, "target"); err != nil {
@@ -2320,7 +2962,31 @@ func cloudAgentPrevisApplyCameraUpdate(ctx *cloudAgentPrevisPatchContext) (cloud
 	if err := cloudAgentPrevisApplyTransform(camera, operation); err != nil {
 		return cloudAgentApprovalPreviewItem{}, err
 	}
-	return cloudAgentApprovalPreviewItem{Operation: operation.Type, NodeID: operation.ID, NodeTitle: stringValue(camera["name"]), Summary: fmt.Sprintf("修改摄影机《%s》", stringValue(camera["name"]))}, nil
+	if err := ctx.editOptics(camera); err != nil {
+		return cloudAgentApprovalPreviewItem{}, err
+	}
+	summary := fmt.Sprintf("修改摄影机《%s》", stringValue(camera["name"]))
+	if key, ok := operation.Params["lensKey"].(map[string]any); ok {
+		action := "调整"
+		if key["remove"] == true {
+			action = "删除"
+		}
+		summary += fmt.Sprintf("，%s %.3f 秒处的光学关键帧", action, numberValue(key["time"], 0))
+	}
+	if operation.Params["sensor"] != nil {
+		summary += "，设置传感器"
+	}
+	if id, ok := operation.Params["focusSubjectId"].(string); ok {
+		if id == "" {
+			summary += "，关闭追焦"
+		} else {
+			summary += "，追焦对象 " + id
+		}
+	}
+	if operation.FocalLength != nil && len(creationMaps(camera["lensKeys"])) != 0 && operation.Params["lensKey"] == nil {
+		summary += "，仅修改基础焦段，保留光学关键帧及其优先级"
+	}
+	return cloudAgentApprovalPreviewItem{Operation: operation.Type, NodeID: operation.ID, NodeTitle: stringValue(camera["name"]), Summary: summary}, nil
 }
 
 func cloudAgentPrevisApplyCameraRemove(ctx *cloudAgentPrevisPatchContext) (cloudAgentApprovalPreviewItem, error) {

@@ -2,12 +2,10 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
-	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/ecommerceskills"
 )
 
@@ -15,9 +13,9 @@ const ecommerceManagedIDPrefix = "managed:"
 
 type EcommerceSkillSource struct {
 	SkillID   string `json:"skillId"`
-	VersionID string `json:"versionId"`
-	Path      string `json:"path"`
-	SHA256    string `json:"sha256"`
+	VersionID string `json:"versionId,omitempty"`
+	Path      string `json:"path,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
 }
 
 type EcommerceSkillContext struct {
@@ -74,6 +72,11 @@ func (s *Service) PrepareEcommerceSkills(ctx context.Context, userID string, ids
 		seen[id] = true
 		req.Roots = append(req.Roots, SkillContextRef{SkillID: id, Path: "SKILL.md"})
 	}
+	admin, err := s.skillDomain().IsAdministrator(userID)
+	if err != nil {
+		return nil, err
+	}
+	req.PublicOnly = !admin
 	result, err := s.readSelectedSkills(ctx, userID, req)
 	if err != nil {
 		return nil, err
@@ -82,6 +85,14 @@ func (s *Service) PrepareEcommerceSkills(ctx context.Context, userID string, ids
 	parts := make([]string, 0, len(result.Entries))
 	for _, entry := range result.Entries {
 		files := make([]string, 0, len(entry.Files))
+		if !admin {
+			for _, file := range entry.Files {
+				files = append(files, strings.TrimSpace(file.Content))
+			}
+			out.Provenance = append(out.Provenance, EcommerceSkillSource{SkillID: entry.SkillID})
+			parts = append(parts, fmt.Sprintf("技能 %q：\n%s", entry.Name, strings.Join(files, "\n\n")))
+			continue
+		}
 		for _, file := range entry.Files {
 			files = append(files, fmt.Sprintf("文件 %s：\n%s", file.Path, strings.TrimSpace(file.Content)))
 			out.Provenance = append(out.Provenance, EcommerceSkillSource{entry.SkillID, entry.VersionID, file.Path, file.SHA256})
@@ -170,53 +181,31 @@ func ecommerceVideoMethodExcerpt(body string) string {
 }
 
 func commerceVideoGuidance(item ecommerceskills.ManagedSkill) string {
+	if item.Offline {
+		return item.VideoRule
+	}
 	rule := strings.ReplaceAll(item.ImageRule, "视频示例中的时间仅帮助安排叙事顺序，本次只生成静帧。", "")
 	return strings.TrimSpace(item.Method + " " + rule)
 }
 
-// 自动脚本只从启用的分镜、视频类方法中匹配，不加载用户个人技能或图片交付合同。
-func (s *Service) commerceAutoVideoMethod(userID, projectID, prompt string, metadata map[string]any, plan *ecommerceSkillPlan) (string, error) {
-	project, err := s.EcommerceProject(userID, projectID)
-	if err != nil {
-		return "", err
-	}
-	var draft EcommerceDraft
-	if json.Unmarshal([]byte(project.DraftJSON), &draft) != nil {
-		return prompt, nil
-	}
-	available, err := s.enabledEcommerceSkills()
-	if err != nil {
-		return "", err
-	}
-	var pool []ecommerceskills.ManagedSkill
-	for _, candidate := range available {
-		if strings.Contains(candidate.Name, "分镜") || strings.Contains(candidate.Name, "视频") {
-			pool = append(pool, candidate.ManagedSkill)
+// Video tasks use concise camera and narration guidance only, regardless of
+// how many methods were selected. Never import a still-image delivery contract.
+func ecommerceVideoMethods(methods []ecommerceskills.ManagedSkill, plan *ecommerceSkillPlan) string {
+	var parts []string
+	for _, method := range methods {
+		rule := commerceVideoGuidance(method)
+		if rule == "" && !method.Offline {
+			rule = ecommerceVideoMethodExcerpt(method.Instructions)
 		}
-	}
-	match := ecommercecatalog.ResolveProduct(draft.Category, draft.ProductName)
-	calls, _ := ecommerceskills.SelectCatalog(ecommerceskills.ManagedInput{
-		Category: ecommerceProductCategory(ecommerceDraftKnowledgeRequest(draft)), RootID: match.Node.RootID,
-		Text: draft.ProductName + " " + draft.Description + " " + prompt, ImageType: "marketing", Platform: draft.Platform, ReferenceMode: draft.ReferenceMode,
-		PeopleAllowed: ecommercePeopleAllowed(draft), HasSpecs: draft.Specifications != "" || draft.Dimensions != "",
-	}, nil, pool)
-	for _, call := range calls {
-		for _, method := range pool {
-			if method.ID != call.ID {
-				continue
-			}
-			rule := commerceVideoGuidance(method)
-			if rule == "" {
-				rule = ecommerceVideoMethodExcerpt(method.Instructions)
-			}
-			if rule == "" || mcpRecordPrivate(rule) || strings.Contains(rule, "@[tool:") {
-				continue
-			}
-			metadata["ecommerceSkillProvenance"] = []EcommerceSkillSource{{SkillID: ecommerceManagedIDPrefix + method.ID, VersionID: method.Version, Path: "SKILL.md", SHA256: method.ContentHash}}
-			return "【商品视频创作方法】仅借鉴镜头和叙事技巧，商品、时长、参考范围与输出格式以本次任务为准。\n" + plan.add(ecommerceGuidanceLimit(rule, 260)) + "\n" + prompt, nil
+		if rule == "" || mcpRecordPrivate(rule) || strings.Contains(rule, "@[tool:") {
+			continue
 		}
+		parts = append(parts, plan.add(ecommerceGuidanceLimit(rule, 260)))
 	}
-	return prompt, nil
+	if len(parts) == 0 {
+		return ""
+	}
+	return "【商品视频创作方法】仅借鉴镜头和叙事技巧，商品、时长、参考范围与输出格式以本次任务为准。\n" + strings.Join(parts, "\n")
 }
 
 func ecommerceGuidanceLimit(s string, n int) string {

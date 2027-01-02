@@ -221,6 +221,7 @@ func cloudAgentDrainInterjections(runID string, state *cloudAgentRuntime) bool {
 		cloudAgentRememberInterjectionID(state, item.ID)
 	}
 	state.PendingInterjections = nil
+	state.reviewPlanAfterInterjection(runID)
 	state.ActionNudged = false
 	state.Canonical.ToolChoice = "auto"
 	return true

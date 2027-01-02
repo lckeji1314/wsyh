@@ -1,6 +1,7 @@
 import { nanoid } from "nanoid";
 import { Color, Euler, Matrix4, Quaternion, Vector3 } from "three";
 
+import { samplePrevisTimeBezier, validPrevisTimeBezier } from "@/lib/canvas/previs/previs-camera-curves";
 import { resolvePrevisCatalogProp, resolvePrevisPropParams } from "@/lib/canvas/previs/previs-prop-catalog";
 
 import type {
@@ -21,6 +22,7 @@ import type {
     PrevisPropParams,
     PrevisQuat,
     PrevisScene,
+    PrevisTimeBezier,
     PrevisTransform,
     PrevisVec3,
 } from "@/types/previs";
@@ -171,7 +173,8 @@ export const PREVIS_KEYFRAME_EPSILON = 0.001;
 
 export function upsertPrevisKeyframe(keyframes: PrevisKeyframe[], time: number, transform: PrevisTransform, target?: PrevisVec3): PrevisKeyframe[] {
     const current = keyframes.find((item) => Math.abs(item.time - time) < PREVIS_KEYFRAME_EPSILON);
-    const frame = { ...(current || { id: nanoid(), time }), transform, ...(target ? { target } : {}) };
+    // 在烘焙帧上手动记点时转成独立帧；下一次调整路径不再覆盖它。
+    const frame = { ...(current || { time }), id: current && !/-path-(?:hold|\d+)$/.test(current.id) ? current.id : nanoid(), transform, ...(target ? { target } : {}) };
     const next = current ? keyframes.map((item) => (item.id === current.id ? frame : item)) : [...keyframes, frame];
     return next.toSorted((a, b) => a.time - b.time);
 }
@@ -241,9 +244,17 @@ export function removePrevisSceneKeyframe(scene: PrevisScene, target: PrevisKeyf
  * 更新一枚关键帧后续区间的缓动。未命中时返回原 scene 引用，调用方据此跳过历史与保存。
  */
 export function setPrevisSceneKeyframeEasing(scene: PrevisScene, target: PrevisKeyframeDeleteTarget, easing: PrevisKeyframeEasing): PrevisScene {
-    const update = <T extends { id: string; easing?: PrevisKeyframeEasing }>(keyframes: T[]) => {
-        if (!keyframes.some((item) => item.id === target.keyframeId)) return keyframes;
-        return keyframes.map((item) => (item.id === target.keyframeId ? { ...item, easing } : item));
+    return editPrevisSceneKeyframe(scene, target, { easing, timeBezier: undefined });
+}
+
+export function editPrevisSceneKeyframe(scene: PrevisScene, target: PrevisKeyframeDeleteTarget, patch: Partial<Pick<PrevisKeyframe, "time" | "timeBezier" | "easing">>): PrevisScene {
+    const update = <T extends PrevisKeyframe | PrevisBoneKeyframe>(keyframes: T[]) => {
+        const key = keyframes.find((item) => item.id === target.keyframeId);
+        if (!key || (patch.timeBezier !== undefined && !validPrevisTimeBezier(patch.timeBezier))) return keyframes;
+        const time = patch.time;
+        if (time !== undefined && (!Number.isFinite(time) || time < 0 || time > 60 || time === key.time || keyframes.some((item) => item !== key && Math.abs(item.time - time) < PREVIS_KEYFRAME_EPSILON))) return keyframes;
+        const updated = keyframes.map((item) => (item === key ? { ...item, ...patch } : item));
+        return time !== undefined ? updated.sort((a, b) => a.time - b.time) : updated;
     };
 
     if (target.track === "camera") {
@@ -272,8 +283,9 @@ export function setPrevisSceneKeyframeEasing(scene: PrevisScene, target: PrevisK
 }
 
 /** 缓动属于前一枚关键帧到下一枚关键帧的区间。旧数据未声明时保持线性。 */
-export function resolvePrevisKeyframeProgress(progress: number, easing: PrevisKeyframeEasing = "linear") {
+export function resolvePrevisKeyframeProgress(progress: number, easing: PrevisKeyframeEasing = "linear", timeBezier?: PrevisTimeBezier) {
     const clamped = Math.max(0, Math.min(1, progress));
+    if (validPrevisTimeBezier(timeBezier)) return samplePrevisTimeBezier(timeBezier, clamped);
     if (easing === "step") return 0;
     if (easing === "smooth") return clamped * clamped * (3 - 2 * clamped);
     return clamped;
@@ -299,14 +311,38 @@ export function previsTransformPathLength(keyframes: PrevisKeyframe[]) {
     return length;
 }
 
+/** 轨道由写入端按时间排序。返回最后一个 time <= t 的位置，反复拖动播放头时不复制整条轨道。 */
+export function previsKeyframeIndex(frames: readonly { time: number }[], time: number) {
+    let start = 0;
+    let end = frames.length;
+    while (start < end) {
+        const mid = (start + end) >>> 1;
+        if (frames[mid].time <= time) start = mid + 1;
+        else end = mid;
+    }
+    return start - 1;
+}
+
+function surroundingFrames<T extends PrevisKeyframe | PrevisBoneKeyframe>(frames: T[], time: number): [T, T] {
+    const index = previsKeyframeIndex(frames, time);
+    const previous = frames[Math.max(0, index)];
+    const next = frames[index + 1];
+    return [previous, !next || time === previous.time ? previous : next];
+}
+
+const targetsByTrack = new WeakMap<PrevisKeyframe[], PrevisKeyframe[]>();
+
 /** 没有掌镜焦点的普通关键帧仍使用整条轨道共用的 camera.target。 */
 export function interpolatePrevisCameraTarget(keyframes: PrevisKeyframe[], time: number): PrevisVec3 | undefined {
-    const first = keyframes.find((item) => item.target);
-    if (!first) return;
-    const previous = keyframes.findLast((item) => item.target && item.time <= time) ?? first;
-    const next = keyframes.find((item) => item.target && item.time >= time);
-    if (!next || previous === next) return previous.target;
-    const progress = resolvePrevisKeyframeProgress((time - previous.time) / Math.max(next.time - previous.time, PREVIS_KEYFRAME_EPSILON), previous.easing);
+    let targets = targetsByTrack.get(keyframes);
+    if (!targets) {
+        targets = keyframes.filter((frame) => frame.target);
+        targetsByTrack.set(keyframes, targets);
+    }
+    if (!targets.length) return;
+    const [previous, next] = surroundingFrames(targets, time);
+    if (previous === next) return previous.target;
+    const progress = resolvePrevisKeyframeProgress((time - previous.time) / Math.max(next.time - previous.time, PREVIS_KEYFRAME_EPSILON), previous.easing, previous.timeBezier);
     // 对向机位直接连焦点会穿过相机，导致画面突然翻面。大转角改为球面插值朝向，单独补间视距。
     const start = new Vector3(...previous.transform.position);
     const end = new Vector3(...next.transform.position);
@@ -326,10 +362,9 @@ export function interpolatePrevisCameraTarget(keyframes: PrevisKeyframe[], time:
 
 export function interpolatePrevisTransform(base: PrevisTransform, keyframes: PrevisKeyframe[], time: number): PrevisTransform {
     if (!keyframes.length) return base;
-    const previous = [...keyframes].reverse().find((item) => item.time <= time) || keyframes[0];
-    const next = keyframes.find((item) => item.time >= time) || keyframes[keyframes.length - 1];
+    const [previous, next] = surroundingFrames(keyframes, time);
     if (previous.id === next.id) return previous.transform;
-    const progress = resolvePrevisKeyframeProgress((time - previous.time) / Math.max(next.time - previous.time, PREVIS_KEYFRAME_EPSILON), previous.easing);
+    const progress = resolvePrevisKeyframeProgress((time - previous.time) / Math.max(next.time - previous.time, PREVIS_KEYFRAME_EPSILON), previous.easing, previous.timeBezier);
     const rotation = new Quaternion().setFromEuler(new Euler(...previous.transform.rotation)).slerp(new Quaternion().setFromEuler(new Euler(...next.transform.rotation)), progress);
     return {
         position: lerpVec3(previous.transform.position, next.transform.position, progress),
@@ -340,21 +375,20 @@ export function interpolatePrevisTransform(base: PrevisTransform, keyframes: Pre
 
 /** 关键帧上的演员离地高度（米），与位置同一缓动插值；没有关键帧写 lift 时为 0。 */
 export function interpolatePrevisKeyframeLift(keyframes: PrevisKeyframe[], time: number): number {
-    if (!keyframes.length || !keyframes.some((item) => item.lift)) return 0;
+    if (!keyframes.length) return 0;
     const value = (item: PrevisKeyframe) => (Number.isFinite(item.lift) ? Math.max(0, item.lift!) : 0);
-    const previous = [...keyframes].reverse().find((item) => item.time <= time) || keyframes[0];
-    const next = keyframes.find((item) => item.time >= time) || keyframes[keyframes.length - 1];
+    const [previous, next] = surroundingFrames(keyframes, time);
+    if (!previous.lift && !next.lift) return 0;
     if (previous.id === next.id) return value(previous);
-    const progress = resolvePrevisKeyframeProgress((time - previous.time) / Math.max(next.time - previous.time, PREVIS_KEYFRAME_EPSILON), previous.easing);
+    const progress = resolvePrevisKeyframeProgress((time - previous.time) / Math.max(next.time - previous.time, PREVIS_KEYFRAME_EPSILON), previous.easing, previous.timeBezier);
     return value(previous) + (value(next) - value(previous)) * progress;
 }
 
 export function interpolatePrevisBoneRotation(base: PrevisQuat, keyframes: PrevisBoneKeyframe[], time: number): PrevisQuat {
     if (!keyframes.length) return base;
-    const previous = [...keyframes].reverse().find((item) => item.time <= time) || keyframes[0];
-    const next = keyframes.find((item) => item.time >= time) || keyframes[keyframes.length - 1];
+    const [previous, next] = surroundingFrames(keyframes, time);
     if (previous.id === next.id) return previous.rotation;
-    const progress = resolvePrevisKeyframeProgress((time - previous.time) / Math.max(next.time - previous.time, PREVIS_KEYFRAME_EPSILON), previous.easing);
+    const progress = resolvePrevisKeyframeProgress((time - previous.time) / Math.max(next.time - previous.time, PREVIS_KEYFRAME_EPSILON), previous.easing, previous.timeBezier);
     return new Quaternion(...previous.rotation).slerp(new Quaternion(...next.rotation), progress).toArray() as PrevisQuat;
 }
 

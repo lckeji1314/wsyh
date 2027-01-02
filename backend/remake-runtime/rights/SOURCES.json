@@ -1,0 +1,1204 @@
+{
+  "attached": {
+    "rights/ATTRIBUTION.md": "ef07d30ce3634a99f43bd4dc2f8cc4e49b14f235083503672b5c78c0d6c60107",
+    "rights/EXTERNAL.json": "ac6fe5e01f043f298e62c34fccd4b3b5b114149926cec426f3c3ae9c74f063a0",
+    "rights/origins/licenses/new-rea/jump-source.json": "b7510393c7553dc5919e869eb023dc0e51dd11f70999a971c0c314b25cafa9f4",
+    "rights/origins/licenses/new-rea/locked-source.json": "1f0b8e5c0e62c4e3d04a6f00f573c50e215f85692559d1f1772643f4ef260c5a",
+    "rights/origins/licenses/new-rea/selected.json": "87360a81631b35aca9937337cf5f34f250ff88e02fb567cdbb01255484e5d860",
+    "rights/origins/peers/a02/licenses/attribution.json": "0eabfc8cc7767419c0d02b90848d19d6411bc2a16c2f31f6deb35b6009547a74",
+    "rights/origins/peers/c04/licenses/origin.json": "1ac6995c9ffef33b9d333c5204cc771d2a002dd52ae7684d6d440868237e4d05",
+    "rights/origins/peers/camera03/licenses/editast/LICENSE": "0df6c673e8420a035289ff5046f687af5a0ad5ff8c511cb01bb562670dfeee3d",
+    "rights/origins/peers/camera03/licenses/sharingan/LICENSE": "424e091fa39012cc1666da1619578d9605d70c87b54159e6f528afa780f23354"
+  },
+  "baseline_audit_sha256": "c36a5204524af34b3eb7a522fa4969998f6b27d1ba5d676404f2a06db7ae77b6",
+  "engine": "c0106cc04ad5a5b85b8ca0f293d0b1c16ab84a0ec11452211826fbfe611b20b8",
+  "exchange_v4": {
+    "a02": {
+      "count": 34,
+      "sha256": "2c692ad51353a29452a789b3d645568395d9ae14c753794aee8287fe1da03db3",
+      "state": "ready"
+    },
+    "c04": {
+      "count": 20,
+      "sha256": "95c0331e6d94bcd941c53cdced2b141079dabbf04c08cc23bfc999c9ab913c32",
+      "state": "ready"
+    },
+    "camera03": {
+      "count": 16,
+      "sha256": "939cc9a0399f4af3c49989452b7633256648cd3c7030b5b494a93f8f9886c32e",
+      "state": "ready"
+    },
+    "d06": {
+      "count": 48,
+      "sha256": "60dbec98c0a4f62d3e4d221d293a105f54246fe1e44a6d21cf77ae1c1b6de481",
+      "state": "ready"
+    },
+    "e08": {
+      "count": 46,
+      "sha256": "1ab18eb9a544fb8d2c2d1fb13c38c405b3e67ab41b968f4536ee438531297ce0",
+      "state": "ready"
+    },
+    "f09": {
+      "count": 52,
+      "sha256": "c8af3276e4c0e8df9c1d21e15527fee393106a336aab0c02ba7357d47af23ea6",
+      "state": "ready"
+    }
+  },
+  "exchange_v41": {
+    "a02": {
+      "base_sha256": "2c692ad51353a29452a789b3d645568395d9ae14c753794aee8287fe1da03db3",
+      "manifest_sha256": "e3a3d3069bdcc3d1420d7fb627c7697f08453cc30d6f7ed07ca2d7f69d45cabf",
+      "reviewed_files": {
+        "transitions41/__init__.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "ef53ab1e3f2609eac1d9e253d63467d11ff9876d8d10a4ddab426dd66c83beeb",
+          "source_sha256": "ef53ab1e3f2609eac1d9e253d63467d11ff9876d8d10a4ddab426dd66c83beeb"
+        },
+        "transitions41/analysis.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "d01917e54f6c6f385528b7d2216e2b7efd6e8cac1250868acefc96cee9f1fe87",
+          "source_sha256": "d01917e54f6c6f385528b7d2216e2b7efd6e8cac1250868acefc96cee9f1fe87"
+        },
+        "transitions41/continuity.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "ea086e90ea5132721deb92f73831df30e4dc2dae974ea9a030b62fcea65d9050",
+          "source_sha256": "ea086e90ea5132721deb92f73831df30e4dc2dae974ea9a030b62fcea65d9050"
+        },
+        "transitions41/contracts.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "e3ae485e2657c429949469b1d680fc4a8c66bdbc8e94fb599db8f7a2a8eaf0a9",
+          "source_sha256": "e3ae485e2657c429949469b1d680fc4a8c66bdbc8e94fb599db8f7a2a8eaf0a9"
+        },
+        "transitions41/effects.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "5fdbfa132f43a9d3c3f6665d71ce09765ec627cd614a9eeaa5accdbe6c7ea707",
+          "source_sha256": "5fdbfa132f43a9d3c3f6665d71ce09765ec627cd614a9eeaa5accdbe6c7ea707"
+        },
+        "transitions41/masks.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "6f0ee75bfbd195056a8f87f0310042f327faeefa524ba02eb27a43e8b62d218e",
+          "source_sha256": "6f0ee75bfbd195056a8f87f0310042f327faeefa524ba02eb27a43e8b62d218e"
+        },
+        "transitions41/ramp.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "93b5075d7b64839fdfe02cd71508d47143357bbec0d18290c2324a5580cba63b",
+          "source_sha256": "93b5075d7b64839fdfe02cd71508d47143357bbec0d18290c2324a5580cba63b"
+        },
+        "transitions41/rea_math.py": {
+          "adapted": false,
+          "excerpt": true,
+          "sha256": "209b2e50a16b14a598dacfba65fa99825cebd5fd3a6281830d1187625b78dabf",
+          "source_sha256": "209b2e50a16b14a598dacfba65fa99825cebd5fd3a6281830d1187625b78dabf"
+        },
+        "transitions41/reconcile.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "f3c94ff3561db2e214d41e7e8e7cd6ba85ffebb881a67232d2e9af8c91a88d2a",
+          "source_sha256": "f3c94ff3561db2e214d41e7e8e7cd6ba85ffebb881a67232d2e9af8c91a88d2a"
+        },
+        "transitions41/validate.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "bae410e1c76a8e2c5208dd0f76c0a6cf4811f2cbdf257fce94122ad6da4b88c1",
+          "source_sha256": "bae410e1c76a8e2c5208dd0f76c0a6cf4811f2cbdf257fce94122ad6da4b88c1"
+        },
+        "transitions41/windows.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "ecf0617aa96571bd281fb66aa8d3a9885ceb53d32b26213096dc9889cc3137cc",
+          "source_sha256": "ecf0617aa96571bd281fb66aa8d3a9885ceb53d32b26213096dc9889cc3137cc"
+        }
+      },
+      "state": "ready"
+    },
+    "c04": {
+      "base_sha256": "95c0331e6d94bcd941c53cdced2b141079dabbf04c08cc23bfc999c9ab913c32",
+      "manifest_sha256": "582b597004a6ad8e7f005d38d88e91174fbb989820d29a1baf478acfe067ebfd",
+      "reviewed_files": {
+        "continuity04/__init__.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "c8a3e69654001d2c3d1d5c92173da34312cc4e282d51b3c89c9053c21b27154b",
+          "source_sha256": "c8a3e69654001d2c3d1d5c92173da34312cc4e282d51b3c89c9053c21b27154b"
+        },
+        "continuity04/blocks.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "2b427b192c037df6c58d841bd8068351e760092279d362bc05204fd8d31bc2a8",
+          "source_sha256": "2b427b192c037df6c58d841bd8068351e760092279d362bc05204fd8d31bc2a8"
+        },
+        "continuity04/owned.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "824b8210283717f7281506d7a5d27025327a7309da6297904c55181b699b8a9e",
+          "source_sha256": "824b8210283717f7281506d7a5d27025327a7309da6297904c55181b699b8a9e"
+        },
+        "continuity04/segments.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "8bee2dd851dc274ca4367833382e4cae92e95bd87dc74ccb892059549161fa1f",
+          "source_sha256": "8bee2dd851dc274ca4367833382e4cae92e95bd87dc74ccb892059549161fa1f"
+        },
+        "continuity04/stream.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "c5de3507ff1872ab96a23121153122c8ce7fdcbb41915759ce96a51c89634d75",
+          "source_sha256": "c5de3507ff1872ab96a23121153122c8ce7fdcbb41915759ce96a51c89634d75"
+        },
+        "easing05/__init__.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "0ea070005066cb56bf1428aeae5b870f37890fe534166bb3c2a5621db59a75a9",
+          "source_sha256": "0ea070005066cb56bf1428aeae5b870f37890fe534166bb3c2a5621db59a75a9"
+        },
+        "easing05/fit.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "b6909aacdc075b2e0b61c85816a91c6fc76a04e266741b56d928f47ea6f2c01e",
+          "source_sha256": "b6909aacdc075b2e0b61c85816a91c6fc76a04e266741b56d928f47ea6f2c01e"
+        },
+        "easing05/models.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "8282e34d2c272c8dfc6df3669d594cc7b9779b637e3a12ddead03383bd70375c",
+          "source_sha256": "8282e34d2c272c8dfc6df3669d594cc7b9779b637e3a12ddead03383bd70375c"
+        },
+        "easing05/multichannel.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "610161212afb3ea865db6ac4db839c9dacf3ebd969d53037cd51ab4820bb5115",
+          "source_sha256": "610161212afb3ea865db6ac4db839c9dacf3ebd969d53037cd51ab4820bb5115"
+        },
+        "layers05/__init__.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "9303fbd96b6260d0b9701021669ce4c4aad090577eb41711ff774fc83a7b7dba",
+          "source_sha256": "9303fbd96b6260d0b9701021669ce4c4aad090577eb41711ff774fc83a7b7dba"
+        },
+        "layers05/replay.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "60aca37433d375fc2126c0f8a9f0cd886ad6621d20d25496440f52a3d31a7371",
+          "source_sha256": "60aca37433d375fc2126c0f8a9f0cd886ad6621d20d25496440f52a3d31a7371"
+        },
+        "layers05/segments.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "90ba3c25af658966db6185072e590a03cb4f4eebeb9f01624ba89bd4aa4a4e00",
+          "source_sha256": "90ba3c25af658966db6185072e590a03cb4f4eebeb9f01624ba89bd4aa4a4e00"
+        },
+        "motion04/__init__.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "1f4bb9c47f9249adb496004f82ea3281fc7d4f73c2e576243daa5a29b372d33f",
+          "source_sha256": "1f4bb9c47f9249adb496004f82ea3281fc7d4f73c2e576243daa5a29b372d33f"
+        },
+        "motion04/analyze.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "86514cf29edc713c087d85161a53b456fa909dcf90744901691b70df41b197b5",
+          "source_sha256": "86514cf29edc713c087d85161a53b456fa909dcf90744901691b70df41b197b5"
+        },
+        "motion04/contracts.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "a1ef6dcc12803b36839e9a9976e1fc092b2907209f0b5787cb9610f541f139c5",
+          "source_sha256": "a1ef6dcc12803b36839e9a9976e1fc092b2907209f0b5787cb9610f541f139c5"
+        },
+        "motion04/exchange.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "32e28248d6c64f9b6a313d6de69456dde2331d9ad55d480736382091906dce59",
+          "source_sha256": "32e28248d6c64f9b6a313d6de69456dde2331d9ad55d480736382091906dce59"
+        },
+        "motion04/geometry.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "0c99c764ef83ae1b35b7555b4c58cd6501881aa810442946ed424a4ae9c386b2",
+          "source_sha256": "0c99c764ef83ae1b35b7555b4c58cd6501881aa810442946ed424a4ae9c386b2"
+        },
+        "motion04/layer.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "3bf68b4c8575d45696a67ae21e024b3716b107a26e77c585e1613f973fd5456c",
+          "source_sha256": "3bf68b4c8575d45696a67ae21e024b3716b107a26e77c585e1613f973fd5456c"
+        },
+        "motion04/overlap.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "574b1c0b4ce88a0d029efda4f7381abad13b72e12cd2747bd90b576d06246ac3",
+          "source_sha256": "574b1c0b4ce88a0d029efda4f7381abad13b72e12cd2747bd90b576d06246ac3"
+        },
+        "motion04/recovery.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "069b711ed65dbe3a3cf1785721a8df10cd56dc13f50f7f7d577a4f1f0c69a932",
+          "source_sha256": "069b711ed65dbe3a3cf1785721a8df10cd56dc13f50f7f7d577a4f1f0c69a932"
+        },
+        "motion04/review.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "a5ff8db07b81b221967fce1929b5382f0b180604f29115c5e0175e44941c8201",
+          "source_sha256": "a5ff8db07b81b221967fce1929b5382f0b180604f29115c5e0175e44941c8201"
+        },
+        "motion04/roi_lk.py": {
+          "adapted": false,
+          "excerpt": true,
+          "sha256": "d47bbb136f6e12525a77d829cc0f01ee7a97ad52c2acaf1126401efbedc2469c",
+          "source_sha256": "d47bbb136f6e12525a77d829cc0f01ee7a97ad52c2acaf1126401efbedc2469c"
+        },
+        "motion04/support.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "b1af23117456a3a0b6c74e5329e145097e76fb2b1819f9903cd69a21cddd3ead",
+          "source_sha256": "b1af23117456a3a0b6c74e5329e145097e76fb2b1819f9903cd69a21cddd3ead"
+        },
+        "motion04/tracking.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "488293db8459ee922aa4413d43f3974a0869d272f425f6a02b6fdb4cc206bbba",
+          "source_sha256": "488293db8459ee922aa4413d43f3974a0869d272f425f6a02b6fdb4cc206bbba"
+        },
+        "motion04/ui_mask.py": {
+          "adapted": false,
+          "excerpt": true,
+          "sha256": "a4dccb1f3e8e6cac8e7634298d02c672ead7d1ef601989981c28da3cbc511a75",
+          "source_sha256": "a4dccb1f3e8e6cac8e7634298d02c672ead7d1ef601989981c28da3cbc511a75"
+        }
+      },
+      "state": "ready"
+    },
+    "camera03": {
+      "base_sha256": "939cc9a0399f4af3c49989452b7633256648cd3c7030b5b494a93f8f9886c32e",
+      "manifest_sha256": "d6acf7e8c90839baa4792a6deed8904fbe89c1fc307c6c88b0f56bfc466dfda9",
+      "reviewed_files": {
+        "camera03_r41/__init__.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "3654555ea322462c038ee3058643a22e9a4893e5a3d07fb79ef1a7abac76f80f",
+          "source_sha256": "3654555ea322462c038ee3058643a22e9a4893e5a3d07fb79ef1a7abac76f80f"
+        },
+        "camera03_r41/bounded.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "6806608ea081533e515c463f034db4ac7c6f6779ed7ed72e8d908537edf38649",
+          "source_sha256": "6806608ea081533e515c463f034db4ac7c6f6779ed7ed72e8d908537edf38649"
+        },
+        "camera03_r41/contract.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "1cd0ce5bf0f5a5290e5ed9317fa079956969a020ec781d44c18856d2b1239627",
+          "source_sha256": "1cd0ce5bf0f5a5290e5ed9317fa079956969a020ec781d44c18856d2b1239627"
+        },
+        "camera03_r41/geometry.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "2ad85781df54649e6132c7df92c8d0795042fbb3e4ee2a8f24d00dbc068a9b70",
+          "source_sha256": "2ad85781df54649e6132c7df92c8d0795042fbb3e4ee2a8f24d00dbc068a9b70"
+        },
+        "camera03_r41/path_review.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "f1477bae74c383e8193c796bf37e648f16cca99c3d2a2fb8146f2a8867cade47",
+          "source_sha256": "f1477bae74c383e8193c796bf37e648f16cca99c3d2a2fb8146f2a8867cade47"
+        },
+        "camera03_r41/perimeter.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "4669f09f52cbfee270fba9a3593898e6a9f94df9ec4904b01fe013a52527c2d9",
+          "source_sha256": "4669f09f52cbfee270fba9a3593898e6a9f94df9ec4904b01fe013a52527c2d9"
+        },
+        "camera03_r41/quality.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "f5229cdc65fd711c26ee2bd8f066f5cbc8c7daf4ab1c66d5fdb5edc42b627de8",
+          "source_sha256": "f5229cdc65fd711c26ee2bd8f066f5cbc8c7daf4ab1c66d5fdb5edc42b627de8"
+        },
+        "camera03_r41/stream.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "829b3fe2a58668492d169f751c2eff83440090e0ca596c294b8983ac4d955f31",
+          "source_sha256": "829b3fe2a58668492d169f751c2eff83440090e0ca596c294b8983ac4d955f31"
+        },
+        "camera03_r41/trajectory.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "e9c62faeafe3b42a320ef38b65f17273cec678306bbff74f6f951e0d775d75d0",
+          "source_sha256": "e9c62faeafe3b42a320ef38b65f17273cec678306bbff74f6f951e0d775d75d0"
+        },
+        "camera03_r41/upstream/editast.py": {
+          "adapted": false,
+          "excerpt": true,
+          "sha256": "a5ede04d0b8a7c8c3c14ec38319b076c355f86dfee7dea7139bebfb165e9e0de",
+          "source_sha256": "a5ede04d0b8a7c8c3c14ec38319b076c355f86dfee7dea7139bebfb165e9e0de"
+        },
+        "camera03_r41/upstream/rea.py": {
+          "adapted": false,
+          "excerpt": true,
+          "sha256": "04d5db276cbc24eedc02db7f098d199a7a4239b04039718decb0e9fb0208138a",
+          "source_sha256": "04d5db276cbc24eedc02db7f098d199a7a4239b04039718decb0e9fb0208138a"
+        },
+        "camera03_r41/upstream/sharingan.py": {
+          "adapted": false,
+          "excerpt": true,
+          "sha256": "3218d497b9b8e6f3881ca027998c193990909082660ef655b242f77c861ace38",
+          "source_sha256": "3218d497b9b8e6f3881ca027998c193990909082660ef655b242f77c861ace38"
+        },
+        "camera03_r41/vibration.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "6d77c897f7165ee875f182da578746d4df7e51b01cf17f10941ea24a64a37bb4",
+          "source_sha256": "6d77c897f7165ee875f182da578746d4df7e51b01cf17f10941ea24a64a37bb4"
+        },
+        "licenses/manifest.json": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "55968d27ac01c9243b9e973dd3b6d294f8ea89db4e819b9f0ca189588c4647bd",
+          "source_sha256": "55968d27ac01c9243b9e973dd3b6d294f8ea89db4e819b9f0ca189588c4647bd"
+        }
+      },
+      "state": "ready"
+    },
+    "d06": {
+      "base_sha256": "60dbec98c0a4f62d3e4d221d293a105f54246fe1e44a6d21cf77ae1c1b6de481",
+      "manifest_sha256": "52ca47dc391c92f1deebb0c6490f41dd01e86558edf41e016226dc946038e76c",
+      "reviewed_files": {
+        "wsyh_d41/__init__.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "5ac5e1b25dd2d42da9285b6fdd242d6a35ab83a4b661975dc2496ec37769abfd",
+          "source_sha256": "5ac5e1b25dd2d42da9285b6fdd242d6a35ab83a4b661975dc2496ec37769abfd"
+        },
+        "wsyh_d41/api.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "5c965f98ceafc103a39db11e9c77cf44e6b23a329dfe87f96b3d7a3e4ee0785c",
+          "source_sha256": "5c965f98ceafc103a39db11e9c77cf44e6b23a329dfe87f96b3d7a3e4ee0785c"
+        },
+        "wsyh_d41/consensus.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "94a5af1f896eb9d56cbda296d42fe93f63cc82159895d575fcbfec78f5c13103",
+          "source_sha256": "94a5af1f896eb9d56cbda296d42fe93f63cc82159895d575fcbfec78f5c13103"
+        },
+        "wsyh_d41/ledger.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "8fa28431f6a54a8079b885410f8dfe6fc51c38c8430b91812aa48bbc1628de06",
+          "source_sha256": "8fa28431f6a54a8079b885410f8dfe6fc51c38c8430b91812aa48bbc1628de06"
+        },
+        "wsyh_d41/store.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "cb09154bcad651b5781e4d9b368db9135e64ab3aa402a6231fc6cf2b81ceedcb",
+          "source_sha256": "cb09154bcad651b5781e4d9b368db9135e64ab3aa402a6231fc6cf2b81ceedcb"
+        }
+      },
+      "state": "ready"
+    },
+    "e08": {
+      "base_sha256": "1ab18eb9a544fb8d2c2d1fb13c38c405b3e67ab41b968f4536ee438531297ce0",
+      "manifest_sha256": "af3aec1d89087a9c3908f25cc921dc90df09b8d68ea9a6b0b9e9c59704a38495",
+      "reviewed_files": {
+        "e08_r41/__init__.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "d2fc4033eaad0c4d7f9e8d6227a1464798e86f1d3d5eb3fdb4b82c49ebe19a9a",
+          "source_sha256": "d2fc4033eaad0c4d7f9e8d6227a1464798e86f1d3d5eb3fdb4b82c49ebe19a9a"
+        },
+        "e08_r41/api.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "babb7aaac77b9251c4908f224b5eea084e45f57c06b5a4dfb566687116b38713",
+          "source_sha256": "babb7aaac77b9251c4908f224b5eea084e45f57c06b5a4dfb566687116b38713"
+        },
+        "e08_r41/matching.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "35a8d45ca097991ea8cbce22abeb22dc99a09955b586bfeae58bee56badfb662",
+          "source_sha256": "35a8d45ca097991ea8cbce22abeb22dc99a09955b586bfeae58bee56badfb662"
+        },
+        "e08_r41/peers.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "6f58656742f3e22744653eeb31666c383b4006f372c9526f6be8707e56d70b0f",
+          "source_sha256": "6f58656742f3e22744653eeb31666c383b4006f372c9526f6be8707e56d70b0f"
+        },
+        "e08_r41/rollup.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "545ab9eb104c4331c95d76de1b1d5b6b430a6db779aeaa8885f6cc77d058c0ad",
+          "source_sha256": "545ab9eb104c4331c95d76de1b1d5b6b430a6db779aeaa8885f6cc77d058c0ad"
+        },
+        "e08_r41/timing.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "f19878feaee0513a9f64ee31fa17b43de011297c5301e1946ae8c468e3309d6f",
+          "source_sha256": "f19878feaee0513a9f64ee31fa17b43de011297c5301e1946ae8c468e3309d6f"
+        },
+        "e08_r41/visual.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "0c1d7a4d8d4313c4438d67a61b201c2e25ade61544959751f6295b0b33a8eb92",
+          "source_sha256": "0c1d7a4d8d4313c4438d67a61b201c2e25ade61544959751f6295b0b33a8eb92"
+        },
+        "e08_v3/__init__.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "33f722fd46e35242f38544e38a689db71f9a85ebbf0ff3b0958b4af8d2e5e0e9",
+          "source_sha256": "33f722fd46e35242f38544e38a689db71f9a85ebbf0ff3b0958b4af8d2e5e0e9"
+        },
+        "e08_v3/audio.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "fd4426e77bd7bad1f800fea7b73cca6a8de9a11ce1bd67a665169db4e6f7498c",
+          "source_sha256": "fd4426e77bd7bad1f800fea7b73cca6a8de9a11ce1bd67a665169db4e6f7498c"
+        },
+        "e08_v3/report.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "ec2240c60852efdfb740a00f8767eb6faff99ce76493dfbc43ce67dfeb87b2a5",
+          "source_sha256": "ec2240c60852efdfb740a00f8767eb6faff99ce76493dfbc43ce67dfeb87b2a5"
+        },
+        "e08_v3/spatial.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "212804de8593d06b8adc02396e3967bbaddde759f291b8a8b1b885093ad60370",
+          "source_sha256": "212804de8593d06b8adc02396e3967bbaddde759f291b8a8b1b885093ad60370"
+        },
+        "e08_v4/__init__.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "611dbcc9120dde6fbefe4f63734fd53a800e51c902504024f34b76bef73fa621",
+          "source_sha256": "611dbcc9120dde6fbefe4f63734fd53a800e51c902504024f34b76bef73fa621"
+        },
+        "e08_v4/api.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "1537af6d39a2f8556605c81b2eefe1ee11b926723e957624dbc278364e79a15e",
+          "source_sha256": "1537af6d39a2f8556605c81b2eefe1ee11b926723e957624dbc278364e79a15e"
+        },
+        "e08_v4/geometry.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "70a5dfa588d54ed869de8a79f959a2d62dad6fffffa6f623cc81c220fb14ca6b",
+          "source_sha256": "70a5dfa588d54ed869de8a79f959a2d62dad6fffffa6f623cc81c220fb14ca6b"
+        },
+        "e08_v4/pixels.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "ab225556c7139cde59bbd0d21e0fa6316c9494902407453f35a0ca5d4c70c758",
+          "source_sha256": "ab225556c7139cde59bbd0d21e0fa6316c9494902407453f35a0ca5d4c70c758"
+        },
+        "e08_v4/product.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "b1926e0f1cde6fd7cf5a8c2227b35b64f6d09c1b190b9e2c0ea7ae6f8fbbf9df",
+          "source_sha256": "b1926e0f1cde6fd7cf5a8c2227b35b64f6d09c1b190b9e2c0ea7ae6f8fbbf9df"
+        },
+        "e08_v4/windows.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "cc36a3094fedc1a0039b0d92be7d94f343286b8a41b729c805b512988cb1c800",
+          "source_sha256": "cc36a3094fedc1a0039b0d92be7d94f343286b8a41b729c805b512988cb1c800"
+        },
+        "wsyh_e08/__init__.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "0ab955ffa8d29903205137bc04ccce323a3d5b8a6e2879aa58ab6aac1aaa2e8d",
+          "source_sha256": "0ab955ffa8d29903205137bc04ccce323a3d5b8a6e2879aa58ab6aac1aaa2e8d"
+        },
+        "wsyh_e08/alignment.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "dcc42e081c82c277ff9de8b0e549ee8a2ba298238f9058d01405b411c574d469",
+          "source_sha256": "dcc42e081c82c277ff9de8b0e549ee8a2ba298238f9058d01405b411c574d469"
+        },
+        "wsyh_e08/baselines.py": {
+          "adapted": false,
+          "excerpt": true,
+          "sha256": "b717bd29a492050d42e3cc55bf957a8c8436574232dae2430dfbe1c5cc1bc593",
+          "source_sha256": "b717bd29a492050d42e3cc55bf957a8c8436574232dae2430dfbe1c5cc1bc593"
+        },
+        "wsyh_e08/channels.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "da7d2f15e876bf8bb3e54e12ee79f3739e05e05fe9ccf028527c376aa9f20747",
+          "source_sha256": "da7d2f15e876bf8bb3e54e12ee79f3739e05e05fe9ccf028527c376aa9f20747"
+        },
+        "wsyh_e08/comparison.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "903d10b18846405af643d5273939034c43f10866c7df3183690c41217adc72b9",
+          "source_sha256": "903d10b18846405af643d5273939034c43f10866c7df3183690c41217adc72b9"
+        },
+        "wsyh_e08/contracts.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "05ffa2379350f36e0d5df4e1a5b9515630b5f91a01bc0414a215cc833e134799",
+          "source_sha256": "05ffa2379350f36e0d5df4e1a5b9515630b5f91a01bc0414a215cc833e134799"
+        },
+        "wsyh_e08/editast_math.py": {
+          "adapted": false,
+          "excerpt": true,
+          "sha256": "4d71adca19cb4f0af2dcaa699a068bfa7103ace5fec055b948885971f31f7adc",
+          "source_sha256": "4d71adca19cb4f0af2dcaa699a068bfa7103ace5fec055b948885971f31f7adc"
+        },
+        "wsyh_e08/evidence.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "530e132cc878d00b8848ec846d87477a56bc0ae5dc31a8e48482292b1b50de99",
+          "source_sha256": "530e132cc878d00b8848ec846d87477a56bc0ae5dc31a8e48482292b1b50de99"
+        },
+        "wsyh_e08/examples.py": {
+          "adapted": true,
+          "excerpt": false,
+          "sha256": "159474a52f80abb6d29b9f46e4cec551379af87e356be022d58454ad5dd06432",
+          "source_sha256": "bbbae653eb3fa3fcc2d7a79a16265f901d52ab7e74f84586eb83fcabfc59ca91"
+        },
+        "wsyh_e08/exchange.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "5814d8cef76db4445f848fbb13dd5ebca87b51a8d67158f77aaabeb5fc8f8ffc",
+          "source_sha256": "5814d8cef76db4445f848fbb13dd5ebca87b51a8d67158f77aaabeb5fc8f8ffc"
+        },
+        "wsyh_e08/handoff.py": {
+          "adapted": true,
+          "excerpt": false,
+          "sha256": "b0f79bfac6053c4e4d5ddbfb93ed977c50f4c872aad5fd7da74ba197b2f1ccd7",
+          "source_sha256": "dc6db7f01352e0deb393d50ede585be9626377b8defa0efc6e64ca519e907b49"
+        }
+      },
+      "state": "ready"
+    },
+    "f09": {
+      "base_sha256": "c8af3276e4c0e8df9c1d21e15527fee393106a336aab0c02ba7357d47af23ea6",
+      "declaration": {
+        "scope": "Product observations, evidence binding and image layers only. No OCR engine, model or vocabulary.",
+        "source_declaration_sha256": "b1ba9f0746b76269cd46471e3c633b242a6650f64532b81c972d0b597f0d5725"
+      },
+      "manifest_sha256": "443fc4ead51bd4b42fce4e46e6b07b65c581a80bbac4cce275fd32fed38a6f2f",
+      "reviewed_files": {
+        "handoff09.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "71ad4bf8ca9a16d59ab77dada8d30dbf3ddb13bc2480579443eeb65a3de87882",
+          "source_sha256": "71ad4bf8ca9a16d59ab77dada8d30dbf3ddb13bc2480579443eeb65a3de87882"
+        },
+        "motion41.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "5f3b76626b3bbc5e544453fb98b8251287ce72da1a06b80a15b120b10de5b7f3",
+          "source_sha256": "5f3b76626b3bbc5e544453fb98b8251287ce72da1a06b80a15b120b10de5b7f3"
+        },
+        "product41.py": {
+          "adapted": false,
+          "excerpt": false,
+          "sha256": "f3192914a1ff6e57685285573e0389fa1d8d69384d5b933dc670506f347d20fe",
+          "source_sha256": "f3192914a1ff6e57685285573e0389fa1d8d69384d5b933dc670506f347d20fe"
+        }
+      },
+      "state": "ready"
+    }
+  },
+  "external_distribution_approved": false,
+  "extracts": [
+    {
+      "changes": "Subset extraction. Standalone imports and attribution header. GRID retained. Unmodified functions consume engine-supplied arrays. No upstream decoding.",
+      "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+      "copyright": "Copyright 2026 JuneYaooo",
+      "license": "Apache-2.0",
+      "notices": [
+        "runtime/peers/f09/licenses/rea.LICENSE",
+        "runtime/peers/f09/licenses/rea.NOTICE"
+      ],
+      "path": "runtime/engine/detection/photometric.py",
+      "scope": "runtime",
+      "sha256": "12a4796da0aeb5e5c1e31002e008375460cbd4d64c0e147ad942590b72883cf5",
+      "source_repo": "JuneYaooo/rea-video",
+      "upstream_sha256": {
+        "rea_video/transitions.py": "f869eff2e0aa72c38dd8b803ad42771321c0a3846e9aa47dc3b23186f07e4b14"
+      }
+    },
+    {
+      "changes": "Extracted constants and two pure functions. Independent bounded frame adapter. No media I/O or upstream service.",
+      "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+      "copyright": "Copyright 2026 JuneYaooo",
+      "license": "Apache-2.0",
+      "notices": [
+        "runtime/peers/f09/licenses/rea.LICENSE",
+        "runtime/peers/f09/licenses/rea.NOTICE"
+      ],
+      "path": "runtime/engine/detection/jump_evidence.py",
+      "scope": "runtime",
+      "sha256": "3173315db884ec8c34f8cd10f5776064f6660bd9f7442121143e2ac654920a1b",
+      "source_repo": "JuneYaooo/rea-video",
+      "upstream_sha256": {
+        "rea_video/shots.py": "cb5076479fbb8f82e1e733550b5a7d701287f2d2fa0497d8c900c6a5e6b51945"
+      }
+    },
+    {
+      "changes": "Subset of constants and two unmodified functions, local imports, no upstream frame decoding. This project supplies a bounded window of 18 grayscale observations, checks the temporal flanks in source milliseconds and uses the rest test on eligible discontinuities at other frame rates too. No edits to the selected function bodies or their constants.",
+      "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+      "copyright": "Copyright 2026 JuneYaooo",
+      "license": "Apache-2.0",
+      "notices": [
+        "runtime/peers/f09/licenses/rea.LICENSE",
+        "runtime/peers/f09/licenses/rea.NOTICE"
+      ],
+      "path": "runtime/engine/detection/support_locked.py",
+      "scope": "runtime",
+      "sha256": "eb9ee27231756ca44ff6c2fa1133de16029e69aff9d26d146574d47b9193841f",
+      "source_repo": "JuneYaooo/rea-video",
+      "upstream_sha256": {
+        "rea_video/shots.py": "cb5076479fbb8f82e1e733550b5a7d701287f2d2fa0497d8c900c6a5e6b51945"
+      }
+    },
+    {
+      "changes": "Header, imports, layout. Use five existing 01 functions and GRID. No body changes.",
+      "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+      "copyright": "Copyright 2026 JuneYaooo",
+      "license": "Apache-2.0",
+      "notices": [
+        "runtime/peers/f09/licenses/rea.LICENSE",
+        "runtime/peers/f09/licenses/rea.NOTICE"
+      ],
+      "path": "runtime/peers/a02/transitions/rea_math.py",
+      "scope": "runtime",
+      "sha256": "209b2e50a16b14a598dacfba65fa99825cebd5fd3a6281830d1187625b78dabf",
+      "source_repo": "JuneYaooo/rea-video",
+      "upstream_sha256": {
+        "rea_video/transitions.py": "f869eff2e0aa72c38dd8b803ad42771321c0a3846e9aa47dc3b23186f07e4b14"
+      }
+    },
+    {
+      "changes": "Selected numerical definitions only. Replaced imports. Removed CLI and unrelated logic.",
+      "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+      "copyright": "Copyright 2026 JuneYaooo",
+      "license": "Apache-2.0",
+      "notices": [
+        "runtime/peers/f09/licenses/rea.LICENSE",
+        "runtime/peers/f09/licenses/rea.NOTICE"
+      ],
+      "path": "runtime/peers/camera03/camera03/upstream/rea.py",
+      "scope": "runtime_and_control",
+      "sha256": "04d5db276cbc24eedc02db7f098d199a7a4239b04039718decb0e9fb0208138a",
+      "source_repo": "JuneYaooo/rea-video",
+      "upstream_sha256": {
+        "rea_video/camera_track.py": "f3d3383560f3c31a87e796188969851b9be01fe15abf5c61834dd750179c5dfc"
+      }
+    },
+    {
+      "changes": "Selected numerical definitions only. Replaced imports. Removed CLI and unrelated logic. Unindented _zoom_center as an unbound function. Annotations are postponed.",
+      "commit": "13a692b932a5be16bb2cf5608b3844366a281d91",
+      "copyright": "Copyright (c) 2026 Pranav T",
+      "license": "MIT",
+      "notices": [
+        "rights/origins/peers/camera03/licenses/editast/LICENSE"
+      ],
+      "path": "runtime/peers/camera03/camera03/upstream/editast.py",
+      "scope": "runtime_and_control",
+      "sha256": "a5ede04d0b8a7c8c3c14ec38319b076c355f86dfee7dea7139bebfb165e9e0de",
+      "source_repo": "Pranav-Conova/video-reverse-engineer",
+      "upstream_sha256": {
+        "editast/analyzers/motion.py": "2b87beba4fb2214c92dded0551970d3c09e6a98b11125a30c36afb43bac869c4"
+      }
+    },
+    {
+      "changes": "Selected numerical definitions only. Replaced imports. Removed CLI and unrelated logic.",
+      "commit": "c7c2458335042eddc38b23777e13807ac627e3d1",
+      "copyright": "Copyright (c) 2026 Nikolas Faria",
+      "license": "MIT",
+      "notices": [
+        "rights/origins/peers/camera03/licenses/sharingan/LICENSE"
+      ],
+      "path": "runtime/peers/camera03/camera03/upstream/sharingan.py",
+      "scope": "control_only",
+      "sha256": "3218d497b9b8e6f3881ca027998c193990909082660ef655b242f77c861ace38",
+      "source_repo": "nikolasfaria/video-sharingan",
+      "upstream_sha256": {
+        "scripts/camera_track.py": "4c98ffee858b06df8089a1e3af76689d9ead3b177946513bdc6fb95172b148ef"
+      }
+    },
+    {
+      "changes": "Only calculation retained. Dropped CLI, file I/O and unrelated imports.",
+      "commit": "7390abc9237e80bf1846d5975f00a532c5c5466c",
+      "copyright": "OpenMotion。UI Animation 的 MIT 摘编为 Copyright (c) 2026 Matthew Blode",
+      "license": "Apache-2.0",
+      "notices": [
+        "runtime/peers/f09/licenses/LICENSE-open-design",
+        "runtime/peers/f09/licenses/open-design.NOTICE.md",
+        "runtime/peers/f09/licenses/ui-animation.SOURCES.md",
+        "runtime/peers/f09/licenses/openmotion.LICENSE",
+        "runtime/peers/f09/licenses/ui-animation.LICENSE"
+      ],
+      "path": "runtime/peers/c04/motion04/roi_lk.py",
+      "scope": "control_only",
+      "sha256": "d47bbb136f6e12525a77d829cc0f01ee7a97ad52c2acaf1126401efbedc2469c",
+      "source_repo": "nexu-io/openmotion",
+      "upstream_sha256": {
+        "skills/openmotion-recreate/scripts/measure_motion.py": "a2a3ad11c31cda98219fb592361553efec52112851e6b3b0891431fe070cc7e7"
+      }
+    },
+    {
+      "changes": "Only calculation retained. Dropped CLI, file I/O and unrelated imports.",
+      "commit": "7390abc9237e80bf1846d5975f00a532c5c5466c",
+      "copyright": "OpenMotion。UI Animation 的 MIT 摘编为 Copyright (c) 2026 Matthew Blode",
+      "license": "MIT + Open Design notices",
+      "notices": [
+        "runtime/peers/f09/licenses/LICENSE-open-design",
+        "runtime/peers/f09/licenses/open-design.NOTICE.md",
+        "runtime/peers/f09/licenses/ui-animation.SOURCES.md",
+        "runtime/peers/f09/licenses/openmotion.LICENSE",
+        "runtime/peers/f09/licenses/ui-animation.LICENSE"
+      ],
+      "path": "runtime/peers/c04/motion04/ui_mask.py",
+      "scope": "runtime",
+      "sha256": "a4dccb1f3e8e6cac8e7634298d02c672ead7d1ef601989981c28da3cbc511a75",
+      "source_repo": "nexu-io/openmotion",
+      "upstream_sha256": {
+        "library/design/skills/ui-animation/scripts/track_motion.py": "a8b5c60c1da1cea05e6e21307021d6e9369e76388a50c16293ff18eebe35dda7"
+      }
+    },
+    {
+      "changes": "Pacing functions isolated, local typed records.",
+      "commit": "13a692b932a5be16bb2cf5608b3844366a281d91",
+      "copyright": "Copyright (c) 2026 Pranav T",
+      "license": "MIT",
+      "notices": [
+        "rights/origins/peers/camera03/licenses/editast/LICENSE"
+      ],
+      "path": "runtime/peers/d06/wsyh_d06/editast.py",
+      "scope": "runtime_and_control",
+      "sha256": "fece2ee378bf78a52833ff77b9222db3710d55165254d6e7236d205876d1310a",
+      "source_repo": "Pranav-Conova/video-reverse-engineer",
+      "upstream_sha256": {
+        "editast/build.py": "780060629878227c4c4109560a8e21f07dbe8b85686dd07d008431263267a804"
+      }
+    },
+    {
+      "changes": "Isolated _peaks with NumPy.",
+      "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+      "copyright": "Copyright 2026 JuneYaooo",
+      "license": "Apache-2.0",
+      "notices": [
+        "runtime/peers/f09/licenses/rea.LICENSE",
+        "runtime/peers/f09/licenses/rea.NOTICE"
+      ],
+      "path": "runtime/peers/d06/wsyh_d07/rea_peak.py",
+      "scope": "runtime",
+      "sha256": "f61279d3827ea36dab715d135f21e548a72da4b47fd3c4b9c1b3ed48efe0b6dc",
+      "source_repo": "JuneYaooo/rea-video",
+      "upstream_sha256": {
+        "rea_video/audio.py": "8b5d09e557b3cbacd2326e4d906e7c092278517f3f3d7554f343379bd2ff481c"
+      }
+    },
+    {
+      "changes": "Only numeric definitions.",
+      "commit": "13a692b932a5be16bb2cf5608b3844366a281d91",
+      "copyright": "Copyright (c) 2026 Pranav T",
+      "license": "MIT",
+      "notices": [
+        "rights/origins/peers/camera03/licenses/editast/LICENSE"
+      ],
+      "path": "runtime/peers/e08/wsyh_e08/editast_math.py",
+      "scope": "diagnostic_not_scored",
+      "sha256": "4d71adca19cb4f0af2dcaa699a068bfa7103ace5fec055b948885971f31f7adc",
+      "source_repo": "Pranav-Conova/video-reverse-engineer",
+      "upstream_sha256": {
+        "editast/bench/evaluate.py": "9fe80a61ec54c0bfe00584bec74ef659583978a7f50be447100727cbacc24b22"
+      }
+    },
+    {
+      "changes": "Adapted timed signature.",
+      "commit": "13a692b932a5be16bb2cf5608b3844366a281d91",
+      "copyright": "Copyright (c) 2026 Pranav T",
+      "license": "MIT",
+      "notices": [
+        "rights/origins/peers/camera03/licenses/editast/LICENSE"
+      ],
+      "path": "runtime/peers/e08/wsyh_e08/baselines.py",
+      "scope": "diagnostic_not_scored",
+      "sha256": "b717bd29a492050d42e3cc55bf957a8c8436574232dae2430dfbe1c5cc1bc593",
+      "source_repo": "Pranav-Conova/video-reverse-engineer",
+      "upstream_sha256": {
+        "editast/bench/evaluate.py": "9fe80a61ec54c0bfe00584bec74ef659583978a7f50be447100727cbacc24b22"
+      }
+    },
+    {
+      "changes": "Limited to measurement functions with regrouped imports.",
+      "commit": "fd0456a2715608c072d327574ff59cd7632fc7f8",
+      "copyright": "Copyright (c) 2026 图片可编辑项目贡献者（The 图片可编辑 project contributors）",
+      "license": "MIT with retained Chinese text",
+      "notices": [
+        "runtime/peers/f09/licenses/photo.LICENSE"
+      ],
+      "path": "runtime/peers/f09/vendor10/photo.py",
+      "scope": "optional_layout",
+      "sha256": "51758283b42efcd1b75720dffb35ad76fc2ead22b0b3b85c11decc42cbb6f383",
+      "source_repo": "gavin-sparkols/photo-editing",
+      "upstream_sha256": {
+        "text_inpaint.py": "0a48b9e964fdb349ab46684560f8c134004b596740d56194905b0e9b6c569c19"
+      }
+    },
+    {
+      "changes": "Limited to measurement functions with regrouped imports.",
+      "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+      "copyright": "Copyright 2026 JuneYaooo",
+      "license": "Apache-2.0",
+      "notices": [
+        "runtime/peers/f09/licenses/rea.LICENSE",
+        "runtime/peers/f09/licenses/rea.NOTICE"
+      ],
+      "path": "runtime/peers/f09/vendor10/rea.py",
+      "scope": "optional_layout",
+      "sha256": "6c5d9ecf52489c9b2765f77505adb573e5d70f261007a0b5e7e6e3b65a21f4a8",
+      "source_repo": "JuneYaooo/rea-video",
+      "upstream_sha256": {
+        "rea_video/features.py": "c4cbaa73a8436fd900afd5ea3819e8bd5cc085c73671b29a7ee78cb775d4c2e8",
+        "rea_video/layers.py": "ebe265cb795be2aeebd6553f59d60a7c4e653860c3f2f885329738b9888222cb",
+        "rea_video/overlay.py": "ff5cb09a19811b75f7a55d8a8268c1740f242dd1e116c44523436d6f03de5e5d"
+      }
+    },
+    {
+      "changes": "Two numerical functions only. Removed CLI and optimizer.",
+      "commit": "7390abc9237e80bf1846d5975f00a532c5c5466c",
+      "copyright": "OpenMotion。UI Animation 的 MIT 摘编为 Copyright (c) 2026 Matthew Blode",
+      "license": "MIT + Open Design notices",
+      "notices": [
+        "runtime/peers/f09/licenses/LICENSE-open-design",
+        "runtime/peers/f09/licenses/open-design.NOTICE.md",
+        "runtime/peers/f09/licenses/openmotion.LICENSE",
+        "runtime/peers/f09/licenses/ui-animation.LICENSE",
+        "runtime/peers/f09/licenses/ui-animation.SOURCES.md"
+      ],
+      "path": "runtime/peers/f09/vendor11/openmotion.py",
+      "scope": "optional_animation",
+      "sha256": "ae29e448dad6524680ff4e3eeceb29a1ae8b399e8db06b9644aade7d952d8815",
+      "source_repo": "nexu-io/openmotion",
+      "upstream_sha256": {
+        "library/design/skills/ui-animation/scripts/fit_curves.py": "126f944b640b395da13d20d2c2861c4fcc79254e0bce5201b2d545b7d02474f1"
+      }
+    },
+    {
+      "changes": "Header, imports, layout. Use five existing 01 functions and GRID. No body changes.",
+      "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+      "copyright": "Copyright 2026 JuneYaooo",
+      "license": "Apache-2.0",
+      "notices": [
+        "runtime/peers/f09/licenses/rea.LICENSE",
+        "runtime/peers/f09/licenses/rea.NOTICE"
+      ],
+      "path": "runtime/peers/a02/r41/transitions41/rea_math.py",
+      "scope": "runtime",
+      "sha256": "209b2e50a16b14a598dacfba65fa99825cebd5fd3a6281830d1187625b78dabf",
+      "source_repo": "JuneYaooo/rea-video",
+      "upstream_sha256": {
+        "rea_video/transitions.py": "f869eff2e0aa72c38dd8b803ad42771321c0a3846e9aa47dc3b23186f07e4b14"
+      }
+    },
+    {
+      "changes": "Only calculation retained. Dropped CLI, file I/O and unrelated imports.",
+      "commit": "7390abc9237e80bf1846d5975f00a532c5c5466c",
+      "copyright": "OpenMotion。UI Animation 的 MIT 摘编为 Copyright (c) 2026 Matthew Blode",
+      "license": "Apache-2.0",
+      "notices": [
+        "runtime/peers/f09/licenses/LICENSE-open-design",
+        "runtime/peers/f09/licenses/open-design.NOTICE.md",
+        "runtime/peers/f09/licenses/ui-animation.SOURCES.md",
+        "runtime/peers/f09/licenses/openmotion.LICENSE",
+        "runtime/peers/f09/licenses/ui-animation.LICENSE"
+      ],
+      "path": "runtime/peers/c04/r41/motion04/roi_lk.py",
+      "scope": "control_only",
+      "sha256": "d47bbb136f6e12525a77d829cc0f01ee7a97ad52c2acaf1126401efbedc2469c",
+      "source_repo": "nexu-io/openmotion",
+      "upstream_sha256": {
+        "skills/openmotion-recreate/scripts/measure_motion.py": "a2a3ad11c31cda98219fb592361553efec52112851e6b3b0891431fe070cc7e7"
+      }
+    },
+    {
+      "changes": "Only calculation retained. Dropped CLI, file I/O and unrelated imports.",
+      "commit": "7390abc9237e80bf1846d5975f00a532c5c5466c",
+      "copyright": "OpenMotion。UI Animation 的 MIT 摘编为 Copyright (c) 2026 Matthew Blode",
+      "license": "MIT + Open Design notices",
+      "notices": [
+        "runtime/peers/f09/licenses/LICENSE-open-design",
+        "runtime/peers/f09/licenses/open-design.NOTICE.md",
+        "runtime/peers/f09/licenses/ui-animation.SOURCES.md",
+        "runtime/peers/f09/licenses/openmotion.LICENSE",
+        "runtime/peers/f09/licenses/ui-animation.LICENSE"
+      ],
+      "path": "runtime/peers/c04/r41/motion04/ui_mask.py",
+      "scope": "runtime",
+      "sha256": "a4dccb1f3e8e6cac8e7634298d02c672ead7d1ef601989981c28da3cbc511a75",
+      "source_repo": "nexu-io/openmotion",
+      "upstream_sha256": {
+        "library/design/skills/ui-animation/scripts/track_motion.py": "a8b5c60c1da1cea05e6e21307021d6e9369e76388a50c16293ff18eebe35dda7"
+      }
+    },
+    {
+      "changes": "Selected numerical definitions only. Replaced imports. Removed CLI and unrelated logic. Unindented _zoom_center as an unbound function. Annotations are postponed.",
+      "commit": "13a692b932a5be16bb2cf5608b3844366a281d91",
+      "copyright": "Copyright (c) 2026 Pranav T",
+      "license": "MIT",
+      "notices": [
+        "rights/origins/peers/camera03/licenses/editast/LICENSE"
+      ],
+      "path": "runtime/peers/camera03/r41/camera03_r41/upstream/editast.py",
+      "scope": "runtime_and_control",
+      "sha256": "a5ede04d0b8a7c8c3c14ec38319b076c355f86dfee7dea7139bebfb165e9e0de",
+      "source_repo": "Pranav-Conova/video-reverse-engineer",
+      "upstream_sha256": {
+        "editast/analyzers/motion.py": "2b87beba4fb2214c92dded0551970d3c09e6a98b11125a30c36afb43bac869c4"
+      }
+    },
+    {
+      "changes": "Selected numerical definitions only. Replaced imports. Removed CLI and unrelated logic.",
+      "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+      "copyright": "Copyright 2026 JuneYaooo",
+      "license": "Apache-2.0",
+      "notices": [
+        "runtime/peers/f09/licenses/rea.LICENSE",
+        "runtime/peers/f09/licenses/rea.NOTICE"
+      ],
+      "path": "runtime/peers/camera03/r41/camera03_r41/upstream/rea.py",
+      "scope": "runtime_and_control",
+      "sha256": "04d5db276cbc24eedc02db7f098d199a7a4239b04039718decb0e9fb0208138a",
+      "source_repo": "JuneYaooo/rea-video",
+      "upstream_sha256": {
+        "rea_video/camera_track.py": "f3d3383560f3c31a87e796188969851b9be01fe15abf5c61834dd750179c5dfc"
+      }
+    },
+    {
+      "changes": "Selected numerical definitions only. Replaced imports. Removed CLI and unrelated logic.",
+      "commit": "c7c2458335042eddc38b23777e13807ac627e3d1",
+      "copyright": "Copyright (c) 2026 Nikolas Faria",
+      "license": "MIT",
+      "notices": [
+        "rights/origins/peers/camera03/licenses/sharingan/LICENSE"
+      ],
+      "path": "runtime/peers/camera03/r41/camera03_r41/upstream/sharingan.py",
+      "scope": "control_only",
+      "sha256": "3218d497b9b8e6f3881ca027998c193990909082660ef655b242f77c861ace38",
+      "source_repo": "nikolasfaria/video-sharingan",
+      "upstream_sha256": {
+        "scripts/camera_track.py": "4c98ffee858b06df8089a1e3af76689d9ead3b177946513bdc6fb95172b148ef"
+      }
+    },
+    {
+      "changes": "Adapted timed signature.",
+      "commit": "13a692b932a5be16bb2cf5608b3844366a281d91",
+      "copyright": "Copyright (c) 2026 Pranav T",
+      "license": "MIT",
+      "notices": [
+        "rights/origins/peers/camera03/licenses/editast/LICENSE"
+      ],
+      "path": "runtime/peers/e08/r41/wsyh_e08/baselines.py",
+      "scope": "diagnostic_not_scored",
+      "sha256": "b717bd29a492050d42e3cc55bf957a8c8436574232dae2430dfbe1c5cc1bc593",
+      "source_repo": "Pranav-Conova/video-reverse-engineer",
+      "upstream_sha256": {
+        "editast/bench/evaluate.py": "9fe80a61ec54c0bfe00584bec74ef659583978a7f50be447100727cbacc24b22"
+      }
+    },
+    {
+      "changes": "Only numeric definitions.",
+      "commit": "13a692b932a5be16bb2cf5608b3844366a281d91",
+      "copyright": "Copyright (c) 2026 Pranav T",
+      "license": "MIT",
+      "notices": [
+        "rights/origins/peers/camera03/licenses/editast/LICENSE"
+      ],
+      "path": "runtime/peers/e08/r41/wsyh_e08/editast_math.py",
+      "scope": "diagnostic_not_scored",
+      "sha256": "4d71adca19cb4f0af2dcaa699a068bfa7103ace5fec055b948885971f31f7adc",
+      "source_repo": "Pranav-Conova/video-reverse-engineer",
+      "upstream_sha256": {
+        "editast/bench/evaluate.py": "9fe80a61ec54c0bfe00584bec74ef659583978a7f50be447100727cbacc24b22"
+      }
+    }
+  ],
+  "notice_map": {
+    "licenses/new-rea/LICENSE": {
+      "bytes": 11340,
+      "path": "runtime/peers/f09/licenses/rea.LICENSE",
+      "sha256": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458"
+    },
+    "licenses/new-rea/NOTICE": {
+      "bytes": 84,
+      "path": "runtime/peers/f09/licenses/rea.NOTICE",
+      "sha256": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b"
+    },
+    "licenses/new-rea/jump-source.json": {
+      "bytes": 718,
+      "path": "rights/origins/licenses/new-rea/jump-source.json",
+      "sha256": "b7510393c7553dc5919e869eb023dc0e51dd11f70999a971c0c314b25cafa9f4"
+    },
+    "licenses/new-rea/locked-source.json": {
+      "bytes": 1185,
+      "path": "rights/origins/licenses/new-rea/locked-source.json",
+      "sha256": "1f0b8e5c0e62c4e3d04a6f00f573c50e215f85692559d1f1772643f4ef260c5a"
+    },
+    "licenses/new-rea/selected.json": {
+      "bytes": 1053,
+      "path": "rights/origins/licenses/new-rea/selected.json",
+      "sha256": "87360a81631b35aca9937337cf5f34f250ff88e02fb567cdbb01255484e5d860"
+    },
+    "peers/a02/licenses/attribution.json": {
+      "bytes": 6110,
+      "path": "rights/origins/peers/a02/licenses/attribution.json",
+      "sha256": "0eabfc8cc7767419c0d02b90848d19d6411bc2a16c2f31f6deb35b6009547a74"
+    },
+    "peers/a02/licenses/rea/LICENSE": {
+      "bytes": 11340,
+      "path": "runtime/peers/f09/licenses/rea.LICENSE",
+      "sha256": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458"
+    },
+    "peers/a02/licenses/rea/NOTICE": {
+      "bytes": 84,
+      "path": "runtime/peers/f09/licenses/rea.NOTICE",
+      "sha256": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b"
+    },
+    "peers/c04/licenses/LICENSE-open-design": {
+      "bytes": 11296,
+      "path": "runtime/peers/f09/licenses/LICENSE-open-design",
+      "sha256": "9d95806a26532623360eb84bb17d298f394b55ef73fb4c0796d99b4319b2b0da"
+    },
+    "peers/c04/licenses/NOTICE.md": {
+      "bytes": 966,
+      "path": "runtime/peers/f09/licenses/open-design.NOTICE.md",
+      "sha256": "b9114162590ee1c1cddbd6f6e575730eae8ee3e1a0f3c098d003d5114771eef7"
+    },
+    "peers/c04/licenses/SOURCES.md": {
+      "bytes": 867,
+      "path": "runtime/peers/f09/licenses/ui-animation.SOURCES.md",
+      "sha256": "d23005a7bd84a1386f68acc6941d0daa5ee786be823bb348e4c110e5c522da95"
+    },
+    "peers/c04/licenses/openmotion.LICENSE": {
+      "bytes": 11358,
+      "path": "runtime/peers/f09/licenses/openmotion.LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "peers/c04/licenses/origin.json": {
+      "bytes": 1653,
+      "path": "rights/origins/peers/c04/licenses/origin.json",
+      "sha256": "1ac6995c9ffef33b9d333c5204cc771d2a002dd52ae7684d6d440868237e4d05"
+    },
+    "peers/c04/licenses/ui-animation.LICENSE": {
+      "bytes": 1070,
+      "path": "runtime/peers/f09/licenses/ui-animation.LICENSE",
+      "sha256": "81ac64b19ea7ae7f9a8d197705df58f48ffca02c74fca13e565dedf4f7595b46"
+    },
+    "peers/camera03/licenses/editast/LICENSE": {
+      "bytes": 1065,
+      "path": "rights/origins/peers/camera03/licenses/editast/LICENSE",
+      "sha256": "0df6c673e8420a035289ff5046f687af5a0ad5ff8c511cb01bb562670dfeee3d"
+    },
+    "peers/camera03/licenses/manifest.json": {
+      "bytes": 4173,
+      "path": "runtime/peers/camera03/licenses/manifest.json",
+      "sha256": "5366166fb60b1258beb07f0bf10b6204cd7a3d43afeff40a74d44a85da7bad3a"
+    },
+    "peers/camera03/licenses/rea/LICENSE": {
+      "bytes": 11340,
+      "path": "runtime/peers/f09/licenses/rea.LICENSE",
+      "sha256": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458"
+    },
+    "peers/camera03/licenses/rea/NOTICE": {
+      "bytes": 84,
+      "path": "runtime/peers/f09/licenses/rea.NOTICE",
+      "sha256": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b"
+    },
+    "peers/camera03/licenses/sharingan/LICENSE": {
+      "bytes": 1070,
+      "path": "rights/origins/peers/camera03/licenses/sharingan/LICENSE",
+      "sha256": "424e091fa39012cc1666da1619578d9605d70c87b54159e6f528afa780f23354"
+    },
+    "peers/d06/licenses/EditAST-MIT.txt": {
+      "bytes": 1065,
+      "path": "rights/origins/peers/camera03/licenses/editast/LICENSE",
+      "sha256": "0df6c673e8420a035289ff5046f687af5a0ad5ff8c511cb01bb562670dfeee3d"
+    },
+    "peers/d06/licenses/REA-LICENSE": {
+      "bytes": 11340,
+      "path": "runtime/peers/f09/licenses/rea.LICENSE",
+      "sha256": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458"
+    },
+    "peers/d06/licenses/REA-NOTICE": {
+      "bytes": 84,
+      "path": "runtime/peers/f09/licenses/rea.NOTICE",
+      "sha256": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b"
+    },
+    "peers/e08/licenses/editast/LICENSE": {
+      "bytes": 1065,
+      "path": "rights/origins/peers/camera03/licenses/editast/LICENSE",
+      "sha256": "0df6c673e8420a035289ff5046f687af5a0ad5ff8c511cb01bb562670dfeee3d"
+    },
+    "peers/f09/licenses/LICENSE-open-design": {
+      "bytes": 11296,
+      "path": "runtime/peers/f09/licenses/LICENSE-open-design",
+      "sha256": "9d95806a26532623360eb84bb17d298f394b55ef73fb4c0796d99b4319b2b0da"
+    },
+    "peers/f09/licenses/open-design.NOTICE.md": {
+      "bytes": 966,
+      "path": "runtime/peers/f09/licenses/open-design.NOTICE.md",
+      "sha256": "b9114162590ee1c1cddbd6f6e575730eae8ee3e1a0f3c098d003d5114771eef7"
+    },
+    "peers/f09/licenses/openmotion.LICENSE": {
+      "bytes": 11358,
+      "path": "runtime/peers/f09/licenses/openmotion.LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "peers/f09/licenses/photo.LICENSE": {
+      "bytes": 2469,
+      "path": "runtime/peers/f09/licenses/photo.LICENSE",
+      "sha256": "569506e4b2d4f8707fbf81e982e75d06e4b5bd0efcad9603512799f4c59cf533"
+    },
+    "peers/f09/licenses/photo.json": {
+      "bytes": 1892,
+      "path": "runtime/peers/f09/licenses/photo.json",
+      "sha256": "f9ac2d5d50c8d9a9570a24b16733b330669366ad435700bf30ed1e6b1a790ee1"
+    },
+    "peers/f09/licenses/rea.LICENSE": {
+      "bytes": 11340,
+      "path": "runtime/peers/f09/licenses/rea.LICENSE",
+      "sha256": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458"
+    },
+    "peers/f09/licenses/rea.NOTICE": {
+      "bytes": 84,
+      "path": "runtime/peers/f09/licenses/rea.NOTICE",
+      "sha256": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b"
+    },
+    "peers/f09/licenses/rea.json": {
+      "bytes": 2910,
+      "path": "runtime/peers/f09/licenses/rea.json",
+      "sha256": "137600fda46a192ca545f171985bd228127afd056efb4d5e7e032cdf6c698edd"
+    },
+    "peers/f09/licenses/round3.json": {
+      "bytes": 3041,
+      "path": "runtime/peers/f09/licenses/round3.json",
+      "sha256": "6337bf4798e34b523806972cf872978ccf02e4e10e099b0530d0fe1da6968cb6"
+    },
+    "peers/f09/licenses/ui-animation.LICENSE": {
+      "bytes": 1070,
+      "path": "runtime/peers/f09/licenses/ui-animation.LICENSE",
+      "sha256": "81ac64b19ea7ae7f9a8d197705df58f48ffca02c74fca13e565dedf4f7595b46"
+    },
+    "peers/f09/licenses/ui-animation.SOURCES.md": {
+      "bytes": 867,
+      "path": "runtime/peers/f09/licenses/ui-animation.SOURCES.md",
+      "sha256": "d23005a7bd84a1386f68acc6941d0daa5ee786be823bb348e4c110e5c522da95"
+    }
+  },
+  "runtime_roster_sha256": "2bd21e10897e0ddebe699173e0fbd56d6ce3a4208807cfc4bf402c249d49753c",
+  "schema_version": "wsyh.rights.r41.1",
+  "scope": "local research"
+}

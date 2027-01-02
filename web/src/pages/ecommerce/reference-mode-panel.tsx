@@ -151,7 +151,7 @@ export function ReferenceModePanel({
                 <>
                     {!remake && <p className="ecommerce-reference-mode-description">{mode.description}</p>}
                     <div
-                        className={`ecommerce-reference-upload${dragging ? " is-dragging" : ""}`}
+                        className={`ecommerce-reference-upload${dragging ? " is-dragging" : ""}${references.length ? " has-media" : ""}`}
                         role="group"
                         aria-label={`${label}上传区`}
                         aria-busy={busy}
@@ -225,33 +225,72 @@ export function ReferenceModePanel({
                                 })}
                             </ol>
                         ) : null}
-                        {!references.length && (
-                            <span className="ecs-upload-symbol" aria-hidden>
-                                <Images size={30} strokeWidth={1.5} />
-                            </span>
+                        {remake && !references.length ? (
+                            <div className="ecs-upload-hero">
+                                <span className="ecs-upload-symbol" aria-hidden>
+                                    <Images size={22} strokeWidth={1.65} />
+                                </span>
+                                <div className="ecs-upload-copy">
+                                    <strong>添加参考案例</strong>
+                                    <small>{busy ? "正在添加…" : full ? "图片合计已满 24 张，请先移除部分图片" : dragging ? "松开添加图片" : "支持多张参考图，可拖入或粘贴借鉴图片"}</small>
+                                </div>
+                                <div className="ecs-upload-actions">
+                                    <button type="button" className="ecommerce-reference-upload-button is-primary" disabled={busy || full} aria-label={`上传${label}`} onClick={() => fileInput.current?.click()}>
+                                        <Plus size={16} aria-hidden="true" />
+                                        本地上传
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="ecommerce-reference-upload-button"
+                                        disabled={busy || full}
+                                        aria-label={`从素材库选择${label}`}
+                                        onClick={() => {
+                                            setError("");
+                                            lastUpload.current = undefined;
+                                            onOpenLibrary(mode.value);
+                                        }}
+                                    >
+                                        <FolderOpen size={16} aria-hidden="true" />
+                                        素材库
+                                    </button>
+                                </div>
+                                {!full && !busy && (
+                                    <p className="ecs-upload-roles" aria-hidden="true">
+                                        构图 · 排版 · 光影色调 · 视觉层次
+                                    </p>
+                                )}
+                            </div>
+                        ) : (
+                            <>
+                                {!references.length && (
+                                    <span className="ecs-upload-symbol" aria-hidden>
+                                        <Images size={22} strokeWidth={1.65} />
+                                    </span>
+                                )}
+                                <strong>{remake ? "继续添加参考案例" : references.length ? `继续添加${label}` : `添加${label}`}</strong>
+                                <div className="ecs-reference-sources">
+                                    <button type="button" className="ecommerce-reference-upload-button is-primary" disabled={busy || full} aria-label={`上传${label}`} onClick={() => fileInput.current?.click()}>
+                                        <Plus size={16} aria-hidden="true" />
+                                        本地上传
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="ecommerce-reference-upload-button"
+                                        disabled={busy || full}
+                                        aria-label={`从素材库选择${label}`}
+                                        onClick={() => {
+                                            setError("");
+                                            lastUpload.current = undefined;
+                                            onOpenLibrary(mode.value);
+                                        }}
+                                    >
+                                        <FolderOpen size={16} aria-hidden="true" />
+                                        素材库
+                                    </button>
+                                </div>
+                                <small>{busy ? "正在添加…" : full ? "图片合计已满 24 张，请先移除部分图片" : dragging ? "松开添加图片" : "支持多张 · 也可拖入或粘贴图片"}</small>
+                            </>
                         )}
-                        <strong>{remake ? (references.length ? "继续添加参考案例" : "添加参考案例") : references.length ? `继续添加${label}` : `添加${label}`}</strong>
-                        <div className="ecs-reference-sources">
-                            <button type="button" className="ecommerce-reference-upload-button" disabled={busy || full} aria-label={`上传${label}`} onClick={() => fileInput.current?.click()}>
-                                <Plus size={18} aria-hidden="true" />
-                                本地上传
-                            </button>
-                            <button
-                                type="button"
-                                className="ecommerce-reference-upload-button"
-                                disabled={busy || full}
-                                aria-label={`从素材库选择${label}`}
-                                onClick={() => {
-                                    setError("");
-                                    lastUpload.current = undefined;
-                                    onOpenLibrary(mode.value);
-                                }}
-                            >
-                                <FolderOpen size={18} aria-hidden="true" />
-                                素材库
-                            </button>
-                        </div>
-                        <small>{busy ? "正在添加…" : full ? "图片合计已满 24 张，请先移除部分图片" : dragging ? "松开添加图片" : "支持多张 · 也可拖入或粘贴图片"}</small>
                         <input
                             ref={fileInput}
                             type="file"

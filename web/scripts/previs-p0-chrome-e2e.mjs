@@ -201,6 +201,13 @@ async function connectCdp(cdpPort) {
     const pending = new Map();
     let nextId = 0;
     const problems = [];
+    // 仅场景 D 追踪删除按钮按下时仍在途的那一次请求。其他 URL、时刻和错误照常上报。
+    let deletion = null;
+    const watchDeletion = (url) => {
+        const request = { url, id: null, pressed: false, cancelled: false };
+        deletion = request;
+        return request;
+    };
     const record = (kind, text) => {
         const clean = String(text ?? "").trim();
         if (!clean) return;
@@ -236,7 +243,18 @@ async function connectCdp(cdpPort) {
             case "Runtime.consoleAPICalled":
                 if (p?.type === "error") record("console.error", (p.args || []).map((a) => a.value ?? a.description ?? "").join(" "));
                 break;
+            case "Network.requestWillBeSent":
+                if (deletion && !deletion.pressed && p.type === "Fetch" && p.request.method === "GET" && p.request.url === deletion.url) deletion.id = p.requestId;
+                break;
+            case "Network.loadingFinished":
+                if (deletion?.id === p.requestId) deletion.id = null;
+                break;
             case "Network.loadingFailed":
+                if (deletion?.pressed && deletion.id && deletion.id === p.requestId && p.type === "Fetch" && p.canceled === true && p.errorText === "net::ERR_ABORTED") {
+                    deletion.cancelled = true;
+                    deletion.id = null;
+                    break;
+                }
                 record("network.failed", `${p?.type || "?"} ${p?.errorText || "?"}`);
                 break;
             case "Network.responseReceived":
@@ -295,7 +313,7 @@ async function connectCdp(cdpPort) {
      * 真实鼠标点击：等待目标中心稳定且位于最上层，再派发 Input.dispatchMouseEvent。
      * 不用 el.click()，因为那是 untrusted 合成事件，拿不到真实 user gesture。
      */
-    const clickPoint = async (locatorExpression, label) => {
+    const clickPoint = async (locatorExpression, label, beforePress) => {
         const readInteractiveBox = () =>
             evaluate(`(() => {
             const el = ${locatorExpression};
@@ -383,13 +401,14 @@ async function connectCdp(cdpPort) {
         }
         const point = { x: box.x, y: box.y, button: "left", pointerType: "mouse" };
         // 移入鼠标后已重新等待动画和坐标稳定，避免 hover 引起的位移造成误点。
+        beforePress?.();
         await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, buttons: 1, clickCount: 1 });
         await sleep(50);
         await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, buttons: 0, clickCount: 1 });
         return true;
     };
 
-    const click = (selector) => clickPoint(`document.querySelector(${JSON.stringify(selector)})`, selector);
+    const click = (selector, beforePress) => clickPoint(`document.querySelector(${JSON.stringify(selector)})`, selector, beforePress);
 
     const clickText = (text, tag = "button") =>
         clickPoint(`[...document.querySelectorAll(${JSON.stringify(tag)})].find((element) => (element.textContent || "").trim() === ${JSON.stringify(text)} && element.getClientRects().length > 0)`, `${tag}:text-is(${text})`);
@@ -398,13 +417,14 @@ async function connectCdp(cdpPort) {
     const navigateFresh = async (url) => {
         // 必须在导航前清空：导航后再清会吞掉 bootstrap 阶段的真实异常。
         problems.length = 0;
+        deletion = null;
         await send("Page.navigate", { url });
         const ok = await poll(`!!document.querySelector('[data-testid="inject-local-model"]')`, "lab mounted", 60000);
         if (!ok) throw new Error("Repro lab did not mount within 60s");
         return true;
     };
 
-    return { send, evaluate, poll, click, clickText, clickPoint, navigateFresh, problems, close: () => ws.close() };
+    return { send, evaluate, poll, click, clickText, clickPoint, navigateFresh, watchDeletion, problems, close: () => ws.close() };
 }
 
 async function waitForPortClosed(port, name) {
@@ -433,7 +453,19 @@ async function waitForPortClosed(port, name) {
 /** 只终止本脚本记录的进程；Windows 用 taskkill /T 一并结束其子进程。 */
 async function stopExact(child, name) {
     if (!child) return;
-    const stopped = () => child.exitCode !== null || child.signalCode !== null;
+    const stopped = () => {
+        if (child.exitCode !== null || child.signalCode !== null) return true;
+        // Windows 上进程树先退出，Bun 的 exit 通知可能仍在排队。只接受系统明确的
+        // ESRCH，避免再向已退出的 PID 发信号。下方仍独立检查监听端口和 taskkill 结果。
+        if (process.platform === "win32" && child.pid !== undefined) {
+            try {
+                process.kill(child.pid, 0);
+            } catch (error) {
+                return error?.code === "ESRCH";
+            }
+        }
+        return false;
+    };
     let treeKillError = "";
     if (!stopped() && process.platform === "win32" && child.pid !== undefined) {
         try {
@@ -763,8 +795,11 @@ async function missingRetry(cdp, baseUrl) {
 async function deleteWhileLoading(cdp, baseUrl) {
     console.log("\n=== D. delete while loading (throttled) ===");
     await cdp.navigateFresh(`${baseUrl}/dev/previs-repro`);
+    const deletion = cdp.watchDeletion(`${baseUrl}/canvas/models/previs-repro-triangle.gltf`);
 
     try {
+        // B 已请求过同一资产，不能让浏览器缓存绕过本次加载中删除的覆盖。
+        await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
         await cdp.send("Network.emulateNetworkConditions", {
             offline: false,
             latency: 3000,
@@ -783,7 +818,9 @@ async function deleteWhileLoading(cdp, baseUrl) {
         const rowReady = await cdp.poll(`!!document.querySelector('[aria-label="删除 本地模型 repro triangle"]')`, "model row", 30000);
         assert(rowReady, "D1 model row present while load still in flight");
 
-        const deleted = await cdp.click('[aria-label="删除 本地模型 repro triangle"]');
+        const deleted = await cdp.click('[aria-label="删除 本地模型 repro triangle"]', () => {
+            deletion.pressed = true;
+        });
         if (!deleted) throw new Error("D: delete button not clickable");
         const gone = await cdp.poll(`!(document.body.innerText || "").includes('本地模型 repro triangle')`, "name removed", 20000);
         assert(gone, "D2 object removed while its load was in flight");
@@ -794,9 +831,12 @@ async function deleteWhileLoading(cdp, baseUrl) {
             downloadThroughput: -1,
             uploadThroughput: -1,
         });
+        await cdp.send("Network.setCacheDisabled", { cacheDisabled: false });
     }
 
+    // 对象行先消失，卸载 effect 和 CDP 的取消通知稍晚才到。只跟踪按下删除时的 requestId。
     await sleep(5000);
+    deletion.pressed = false;
 
     const settled = await cdp.evaluate(`(() => {
         const t = document.body.innerText || "";
@@ -829,7 +869,7 @@ async function deleteWhileLoading(cdp, baseUrl) {
         .filter((row) => row.includes('repro-model-local') && (row.includes('PREVIS_MODEL_LOAD_FAILED') || row.includes('PREVIS_MODEL_ADOPT_FAILED'))))()`);
     assert(localDiag.length === 0, "D8 no LOAD_FAILED/ADOPT_FAILED for the deleted object", JSON.stringify(localDiag));
 
-    assert(cdp.problems.length === 0, "D9 no browser problems in scenario D", JSON.stringify(cdp.problems));
+    assert(cdp.problems.length === 0, "D9 no browser problems in scenario D", JSON.stringify({ cancelledByDelete: deletion.cancelled, problems: cdp.problems }));
 }
 
 /**
@@ -1186,6 +1226,17 @@ async function main() {
             }
         }
     } finally {
+        // 先由本次独立 Chrome 正常退出，避免 taskkill 枚举进程树时渲染子进程恰好消失。
+        // 浏览器无响应时仍由 stopExact 处理，并检查进程、调试端口及临时 profile。
+        if (cdp && chrome) {
+            try {
+                await Promise.race([cdp.send("Browser.close"), sleep(2000)]);
+                const deadline = Date.now() + 8000;
+                while (chrome.exitCode === null && chrome.signalCode === null && Date.now() < deadline) await sleep(100);
+            } catch {
+                // Chrome 可能先关闭调试连接。
+            }
+        }
         try {
             cdp?.close();
         } catch {

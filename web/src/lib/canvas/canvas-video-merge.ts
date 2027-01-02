@@ -91,7 +91,7 @@ export function transcodeVideoToMp4(input: Blob, optionsOrProgress: TranscodeVid
     return runFFmpegTask(
         async (ffmpeg) => {
             const serial = (ffmpegJobSerial += 1);
-            const inputName = `recording-${serial}.${input.type.includes("mp4") ? "mp4" : "webm"}`;
+            const inputName = `recording-${serial}.${input.type === "video/x-ivf" ? "ivf" : input.type.includes("mp4") ? "mp4" : "webm"}`;
             const outputName = `recording-${serial}-transcoded.mp4`;
             const logs: string[] = [];
             let healthy = true;

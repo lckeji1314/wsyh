@@ -51,7 +51,7 @@ func TestRegisterRequiresAcceptedTermsBeforeWriting(t *testing.T) {
 		}
 		_, err := svc.Register(req)
 		var authErr *AuthError
-		if !errors.As(err, &authErr) || authErr.Status != 400 || authErr.Message != "请先同意影策服务协议" {
+		if !errors.As(err, &authErr) || authErr.Status != 400 || authErr.Message != "请先同意万世映画服务协议" {
 			t.Fatalf("Register() error = %v", err)
 		}
 		for _, entity := range []any{&model.User{}, &model.AuthSession{}} {
@@ -176,9 +176,9 @@ func TestLinuxDORegistrationAgreement(t *testing.T) {
 		wantError    string
 		wantBonus    int
 	}{
-		{name: "new user without agreement", registration: true, wantError: "请先同意影策服务协议"},
+		{name: "new user without agreement", registration: true, wantError: "请先同意万世映画服务协议"},
 		{name: "new user with agreement", accepted: true, registration: true, wantBonus: 1},
-		{name: "existing user without agreement", existing: true, registration: true, wantError: "请先同意影策服务协议"},
+		{name: "existing user without agreement", existing: true, registration: true, wantError: "请先同意万世映画服务协议"},
 		{name: "existing user with agreement", existing: true, accepted: true, registration: true},
 		{name: "existing user with registration closed", existing: true, accepted: true},
 		{name: "agreement does not bypass registration closure", accepted: true, wantError: "管理员未开放新用户注册"},

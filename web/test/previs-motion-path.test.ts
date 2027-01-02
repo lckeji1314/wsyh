@@ -1,10 +1,33 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyPrevisMotionPath, buildPrevisMotionPathKeyframes, insertPrevisPathPoint, normalizePrevisMotionPath, planPrevisMotionPath, previsPathEase, previsPathPointsFromStroke, removePrevisPathPoint } from "@/lib/canvas/previs/previs-motion-path";
+import {
+    applyPrevisMotionPath,
+    clearPrevisMotionPath,
+    buildPrevisMotionPathKeyframes,
+    insertPrevisPathPoint,
+    normalizePrevisMotionPath,
+    planPrevisMotionPath,
+    previsPathEase,
+    previsPathPointsFromStroke,
+    removePrevisPathPoint,
+} from "@/lib/canvas/previs/previs-motion-path";
 import { evaluatePrevisActorPose } from "@/lib/canvas/previs/previs-motion";
-import { createPrevisActor, interpolatePrevisKeyframeLift, interpolatePrevisTransform, previsIdentityTransform } from "@/lib/canvas/previs/previs-scene";
+import {
+    createPrevisActor,
+    createPrevisScene,
+    editPrevisSceneKeyframe,
+    interpolatePrevisCameraTarget,
+    interpolatePrevisBoneRotation,
+    setPrevisSceneKeyframeEasing,
+    interpolatePrevisKeyframeLift,
+    interpolatePrevisTransform,
+    previsIdentityTransform,
+} from "@/lib/canvas/previs/previs-scene";
 import { resolvePrevisSubjectState } from "@/lib/canvas/previs/previs-camera-moves";
-import type { PrevisKeyframe, PrevisMotionPath, PrevisVec3 } from "@/types/previs";
+import type { PrevisKeyframe, PrevisMotionPath, PrevisVec3, PrevisTimeBezier } from "@/types/previs";
+import { samplePrevisBezierSegment, samplePrevisTimeBezier, validPrevisTimeBezier } from "@/lib/canvas/previs/previs-camera-curves";
+import { createPrevisPilotCamera } from "@/lib/canvas/previs/previs-pilot";
+import { editPrevisClipTiming, readPrevisClipTiming } from "@/lib/canvas/previs/previs-track-edit";
 
 const base = previsIdentityTransform([0, 0, 0]);
 
@@ -318,5 +341,144 @@ describe("路径动画", () => {
             [0, 0, 0],
             [1, 3, 0],
         ]);
+    });
+});
+
+describe("预演路径与时间轴精调", () => {
+    const curved: PrevisMotionPath = {
+        points: [
+            [0, 0, 0],
+            [8, 0, 0],
+        ],
+        speed: "walk",
+        duration: 4,
+        startDelay: 0,
+        orientToPath: false,
+        bezierHandles: [{ out: [0, 4, 0] }, { in: [0, 4, 0] }],
+    };
+
+    test("贝塞尔路径插点保形，并按弧长重分配时间", () => {
+        const divided = insertPrevisPathPoint(curved, 0);
+        expect(divided.points[1]).toEqual([4, 3, 0]);
+        for (const t of [0, 0.12, 0.33, 0.5, 0.68, 0.88, 1]) {
+            const [segment, progress] = t < 0.5 ? [0, t * 2] : [1, t * 2 - 1];
+            const old = samplePrevisBezierSegment(curved, 0, t);
+            samplePrevisBezierSegment(divided, segment, progress).forEach((n, i) => expect(n).toBeCloseTo(old[i], 6));
+        }
+        const frames = buildPrevisMotionPathKeyframes({ id: "cam", base, path: curved, shotDuration: 5, locked: false });
+        const times = frames.slice(1).map((item, i) => item.time - frames[i].time);
+        expect(new Set(times.map((x) => x.toFixed(3))).size).toBeGreaterThan(1);
+        const xyz = (time: number) => interpolatePrevisTransform(base, frames, time).position;
+        expect(xyz(2)).toEqual([4, 3, 0]);
+        expect(xyz(1)[0]).toBeCloseTo(8 - xyz(3)[0], 2);
+    });
+    test("时间曲线拒绝回退与越界，掌镜、变换、骨骼沿同一时间函数采样", () => {
+        const curve: PrevisTimeBezier = [0.5, 0, 1, 0.5];
+        expect(validPrevisTimeBezier([0.8, 0.1, 0.2, 0.3])).toBe(false);
+        expect(validPrevisTimeBezier([0.1, 0.9, 0.2, 0.3])).toBe(false);
+        expect(validPrevisTimeBezier([0, 0, 1, NaN])).toBe(false);
+        expect(validPrevisTimeBezier([0, 0, 1, 1])).toBe(true);
+        expect(samplePrevisTimeBezier([0, 0, 1, 1], 0.4)).toBeCloseTo(0.4, 6);
+        const progress = samplePrevisTimeBezier(curve, 0.5);
+        expect(progress).toBeLessThan(0.5);
+        const scene = createPrevisScene();
+        const camera = scene.cameras[0];
+        camera.keyframes = [
+            { id: "left", time: 0, transform: base, target: [0, 0, -1] },
+            { id: "right", time: 2, transform: previsIdentityTransform([4, 0, 0]), target: [4, 0, -1] },
+        ];
+        const target = { track: "camera" as const, cameraId: camera.id, keyframeId: "left" };
+        expect(editPrevisSceneKeyframe(scene, target, { time: 2 })).toBe(scene);
+        expect(editPrevisSceneKeyframe(scene, target, { timeBezier: [0.8, 0, 0.2, 1] })).toBe(scene);
+        const changed = editPrevisSceneKeyframe(scene, target, { timeBezier: curve });
+        const frames = changed.cameras[0].keyframes;
+        expect(interpolatePrevisTransform(base, frames, 1).position[0]).toBeCloseTo(progress * 4, 5);
+        expect(interpolatePrevisCameraTarget(frames, 1)?.[0]).toBeCloseTo(progress * 4, 5);
+        expect(
+            interpolatePrevisBoneRotation(
+                [0, 0, 0, 1],
+                [
+                    { id: "left", time: 0, rotation: [0, 0, 0, 1], timeBezier: curve },
+                    { id: "right", time: 2, rotation: [0, 1, 0, 0] },
+                ],
+                1,
+            )[1],
+        ).toBeCloseTo(Math.sin((progress * Math.PI) / 2), 5);
+        const reset = setPrevisSceneKeyframeEasing(changed, target, "linear");
+        expect(reset.cameras[0].keyframes[0].timeBezier).toBeUndefined();
+        expect(camera.keyframes[0].timeBezier).toBeUndefined();
+        const retimed = editPrevisSceneKeyframe(changed, target, { time: 3 });
+        expect(retimed.cameras[0].keyframes.map((k) => k.id)).toEqual(["right", "left"]);
+    });
+    test("手工帧接管同一时刻，重画、改时和清除路径都保留手工数据", () => {
+        const original = { id: "c", transform: base, keyframes: [{ id: "manual", time: 0, transform: previsIdentityTransform([1, 2, 0]), target: [0, 1, 0] as PrevisVec3 }] };
+        const changed = applyPrevisMotionPath(original, curved, 5, false);
+        expect(changed.keyframes.filter((key) => key.time === 0)).toEqual(original.keyframes);
+        expect(clearPrevisMotionPath(changed).keyframes).toEqual(original.keyframes);
+        const second = applyPrevisMotionPath(changed, { ...curved, startDelay: 1 }, 6, false);
+        expect(second.keyframes.filter((key) => key.time === 0)).toEqual(original.keyframes);
+        expect(second.keyframes.at(-1)?.time).toBeCloseTo(5, 3);
+        expect(clearPrevisMotionPath(second).keyframes).toEqual(original.keyframes);
+    });
+    test("片段改时不倒换动作优先级，不改变原始 GLB 动画时长，移除只停用当前片段", () => {
+        const scene = createPrevisScene();
+        const actor = scene.objects[0];
+        actor.motions = [
+            { id: "base", motion: "idle", start: 0, duration: 1 },
+            { id: "top", motion: "wave", start: 2, duration: 1 },
+        ];
+        actor.motionClips = [{ id: "glb", sourceAnimation: "Walk", name: "行走", duration: 3, start: 1, playbackRate: 1, loop: false }];
+        actor.activeMotionClipId = "glb";
+        const motion = { kind: "motion" as const, objectId: actor.id, motionId: "base" };
+        const model = { kind: "model" as const, objectId: actor.id, clipId: "glb" };
+        const timed = editPrevisClipTiming(scene, motion, { start: 2.25, duration: 2 }, 5);
+        expect(timed.objects[0].motions?.map((item) => item.id)).toEqual(["base", "top"]);
+        expect(timed.objects[0].motions?.[0].duration).toBe(2);
+        expect(editPrevisClipTiming(timed, motion, { start: 2, duration: 0 }, 5)).toBe(timed);
+        expect(editPrevisClipTiming(timed, model, { start: 3, playbackRate: 9 }, 5)).toBe(timed);
+        const faster = editPrevisClipTiming(timed, model, { start: 1.25, playbackRate: 2 }, 5);
+        expect(faster.objects[0].motionClips?.[0]).toMatchObject({ start: 1.25, duration: 3, playbackRate: 2, sourceAnimation: "Walk" });
+        const stopped = editPrevisClipTiming(faster, model, null, 5);
+        expect(stopped.objects[0].activeMotionClipId).toBeUndefined();
+        expect(stopped.objects[0].motionClips).toBe(faster.objects[0].motionClips);
+        expect(editPrevisClipTiming(stopped, model, { start: 2 }, 5)).toBe(stopped);
+        expect(actor.activeMotionClipId).toBe("glb");
+        expect(actor.motions[0].duration).toBe(1);
+    });
+    test("机位段不能越过镜头，光学帧改时不能覆盖已有帧", () => {
+        const scene = createPrevisScene();
+        const camera = scene.cameras[0];
+        camera.moves = [
+            { id: "a", technique: "push_in", start: 0, duration: 1 },
+            { id: "b", technique: "pan_left", start: 2, duration: 1 },
+        ];
+        const move = { kind: "move" as const, cameraId: camera.id, moveId: "a" };
+        expect(editPrevisClipTiming(scene, move, { start: 4.01 }, 5)).toBe(scene);
+        const next = editPrevisClipTiming(scene, move, { start: 3, duration: 1.25 }, 5);
+        expect(next.cameras[0].moves?.map((m) => m.id)).toEqual(["b", "a"]);
+        camera.lensKeys = [
+            { time: 1, aperture: 2.8, focusDistance: 3, focalLength: 50 },
+            { time: 2, aperture: 4, focusDistance: 5, focalLength: 75 },
+        ];
+        const lens = { kind: "lens" as const, cameraId: camera.id, time: 1 };
+        expect(editPrevisClipTiming(scene, lens, { start: 2.0001 }, 5)).toBe(scene);
+        const changed = editPrevisClipTiming(scene, lens, { start: 4 }, 5);
+        expect(changed.cameras[0].lensKeys?.map((k) => [k.time, k.focalLength])).toEqual([
+            [2, 75],
+            [4, 50],
+        ]);
+        expect(readPrevisClipTiming(lens, changed.cameras[0], scene.objects)).toBeUndefined();
+    });
+    test("掌镜减帧保留原时间与折点，平滑保留首尾构图", () => {
+        const scene = createPrevisScene();
+        const shot = { ...scene.shots[0], duration: 121 / 24 };
+        const poses = [0, 1, 2, 3, 2, 1].map((x) => ({ transform: previsIdentityTransform([x, 1, 0]), target: [x, 1, -1] as PrevisVec3 }));
+        const simple = createPrevisPilotCamera(scene.cameras[0], shot, poses, { simplify: true });
+        expect(simple.keyframes.map((key) => key.time)).toEqual([0, 3, 5]);
+        const smooth = createPrevisPilotCamera(scene.cameras[0], shot, poses, { smooth: true });
+        expect(smooth.keyframes[0].target).toEqual(poses[0].target);
+        expect(smooth.keyframes.at(-1)?.target).toEqual(poses.at(-1)?.target);
+        expect(smooth.keyframes[3].transform.position[0]).toBeLessThan(3);
+        expect(poses[3].transform.position[0]).toBe(3);
     });
 });

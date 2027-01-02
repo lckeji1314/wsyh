@@ -140,7 +140,7 @@ function referenceNode(resource: RemoteResource, title: string, id: string, x: n
 }
 
 // 每次转交使用稳定的节点、行和连线编号。刷新、同步重试时交给现有 applyCanvasImport 去重。
-export function buildRemakeImport(transfer: Transfer, media: Map<string, RemoteResource>, current: CanvasNodeData[]) {
+export function buildRemakeImport(transfer: Transfer, media: Map<string, RemoteResource>, current: CanvasNodeData[], canvasSource?: CanvasNodeData) {
     const { requestId, items, name } = transfer;
     const origin = current.reduce((end, node) => Math.max(end, node.position.x + node.width), 0) + 140;
     const nodes: CanvasNodeData[] = [];
@@ -166,7 +166,7 @@ export function buildRemakeImport(transfer: Transfer, media: Map<string, RemoteR
         mediaY += node.height + 110;
     };
     shared.forEach((titles, id) => insertSource(id, Array.from(titles).join("、")));
-    const context = [...sources.values()];
+    const context = canvasSource ? [canvasSource] : [...sources.values()];
     const imageReferences = context.filter((node) => node.type === CanvasNodeType.Image);
     items.forEach((item, index) => {
         if (item.resourceId) insertSource(item.resourceId, `${item.title || "镜头 " + (index + 1)} · 参考`);
@@ -193,6 +193,7 @@ export function buildRemakeImport(transfer: Transfer, media: Map<string, RemoteR
                     inputs,
                 );
                 nodes.push(image ? writeCanvasNodePrompt(draft, prompt) : draft);
+                if (!image && canvasSource) connections.push({ id: `${prefix}-source`, fromNodeId: canvasSource.id, toNodeId: draft.id });
                 inputs.forEach((node, i) => connections.push({ id: `${prefix}-edge-${i}`, fromNodeId: node.id, toNodeId: draft.id }));
             }
             y += Math.max(source?.height ?? 0, draft.height) + 120;

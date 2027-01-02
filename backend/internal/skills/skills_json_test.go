@@ -89,12 +89,12 @@ func TestAddedSkillReferenceJSONExcludesEditorAndSyncPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(body)
-	for _, key := range []string{"instruction", "extraInfo", "showcaseUri", "sourceUrl", "syncStatus", "effectiveUser"} {
+	for _, key := range []string{"instruction", "extraInfo", "showcaseUri", "sourceUrl", "syncStatus", "effectiveUser", "versionId", "version", "contentHash"} {
 		if strings.Contains(text, `"`+key+`"`) {
 			t.Fatalf("added skill reference contains %s: %s", key, text)
 		}
 	}
-	for _, key := range []string{"skillId", "skillName", "versionId", "tag", "isAdded", "showcaseMedia"} {
+	for _, key := range []string{"skillId", "skillName", "readRef", "tag", "isAdded", "showcaseMedia"} {
 		if !strings.Contains(text, `"`+key+`"`) {
 			t.Fatalf("added skill reference misses %s: %s", key, text)
 		}

@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -377,6 +379,134 @@ func TestRemakeMediaEvidenceLifecycle(t *testing.T) {
 	if err != nil || repeated.ID != first || repeated.Status != "completed" {
 		t.Fatalf("cached result %+v, %v", repeated, err)
 	}
+}
+
+func TestRemakeFrameSelectionVFR(t *testing.T) {
+	times := []int64{114, 240, 275, 275, 401, 550, 607}
+	cut := int64(275)
+	req := RemakeFrameSelectionRequest{StartMs: 120, EndMs: 607, CutMs: &cut}
+	for step, want := range map[int]int64{-1: 240, 0: 275, 1: 401} {
+		req.Step = step
+		if got, ok := req.locate(times); !ok || got != want {
+			t.Fatalf("step %d located %d, want %d", step, got, want)
+		}
+	}
+	cut = 550
+	if _, ok := req.locate(times); ok {
+		t.Fatal("stepped past the exclusive end")
+	}
+	shot, err := remakeFrameInterval(times, 275, 550)
+	if err != nil || shot.Frames[0] != [2]int64{2, 275} || shot.Frames[1] != [2]int64{4, 401} || shot.Frames[2] != [2]int64{4, 401} {
+		t.Fatalf("wrong VFR selection: %+v, %v", shot, err)
+	}
+	if _, err := remakeFrameInterval(times, 0, 114); err == nil {
+		t.Fatal("invented a frame before the video track starts")
+	}
+}
+
+func TestRemakeFrameSelection(t *testing.T) {
+	requireFFmpegTools(t)
+	s, db := newMediaRecoveryTestService(t)
+	const owner = "frame-owner"
+	if err := db.Create(&model.User{ID: owner, Username: owner, Role: model.UserRoleUser, Status: model.UserStatusActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	video := seedLocalVideoResource(t, s, owner, 320, 240, nil)
+	cut := int64(483)
+	req := RemakeFrameSelectionRequest{ResourceID: video.ID, StartMs: 267, EndMs: 800, CutMs: &cut, PreviewOnly: true}
+	if _, err := s.SelectRemakeFrames(t.Context(), "other", req); err == nil {
+		t.Fatal("permitted frame lookup on another account")
+	}
+	preview, err := s.SelectRemakeFrames(t.Context(), owner, req)
+	if err != nil || preview.CutMs == nil || *preview.CutMs != 500 || len(preview.Shots) != 0 {
+		t.Fatalf("wrong preview: %+v, %v", preview, err)
+	}
+	req.PreviewOnly = false
+	result, err := s.SelectRemakeFrames(t.Context(), owner, req)
+	if err != nil || result.CutMs == nil || *result.CutMs != 500 || len(result.Shots) != 2 {
+		t.Fatalf("wrong selection: %+v, %v", result, err)
+	}
+	a, b := result.Shots[0], result.Shots[1]
+	if a.First.TimeMs != 267 || a.Last.TimeMs != 467 || b.First.TimeMs != 500 || b.Last.TimeMs != 767 ||
+		a.EndMs != b.StartMs || a.EndMs != 500 || a.First.ResourceID == "" || b.Last.ResourceID == "" {
+		t.Fatalf("unexpected split boundaries: %+v, %+v", a, b)
+	}
+	req.CutMs = nil
+	whole, err := s.SelectRemakeFrames(t.Context(), owner, req)
+	if err != nil || len(whole.Shots) != 1 || whole.Shots[0].First != a.First || whole.Shots[0].Last != b.Last {
+		t.Fatalf("single interval disagrees with split: %+v, %v", whole, err)
+	}
+}
+
+func TestRemakeProductOfflineOCR(t *testing.T) {
+	path := os.Getenv("WSYH_TEST_OCR_IMAGE")
+	if path == "" {
+		t.Skip("set WSYH_TEST_OCR_IMAGE to run the offline OCR integration test")
+	}
+	before, after := os.Getenv("WSYH_TEST_OCR_BEFORE"), os.Getenv("WSYH_TEST_OCR_AFTER")
+	if before == "" || after == "" || before == after {
+		t.Fatal("set distinct WSYH_TEST_OCR_BEFORE and WSYH_TEST_OCR_AFTER lines")
+	}
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newResourceTestService(t)
+	const owner = "ocr-owner"
+	upload := func(data []byte) *model.Resource {
+		t.Helper()
+		res, err := s.UploadResourceFile(owner, "sample.png", int64(len(data)), "image", 0, 0, 0, bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	read := func(id, expected string) (string, string) {
+		t.Helper()
+		result, err := s.RemakeProductEvidence(t.Context(), owner, RemakeProductRequest{Context: "remake", Kind: "image", ResourceID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Status != "review" || len(result.Revision) != 64 || result.Preview != nil {
+			t.Fatalf("invalid OCR result: %s %s", result.Status, result.Reason)
+		}
+		for _, line := range result.Lines {
+			if line.Text == expected && line.Editable && line.LayerID != "" {
+				return result.Revision, line.LayerID
+			}
+		}
+		t.Fatalf("expected editable line missing from %d lines: %s", len(result.Lines), result.Reason)
+		return "", ""
+	}
+	source := upload(original)
+	req := RemakeProductRequest{Context: "remake", Kind: "image", ResourceID: source.ID}
+	if _, err := s.RemakeProductEvidence(t.Context(), "other", req); err == nil {
+		t.Fatal("accepted another user's image")
+	}
+	revision, layer := read(source.ID, before)
+	req.Edit = &productEdit{Revision: revision, LayerID: layer, Text: after}
+	result, err := s.RemakeProductEvidence(t.Context(), owner, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := result.Preview
+	if preview == nil || preview.Readback != after || len(preview.PNG) == 0 || bytes.Equal(preview.PNG, original) {
+		t.Fatalf("missing or unverified OCR preview: %s %s", result.Status, result.Reason)
+	}
+	assertStoredResourceBytes(t, s, source, original)
+	// Reopen the preview as a separate resource without supplying the edit text.
+	read(upload(preview.PNG).ID, after)
+	req.Edit.Revision = strings.Repeat("0", 64)
+	stale, err := s.RemakeProductEvidence(t.Context(), owner, req)
+	if err != nil {
+		var appErr *AppError
+		if !errors.As(err, &appErr) || appErr.Status != 409 {
+			t.Fatalf("unexpected stale image error: %v", err)
+		}
+	} else if stale.Status != "unavailable" || stale.Preview != nil {
+		t.Fatal("accepted a stale OCR revision")
+	}
+	assertStoredResourceBytes(t, s, source, original)
 }
 
 func TestMCPRemakeAnalysisEvidence(t *testing.T) {

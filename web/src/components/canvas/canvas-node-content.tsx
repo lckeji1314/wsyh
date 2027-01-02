@@ -73,6 +73,10 @@ export function canvasNodeUsesCustomContent(node: CanvasNodeData, isEditingConte
     );
 }
 
+function hasStreamingText(node: CanvasNodeData) {
+    return node.type === CanvasNodeType.Text && node.metadata?.generationMode !== "audio" && node.metadata?.status === "loading" && Boolean(node.metadata.taskId && node.metadata.content);
+}
+
 /**
  * 内容区是否自己展示“生成中 / 失败”状态（与下方 CanvasNodeContent 的分支保持一致）。
  * 自己展示时节点外层不再叠加同义的状态徽章，避免同一状态出现两遍。
@@ -80,7 +84,7 @@ export function canvasNodeUsesCustomContent(node: CanvasNodeData, isEditingConte
 export function canvasNodeRendersStatusContent(node: CanvasNodeData, options: { isBatchRoot: boolean; isEditingContent: boolean; hasCustomRenderer: boolean }) {
     const status = node.metadata?.status;
     if (status !== "loading" && status !== "error") return false;
-    if (node.metadata?.fileUpload) return false;
+    if (node.metadata?.fileUpload || hasStreamingText(node)) return false;
     if (options.hasCustomRenderer && node.type === CanvasNodeType.Script) return true;
     if (options.hasCustomRenderer && canvasNodeUsesCustomContent(node, options.isEditingContent)) return false;
     if (node.type === ART_CRITIQUE_NODE_TYPE || node.type === MEDIA_CONVERSION_NODE_TYPE) return false;
@@ -102,6 +106,7 @@ export function CanvasNodeContent(props: CanvasNodeContentProps) {
     if (props.node.type === ART_CRITIQUE_NODE_TYPE) return <ArtCritiqueNodeContent node={props.node} />;
     if (props.node.type === MEDIA_CONVERSION_NODE_TYPE) return <MediaConversionNodeContent node={props.node} theme={props.theme} />;
     if (props.isBatchRoot) return <ImageNodeContent {...props} />;
+    if (hasStreamingText(props.node)) return <TextContent {...props} isEditingContent={false} />;
     if (props.node.metadata?.status === "loading") return <LoadingContent node={props.node} theme={props.theme} onOpenTaskDetails={props.onOpenTaskDetails} />;
     if (props.node.metadata?.status === "error") return <ErrorContent node={props.node} theme={props.theme} onRetry={props.onRetry} onReloadResource={props.onReloadResource} onOpenTaskDetails={props.onOpenTaskDetails} />;
 
@@ -291,7 +296,8 @@ function TextContent({ node, theme, isEditingContent, contentReadOnly, textareaR
     const fontSize = canvasTextFontSize(node.width, node.height, node.metadata?.fontSize);
     const textStyle = { fontSize: `${fontSize}px`, lineHeight: `${Math.round(fontSize * 1.65)}px`, color: theme.node.text, boxSizing: "border-box" } as CSSProperties;
     const richTextHTML = useMemo(() => canvasRichTextHTML(node.metadata?.richText), [node.metadata?.richText]);
-    const markdown = isMarkdownText(node);
+    const streaming = hasStreamingText(node);
+    const markdown = !streaming && isMarkdownText(node);
     const rawContent = node.metadata?.content || "";
     const prompt = node.metadata?.prompt || "";
     // 兼容已经被旧同步逻辑写成资源 URL 的文本节点：上传文本时 prompt
@@ -320,7 +326,7 @@ function TextContent({ node, theme, isEditingContent, contentReadOnly, textareaR
                 />
             ) : markdown ? (
                 <MarkdownTextPreview node={node} theme={theme} />
-            ) : richTextHTML ? (
+            ) : !streaming && richTextHTML ? (
                 <div
                     className="thin-scrollbar block h-full w-full touch-none select-text overflow-y-auto break-words bg-transparent px-4 pb-4 font-mono [&_a]:underline [&_blockquote]:my-2 [&_blockquote]:rounded-md [&_blockquote]:bg-foreground/5 [&_blockquote]:px-3 [&_blockquote]:py-2 [&_blockquote]:opacity-70 [&_code]:rounded [&_code]:bg-black/6 [&_code]:px-1 dark:[&_code]:bg-white/8 [&_h1]:my-2 [&_h1]:text-[1.55em] [&_h1]:font-semibold [&_h2]:my-2 [&_h2]:text-[1.3em] [&_h2]:font-semibold [&_h3]:my-2 [&_h3]:text-[1.12em] [&_h3]:font-semibold [&_hr]:my-3 [&_li]:my-0.5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-black/90 [&_pre]:p-2 [&_pre]:text-white [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5"
                     style={textStyle}

@@ -39,7 +39,7 @@ func TestPasswordResetChangesPasswordConsumesCodeAndRevokesSessions(t *testing.T
 
 	delivered := make(chan string, 1)
 	svc.SetMailSender(func(_ EmailSettingValue, recipient string, mailItem OutgoingMail) error {
-		if recipient != user.Email || !strings.HasSuffix(mailItem.Subject, " 是你的影策密码重置验证码") || !strings.HasPrefix(mailItem.Subject, codeFromEmailBody(mailItem.Text)+" ") {
+		if recipient != user.Email || !strings.HasSuffix(mailItem.Subject, " 是你的万世映画密码重置验证码") || !strings.HasPrefix(mailItem.Subject, codeFromEmailBody(mailItem.Text)+" ") {
 			t.Errorf("unexpected reset email: recipient=%q subject=%q", recipient, mailItem.Subject)
 		}
 		delivered <- codeFromEmailBody(mailItem.Text)

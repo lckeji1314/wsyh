@@ -1,8 +1,9 @@
+import { translate } from "@/i18n";
 import type { AgentApprovalPreview, AgentApprovalPreviewItem, AgentApprovalPreviewOperation } from "@/services/api/agent";
 
 type RecordValue = Record<string, unknown>;
 
-export type AgentApprovalPresentation = AgentApprovalPreview & { source: "server" | "fallback" };
+export type AgentApprovalPresentation = AgentApprovalPreview & { source: "server" | "fallback"; blockedReason?: string; rejectOnly?: boolean };
 
 function record(value: unknown): RecordValue | null {
     return value && typeof value === "object" && !Array.isArray(value) ? (value as RecordValue) : null;
@@ -41,6 +42,9 @@ export const approvalOperationLabels: Record<AgentApprovalPreviewOperation, stri
     add_node: "新增",
     update_node: "修改",
     connect_nodes: "连线",
+    remove_node: "删除节点",
+    disconnect_nodes: "断开连线",
+    ecommerce_quality_check: "商品一致性检查",
     arrange_nodes: "整理",
     generate_media: "生成",
     generate_media_item: "生成",
@@ -50,9 +54,11 @@ export const approvalOperationLabels: Record<AgentApprovalPreviewOperation, stri
     bind_assets: "绑定素材",
     bind_outputs: "绑定产出",
     edit_batch_table: "修改批量创作表",
+    skill_script: "运行技能脚本",
     mcp_call: "调用外部工具",
     create_character: "创建角色卡",
     plan_step: "计划",
+    production_control: "专业制作",
     adopt_drama_media: "采用到短剧",
     update_drama_shot: "修改分镜",
     update_drama_settings: "修改制作参数",
@@ -83,11 +89,11 @@ function normalizeServerPreview(value: unknown): AgentApprovalPresentation | nul
     for (const raw of rawItems) {
         const item = record(raw);
         const op = item?.operation;
-        const summary = text(item?.summary);
+        const summary = text(item?.summary, op === "ecommerce_quality_check" || op === "production_control" ? 1800 : 240);
         if (!item || !isApprovalOperation(op) || !summary) continue;
         items.push({
             operation: op,
-            nodeId: isPrevisOperation(op) ? undefined : text(item.nodeId, 120) || undefined,
+            nodeId: isPrevisOperation(op) || op === "ecommerce_quality_check" || op === "production_control" ? undefined : text(item.nodeId, 120) || undefined,
             nodeTitle: text(item.nodeTitle, 120) || undefined,
             resultTitle: text(item.resultTitle, 120) || undefined,
             nodeType: text(item.nodeType, 32) || undefined,
@@ -103,7 +109,7 @@ function normalizeServerPreview(value: unknown): AgentApprovalPresentation | nul
                 : undefined,
             details: Array.isArray(item.details)
                 ? item.details
-                      .map((detail) => text(detail, op === "update_drama_shot" ? 8400 : 180))
+                      .map((detail) => text(detail, op === "update_drama_shot" ? 8400 : op === "production_control" ? 1800 : op === "ecommerce_quality_check" ? 500 : 180))
                       .filter(Boolean)
                       .slice(0, 12)
                 : undefined,
@@ -111,9 +117,10 @@ function normalizeServerPreview(value: unknown): AgentApprovalPresentation | nul
         });
     }
     const title = text(source.title, 120);
-    const description = text(source.description, 500);
+    const description = text(source.description, source.kind === "ecommerce_quality" || source.kind === "production" ? 1800 : 500);
     if (!title || !description || !items.length) return null;
-    return { kind: text(source.kind, 64) || "agent_approval", title, description, items, source: "server" };
+    const blockedReason = items.length !== rawItems.length ? "部分操作缺少可识别的预览，请重新核对后再申请审批。" : undefined;
+    return { kind: text(source.kind, 64) || "agent_approval", title, description, items, source: "server", blockedReason };
 }
 
 function canvasFallback(args: RecordValue | null): AgentApprovalPresentation {
@@ -197,14 +204,60 @@ function mediaFallback(args: RecordValue | null, payload: RecordValue | null): A
     };
 }
 
+// Production approval preserves the native diff for canvas and previs.
+// Allow only the exact shapes emitted by requestProductionApproval.
+function completeProductionPreview(preview: AgentApprovalPresentation | null) {
+    if (preview?.kind !== "production" || preview.blockedReason) return false;
+    const [first] = preview.items;
+    if (!first) return false;
+    if (first.operation === "production_control" || isPrevisOperation(first.operation)) return preview.items.length === 1;
+    const createsFrame = first.operation === "add_node";
+    if (createsFrame && first.nodeType !== "frame") return false;
+    const frameId = createsFrame ? first.nodeId : first.targetNodeId;
+    if (!frameId) return false;
+    const members = createsFrame ? preview.items.slice(1) : preview.items;
+    return (
+        members.length > 0 &&
+        new Set(members.map((item) => item.nodeId)).size === members.length &&
+        members.every((item) => item.operation === "update_node" && !!item.nodeId && item.nodeId !== frameId && item.targetNodeId === frameId && item.fields?.length === 1 && item.fields[0] === "parentId")
+    );
+}
+
 export function agentApprovalPresentation(detail: unknown): AgentApprovalPresentation {
     const payload = record(detail);
-    const serverPreview = normalizeServerPreview(payload?.preview);
-    if (serverPreview) return serverPreview;
     const call = record(payload?.call);
     const fn = record(call?.function);
-    const name = text(fn?.name) || text(payload?.toolName);
+    const name = (text(fn?.name) || text(payload?.toolName)).replace(/^functions\./u, "");
+    const preview = record(payload?.preview);
     const args = approvalArguments(fn?.arguments ?? payload?.arguments);
+    const shell = (value: unknown) => value === "shell.exec" || value === "shell.preset";
+    // 旧会话可能只有预览或只剩待处理调用，任一路径识别到已停用的操作都只能拒绝。
+    const suspendedItem =
+        Array.isArray(preview?.items) &&
+        preview.items.some((item) => {
+            const operation = record(item)?.operation;
+            return operation === "skill_script" || shell(operation);
+        });
+    if (name === "skill_script" || preview?.kind === "skill_script" || preview?.skillScript !== undefined || suspendedItem || (name === "bridge_submit_job" && shell(args?.command))) {
+        const blockedReason = translate("canvasC.skillScript.paused");
+        return { source: "fallback", kind: "execution_paused", title: translate("canvasC.skillScript.blockedTitle"), description: blockedReason, blockedReason, rejectOnly: true, items: [] };
+    }
+    const serverPreview = normalizeServerPreview(payload?.preview);
+    // 不从模型参数推断待删除的对象或质检报价，操作数量也必须与审批单一致。
+    const operations = Array.isArray(args?.ops) ? args.ops : [];
+    const missingSensitivePreview =
+        (name === "production_control" && !completeProductionPreview(serverPreview)) ||
+        (name === "ecommerce_quality_check" && !serverPreview?.items.some((item) => item.operation === name)) ||
+        (name === "canvas_apply_ops" &&
+            ["remove_node", "disconnect_nodes"].some((kind) => {
+                const expected = operations.filter((op) => record(op)?.type === kind).length;
+                return expected > 0 && expected !== serverPreview?.items.filter((item) => item.operation === kind).length;
+            }));
+    if (missingSensitivePreview) {
+        const blockedReason = "操作明细不完整，请刷新后重新申请审批。";
+        return { source: "fallback", kind: "agent_approval", title: "暂不能确认此操作", description: blockedReason, blockedReason, items: [] };
+    }
+    if (serverPreview) return serverPreview;
     if (name === "canvas_apply_ops") return canvasFallback(args);
     if (name === "generate_media") return mediaFallback(args, payload);
     return { source: "fallback", kind: "agent_approval", title: "确认执行操作", description: "Agent 请求执行一项操作，但审批参数无法识别；请重新读取画布后再申请审批。", items: [] };

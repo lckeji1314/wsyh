@@ -1,11 +1,11 @@
 import { nanoid } from "nanoid";
-import { Euler, Matrix4, Vector3 } from "three";
+import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 
 import { evaluatePrevisCamera } from "@/lib/canvas/previs/previs-camera-moves";
 import { previsHorizontalFov } from "@/lib/canvas/previs/previs-optics";
 import { interpolatePrevisCameraTarget, interpolatePrevisTransform, uniquePrevisName, upsertPrevisKeyframe } from "@/lib/canvas/previs/previs-scene";
 import { resolvePrevisViewFraming } from "@/lib/canvas/previs/previs-view-modes";
-import type { PrevisCamera, PrevisScene, PrevisShot, PrevisTransform, PrevisVec3 } from "@/types/previs";
+import type { PrevisCamera, PrevisKeyframe, PrevisScene, PrevisShot, PrevisTransform, PrevisVec3 } from "@/types/previs";
 
 export type PrevisPilotPose = Pick<PrevisCamera, "transform" | "target">;
 
@@ -27,7 +27,7 @@ export function initialPrevisPilotCamera(scene: PrevisScene, camera: PrevisCamer
     const { position, target, up } = framing;
     const orientation = new Matrix4().lookAt(new Vector3(...position), new Vector3(...target), new Vector3(...up));
     const rotation = new Euler().setFromRotationMatrix(orientation).toArray().slice(0, 3) as PrevisVec3;
-    const { focalLength } = evaluatePrevisCamera(scene, camera, playhead);
+    const { focalLength, focusDistance, aperture } = evaluatePrevisCamera(scene, camera, playhead);
     return {
         ...camera,
         id: nanoid(),
@@ -38,25 +38,85 @@ export function initialPrevisPilotCamera(scene: PrevisScene, camera: PrevisCamer
         transform: { position: [...position], rotation, scale: [1, 1, 1] },
         target: [...target],
         focalLength,
-        fov: previsHorizontalFov(focalLength),
+        fov: previsHorizontalFov(focalLength, camera.sensor?.width),
+        aperture,
+        focusDistance,
+        lensKeys: undefined,
+        subjectHeightRatio: undefined,
+        focusSubjectId: undefined,
         keyframes: [],
         motionPath: undefined,
         moves: undefined,
     };
 }
 
+type PilotOptions = { smooth?: boolean; simplify?: boolean };
+const poseRotation = (pose: PrevisPilotPose) => new Quaternion().setFromEuler(new Euler(...pose.transform.rotation));
+
+/** 机位与朝向分别低通，首尾构图不动。视距独立保留，避免反向摇镜时目标穿过眼点。 */
+function smoothPilotPoses(poses: PrevisPilotPose[]): PrevisPilotPose[] {
+    return poses.map((pose, i) => {
+        const left = poses[i - 1],
+            right = poses[i + 1];
+        if (!left || !right) return pose;
+        const origin = new Vector3(...pose.transform.position);
+        const position = new Vector3(...left.transform.position).lerp(new Vector3(...right.transform.position), 0.5).lerp(origin, 0.5);
+        const orientation = poseRotation(pose);
+        const a = orientation.clone().slerp(poseRotation(left), 0.5);
+        const b = orientation.clone().slerp(poseRotation(right), 0.5);
+        const q = a.slerp(b, 0.5);
+        const rotation = new Euler().setFromQuaternion(q).toArray().slice(0, 3) as PrevisVec3;
+        const view = new Vector3(...pose.target).sub(origin).applyQuaternion(orientation.invert()).applyQuaternion(q);
+        return { transform: { ...pose.transform, position: position.toArray() as PrevisVec3, rotation }, target: view.add(position).toArray() as PrevisVec3 };
+    });
+}
+
+/** 按原时间比较位置、目标与滚转误差。保留转折点与端点，删点后不重新平分时间。 */
+function reducePilotKeys(keys: PrevisKeyframe[]) {
+    if (keys.length < 3) return keys;
+    const keep = new Set([0, keys.length - 1]);
+    const pending = [[0, keys.length - 1]];
+    const angleLimit = Math.PI / 720;
+    while (pending.length) {
+        const [first, last] = pending.pop()!;
+        const section = [keys[first], keys[last]];
+        let worst = 1,
+            split = -1;
+        for (let i = first + 1; i < last; i++) {
+            const key = keys[i];
+            const predicted = interpolatePrevisTransform(key.transform, section, key.time);
+            const aim = interpolatePrevisCameraTarget(section, key.time)!;
+            const positionError = new Vector3(...key.transform.position).distanceTo(new Vector3(...predicted.position));
+            const targetError = new Vector3(...key.target!).distanceTo(new Vector3(...aim));
+            const rotationError = new Quaternion().setFromEuler(new Euler(...predicted.rotation)).angleTo(new Quaternion().setFromEuler(new Euler(...key.transform.rotation)));
+            const error = Math.max(positionError / 0.02, targetError / 0.02, rotationError / angleLimit);
+            if (error > worst) {
+                worst = error;
+                split = i;
+            }
+        }
+        if (split !== -1) {
+            keep.add(split);
+            pending.push([first, split], [split, last]);
+        }
+    }
+    return keys.filter((_, i) => keep.has(i));
+}
+
 /** 记录点按帧均匀铺到镜头的首帧与最后可见帧之间，不与原机位的运镜段叠加。 */
-export function createPrevisPilotCamera(camera: PrevisCamera, shot: PrevisShot, poses: PrevisPilotPose[]): PrevisCamera {
+export function createPrevisPilotCamera(camera: PrevisCamera, shot: PrevisShot, poses: PrevisPilotPose[], options: PilotOptions = {}): PrevisCamera {
     if (!poses.length) throw new Error("请先记录机位");
     const last = Math.max(0, Math.ceil(shot.duration * shot.fps - 1e-8) - 1);
     if (poses.length > last + 1) throw new Error("记录点数量超过镜头帧数，请减少记录点或增加镜头时长");
-    const keyframes = poses.map(({ transform, target }, index) => ({
+    const samples = options.smooth ? smoothPilotPoses(poses) : poses;
+    const keys = samples.map<PrevisKeyframe>(({ transform, target }, index) => ({
         id: nanoid(),
         time: Math.round((last * index) / Math.max(1, poses.length - 1)) / shot.fps,
         transform,
         target,
-        easing: "smooth" as const,
+        easing: options.smooth || options.simplify ? "linear" : "smooth",
     }));
+    const keyframes = options.simplify ? reducePilotKeys(keys) : keys;
     return { ...camera, transform: poses[0].transform, target: poses[0].target, keyframes };
 }
 

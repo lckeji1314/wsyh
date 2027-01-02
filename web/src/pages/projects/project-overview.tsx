@@ -7,6 +7,7 @@ import { episodeIssueStep, episodeStepDone } from "@/lib/drama/workflow";
 import { progressFillStyle } from "@/lib/progress-fill";
 import { useEffectiveCanvasAppearance } from "@/stores/use-appearance-preferences-store";
 import { DramaRunTrace } from "./studio/drama-run-trace";
+import { ProductionCosts } from "./studio/production-costs";
 import { formatCredits, MEDIA_MODE_LABEL, REVIEW_LABEL, VIDEO_CONTINUITY_LABEL } from "./drama-shared";
 
 type OverviewTab = "script" | "board" | "final";
@@ -36,7 +37,7 @@ function matrixState(episode: DramaEpisodeRow, column: MatrixColumn): MatrixCell
         return { state: "active", label: `${ready}/${segments}`, progress: segments > 0 ? (ready / segments) * 100 : undefined };
     }
     if (episode.finalStale) return { state: "attention", label: "待重新合成" };
-    if (episode.stage === "render") return { state: "attention", label: "待本机合成" };
+    if (episode.stage === "render") return { state: "attention", label: "待合成" };
     return { state: "todo", label: "未合成" };
 }
 
@@ -141,7 +142,10 @@ export function ProjectOverview({
                         </span>
                     </div>
                     <div>
-                        <dt>已用积分</dt>
+                        <dt className="flex flex-wrap items-center justify-between gap-x-2">
+                            已用积分
+                            <ProductionCosts key={summary.project.id} projectId={summary.project.id} paused={production.status === "paused"} />
+                        </dt>
                         <dd>{formatCredits(production.spentMicrocredits)}</dd>
                         <span>
                             {production.budgetMicrocredits ? `预算 ${formatCredits(production.budgetMicrocredits)}` : "不限预算"}

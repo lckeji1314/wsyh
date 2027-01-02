@@ -19,11 +19,11 @@ import { CanvasSyncPendingError } from "@/lib/canvas/sync-recovery";
 import { createCanvasProjectAssetLinkQueue, type PendingCanvasProjectAssetLink } from "@/lib/canvas/project-asset-link-queue";
 import { appQueryClient } from "@/lib/query-client";
 import { hasRemoteUserDataSyncSession, loadAssetsForUse, saveRemoteUserDataNow, subscribeRemoteUserDataReady } from "@/services/user-data-sync";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { assertCurrentUserSession, captureUserSession, getActiveUserScope, type UserSessionSnapshot } from "@/lib/user-scope";
 import { normalizeAssetCategory } from "@/lib/asset-category";
 import { generationAssetTitle } from "@/lib/generation-asset-title";
 import { runGenerationConsumer } from "@/services/generation-consumer-lifecycle";
-import { ASSET_STORE_KEY, flushAssetStorePersistence, generationAssetId, useAssetStore, type AssetCategory, type AssetStatus, type NewAsset } from "@/stores/use-asset-store";
+import { ASSET_STORE_KEY, flushAssetStorePersistence, generationAssetId, useAssetStore, type Asset, type AssetCategory, type AssetStatus, type NewAsset } from "@/stores/use-asset-store";
 import type { CanvasNodeData } from "@/types/canvas";
 
 function throwIfAborted(signal?: AbortSignal) {
@@ -35,6 +35,8 @@ type EnsureCanvasNodeAssetOptions = {
     domainProjectId?: string;
     node: CanvasNodeData;
     source: CanvasAssetSource;
+    /** 仅用户显式保存文本节点时同步正文，自动入库、修改分类和项目关联不改写正文。 */
+    saveTextEdits?: boolean;
     taskId?: string;
     category?: AssetCategory;
     folderId?: string;
@@ -104,8 +106,24 @@ export function ensureCanvasNodeAsset(options: EnsureCanvasNodeAssetOptions) {
     const identity = options.node.metadata?.imageLayerGroup || options.node.metadata?.layerExtraction || options.node.metadata?.emotionEdit?.editRegion ? `${taskIdentity}:${options.node.metadata.storageKey || ""}` : taskIdentity;
     const key = [scope, options.domainProjectId || "personal", options.canvasId, options.node.id, identity].join(":");
     const pending = pendingAssetSyncs.get(key);
-    if (pending) return pending;
-    const request = runGenerationConsumer(options.signal, (signal) => persistCanvasNodeAsset({ ...options, signal })).finally(() => pendingAssetSyncs.delete(key));
+    const textSession = options.saveTextEdits && options.source === "canvas-manual" && options.node.type === "text" ? captureUserSession() : undefined;
+    if (pending && !textSession) return pending;
+    const request = runGenerationConsumer(options.signal, async (signal) => {
+        // 正文可能在上次保存返回前又被修改。按点击顺序落库，每次独立报告结果。
+        if (pending) await Promise.allSettled([pending]);
+        if (textSession) assertCurrentUserSession(textSession);
+        const result = await persistCanvasNodeAsset({ ...options, signal }, textSession);
+        if (textSession) {
+            assertCurrentUserSession(textSession);
+            const saved = useAssetStore.getState().assets.find((item) => item.id === result.assetId);
+            if (saved?.kind !== "text" || saved.data.content !== options.node.metadata?.content?.trim()) throw new Error("素材正文已变化，请核对后重新保存");
+            void appQueryClient.invalidateQueries({ queryKey: ["asset-library", textSession.userId] });
+            void appQueryClient.invalidateQueries({ queryKey: ["canvas-workspace-assets", textSession.userId] });
+        }
+        return result;
+    }).finally(() => {
+        if (pendingAssetSyncs.get(key) === request) pendingAssetSyncs.delete(key);
+    });
     pendingAssetSyncs.set(key, request);
     return request;
 }
@@ -117,7 +135,7 @@ export function subscribeCanvasProjectAssetLinkFailures(listener: (failure: { do
     };
 }
 
-async function persistCanvasNodeAsset(options: EnsureCanvasNodeAssetOptions): Promise<CanvasNodeAssetResult> {
+async function persistCanvasNodeAsset(options: EnsureCanvasNodeAssetOptions, textSession?: UserSessionSnapshot): Promise<CanvasNodeAssetResult> {
     throwIfAborted(options.signal);
     const store = useAssetStore.getState();
     let asset = findCanvasNodeAsset(store.assets, options.node, options.canvasId, options.taskId);
@@ -127,6 +145,18 @@ async function persistCanvasNodeAsset(options: EnsureCanvasNodeAssetOptions): Pr
         asset = findCanvasNodeAsset(useAssetStore.getState().assets, options.node, options.canvasId, options.taskId);
     }
     const declaredCategory = options.category || declaredCanvasNodeAssetCategory(options.node);
+    if (textSession) {
+        assertCurrentUserSession(textSession);
+        const content = options.node.metadata?.content?.trim();
+        if (!content) throw new Error("当前节点没有可保存的素材内容");
+        // 从其他画布或素材库导入的文字保留原稿；改写后只更新本节点自己的副本。
+        const fromThisNode = (item: Asset) => item.kind === "text" && item.status !== "archived" && item.metadata?.canvasId === options.canvasId && item.metadata?.nodeId === options.node.id;
+        if (asset && !fromThisNode(asset)) {
+            const unchanged = asset.kind === "text" && asset.status !== "archived" && asset.data.content === content ? asset : undefined;
+            asset = useAssetStore.getState().assets.find(fromThisNode) ?? unchanged;
+        }
+        if (asset?.kind === "text" && asset.data.content !== content) store.updateAsset(asset.id, { data: { content } });
+    }
     let created = false;
     if (!asset) {
         // 受管生成结果必须采用已登记的身份，不能以随机 ID 再建一份。
@@ -142,20 +172,25 @@ async function persistCanvasNodeAsset(options: EnsureCanvasNodeAssetOptions): Pr
         store.updateAsset(asset.id, { category: declaredCategory });
         asset = useAssetStore.getState().assets.find((item) => item.id === asset?.id) || asset;
     }
-    // 生成结果先以本地资产完成闭环；未建立云端同步会话时，后续登录同步会
-    // 继续上传素材和画布，不能把一个可恢复的本地成功报告成失败。
-    if (!options.domainProjectId && !hasRemoteUserDataSyncSession()) return { assetId: asset.id, created, linkedToProject: false, syncPending: false };
-    if (options.domainProjectId) {
+    if (textSession) {
+        await flushAssetStorePersistence();
+        throwIfAborted(options.signal);
+        assertCurrentUserSession(textSession);
+    }
+    // 项目已关联的素材会跳过关联队列中的写入，手动改稿仍须单独提交正文。
+    const linkedToProject = Boolean(textSession && options.domainProjectId && options.folderId === undefined && Array.isArray(asset.metadata?.projectIds) && asset.metadata.projectIds.includes(options.domainProjectId));
+    if (options.domainProjectId && !linkedToProject) {
         const sync = await syncAssetToProject(asset.id, options.domainProjectId, declaredCategory, options.folderId, options.signal);
         return { assetId: asset.id, created, linkedToProject: sync.linked, syncPending: sync.pending };
     }
+    if (!hasRemoteUserDataSyncSession()) return { assetId: asset.id, created, linkedToProject, syncPending: Boolean(textSession) };
     try {
         await saveRemoteUserDataNow([]);
         throwIfAborted(options.signal);
-        return { assetId: asset.id, created, linkedToProject: false, syncPending: false };
+        return { assetId: asset.id, created, linkedToProject, syncPending: false };
     } catch (error) {
         if (!isRetryableCanvasAssetSyncError(error)) throw error;
-        return { assetId: asset.id, created, linkedToProject: false, syncPending: true };
+        return { assetId: asset.id, created, linkedToProject, syncPending: true };
     }
 }
 

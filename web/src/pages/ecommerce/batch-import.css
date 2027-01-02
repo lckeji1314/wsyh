@@ -1,0 +1,85 @@
+.ecs-batch-import {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    min-width: 0;
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    overflow-wrap: anywhere;
+}
+.ecs-batch-import p {
+    margin: 0;
+    color: var(--user-ink-muted);
+}
+.ecs-batch-import details summary {
+    cursor: pointer;
+}
+.ecs-batch-import [role="alert"] {
+    font-weight: 500;
+    padding: var(--space-2) var(--space-3);
+    border-inline-start: 2px solid var(--user-border-strong);
+    background: var(--user-surface-muted);
+}
+.ecs-batch-import-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+}
+.ecs-batch-import-actions .ecs-batch-import-picker {
+    flex: 1 1 12rem;
+    min-width: 0;
+    max-width: 100%;
+}
+.ecs-batch-import-files {
+    min-width: 0;
+    max-height: min(42dvh, 24rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.ecs-batch-import-photo {
+    display: grid;
+    grid-template-columns: 3.75rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
+    padding-block: var(--space-2);
+    border-top: 1px solid var(--user-border);
+}
+.ecs-batch-import-photo img {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: contain;
+    border-radius: var(--r-md);
+    background: var(--user-surface-muted);
+}
+.ecs-batch-import-photo > div > span {
+    display: block;
+    margin-bottom: var(--space-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ecs-batch-import-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+    gap: var(--space-1);
+}
+.ecs-batch-import-controls > * {
+    min-width: 0;
+}
+.ecs-batch-sheet-details {
+    display: grid;
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+}
+.ecs-batch-sheet-details .ecs-batch-import-photo {
+    grid-template-columns: 3.75rem minmax(0, 1fr);
+}
+.ecs-batch-sheet-details .ant-select {
+    width: 100%;
+}
+.ecs-batch-import .ant-table-wrapper {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}

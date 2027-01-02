@@ -16,24 +16,29 @@ import (
 	"unicode/utf8"
 
 	"gorm.io/gorm"
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
-func (s *Service) cloudAgentExecutionOutput(task *model.Task, initial cloudAgentState, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
-	run, err := s.repo.CloudAgent(task.UserID, task.ID)
-	if err != nil {
-		return nil, err
-	}
-	state, stateErr := cloudAgentDecode(run)
-	if stateErr != nil {
-		// A terminal failed run must remain readable even if its durable runtime
-		// blob was damaged. Do not invent permissions or approval state; expose
-		// only the identity available from the original task input.
-		state = cloudAgentRuntime{Request: initial.Request, ParentID: initial.ParentID, CreativeAnchor: initial.CreativeAnchor, Skills: initial.Skills, SkillVersions: initial.SkillVersions, SkillHints: initial.SkillHints, Memory: initial.Memory, Profile: initial.Profile, CatalogRevision: initial.CatalogRevision, TaskIDs: []string{task.ID}, Events: []CloudAgentEvent{}}
-	}
+func (s *Service) cloudAgentExecutionOutput(input *agentRunView, facts *cloudAgentPageFacts, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
+	task, initial, run, state, stateErr := input.task, input.initial, input.run, input.state, input.stateErr
+	var err error
 	out := agentRunOutput(task, initial)
+	if stateErr == nil && state.Request.Production != nil {
+		out.Production, err = s.productionViewForRun(run, &state, facts)
+		if err != nil {
+			return nil, err
+		}
+	}
+	out.TargetScope = agentTargetIdentity(state.Request.TargetScope)
+	if stateErr == nil {
+		out.Delivery = state.Delivery
+		if facts != nil {
+			out.RecoveryOptions = facts.recoveryOptions(run, &state)
+		}
+	}
 	out.CanvasID = run.CanvasID
 	out.ConversationID = run.ConversationID
 	if out.ConversationID == "" {
@@ -49,16 +54,20 @@ func (s *Service) cloudAgentExecutionOutput(task *model.Task, initial cloudAgent
 	// 事件已全量落库，运行详情只返回一页：默认是尾部窗口，sinceSeq 只取增量。
 	// 四个位置字段与 events 一起返回，客户端据此判断"是否还有更早的记录"。
 	if view.EventStream {
-		out.Events, out.EventCount, err = s.cloudAgentReplayPage(run, &state, view, stateErr)
+		out.Events, out.EventCount, err = s.cloudAgentReplayPage(run, &state, view, stateErr, input.archived)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		out.Events, err = s.cloudAgentRunEventsForView(task.UserID, run, &state, view.SinceSeq, view.EventLimit, view.FromStart)
+		out.Events, err = s.cloudAgentRunEventsForView(task.UserID, run, &state, view.SinceSeq, view.EventLimit, view.FromStart, input.archived)
 		if err != nil {
 			return nil, err
 		}
-		out.EventCount = s.cloudAgentRunEventCount(task.UserID, run, &state)
+		if run.CheckpointVersion >= 2 && stateErr == nil {
+			out.EventCount = run.EventCount
+		} else {
+			out.EventCount = s.cloudAgentRunEventCount(task.UserID, run, &state)
+		}
 	}
 	// EventSeqBase 必须与真正返回的这一页对齐（eventLimit 把它收窄时也一样），
 	// 不变量 events[i].seq == eventSeqBase + i + 1 才成立。页为空时退回窗口水位：
@@ -73,9 +82,23 @@ func (s *Service) cloudAgentExecutionOutput(task *model.Task, initial cloudAgent
 	if !view.FromStart && view.SinceSeq == 0 && len(out.Events) < out.EventCount {
 		out.EventsTruncated = true
 	}
+	if view.EventStream && out.LatestSeq > 0 && out.LatestSeq < out.EventCount {
+		out.replay = &cloudAgentReplayState{userID: run.UserID, runID: run.ID, revision: run.Revision, watermark: out.EventCount, version: run.CheckpointVersion, archived: input.archived, skillAdmin: input.skillAdmin}
+	}
+	if facts != nil {
+		out.Events = cloudAgentSkillEventViews(out.Events, input.skillAdmin)
+	}
 	if state.Approval != nil && !cloudAgentRunTerminal(run.Status) {
 		approval := *state.Approval
+		approval.ProfessionalQuality = nil
 		approval.Prepared = approval.Prepared.publicView()
+		// 审批卡视图按角色收敛：普通用户看不到脚本路径、摘要和版本等内部细节，
+		// 服务端确认凭据和调用参数也不下发。
+		approval.Preview = cloudAgentApprovalPreviewFor(approval.Preview, input.skillAdmin)
+		if approval.Call.Function.Name == agenttool.SkillScript {
+			approval.Call.Function.Arguments = ""
+			approval.CallHash = ""
+		}
 		out.Approval = &approval
 	}
 	out.PendingPageObservation = cloudAgentPendingPageObservationView(&state)
@@ -84,34 +107,25 @@ func (s *Service) cloudAgentExecutionOutput(task *model.Task, initial cloudAgent
 		count := len(state.SkillVersions)
 		out.ReadableSkillCount = &count
 	}
-	if stateErr == nil && state.ActiveTaskID != "" && (run.Status == "running" || run.Status == "queued") {
-		active, err := s.repo.TaskForUser(task.UserID, state.ActiveTaskID)
-		if err != nil {
-			return nil, err
-		}
-		if active.TextDraft != "" {
-			out.ActiveMessage = map[string]string{"messageId": active.ID, "text": active.TextDraft}
+	if facts != nil && stateErr == nil && state.ActiveTaskID != "" && (run.Status == "running" || run.Status == "queued") {
+		if draft := facts.activeTextDraft(run.ID, state.ActiveTaskID); draft != "" {
+			out.ActiveMessage = map[string]string{"messageId": state.ActiveTaskID, "text": draft}
 		}
 	}
 	out.Skills = make([]cloudAgentSkill, 0, len(state.Skills))
 	for _, skill := range state.Skills {
 		skill.Instruction = ""
 		skill.Files = nil
+		if facts != nil && !input.skillAdmin {
+			skill.Hash, skill.Version = "", ""
+		}
 		out.Skills = append(out.Skills, skill)
 	}
-	orders, err := s.repo.BillingOrdersByTaskIDs(task.UserID, state.TaskIDs)
-	if err != nil {
-		return nil, err
+	if facts != nil {
+		out.BudgetSummary = facts.budgetSummary(run, &state)
 	}
-	for _, order := range orders {
-		// AmountMicrocredits is the reservation/quote, not necessarily the amount
-		// finally charged. A run can reserve 100000 microcredits and settle at
-		// 100000 microcredits (= 0.1 credits), or be refunded altogether. Never
-		// expose the reservation as spend, otherwise the Agent claims a charge
-		// that did not happen and budget/usage copy diverges from billing.
-		if order.Status == model.BillingStatusSettled {
-			out.SpentCredits += float64(order.ActualAmountMicrocredits) / float64(CreditScale)
-		}
+	if out.BudgetSummary != nil {
+		out.SpentCredits = float64(out.BudgetSummary.SettledMicrocredits) / float64(CreditScale)
 	}
 	return out, nil
 }
@@ -327,7 +341,7 @@ func (s *Service) advanceCloudAgentStreamingTask(run *model.CloudAgentExecution,
 		eventType = "assistant_delta"
 		payload = map[string]any{"messageId": task.ID, "text": delta}
 	}
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+	return s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 		state.event(run.ID, eventType, payload)
 		state.ActiveTextDraft = task.TextDraft
 		return cloudAgentSave(current, state)
@@ -336,6 +350,9 @@ func (s *Service) advanceCloudAgentStreamingTask(run *model.CloudAgentExecution,
 
 func (s *Service) advanceCloudAgentModelResult(run *model.CloudAgentExecution, state *cloudAgentRuntime, task *model.Task) error {
 	var result cloudAgentModelResult
+	uncertain := func() error {
+		return s.failCloudAgent(run, state, cloudAgentPendingModelReceipt(task.ID).Error())
+	}
 	if task.Status == model.TaskStatusSucceeded {
 		if err := json.Unmarshal([]byte(task.ResultJSON), &result); err != nil {
 			return s.terminateCloudAgent(run, "模型任务结果损坏，本轮已停止")
@@ -345,12 +362,22 @@ func (s *Service) advanceCloudAgentModelResult(run *model.CloudAgentExecution, s
 			calls = result.Legacy
 		}
 		if violation := cloudAgentOutputViolation(result.Text, len(calls)); violation != "" {
+			if !s.cloudAgentModelResubmissionSafe(task) {
+				return uncertain()
+			}
 			return s.correctCloudAgentOutput(run, state, violation)
 		}
 		if err := validateCloudAgentCalls(calls); err != nil {
+			if !s.cloudAgentModelResubmissionSafe(task) {
+				return uncertain()
+			}
 			return s.correctCloudAgentOutput(run, state, "工具调用无效或重复（callId 不能重复、参数必须是 JSON 对象）")
 		}
 		result.ToolCalls = calls
+	}
+	if task.Status != model.TaskStatusSucceeded && (cloudAgentTruncatedToolArguments(task) || cloudAgentEmptyModelOutput(task) || cloudAgentStepTimedOut(task)) &&
+		!s.cloudAgentModelResubmissionSafe(task) {
+		return uncertain()
 	}
 	if task.Status != model.TaskStatusSucceeded && cloudAgentTruncatedToolArguments(task) {
 		return s.correctCloudAgentTruncatedCalls(run, state, task)
@@ -368,7 +395,7 @@ func (s *Service) advanceCloudAgentModelResult(run *model.CloudAgentExecution, s
 	if cloudAgentStepTimedOut(task) && state.StepTimeoutEscalated < cloudAgentMaxStepTimeoutEscalations {
 		return s.correctCloudAgentStepTimeout(run, state)
 	}
-	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+	return s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 		return s.applyCloudAgentModelResult(run, current, state, task, result)
 	})
 }
@@ -425,9 +452,9 @@ func (s *Service) finishCloudAgentNoCallTurn(run *model.CloudAgentExecution, cur
 		cloudAgentDropInterjections(run.ID, "本轮已达到模型调用上限", state)
 	}
 	if !cloudAgentStepBudgetExhausted(state) && !state.ActionNudged {
-		if pending := cloudAgentPendingPlanItems(state.Plan); len(pending) > 0 {
+		if next := cloudAgentNextPlanTitle(state); next != "" {
 			state.ActionNudged = true
-			state.Canonical.Messages = append(state.Canonical.Messages, cloudAgentPlanNudgeMessage(state, pending[0]))
+			state.Canonical.Messages = append(state.Canonical.Messages, cloudAgentPlanNudgeMessage(state, next))
 			return cloudAgentSave(current, state)
 		}
 	}
@@ -440,6 +467,9 @@ func (s *Service) finishCloudAgentNoCallTurn(run *model.CloudAgentExecution, cur
 		return cloudAgentSave(current, state)
 	}
 	current.Status = "completed"
+	if state.Delivery != nil || len(cloudAgentPendingPlanItems(state.Plan)) > 0 || state.PlanReplanRequired {
+		state.event(run.ID, "run_completed", agentDeliveryCompletionPayload(state))
+	}
 	return cloudAgentSave(current, state)
 }
 
@@ -647,6 +677,9 @@ func cloudAgentInvalidCallReason(call cloudAgentCall, seen map[string]bool) (str
 	if call.Function.Name == "" || len(call.Function.Name) > 80 || !utf8.ValidString(call.Function.Name) {
 		return "工具名无效", false
 	}
+	if call.Function.Name == agenttool.SkillScript {
+		return "技能脚本执行已暂停", false
+	}
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &map[string]any{}); err != nil {
 		return "参数不是合法的 JSON 对象", true
 	}
@@ -658,17 +691,21 @@ func cloudAgentInvalidCallReason(call cloudAgentCall, seen map[string]bool) (str
 }
 
 func (s *Service) terminateCloudAgent(run *model.CloudAgentExecution, message string) error {
+	return s.terminateCloudAgentContext(nil, run, message)
+}
+
+func (s *Service) terminateCloudAgentContext(ctx context.Context, run *model.CloudAgentExecution, message string) error {
 	if run == nil {
 		return errors.New(message)
 	}
-	if err := s.repo.MarkCloudAgentFailed(run.UserID, run.ID, run.Revision, message); err != nil && !errors.Is(err, repository.ErrCreationConflict) {
+	if err := s.repo.WithCloudAgentRunnerContext(ctx).MarkCloudAgentFailed(run.UserID, run.ID, run.Revision, message); err != nil && !errors.Is(err, repository.ErrCreationConflict) {
 		return err
 	}
 	return nil
 }
 
 func (s *Service) failCloudAgent(run *model.CloudAgentExecution, state *cloudAgentRuntime, message string) error {
-	err := s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+	err := s.runnerRepo(state).MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		current.Status = "failed"
 		current.FailureMessage = truncateRunes(message, 1000)
 		cloudAgentDropInterjections(run.ID, "本轮已结束："+truncateRunes(message, 120), state)
@@ -676,7 +713,7 @@ func (s *Service) failCloudAgent(run *model.CloudAgentExecution, state *cloudAge
 		return cloudAgentSave(current, state)
 	})
 	if agentStorageCapacityError(err) {
-		return s.terminateCloudAgent(run, message)
+		return s.terminateCloudAgentContext(state.runnerCtx, run, message)
 	}
 	return err
 }

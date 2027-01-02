@@ -142,8 +142,33 @@ func TestDeleteCloudAgentConversationRemovesHotAndColdHistoryOnly(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := repo.db.Create(&model.Project{ID: "project", UserID: "user"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	scope := model.AgentProjectMemoryScope{UserID: "user", OwnerKey: "user", ProjectKind: "project", ProjectID: "project"}
+	project, original := projectMemoryTestRows(scope, "project-record")
+	if err := repo.ApplyAgentProjectMemory(&project, &original, 0); err != nil {
+		t.Fatal(err)
+	}
+	scope.BranchID = "conversation"
+	branch, copyRevision := projectMemoryTestRows(scope, "branch-record")
+	if err := repo.ApplyAgentProjectMemory(&branch, &copyRevision, 0); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := repo.DeleteCloudAgentConversation("user", "conversation"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := repo.AgentProjectMemory(project.AgentProjectMemoryScope, project.ID); err != nil {
+		t.Fatalf("branch deletion removed project memory: %v", err)
+	}
+	for _, table := range []any{&model.AgentProjectMemory{}, &model.AgentProjectMemoryRevision{}} {
+		var remaining int64
+		if err := repo.db.Model(table).Count(&remaining).Error; err != nil || remaining != 1 {
+			t.Fatalf("branch cleanup %T remaining=%d err=%v", table, remaining, err)
+		}
+	}
+	if err := repo.ApplyAgentProjectMemory(&branch, &copyRevision, 0); err == nil {
+		t.Fatal("late operation recreated the deleted branch")
 	}
 	var runs int64
 	if err := repo.db.Model(&model.CloudAgentExecution{}).Where("user_id = ?", "user").Count(&runs).Error; err != nil {

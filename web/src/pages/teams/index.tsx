@@ -84,7 +84,9 @@ export default function TeamsPage() {
                                     <span className="space-directory-icon">
                                         <Building2 aria-hidden />
                                     </span>
-                                    <h2 className="min-w-0 flex-1 truncate font-semibold">{team.name}</h2>
+                                    <h2 className="min-w-0 flex-1 truncate font-semibold" title={team.name}>
+                                        {team.name}
+                                    </h2>
                                     <Tag className={team.role === "owner" ? "team-role-pill is-owner" : "team-role-pill"}>{team.role === "owner" ? "所有者" : "成员"}</Tag>
                                     <ArrowRight className="team-space-arrow size-4" aria-hidden />
                                 </Link>
@@ -95,7 +97,9 @@ export default function TeamsPage() {
                                             <li key={group.id}>
                                                 <Link className="team-group-link" to={`/teams/${encodeURIComponent(group.id)}`}>
                                                     <Users className="team-group-icon size-4 shrink-0" aria-hidden />
-                                                    <span className="truncate">{group.name}</span>
+                                                    <span className="truncate" title={group.name}>
+                                                        {group.name}
+                                                    </span>
                                                     <ArrowRight className="team-group-arrow size-3.5" aria-hidden />
                                                 </Link>
                                             </li>

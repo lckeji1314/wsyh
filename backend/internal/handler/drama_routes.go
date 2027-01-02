@@ -5,8 +5,9 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
-	"yingce/backend/internal/model"
+	"strings"
 
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -65,6 +66,14 @@ func registerDramaRoutes(r *gin.RouterGroup, svc *service.Service) {
 	registerDramaSettingsPresetRoutes(r, svc)
 	registerDramaHistoryRoutes(r, svc)
 	registerDramaArrangeRoutes(r, svc)
+	registerDramaCosts(r, svc)
+	registerDramaStory(r, svc)
+	registerDramaPreflight(r, svc)
+	registerDramaQuality(r, svc)
+	registerDramaRetakes(r, svc)
+	registerDramaVoiceBatch(r, svc)
+	registerDramaRender(r, svc)
+	registerDramaPriority(r, svc)
 	r.GET("/dramas/:id/voice-tasks/:operationId", dramaRoute(svc, 0, func(c *gin.Context, userID string) (any, error) {
 		return svc.DramaVoiceTask(userID, c.Param("id"), c.Param("operationId"))
 	}))
@@ -102,7 +111,7 @@ func registerDramaRoutes(r *gin.RouterGroup, svc *service.Service) {
 		if err := bindDramaJSON(c, &req); err != nil {
 			return nil, err
 		}
-		return svc.CreateDrama(userID, req)
+		return svc.CreateDramaFromWeb(userID, req)
 	}))
 	// 草稿：读取创建页表单，或整体替换（start=true 时替换后直接开工）；请求体同创建，另带一份原始正文。
 	r.GET("/dramas/:id/draft", dramaRoute(svc, 0, func(c *gin.Context, userID string) (any, error) {
@@ -113,7 +122,7 @@ func registerDramaRoutes(r *gin.RouterGroup, svc *service.Service) {
 		if err := bindDramaJSON(c, &req); err != nil {
 			return nil, err
 		}
-		return svc.SaveDramaDraft(userID, c.Param("id"), req)
+		return svc.SaveDramaDraftFromWeb(userID, c.Param("id"), req)
 	}))
 	r.DELETE("/dramas/:id", dramaRoute(svc, 0, func(c *gin.Context, userID string) (any, error) {
 		return gin.H{"deleted": true}, svc.DeleteDrama(userID, c.Param("id"))
@@ -339,6 +348,20 @@ func registerDramaRoutes(r *gin.RouterGroup, svc *service.Service) {
 		shot, err := svc.InsertDramaShot(userID, c.Param("id"), c.Param("shotId"), req)
 		return gin.H{"shot": shot}, err
 	}))
+	r.POST("/dramas/:id/episodes/:episodeId/import-prompts", withUser(svc, func(c *gin.Context, user *model.User) {
+		var req service.DramaPromptImportRequest
+		if err := decodeStrictJSON(c, &req, 20<<20); err != nil {
+			failBind(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		result, err := svc.ImportDramaPrompts(user.ID, c.Param("id"), c.Param("episodeId"), req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	}))
 	r.POST("/dramas/:id/episodes/:episodeId/jianying-draft/preview", dramaRoute(svc, 16<<10, func(c *gin.Context, userID string) (any, error) {
 		var req service.DramaJianyingDraftRequest
 		if err := bindDramaJSON(c, &req); err != nil {
@@ -358,10 +381,27 @@ func registerDramaRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		streamDramaArchive(c, svc, user.ID, archive)
 	}))
+	r.POST("/dramas/:id/asset-package/preview", withUser(svc, func(c *gin.Context, user *model.User) {
+		var req service.DramaAssetPackageRequest
+		if err := decodeStrictJSON(c, &req, 64<<10); err != nil {
+			failBind(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		result, err := svc.PreviewDramaAssetPackage(user.ID, c.Param("id"), req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	}))
 	// 打包资产：表单字段 episodeId 可重复，media=1 打包媒体文件，prompts=1 打包提示词。
 	r.POST("/dramas/:id/asset-package", withUser(svc, func(c *gin.Context, user *model.User) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		archive, err := svc.PrepareDramaAssetPackage(user.ID, c.Param("id"), service.DramaAssetPackageRequest{EpisodeIDs: c.PostFormArray("episodeId"), Media: c.PostForm("media") == "1", Prompts: c.PostForm("prompts") == "1"})
+		archive, err := svc.PrepareDramaAssetPackage(user.ID, c.Param("id"), service.DramaAssetPackageRequest{
+			EpisodeIDs: c.PostFormArray("episodeId"), Media: c.PostForm("media") == "1", Prompts: c.PostForm("prompts") == "1",
+			Revision: c.PostForm("revision"), AllowIncomplete: c.PostForm("allowIncomplete") == "1", AllowStale: c.PostForm("allowStale") == "1",
+		})
 		if err != nil {
 			failService(c, err)
 			return
@@ -400,6 +440,29 @@ func registerDramaRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return nil, err
 		}
 		return svc.ImportDramaCast(userID, c.Param("id"), req)
+	}))
+	r.POST("/dramas/:id/cast/spreadsheet-import", dramaRoute(svc, 52<<20, func(c *gin.Context, userID string) (any, error) {
+		file, header, err := c.Request.FormFile("file")
+		if err != nil {
+			return nil, service.BadAuthRequest("请上传 .xlsx 资产表格文件")
+		}
+		defer file.Close()
+		if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(header.Filename)), ".xlsx") {
+			return nil, service.BadAuthRequest("仅支持 .xlsx 格式的资产表格")
+		}
+		var opts service.DramaSpreadsheetImportOptions
+		for name, target := range map[string]*bool{"dryRun": &opts.DryRun, "replaceExisting": &opts.ReplaceExisting} {
+			values := append(c.Request.MultipartForm.Value[name], c.Request.URL.Query()[name]...)
+			if len(values) > 1 || len(values) == 1 && values[0] != "true" && values[0] != "false" {
+				return nil, service.BadAuthRequest("导入选项无效")
+			}
+			*target = len(values) == 1 && values[0] == "true"
+		}
+		opts.PreviewDigest = c.PostForm("previewDigest")
+		if !opts.DryRun && len(opts.PreviewDigest) != 64 {
+			return nil, service.BadAuthRequest("请先预览表格并确认导入范围")
+		}
+		return svc.ImportDramaCastSpreadsheet(userID, c.Param("id"), file, header.Size, opts)
 	}))
 	r.POST("/dramas/:id/cast/:castId/image-prompt", dramaRoute(svc, 64<<10, func(c *gin.Context, userID string) (any, error) {
 		var req service.DramaCastImagePromptRequest

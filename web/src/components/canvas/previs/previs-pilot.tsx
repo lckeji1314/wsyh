@@ -22,6 +22,8 @@ export function PrevisPilot({ scene, shot, camera, playhead, onPreview, onSave, 
     const { message } = App.useApp();
     const [poses, setPoses] = useState<PrevisPilotPose[]>([]);
     const [speed, setSpeed] = useState(2);
+    const [smooth, setSmooth] = useState(false);
+    const [simplify, setSimplify] = useState(false);
     const surface = useRef<HTMLDivElement>(null);
     const current = useRef<PrevisCamera | null>(null);
     const controlsRef = useRef({ keys: new Set<string>(), dx: 0, dy: 0, speed, frame: 0, last: 0 });
@@ -107,7 +109,7 @@ export function PrevisPilot({ scene, shot, camera, playhead, onPreview, onSave, 
     };
     const save = () => {
         if (!current.current || !poses.length) return;
-        const result = createPrevisPilotCamera(current.current, shot, poses);
+        const result = createPrevisPilotCamera(current.current, shot, poses, { smooth, simplify });
         stop();
         onSave(result);
     };
@@ -201,7 +203,21 @@ export function PrevisPilot({ scene, shot, camera, playhead, onPreview, onSave, 
                     <IconButton icon={X} aria-label="取消掌镜" title="取消掌镜（Esc）" onClick={cancel} />
                 </div>
                 <span className="pv-pilot-guide">WASD 移动 · Q 降 E 升 · 拖动或方向键转向 · 滚轮调速 · 回车记点 · Esc 取消</span>
+                <div className="pv-pilot-actions">
+                    <button type="button" className={`pv-world__chip ${smooth ? "is-active" : ""}`} aria-pressed={smooth} onClick={() => setSmooth((v) => !v)}>
+                        平滑掌镜
+                    </button>
+                    <button type="button" className={`pv-world__chip ${simplify ? "is-active" : ""}`} aria-pressed={simplify} onClick={() => setSimplify((v) => !v)}>
+                        精简关键帧
+                    </button>
+                </div>
                 <span className="pv-pilot-guide">仅保存已记录的点。单点为静态机位，多点均匀分布在 {shot.duration} 秒镜头内。</span>
+                {smooth || simplify ? (
+                    <span className="pv-pilot-guide">
+                        保存时保留首尾构图，点间匀速过渡。{smooth ? "平滑中间机位与朝向。" : ""}
+                        {simplify ? "按 2 厘米、0.25° 误差精简记录点。" : ""}
+                    </span>
+                ) : null}
             </div>
         </section>
     );

@@ -30,11 +30,14 @@ func dramaNextAction(summary DramaSummary) DramaNextAction {
 		return action
 	}
 
-	if summary.Production.Status == model.DramaStatusPaused && summary.Production.PauseReason == dramaBudgetPauseReason {
-		action.Action = DramaNextActionBlocked
-		action.Reason = summary.Production.PauseReason
-		action.RecoverableCount = 0
-		return action
+	if summary.Production.Status == model.DramaStatusPaused {
+		switch summary.Production.PauseReason {
+		case dramaBudgetPauseReason, errDramaPriceChanged.Error(), errDramaApprovalBudget.Error(), errDramaApprovalPrice.Error(), errDramaApprovalChanged.Error():
+			action.Action = DramaNextActionBlocked
+			action.Reason = summary.Production.PauseReason
+			action.RecoverableCount = 0
+			return action
+		}
 	}
 
 	if summary.Production.Status == model.DramaStatusPaused && (summary.Production.PauseReason == "" || summary.Production.PauseReason == dramaCreditsReason) {
@@ -89,7 +92,7 @@ func dramaNextAction(summary DramaSummary) DramaNextAction {
 
 	for _, episode := range summary.Episodes {
 		if episode.Stage == model.DramaEpisodeRender {
-			action.Action, action.Reason = DramaNextActionEditFinal, "段视频已就绪，可在本机剪辑并保存本集成片"
+			action.Action, action.Reason = DramaNextActionEditFinal, "段视频已就绪，可查看后台合成进度或在本机精剪"
 			action.NextEpisodeID, action.NextEpisodeNumber = episode.ID, episode.Number
 			return action
 		}

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -16,8 +15,6 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
-
-var topupBadgeColorPattern = regexp.MustCompile(`^#[0-9A-F]{6}$`)
 
 func paymentProductChanged() *AppError {
 	return &AppError{Status: http.StatusConflict, Code: http.StatusConflict, Reason: "payment_product_changed", Message: "商品价格或权益已更新，请刷新后重新确认"}
@@ -38,21 +35,8 @@ func (s *Service) TopupProducts(actor *model.User) ([]model.TopupProduct, error)
 	// 积分功能关闭时只隐藏积分商品，存储空间商品照常售卖。
 	now := time.Now()
 	candidates := make([]model.TopupProduct, 0, len(products))
-	var membershipEnabled *bool
 	for _, product := range products {
-		if product.Kind == model.TopupProductKindMembership {
-			if membershipEnabled == nil {
-				enabled, err := s.membershipSalesEnabled()
-				if err != nil {
-					return nil, err
-				}
-				membershipEnabled = &enabled
-			}
-			if !*membershipEnabled || (!creditsEnabled && product.CreditsMicrocredits > 0) {
-				continue
-			}
-		}
-		if topupProductKind(product.Kind) == model.TopupProductKindCredits && !creditsEnabled {
+		if product.Kind == model.TopupProductKindCredits && !creditsEnabled {
 			continue
 		}
 		candidates = append(candidates, product)
@@ -96,10 +80,6 @@ func (s *Service) AdminTopupProducts(actor *model.User) ([]model.TopupProduct, e
 }
 
 func decorateTopupProduct(product *model.TopupProduct, now time.Time) {
-	product.Kind = topupProductKind(product.Kind)
-	if product.CardTheme == "" {
-		product.CardTheme = model.TopupCardThemeStandard
-	}
 	var perks []string
 	if strings.TrimSpace(product.PerksJSON) != "" {
 		_ = json.Unmarshal([]byte(product.PerksJSON), &perks)
@@ -108,6 +88,9 @@ func decorateTopupProduct(product *model.TopupProduct, now time.Time) {
 		product.Perks = perks
 	} else {
 		product.Perks = nil
+	}
+	if product.CardTheme == "" {
+		product.CardTheme = model.TopupCardThemeStandard
 	}
 	if product.SaleStrategy == "" {
 		product.SaleStrategy = model.TopupSaleStrategyUnlimited
@@ -175,7 +158,7 @@ func (s *Service) UpdateTopupProduct(actor *model.User, id string, request Topup
 			return nil, repository.ErrPaymentProductChanged
 		}
 		// 类型决定发放的权益，已上架商品不允许改类型，避免历史订单与后台列表含义错位。
-		if topupProductKind(request.Kind) != topupProductKind(existing.Kind) {
+		if request.Kind != existing.Kind {
 			return nil, BadAuthRequest("商品类型创建后不能修改，请新建商品")
 		}
 		if strings.TrimSpace(request.Currency) == "" {
@@ -230,38 +213,30 @@ func topupProductFromRequest(id, actorID string, request TopupProductRequest, st
 	if request.ReferenceAmountFen < 0 || request.ReferenceAmountFen > 100_000_000 || request.ReferenceAmountFen > 0 && request.ReferenceAmountFen < request.AmountFen {
 		return nil, BadAuthRequest("参考价不能低于实售价，且不能超过 1,000,000 " + currency)
 	}
-	promotion := request.PromotionDisplay
-	if promotion == "" {
-		promotion = model.TopupPromotionNone
-	}
-	if promotion != model.TopupPromotionNone && promotion != model.TopupPromotionAmount && promotion != model.TopupPromotionDiscount {
-		return nil, BadAuthRequest("优惠展示方式无效")
-	}
-	if promotion != model.TopupPromotionNone && request.ReferenceAmountFen <= request.AmountFen {
-		return nil, BadAuthRequest("展示直减或折扣时，参考价必须高于实售价")
-	}
 	badge := strings.TrimSpace(request.BadgeText)
-	color := strings.ToUpper(strings.TrimSpace(request.BadgeColor))
-	if utf8.RuneCountInString(badge) > 12 || strings.ContainsAny(badge, "\r\n") {
-		return nil, BadAuthRequest("商品徽章最多 12 个字符且不能换行")
+	if utf8.RuneCountInString(badge) > 12 || strings.IndexFunc(badge, unicode.IsControl) >= 0 {
+		return nil, BadAuthRequest("商品徽章最多 12 个字符且不能包含换行或控制字符")
 	}
-	if color != "" && !topupBadgeColorPattern.MatchString(color) || badge != "" && color == "" {
-		return nil, BadAuthRequest("徽章颜色必须使用 #RRGGBB 格式")
-	}
-	cardTheme := model.TopupCardTheme(strings.ToLower(strings.TrimSpace(string(request.CardTheme))))
+	cardTheme := model.TopupCardTheme(strings.TrimSpace(string(request.CardTheme)))
 	if cardTheme == "" {
 		cardTheme = model.TopupCardThemeStandard
 	}
-	if cardTheme != model.TopupCardThemeStandard && cardTheme != model.TopupCardThemePopular && cardTheme != model.TopupCardThemeVIP && cardTheme != model.TopupCardThemeFlash {
-		return nil, BadAuthRequest("商品卡面主题无效")
+	switch cardTheme {
+	case model.TopupCardThemeStandard, model.TopupCardThemePopular, model.TopupCardThemeFlash, model.TopupCardThemeVIP:
+	default:
+		return nil, BadAuthRequest("卡面风格无效")
 	}
 	subtitle := strings.TrimSpace(request.Subtitle)
-	if utf8.RuneCountInString(subtitle) > 60 || strings.IndexFunc(subtitle, unicode.IsControl) >= 0 {
-		return nil, BadAuthRequest("价值副标题最多 60 个字符且不能包含换行或控制字符")
+	if utf8.RuneCountInString(subtitle) > 48 || strings.IndexFunc(subtitle, unicode.IsControl) >= 0 {
+		return nil, BadAuthRequest("适用定位短句最多 48 个字符且不能包含换行或控制字符")
+	}
+	usageEstimate := strings.TrimSpace(request.UsageEstimate)
+	if utf8.RuneCountInString(usageEstimate) > 28 || strings.IndexFunc(usageEstimate, unicode.IsControl) >= 0 {
+		return nil, BadAuthRequest("创作产出换算最多 28 个字符且不能包含换行或控制字符")
 	}
 	urgencyText := strings.TrimSpace(request.UrgencyText)
-	if utf8.RuneCountInString(urgencyText) > 24 || strings.IndexFunc(urgencyText, unicode.IsControl) >= 0 {
-		return nil, BadAuthRequest("营销提示最多 24 个字符且不能包含换行或控制字符")
+	if utf8.RuneCountInString(urgencyText) > 28 || strings.IndexFunc(urgencyText, unicode.IsControl) >= 0 {
+		return nil, BadAuthRequest("底部营销提示最多 28 个字符且不能包含换行或控制字符")
 	}
 	cleanedPerks := make([]string, 0, len(request.Perks))
 	for _, rawPerk := range request.Perks {
@@ -288,11 +263,7 @@ func topupProductFromRequest(id, actorID string, request TopupProductRequest, st
 	if request.BonusCreditsMicrocredits < 0 || request.BonusStorageBytes < 0 {
 		return nil, BadAuthRequest("赠送额度不能小于零")
 	}
-	kind := topupProductKind(request.Kind)
-	if request.Kind != "" && request.Kind != model.TopupProductKindCredits && request.Kind != model.TopupProductKindStorage {
-		return nil, BadAuthRequest("商品类型无效")
-	}
-	switch kind {
+	switch request.Kind {
 	case model.TopupProductKindStorage:
 		if request.CreditsMicrocredits != 0 || request.BonusCreditsMicrocredits != 0 {
 			return nil, BadAuthRequest("存储空间商品不能同时发放积分")
@@ -303,7 +274,7 @@ func topupProductFromRequest(id, actorID string, request TopupProductRequest, st
 		if request.BonusStorageBytes >= request.StorageBytes || request.BonusStorageBytes%(int64(1)<<30) != 0 {
 			return nil, BadAuthRequest("赠送容量必须是总容量中的一部分，且为整数 GB")
 		}
-	default:
+	case model.TopupProductKindCredits:
 		if request.StorageBytes != 0 || request.StorageDurationDays != 0 || request.BonusStorageBytes != 0 {
 			return nil, BadAuthRequest("积分商品不能设置存储空间")
 		}
@@ -313,6 +284,8 @@ func topupProductFromRequest(id, actorID string, request TopupProductRequest, st
 		if request.BonusCreditsMicrocredits >= request.CreditsMicrocredits {
 			return nil, BadAuthRequest("赠送积分必须小于总到账积分")
 		}
+	default:
+		return nil, BadAuthRequest("商品类型无效")
 	}
 	strategy := request.SaleStrategy
 	if strategy == "" {
@@ -341,13 +314,12 @@ func topupProductFromRequest(id, actorID string, request TopupProductRequest, st
 		stockRemaining = request.StockTotal - consumed
 	}
 	return &model.TopupProduct{
-		Revision: 1, ReferenceAmountFen: request.ReferenceAmountFen, PromotionDisplay: promotion,
-		BadgeText: badge, BadgeColor: color, Featured: request.Featured,
-		CardTheme: cardTheme, Subtitle: subtitle, Perks: cleanedPerks, PerksJSON: perksJSON,
-		UrgencyText: urgencyText, ShowUnitValue: request.ShowUnitValue,
+		Revision: 1, ReferenceAmountFen: request.ReferenceAmountFen,
+		BadgeText: badge, CardTheme: cardTheme, Featured: request.Featured,
+		Subtitle: subtitle, UsageEstimate: usageEstimate, UrgencyText: urgencyText, ShowUnitValue: request.ShowUnitValue, Perks: cleanedPerks, PerksJSON: perksJSON,
 		BonusCreditsMicrocredits: request.BonusCreditsMicrocredits, BonusStorageBytes: request.BonusStorageBytes,
 		ID: id, Name: name,
-		Kind: kind, AmountFen: request.AmountFen, Currency: currency, CreditsMicrocredits: request.CreditsMicrocredits,
+		Kind: request.Kind, AmountFen: request.AmountFen, Currency: currency, CreditsMicrocredits: request.CreditsMicrocredits,
 		StorageBytes: request.StorageBytes, StorageDurationDays: request.StorageDurationDays,
 		Enabled: request.Enabled, SortOrder: request.SortOrder, SaleStrategy: strategy,
 		PeriodDays: request.PeriodDays, PeriodPurchaseLimit: request.PeriodPurchaseLimit,

@@ -34,6 +34,8 @@ import {
     type SkillFileOperation,
     type WorkbenchEntry,
 } from "@/lib/skills/skill-workbench-model";
+import { SkillUnlockModal } from "@/components/skills/skill-unlock-modal";
+import { formatCredits } from "@/constant/credits";
 import { SkillMarkdown } from "@/pages/skills/skill-detail-drawer";
 import { SkillEditorDrawer, type SkillInfoInput } from "@/pages/skills/skill-editor-drawer";
 import { SkillCodeEditor, type SkillCodeEditorHandle } from "@/pages/skills/workbench/skill-code-editor";
@@ -41,14 +43,18 @@ import { SkillQuickOpen } from "@/pages/skills/workbench/skill-quick-open";
 import { SkillWorkbenchExplorer, fileIconFor, type ExplorerInput } from "@/pages/skills/workbench/skill-workbench-explorer";
 import { ApiError } from "@/services/api/request";
 import {
+    SKILL_PURCHASE_REQUIRED_REASON,
     SKILL_STATUS_RETIRED,
     SKILL_VERSION_CONFLICT_REASON,
     addSkill,
     getSkill,
     getSkillFile,
+    isSkillPaid,
+    isSkillUnlocked,
     listSkillFiles,
     saveSkillFiles,
     skillFileRawURL,
+    skillPriceMicrocredits,
     syncSkill,
     type SaveSkillFilesInput,
     type SaveSkillFilesResult,
@@ -108,7 +114,7 @@ function readExpanded(skillId: string): Set<string> | null {
     }
 }
 
-function sourceLabel(source: string) {
+function sourceLabel(source = "") {
     if (source === "github") return "GitHub";
     if (source === "zip") return "技能包";
     if (source === "builtin") return "内置技能";
@@ -180,6 +186,8 @@ export function SkillWorkbench({ skillId, api, back, admin }: SkillWorkbenchProp
     const [adding, setAdding] = useState(false);
     const [quickOpen, setQuickOpen] = useState(false);
     const [infoOpen, setInfoOpen] = useState(false);
+    const [unlockOpen, setUnlockOpen] = useState(false);
+    const [lockedPurchase, setLockedPurchase] = useState(false);
 
     const readOnly = !skill || skill.sourceType === "github" || (!admin && !skill.isOwner);
     const canEditInfo = Boolean(skill && (admin || skill.isOwner));
@@ -190,29 +198,55 @@ export function SkillWorkbench({ skillId, api, back, admin }: SkillWorkbenchProp
         const generation = ++generationRef.current;
         setLoading(true);
         setLoadError("");
-        Promise.all([api.getSkill(skillId), api.listFiles(skillId)])
-            .then(([detail, list]) => {
+        setLockedPurchase(false);
+        api.getSkill(skillId)
+            .then(async (detail) => {
                 if (generation !== generationRef.current) return;
-                const files = new Map(list.files.map((file) => [file.path, file]));
-                setSkill(detail.skill);
-                setBaseVersionId(detail.skill.versionId);
-                setBaseFiles(files);
-                setBaseContents(new Map());
-                setFileStates(new Map());
-                setEntries(list.files.map((file) => ({ path: file.path, origin: file.path })));
-                setBuffers(new Map());
-                setExplicitFolders(new Set());
-                editorRef.current?.forgetAll();
-                const stored = readExpanded(skillId);
-                setExpanded(stored ?? new Set());
-                setTabs((current) => {
-                    const kept = current.filter((tab) => files.has(tab.path));
-                    if (kept.length) return kept;
-                    const entry = files.has(SKILL_ENTRY_PATH) ? SKILL_ENTRY_PATH : list.files[0]?.path;
-                    return entry ? [{ path: entry, preview: false }] : [];
-                });
-                setActivePath((current) => (files.has(current) ? current : files.has(SKILL_ENTRY_PATH) ? SKILL_ENTRY_PATH : list.files[0]?.path || ""));
-                setFocusedPath((current) => current || SKILL_ENTRY_PATH);
+                const locked = !admin && isSkillPaid(detail.skill) && !isSkillUnlocked(detail.skill, false);
+                if (locked) {
+                    setSkill(detail.skill);
+                    setLockedPurchase(true);
+                    setEntries([]);
+                    setTabs([]);
+                    setActivePath("");
+                    return;
+                }
+                try {
+                    if (!detail.skill.versionId) throw new Error("技能版本不可用，请重新加载。");
+                    const list = await api.listFiles(skillId);
+                    if (generation !== generationRef.current) return;
+                    const files = new Map(list.files.map((file) => [file.path, file]));
+                    setSkill(detail.skill);
+                    setBaseVersionId(detail.skill.versionId);
+                    setBaseFiles(files);
+                    setBaseContents(new Map());
+                    setFileStates(new Map());
+                    setEntries(list.files.map((file) => ({ path: file.path, origin: file.path })));
+                    setBuffers(new Map());
+                    setExplicitFolders(new Set());
+                    editorRef.current?.forgetAll();
+                    const stored = readExpanded(skillId);
+                    setExpanded(stored ?? new Set());
+                    setTabs((current) => {
+                        const kept = current.filter((tab) => files.has(tab.path));
+                        if (kept.length) return kept;
+                        const entry = files.has(SKILL_ENTRY_PATH) ? SKILL_ENTRY_PATH : list.files[0]?.path;
+                        return entry ? [{ path: entry, preview: false }] : [];
+                    });
+                    setActivePath((current) => (files.has(current) ? current : files.has(SKILL_ENTRY_PATH) ? SKILL_ENTRY_PATH : list.files[0]?.path || ""));
+                    setFocusedPath((current) => current || SKILL_ENTRY_PATH);
+                } catch (fileError) {
+                    if (generation !== generationRef.current) return;
+                    if (fileError instanceof ApiError && fileError.reason === SKILL_PURCHASE_REQUIRED_REASON) {
+                        setSkill(detail.skill);
+                        setLockedPurchase(true);
+                        setEntries([]);
+                        setTabs([]);
+                        setActivePath("");
+                        return;
+                    }
+                    throw fileError;
+                }
             })
             .catch((error) => {
                 if (generation === generationRef.current) setLoadError(errorMessage(error, "技能文件加载失败"));
@@ -520,6 +554,7 @@ export function SkillWorkbench({ skillId, api, back, admin }: SkillWorkbenchProp
         setSaving(true);
         try {
             const result = await api.saveFiles(skill.skillId, { baseVersionId, operations });
+            if (!result.skill.versionId) throw new Error("无法核对保存后的技能版本，请重新加载。");
             const nextContents = new Map<string, string>();
             const nextStates = new Map<string, FileState>();
             for (const entry of entries) {
@@ -617,12 +652,20 @@ export function SkillWorkbench({ skillId, api, back, admin }: SkillWorkbenchProp
     // ---------- 只读模式动作 ----------
     const joinSkill = async () => {
         if (!skill) return;
+        if (isSkillPaid(skill) && !isSkillUnlocked(skill, Boolean(admin))) {
+            setUnlockOpen(true);
+            return;
+        }
         setAdding(true);
         try {
             const result = await addSkill(skill.skillId);
             setSkill((current) => (current ? { ...current, ...result.skill } : result.skill));
             message.success("已加入我的技能");
         } catch (error) {
+            if (error instanceof ApiError && error.reason === SKILL_PURCHASE_REQUIRED_REASON) {
+                setUnlockOpen(true);
+                return;
+            }
             message.error(errorMessage(error, "加入技能失败"));
         } finally {
             setAdding(false);
@@ -634,10 +677,10 @@ export function SkillWorkbench({ skillId, api, back, admin }: SkillWorkbenchProp
         setSyncing(true);
         try {
             const result = await syncSkill(skill.skillId);
-            message.success(result.skill.versionId === skill.versionId ? "已是最新版本" : "已同步最新版本");
+            message.success(result.skill.syncStatus === "update_available" ? "发现新版本，已提交管理员审核" : "已是最新版本");
             setReloadKey((value) => value + 1);
         } catch (error) {
-            message.error(errorMessage(error, "GitHub 技能同步失败"));
+            message.error(errorMessage(error, "GitHub 技能检查更新失败"));
         } finally {
             setSyncing(false);
         }
@@ -686,6 +729,40 @@ export function SkillWorkbench({ skillId, api, back, admin }: SkillWorkbenchProp
                     <LoaderCircle className="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                     <span>正在打开技能工作台…</span>
                 </div>
+            </WorkspacePage>
+        );
+    }
+
+    if (lockedPurchase) {
+        const price = skillPriceMicrocredits(skill);
+        return (
+            <WorkspacePage fluid scroll={false} className="skill-wb-page">
+                <div className="skill-wb-center">
+                    <EmptyState
+                        icon={Lock}
+                        title={`解锁「${skill.skillName}」后查看完整文件`}
+                        description="精品付费技能一次购买永久解锁，解锁后即可阅读与使用全部技能文件。"
+                        action={
+                            <div className="flex items-center gap-2">
+                                <Button icon={<ArrowLeft className="size-4" />} onClick={() => navigate(back.to)}>
+                                    返回{back.label}
+                                </Button>
+                                <Button type="primary" icon={<Lock className="size-3.5" />} onClick={() => setUnlockOpen(true)}>
+                                    {price > 0 ? `${formatCredits(price, 2)} 积分解锁` : "解锁技能"}
+                                </Button>
+                            </div>
+                        }
+                    />
+                </div>
+                <SkillUnlockModal
+                    skill={skill}
+                    open={unlockOpen}
+                    onClose={() => setUnlockOpen(false)}
+                    onUnlocked={() => {
+                        setUnlockOpen(false);
+                        setReloadKey((value) => value + 1);
+                    }}
+                />
             </WorkspacePage>
         );
     }
@@ -747,9 +824,9 @@ export function SkillWorkbench({ skillId, api, back, admin }: SkillWorkbenchProp
                             <span>GitHub 技能以仓库内容为准，后台只能浏览文件；名称、简介等基本信息可在“技能信息”中修改。</span>
                         ) : skill.isOwner && skill.sourceType === "github" ? (
                             <>
-                                <span>GitHub 技能以仓库内容为准，这里仅供浏览。请在仓库修改后执行同步。</span>
+                                <span>GitHub 技能仅供浏览。可检查仓库更新，管理员审核后新版本才会生效。</span>
                                 <Button size="small" loading={syncing} icon={<RefreshCw className="size-3.5" />} onClick={() => void synchronize()}>
-                                    同步
+                                    检查更新
                                 </Button>
                             </>
                         ) : (
@@ -1044,6 +1121,17 @@ export function SkillWorkbench({ skillId, api, back, admin }: SkillWorkbenchProp
                         // 单文件技能的抽屉会改写 SKILL.md 并生成新版本；有本地修改时保留工作副本，等待保存时由冲突检测兜底。
                         if (next.versionId !== skill.versionId && !pendingCount) setReloadKey((value) => value + 1);
                         else setSkill((current) => (current ? { ...current, ...next } : next));
+                    }}
+                />
+            ) : null}
+            {unlockOpen ? (
+                <SkillUnlockModal
+                    skill={skill}
+                    open={unlockOpen}
+                    onClose={() => setUnlockOpen(false)}
+                    onUnlocked={(result) => {
+                        setSkill((current) => (current ? { ...current, ...result.skill } : result.skill));
+                        setUnlockOpen(false);
                     }}
                 />
             ) : null}

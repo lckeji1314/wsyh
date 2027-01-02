@@ -304,6 +304,28 @@ func TestActiveMemberCanUseSkillsWithoutManagingThem(t *testing.T) {
 	}
 }
 
+func TestPaidSkillInternalReadersRequireUnlock(t *testing.T) {
+	svc, _, _, member, skill := newSkillAuthorizationTest(t)
+	if err := svc.repo.UpdateSkillFields(skill.SkillID, map[string]any{"is_paid": true, "price_microcredits": 1000000}); err != nil {
+		t.Fatal(err)
+	}
+	checkLocked := func(err error) {
+		t.Helper()
+		var appErr *kernel.AppError
+		if !errors.As(err, &appErr) || appErr.Reason != kernel.ReasonSkillPurchaseRequired {
+			t.Fatalf("expected purchase requirement, got %v", err)
+		}
+	}
+	_, err := svc.OpenWritingSkill(member.ID, skill.SkillID, skill.VersionID)
+	checkLocked(err)
+	for _, profile := range []string{"drama", "ecommerce", "chain"} {
+		_, err := svc.ResolveSkillContext(context.Background(), member.ID, SkillContextRequest{
+			Profile: profile, Roots: []SkillContextRef{{SkillID: skill.SkillID}},
+		})
+		checkLocked(err)
+	}
+}
+
 func TestAvailableSkillsSelectPublicWithoutAdding(t *testing.T) {
 	svc, _, admin, member, added := newSkillAuthorizationTest(t)
 	public := createEditableSkill(t, svc, admin.ID, false)

@@ -7,7 +7,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image/jpeg"
@@ -56,11 +55,11 @@ func newDramaArchive(fileName string) *DramaArchive {
 }
 
 func (a *DramaArchive) addResource(path string, resource *model.Resource) error {
-	a.size += resource.Size
-	if a.size > dramaArchiveMaxBytes {
+	if resource.Size > dramaArchiveMaxBytes-a.size {
 		return BadAuthRequest("本次导出超过 8GB，请减少剧集或取消包含媒体文件后重试")
 	}
-	a.entries = append(a.entries, dramaArchiveEntry{path: path, resourceID: resource.ID})
+	a.size += resource.Size
+	a.entries = append(a.entries, dramaArchiveEntry{path: path, resourceID: resource.ID, expectedSize: resource.Size})
 	return nil
 }
 
@@ -212,14 +211,13 @@ func (s *Service) PrepareDramaJianyingDraft(userID, projectID, episodeID string,
 	}
 	now := time.Now()
 	// 后缀始终保留，长作品名和连续导出不会覆盖同一个草稿文件夹。
-	name := fmt.Sprintf("%s-第%02d集-%s-%s", jianying.SafeName(plan.Project.Name, "影策短剧", 40), plan.Episode.Number, now.In(dramaExportLocation).Format("20060102-150405"), newID()[:8])
+	name := fmt.Sprintf("%s-第%02d集-%s-%s", jianying.SafeName(plan.Project.Name, defaultAppearanceBrandName+"短剧", 40), plan.Episode.Number, now.In(dramaExportLocation).Format("20060102-150405"), newID()[:8])
 	draft := jianying.Draft{Name: name, Root: preview.DraftRoot, Width: plan.Width, Height: plan.Height, FPS: 30, Now: now, Captions: plan.Captions}
 	archive := newDramaArchive(name + ".zip")
 	for _, media := range plan.Media {
 		if err := archive.addResource(name+"/"+jianying.MaterialsDir+"/"+media.Clip.FileName, media.Resource); err != nil {
 			return nil, err
 		}
-		archive.entries[len(archive.entries)-1].expectedSize = media.Resource.Size
 		draft.Clips = append(draft.Clips, media.Clip)
 	}
 	if cover := s.dramaDraftCover(userID, plan.CoverResourceID); cover != nil {
@@ -302,7 +300,7 @@ func (s *Service) dramaDraftCover(userID string, resourceID string) []byte {
 
 func dramaJianyingReadme(draft jianying.Draft, skipped []string) string {
 	var builder strings.Builder
-	builder.WriteString("影策短剧 · 剪映草稿\n\n")
+	builder.WriteString(defaultAppearanceBrandName + "短剧 · 剪映草稿\n\n")
 	builder.WriteString("使用方法：\n")
 	builder.WriteString("1. 关闭剪映专业版。\n")
 	fmt.Fprintf(&builder, "2. 把压缩包解压到剪映草稿目录，确保文件夹「%s」直接位于：\n   %s\n", draft.Name, draft.Root)
@@ -326,19 +324,23 @@ func dramaJianyingReadme(draft jianying.Draft, skipped []string) string {
 
 // DramaAssetPackageRequest 选择要打包的剧集；Media 打包设定图、声音样本、段视频与成片，Prompts 打包提示词。
 type DramaAssetPackageRequest struct {
-	EpisodeIDs []string
-	Media      bool
-	Prompts    bool
+	EpisodeIDs      []string `json:"episodeIds"`
+	Media           bool     `json:"media"`
+	Prompts         bool     `json:"prompts"`
+	Revision        string   `json:"revision,omitempty"`
+	AllowIncomplete bool     `json:"allowIncomplete,omitempty"`
+	AllowStale      bool     `json:"allowStale,omitempty"`
 }
 
 type dramaAssetManifest struct {
-	Format     string              `json:"format"`
-	Version    int                 `json:"version"`
-	ExportedAt string              `json:"exportedAt"`
-	Drama      dramaAssetDrama     `json:"drama"`
-	Includes   dramaAssetIncludes  `json:"includes"`
-	Cast       []dramaAssetCast    `json:"cast"`
-	Episodes   []dramaAssetEpisode `json:"episodes"`
+	Format     string                   `json:"format"`
+	Version    int                      `json:"version"`
+	ExportedAt string                   `json:"exportedAt"`
+	Drama      dramaAssetDrama          `json:"drama"`
+	Includes   dramaAssetIncludes       `json:"includes"`
+	Cast       []dramaAssetCast         `json:"cast"`
+	Episodes   []dramaAssetEpisode      `json:"episodes"`
+	Issues     []DramaAssetPackageIssue `json:"issues,omitempty"`
 }
 
 type dramaAssetDrama struct {
@@ -363,17 +365,19 @@ type dramaAssetCast struct {
 	// LookName 非空表示这是 Name 角色的一套造型。
 	LookName    string `json:"lookName,omitempty"`
 	Image       string `json:"image,omitempty"`
+	ImageStale  bool   `json:"imageStale,omitempty"`
 	VoiceSample string `json:"voiceSample,omitempty"`
 	ImagePrompt string `json:"imagePrompt,omitempty"`
 }
 
 type dramaAssetEpisode struct {
-	Number   int                 `json:"number"`
-	Title    string              `json:"title"`
-	Synopsis string              `json:"synopsis,omitempty"`
-	Final    string              `json:"final,omitempty"`
-	Segments []dramaAssetSegment `json:"segments"`
-	Shots    []dramaAssetShot    `json:"shots"`
+	Number     int                 `json:"number"`
+	Title      string              `json:"title"`
+	Synopsis   string              `json:"synopsis,omitempty"`
+	Final      string              `json:"final,omitempty"`
+	FinalStale bool                `json:"finalStale,omitempty"`
+	Segments   []dramaAssetSegment `json:"segments"`
+	Shots      []dramaAssetShot    `json:"shots"`
 }
 
 type dramaAssetSegment struct {
@@ -381,6 +385,7 @@ type dramaAssetSegment struct {
 	Title        string `json:"title"`
 	Seconds      int    `json:"seconds,omitempty"`
 	Video        string `json:"video,omitempty"`
+	VideoStale   bool   `json:"videoStale,omitempty"`
 	VideoPrompt  string `json:"videoPrompt,omitempty"`
 	CustomPrompt bool   `json:"customPrompt,omitempty"`
 }
@@ -401,9 +406,7 @@ type dramaAssetShot struct {
 
 var dramaCastKindFolder = map[string]string{"character": "角色", "scene": "场景", "prop": "道具"}
 
-// PrepareDramaAssetPackage 打包全剧设定与所选剧集（必须已拆出分镜）。资产清单.json 记录全部结构，
-// 导入时按设定类型与名称、集号与段号匹配。
-func (s *Service) PrepareDramaAssetPackage(userID, projectID string, req DramaAssetPackageRequest) (*DramaArchive, error) {
+func (s *Service) planDramaAssetPackage(userID, projectID string, req DramaAssetPackageRequest) (*dramaAssetPackagePlan, error) {
 	if !req.Media && !req.Prompts {
 		return nil, BadAuthRequest("请至少选择打包媒体文件或提示词")
 	}
@@ -416,26 +419,33 @@ func (s *Service) PrepareDramaAssetPackage(userID, projectID string, req DramaAs
 	}
 	settings := parseDramaSettings(productionRow.SettingsJSON)
 	now := time.Now()
-	root := jianying.SafeName(project.Name, "影策短剧", 60) + "-资产包"
-	archive := newDramaArchive(root + "-" + now.In(dramaExportLocation).Format("0102-1504") + ".zip")
-	manifest := dramaAssetManifest{
-		Format: DramaAssetPackageFormat, Version: dramaAssetPackageVersion, ExportedAt: now.In(dramaExportLocation).Format(time.RFC3339),
-		Drama:    dramaAssetDrama{Name: project.Name, AspectRatio: settings.AspectRatio},
-		Includes: dramaAssetIncludes{Media: req.Media, Prompts: req.Prompts},
-		Cast:     []dramaAssetCast{}, Episodes: []dramaAssetEpisode{},
+	root := jianying.SafeName(project.Name, defaultAppearanceBrandName+"短剧", 60) + "-资产包"
+	plan := &dramaAssetPackagePlan{
+		archive: newDramaArchive(root + "-" + now.In(dramaExportLocation).Format("0102-1504") + ".zip"),
+		preview: DramaAssetPackagePreview{Issues: []DramaAssetPackageIssue{}},
+		media:   make(map[string]*model.Resource),
+		manifest: dramaAssetManifest{
+			Format: DramaAssetPackageFormat, Version: dramaAssetPackageVersion,
+			Drama:    dramaAssetDrama{Name: project.Name, AspectRatio: settings.AspectRatio},
+			Includes: dramaAssetIncludes{Media: req.Media, Prompts: req.Prompts},
+			Cast:     []dramaAssetCast{}, Episodes: []dramaAssetEpisode{},
+		},
 	}
 	casts, err := s.repo.DramaCasts(project.ID)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.packDramaCasts(userID, project.ID, root, casts, req, archive, &manifest); err != nil {
+	if err := s.packDramaCasts(userID, project.ID, root, casts, plan); err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
 	var episodes []model.DramaEpisode
 	for _, rawID := range req.EpisodeIDs {
 		id := strings.TrimSpace(rawID)
-		if id == "" || seen[id] {
+		if id == "" {
+			return nil, BadAuthRequest("所选剧集不能为空")
+		}
+		if seen[id] {
 			continue
 		}
 		seen[id] = true
@@ -449,22 +459,21 @@ func (s *Service) PrepareDramaAssetPackage(userID, projectID string, req DramaAs
 		episodes = append(episodes, *episode)
 	}
 	sort.Slice(episodes, func(i, j int) bool { return episodes[i].Number < episodes[j].Number })
+	episodeIDs := make([]string, 0, len(episodes))
 	for _, episode := range episodes {
-		if err := s.packDramaEpisode(userID, root, episode, req, archive, &manifest); err != nil {
+		episodeIDs = append(episodeIDs, episode.ID)
+		if err := s.packDramaEpisode(userID, root, episode, plan); err != nil {
 			return nil, err
 		}
 	}
-	encoded, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
+	if err := plan.finish(userID, project.ID, root, episodeIDs); err != nil {
 		return nil, err
 	}
-	// 清单放在最前，导入时无需读到包尾。
-	archive.entries = append([]dramaArchiveEntry{{path: root + "/" + dramaAssetManifestFile, data: encoded}}, archive.entries...)
-	archive.size += int64(len(encoded))
-	return archive, nil
+	return plan, nil
 }
 
-func (s *Service) packDramaCasts(userID, projectID, root string, casts []model.DramaCast, req DramaAssetPackageRequest, archive *DramaArchive, manifest *dramaAssetManifest) error {
+func (s *Service) packDramaCasts(userID, projectID, root string, casts []model.DramaCast, plan *dramaAssetPackagePlan) error {
+	manifest := &plan.manifest
 	names := make(map[string]string, len(casts))
 	for _, cast := range casts {
 		names[cast.ID] = cast.Name
@@ -489,22 +498,26 @@ func (s *Service) packDramaCasts(userID, projectID, root string, casts []model.D
 		}
 		counters[cast.Kind]++
 		base := fmt.Sprintf("%s/设定/%s/%02d-%s", root, folder, counters[cast.Kind], jianying.SafeName(label, "设定", 60))
-		if req.Media {
-			if resource := s.dramaExportResource(userID, cast.ImageResourceID, "image"); resource != nil {
-				item.Image = base + dramaResourceExtension(resource, ".png")
-				if err := archive.addResource(item.Image, resource); err != nil {
-					return err
-				}
+		var err error
+		if manifest.Includes.Media && cast.ImageResourceID != "" {
+			stale := cast.ImageStatus == model.DramaMediaStale
+			item.Image, err = s.packDramaMedia(userID, plan, dramaPackageMedia{id: cast.ImageResourceID, kind: "image", label: folder + "「" + label + "」参考图", base: base, stale: stale})
+			if err != nil {
+				return err
 			}
-			if resource := s.dramaExportResource(userID, cast.VoiceSampleResourceID, "audio"); resource != nil {
-				item.VoiceSample = base + "-声音样本" + dramaResourceExtension(resource, ".mp3")
-				if err := archive.addResource(item.VoiceSample, resource); err != nil {
-					return err
-				}
+			item.ImageStale = item.Image != "" && stale
+		}
+		if manifest.Includes.Media && cast.VoiceSampleResourceID != "" {
+			item.VoiceSample, err = s.packDramaMedia(userID, plan, dramaPackageMedia{id: cast.VoiceSampleResourceID, kind: "audio", label: folder + "「" + label + "」声音样本", base: base + "-声音样本"})
+			if err != nil {
+				return err
 			}
 		}
-		if req.Prompts {
-			item.ImagePrompt = s.dramaCastImagePrompt(projectID, cast)
+		if manifest.Includes.Prompts {
+			item.ImagePrompt, err = s.dramaCastImagePrompt(projectID, cast)
+			if err != nil {
+				return err
+			}
 			fmt.Fprintf(&prompts, "\n## %s · %s\n", folder, label)
 			for _, line := range [][2]string{{"身份", cast.Role}, {"简介", cast.Description}, {"外观", cast.Appearance}, {"声线", cast.VoiceInstructions}, {"参考图提示词", item.ImagePrompt}} {
 				if text := strings.TrimSpace(line[1]); text != "" {
@@ -514,34 +527,35 @@ func (s *Service) packDramaCasts(userID, projectID, root string, casts []model.D
 		}
 		manifest.Cast = append(manifest.Cast, item)
 	}
-	if req.Prompts && len(manifest.Cast) > 0 {
-		archive.addData(root+"/设定/设定提示词.md", []byte(prompts.String()))
+	if manifest.Includes.Prompts && len(manifest.Cast) > 0 {
+		plan.archive.addData(root+"/设定/设定提示词.md", []byte(prompts.String()))
 	}
 	return nil
 }
 
 // dramaCastImagePrompt 取当前参考图那一版的生成提示词；上传或画布采用的图没有生图提示词时返回空。
-func (s *Service) dramaCastImagePrompt(projectID string, cast model.DramaCast) string {
+func (s *Service) dramaCastImagePrompt(projectID string, cast model.DramaCast) (string, error) {
 	if cast.ImageResourceID == "" {
-		return ""
+		return "", nil
 	}
 	takes, err := s.repo.DramaTakes(projectID, cast.ID, "cast", 50)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	for _, take := range takes {
 		if take.ResourceID == cast.ImageResourceID {
 			prompt := strings.TrimSpace(take.Prompt)
 			if prompt == dramaTakeUploadPrompt || prompt == dramaTakeCanvasPrompt {
-				return ""
+				return "", nil
 			}
-			return prompt
+			return prompt, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
-func (s *Service) packDramaEpisode(userID, root string, episode model.DramaEpisode, req DramaAssetPackageRequest, archive *DramaArchive, manifest *dramaAssetManifest) error {
+func (s *Service) packDramaEpisode(userID, root string, episode model.DramaEpisode, plan *dramaAssetPackagePlan) error {
+	manifest := &plan.manifest
 	shots, err := s.repo.DramaShots(episode.ID)
 	if err != nil {
 		return err
@@ -559,6 +573,10 @@ func (s *Service) packDramaEpisode(userID, root string, episode model.DramaEpiso
 	segmentByIndex := make(map[int]model.DramaSegment, len(segments))
 	for _, segment := range segments {
 		segmentByIndex[segment.SegmentIndex] = segment
+		if manifest.Includes.Media && len(shotsBySegment[segment.SegmentIndex]) == 0 {
+			plan.preview.TotalSegments++
+			plan.missing(fmt.Sprintf("第 %d 集第 %d 段", episode.Number, segment.SegmentIndex+1), "镜头信息缺失")
+		}
 	}
 	indexes := make([]int, 0, len(shotsBySegment))
 	for _, shot := range shots {
@@ -577,15 +595,25 @@ func (s *Service) packDramaEpisode(userID, root string, episode model.DramaEpiso
 		segment := segmentByIndex[index]
 		title := dramaSegmentTitle(segmentShots, index)
 		entry := dramaAssetSegment{Index: index, Title: title, Seconds: segment.VideoSeconds}
-		if req.Media && segment.VideoResourceID != "" && (segment.VideoStatus == model.DramaMediaReady || segment.VideoStatus == model.DramaMediaStale) {
-			if resource := s.dramaExportResource(userID, segment.VideoResourceID, "video"); resource != nil {
-				entry.Video = fmt.Sprintf("%s/剧情段/%02d-%s%s", folder, index+1, jianying.SafeName(title, "剧情段", 40), dramaResourceExtension(resource, ".mp4"))
-				if err := archive.addResource(entry.Video, resource); err != nil {
+		if manifest.Includes.Media {
+			plan.preview.TotalSegments++
+			label := fmt.Sprintf("第 %d 集第 %d 段", episode.Number, index+1)
+			stale := segment.VideoStatus == model.DramaMediaStale
+			if segment.VideoResourceID == "" || (segment.VideoStatus != model.DramaMediaReady && !stale) {
+				plan.missing(label, "视频尚未就绪")
+			} else {
+				base := fmt.Sprintf("%s/剧情段/%02d-%s", folder, index+1, jianying.SafeName(title, "剧情段", 40))
+				entry.Video, err = s.packDramaMedia(userID, plan, dramaPackageMedia{id: segment.VideoResourceID, kind: "video", label: label, base: base, stale: stale})
+				if err != nil {
 					return err
+				}
+				if entry.Video != "" {
+					plan.preview.AvailableSegments++
+					entry.VideoStale = stale
 				}
 			}
 		}
-		if req.Prompts {
+		if manifest.Includes.Prompts {
 			entry.VideoPrompt, entry.CustomPrompt = dramaEffectiveSegmentPrompt(segment)
 			fmt.Fprintf(&prompts, "\n## 第 %d 段 · %s\n\n", index+1, title)
 			if entry.VideoPrompt != "" {
@@ -601,7 +629,7 @@ func (s *Service) packDramaEpisode(userID, root string, episode model.DramaEpiso
 				Action: shot.Action, ShotSize: shot.ShotSize, Camera: shot.Camera, DurationMs: shot.DurationMs,
 			}
 			shotNumber++
-			if req.Prompts {
+			if manifest.Includes.Prompts {
 				shotItem.ImagePrompt, shotItem.VideoPrompt = shot.ImagePrompt, shot.VideoPrompt
 				fmt.Fprintf(&prompts, "\n%d. %s\n", shotNumber, strings.Join(nonEmptyStrings(shot.ShotSize, shot.Camera, shot.Scene), " · "))
 				for _, line := range [][2]string{{"画面", shot.ImagePrompt}, {"运动", shot.VideoPrompt}, {"动作", shot.Action}, {"台词", strings.TrimSpace(strings.Join(nonEmptyStrings(shot.Speaker, shot.Dialogue), "："))}} {
@@ -614,16 +642,15 @@ func (s *Service) packDramaEpisode(userID, root string, episode model.DramaEpiso
 		}
 		item.Segments = append(item.Segments, entry)
 	}
-	if req.Media && episode.FinalResourceID != "" {
-		if resource := s.dramaExportResource(userID, episode.FinalResourceID, "video"); resource != nil {
-			item.Final = folder + "/成片" + dramaResourceExtension(resource, ".mp4")
-			if err := archive.addResource(item.Final, resource); err != nil {
-				return err
-			}
+	if manifest.Includes.Media && episode.FinalResourceID != "" {
+		item.Final, err = s.packDramaMedia(userID, plan, dramaPackageMedia{id: episode.FinalResourceID, kind: "video", label: fmt.Sprintf("第 %d 集成片", episode.Number), base: folder + "/成片", stale: episode.FinalStale})
+		if err != nil {
+			return err
 		}
+		item.FinalStale = item.Final != "" && episode.FinalStale
 	}
-	if req.Prompts {
-		archive.addData(folder+"/提示词.md", []byte(prompts.String()))
+	if manifest.Includes.Prompts {
+		plan.archive.addData(folder+"/提示词.md", []byte(prompts.String()))
 	}
 	manifest.Episodes = append(manifest.Episodes, item)
 	return nil

@@ -1,4 +1,5 @@
 import { ApiError, http, apiBaseURL, compactApiParams, serializeApiParams, type ApiParams } from "@/services/api/request";
+import type { CreditAccount } from "@/services/api/wallet";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { captureSkillLibraryAccess, hasSkillAdministrationAccess, hasSkillLibraryAccess, isSkillLibraryAccessCurrent } from "@/lib/skill-access";
 import { useUserStore } from "@/stores/use-user-store";
@@ -29,8 +30,16 @@ useUserStore.subscribe((state, previous) => {
 });
 
 export const SKILL_STATUS_RETIRED = 2;
+export const SKILL_PURCHASE_REQUIRED_REASON = "skill_purchase_required";
+export const INSUFFICIENT_TOPUP_CREDITS_REASON = "insufficient_topup_credits";
+export const SKILL_PRICE_CHANGED_REASON = "skill_price_changed";
+export const SKILL_ALREADY_UNLOCKED_REASON = "skill_already_unlocked";
+export const SKILL_NOT_PURCHASABLE_REASON = "skill_not_purchasable";
+
 export type SkillSort = "popular" | "new" | "updated";
 export type SkillScope = "public" | "available" | "mine" | "created" | "favorites";
+export type SkillPricingFilter = "all" | "free" | "paid" | "unlocked";
+export type SkillUnlockSource = "free" | "purchase" | "admin_grant" | "owner" | "admin";
 export type SkillMediaType = "image" | "video";
 
 export type SkillShowcaseMedia = {
@@ -44,28 +53,30 @@ export type Skill = {
     skillName: string;
     description: string;
     instruction?: string;
-    versionId: string;
-    version: string;
-    contentHash: string;
-    fileCount: number;
-    totalBytes: number;
-    sourceType: "builtin" | "markdown" | "zip" | string;
-    sourceUrl: string;
-    sourceRef: string;
-    sourceSubdir: string;
-    sourceCommit: string;
-    syncStatus: "synced" | "failed" | "syncing" | string;
+    /** 仅在读取同一份技能内容时传回服务端。 */
+    readRef?: string;
+    versionId?: string;
+    version?: string;
+    contentHash?: string;
+    fileCount?: number;
+    totalBytes?: number;
+    sourceType?: "builtin" | "markdown" | "zip" | string;
+    sourceUrl?: string;
+    sourceRef?: string;
+    sourceSubdir?: string;
+    sourceCommit?: string;
+    syncStatus?: "synced" | "failed" | "syncing" | string;
     syncError?: string;
-    autoUpdate: boolean;
+    autoUpdate?: boolean;
     lastCheckedAt?: string;
     lastSyncedAt?: string;
     status: number;
-    markdownUrl: string;
+    markdownUrl?: string;
     createdAt: string;
     updatedAt: string;
-    source: number;
+    source?: number;
     tag: string;
-    sortWeight: number;
+    sortWeight?: number;
     isPrivate: boolean;
     likeCount: number;
     isLike: boolean;
@@ -81,12 +92,55 @@ export type Skill = {
     libraryCategoryId?: string;
     /** 已安装或自建技能的 Agent 使用方式：auto 可被 Agent 自动发现，manual 只在点名或固定时使用。 */
     agentMode?: SkillAgentMode;
+    /** 是否为付费买断技能（仅允许使用实付充值积分一次购买永久解锁）。 */
+    isPaid?: boolean;
+    /** 解锁价格（微积分，1 积分 = 1_000_000；免费技能为 0）。 */
+    priceMicrocredits?: number;
+    /** 当前登录用户是否已拥有永久解锁权益（免费技能、作者、管理员或已购/已授权为 true）。 */
+    isUnlocked?: boolean;
+    /** 权益获取来源。 */
+    unlockSource?: SkillUnlockSource;
+    /** 解锁时间（ISO8601）。 */
+    unlockedAt?: string;
+    /** 已购买人数（可选展示统计）。 */
+    purchaseCount?: number;
 };
 
 export type SkillAgentMode = "auto" | "manual";
 
+export type SkillInstallVisualState = "owner" | "installed" | "paid_locked" | "paid_unlocked_uninstalled" | "free_uninstalled";
+
+export function skillPriceMicrocredits(skill?: Partial<Pick<Skill, "isPaid" | "priceMicrocredits">> | null): number {
+    if (!skill) return 0;
+    if (skill.isPaid === false) return 0;
+    return typeof skill.priceMicrocredits === "number" && Number.isFinite(skill.priceMicrocredits) ? Math.max(0, Math.trunc(skill.priceMicrocredits)) : 0;
+}
+
+export function isSkillPaid(skill?: Partial<Pick<Skill, "isPaid" | "priceMicrocredits">> | null): boolean {
+    if (!skill) return false;
+    const price = skillPriceMicrocredits(skill);
+    if (typeof skill.isPaid === "boolean") return skill.isPaid && price > 0;
+    return price > 0;
+}
+
+export function isSkillUnlocked(skill?: Partial<Pick<Skill, "isPaid" | "priceMicrocredits" | "isUnlocked" | "isAdded" | "isOwner">> | null, isAdmin = false): boolean {
+    if (!skill) return false;
+    if (!isSkillPaid(skill)) return true;
+    if (isAdmin || skill.isOwner || skill.isAdded) return true;
+    return Boolean(skill.isUnlocked);
+}
+
+export function resolveSkillInstallState(skill: Partial<Pick<Skill, "isPaid" | "priceMicrocredits" | "isUnlocked" | "isAdded" | "isOwner">>, isAdmin = false): SkillInstallVisualState {
+    if (skill.isOwner) return "owner";
+    if (skill.isAdded) return "installed";
+    if (isSkillPaid(skill)) {
+        return isSkillUnlocked(skill, isAdmin) ? "paid_unlocked_uninstalled" : "paid_locked";
+    }
+    return "free_uninstalled";
+}
+
 /** /skills/added 只返回运行时目录需要的引用字段，不携带编辑器和同步详情。 */
-export type AddedSkillReference = Pick<Skill, "skillId" | "skillName" | "description" | "versionId" | "version" | "tag" | "isLike" | "isAdded" | "isOwner" | "libraryCategoryId" | "agentMode"> & {
+export type AddedSkillReference = Pick<Skill, "skillId" | "skillName" | "description" | "readRef" | "versionId" | "version" | "tag" | "isLike" | "isAdded" | "isOwner" | "libraryCategoryId" | "agentMode" | "isPaid" | "priceMicrocredits" | "isUnlocked"> & {
     showcaseMedia: Pick<SkillShowcaseMedia, "type" | "showcaseUrl">[];
 };
 
@@ -98,6 +152,9 @@ export type SkillRecommendationItem = {
     tag: string;
     reason: string;
     isAdded: boolean;
+    isPaid?: boolean;
+    priceMicrocredits?: number;
+    isUnlocked?: boolean;
 };
 
 export type SkillRecommendationIndustry = {
@@ -119,6 +176,8 @@ export type SkillRecommendationInstallResult = {
     industryId: string;
     installed: string[];
     skipped: string[];
+    /** 因需付费确认解锁而被自动跳过的技能 ID 列表。 */
+    skippedPaid?: string[];
 };
 
 export type SkillCategory = { value: string; label: string; count?: number };
@@ -175,6 +234,7 @@ export type ListSkillsInput = {
     pageSize?: number;
     scope?: SkillScope;
     sort?: SkillSort;
+    pricingFilter?: SkillPricingFilter;
     search?: string;
     tag?: string;
     libraryCategoryId?: string;
@@ -190,6 +250,8 @@ export type SkillMutationInput = {
     markdownUrl: string;
     showcaseMedia: SkillShowcaseMedia[];
     extraInfo: string;
+    isPaid?: boolean;
+    priceMicrocredits?: number;
 };
 
 export type SkillPackageFile = {
@@ -197,7 +259,7 @@ export type SkillPackageFile = {
     kind: "markdown" | "code" | "text" | "image" | "video" | "audio" | "binary" | string;
     mimeType: string;
     size: number;
-    sha256: string;
+    sha256?: string;
 };
 
 export type SkillPackageFileContent = {
@@ -210,9 +272,9 @@ export type SkillPackageBundle = {
     skillId: string;
     name: string;
     description: string;
-    versionId: string;
-    version: string;
-    contentHash: string;
+    versionId?: string;
+    version?: string;
+    contentHash?: string;
     files: Array<{ path: string; mimeType: string; contentBase64: string }>;
 };
 
@@ -225,6 +287,8 @@ export type InstallSkillUploadInput = {
     description?: string;
     tag?: string;
     isPrivate?: boolean;
+    isPaid?: boolean;
+    priceMicrocredits?: number;
 };
 
 export type InstallGitHubSkillInput = {
@@ -234,6 +298,30 @@ export type InstallGitHubSkillInput = {
     tag?: string;
     isPrivate?: boolean;
     autoUpdate?: boolean;
+    isPaid?: boolean;
+    priceMicrocredits?: number;
+};
+
+export type SkillEntitlement = {
+    id: string;
+    skillId: string;
+    userId: string;
+    source: "purchase" | "admin_grant";
+    paidMicrocredits: number;
+    ledgerEntryId?: string;
+    createdAt: string;
+};
+
+export type PurchaseSkillInput = {
+    expectedPriceMicrocredits: number;
+    autoInstall?: boolean;
+};
+
+export type SkillPurchaseResult = {
+    skill: Skill;
+    account?: CreditAccount;
+    entitlement?: SkillEntitlement;
+    alreadyUnlocked?: boolean;
 };
 
 export function listSkills(input: ListSkillsInput = {}, signal?: AbortSignal) {
@@ -313,25 +401,13 @@ function normalizeAddedSkillReference(skill: AddedSkillReference): Skill {
         skillId: skill.skillId,
         skillName: skill.skillName,
         description: skill.description,
+        readRef: skill.readRef,
         versionId: skill.versionId,
         version: skill.version,
-        contentHash: "",
-        fileCount: 0,
-        totalBytes: 0,
-        sourceType: "",
-        sourceUrl: "",
-        sourceRef: "",
-        sourceSubdir: "",
-        sourceCommit: "",
-        syncStatus: "synced",
-        autoUpdate: false,
         status: 1,
-        markdownUrl: "",
         createdAt: "",
         updatedAt: "",
-        source: 0,
         tag: skill.tag,
-        sortWeight: 0,
         isPrivate: false,
         likeCount: 0,
         isLike: skill.isLike,
@@ -346,6 +422,9 @@ function normalizeAddedSkillReference(skill: AddedSkillReference): Skill {
         isOwner: skill.isOwner,
         libraryCategoryId: skill.libraryCategoryId || "",
         agentMode: skill.agentMode,
+        ...(typeof skill.isPaid === "boolean" ? { isPaid: skill.isPaid } : {}),
+        ...(typeof skill.priceMicrocredits === "number" ? { priceMicrocredits: skill.priceMicrocredits } : {}),
+        ...(typeof skill.isUnlocked === "boolean" ? { isUnlocked: skill.isUnlocked } : {}),
     };
 }
 
@@ -371,6 +450,8 @@ export function installSkillUpload(input: InstallSkillUploadInput) {
     if (input.description) form.append("description", input.description);
     if (input.tag) form.append("tag", input.tag);
     form.append("isPrivate", String(Boolean(input.isPrivate)));
+    if (typeof input.isPaid === "boolean") form.append("isPaid", String(input.isPaid));
+    if (typeof input.priceMicrocredits === "number") form.append("priceMicrocredits", String(Math.max(0, Math.trunc(input.priceMicrocredits))));
     return withSkillAdministrationAccess(() => http.post<{ skill: Skill }>("/skills/install", form).finally(invalidateAddedSkillsCache));
 }
 
@@ -381,14 +462,15 @@ export function installGitHubSkill(input: InstallGitHubSkillInput) {
 export type SkillContextRequest = {
     profile: "canvas" | "creation" | "shortDrama" | "director";
     prompt: string;
-    roots: { skillId: string; versionId?: string; path: string }[];
+    roots: { skillId: string; readRef: string; path: string }[];
 };
 
 export type SkillContextEntry = {
     skillId: string;
     name: string;
-    versionId: string;
-    version: string;
+    readRef?: string;
+    versionId?: string;
+    version?: string;
     files: { path: string; content: string; sha256?: string; truncated?: boolean }[];
 };
 
@@ -397,13 +479,6 @@ export type SkillContextResult = { entries: SkillContextEntry[]; warnings: strin
 /** 单次只读准备，版本和依赖由服务端统一校验。 */
 export function resolveSkillContext(input: SkillContextRequest, signal?: AbortSignal) {
     return withSkillLibraryAccess(() => http.post<SkillContextResult>("/skills/context", input, { signal }));
-}
-
-// 只有用户明确请求运行时才调用。技能加载、审批预览和普通生成均不触发脚本。
-export type SkillScriptRequest = { skillId: string; versionId: string; path: string; sha256: string; input: Record<string, unknown> };
-
-export function runApprovedSkillScript({ skillId, versionId, path, sha256, input }: SkillScriptRequest, signal?: AbortSignal) {
-    return withSkillLibraryAccess(() => http.post<{ output: Record<string, unknown> }>("/skills/scripts/run", { skillId, versionId, path, sha256, input }, { signal, timeout: 20000 }));
 }
 
 export function listSkillFiles(id: string) {
@@ -459,6 +534,22 @@ export function deleteSkill(id: string) {
 
 export function addSkill(id: string) {
     return withSkillLibraryAccess(() => http.post<{ skill: Skill }>(`/skills/${encodeURIComponent(id)}/add`).finally(invalidateAddedSkillsCache));
+}
+
+/** 使用实付充值积分解锁付费技能；一次购买永久解锁，默认解锁后自动安装到我的技能库。 */
+export function purchaseSkill(id: string, input: PurchaseSkillInput) {
+    return withSkillLibraryAccess(() =>
+        http
+            .post<SkillPurchaseResult>(`/skills/${encodeURIComponent(id)}/purchase`, {
+                expectedPriceMicrocredits: Math.max(0, Math.trunc(input.expectedPriceMicrocredits)),
+                autoInstall: input.autoInstall ?? true,
+            })
+            .then((result) => {
+                if (typeof window !== "undefined") window.dispatchEvent(new Event("wallet:updated"));
+                return result;
+            })
+            .finally(invalidateAddedSkillsCache),
+    );
 }
 
 export function removeSkill(id: string) {

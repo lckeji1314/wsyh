@@ -38,6 +38,7 @@ import {
 } from "@/services/api/drama";
 
 import { aspectRatioValue, CAST_KIND_LABEL, EpisodeGroupField, formatCredits, MEDIA_MODE_LABEL, mediaBusy, MediaThumb, NovelDialogueField, parseList, REVIEW_LABEL, VIDEO_CONTINUITY_LABEL } from "../drama-shared";
+import { ProductionCosts } from "./production-costs";
 import { AssetSchemePicker } from "../asset-scheme";
 import { DramaModelPicker, useDramaModelCatalog } from "../drama-model-picker";
 import { DramaAssetImageModels, DramaTextSteps, VideoResolutionField, type DramaAssetResolutionField, type DramaStepSkills } from "../step-settings";
@@ -192,6 +193,27 @@ export function CastPanel({
                                 </button>
                             ))}
                         </div>
+                        <div className="drama-cast-head-filters">
+                            <Select
+                                aria-label="筛选创作分类"
+                                showSearch
+                                optionFilterProp="label"
+                                className="drama-category-filter"
+                                allowClear
+                                placeholder="全部创作分类"
+                                value={category}
+                                onChange={setCategory}
+                                options={[{ value: "", label: "未分类" }, ...categories.map((name) => ({ value: name, label: name }))]}
+                            />
+                            <div className="drama-filters" role="group" aria-label="筛选">
+                                {filters.map(([key, label, value]) => (
+                                    <button key={key} type="button" className={`drama-filter ${key === "failed" && value ? "is-alert" : ""}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+                                        {label}
+                                        <b>{value}</b>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
                         <div className="drama-cast-toolbar">
                             {failed ? (
                                 <Button icon={<Inbox className="size-4" />} onClick={onOpenInbox}>
@@ -209,27 +231,6 @@ export function CastPanel({
                             <Button type="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
                                 新增设定
                             </Button>
-                        </div>
-                    </div>
-                    <div className="drama-cast-head-filters">
-                        <Select
-                            aria-label="筛选创作分类"
-                            showSearch
-                            optionFilterProp="label"
-                            className="drama-category-filter"
-                            allowClear
-                            placeholder="全部创作分类"
-                            value={category}
-                            onChange={setCategory}
-                            options={[{ value: "", label: "未分类" }, ...categories.map((name) => ({ value: name, label: name }))]}
-                        />
-                        <div className="drama-filters" role="group" aria-label="筛选">
-                            {filters.map(([key, label, value]) => (
-                                <button key={key} type="button" className={`drama-filter ${key === "failed" && value ? "is-alert" : ""}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>
-                                    {label}
-                                    <b>{value}</b>
-                                </button>
-                            ))}
                         </div>
                     </div>
                 </div>
@@ -312,9 +313,28 @@ export function CastPanel({
                         })}
                     </div>
                     {!list.length ? (
-                        <div className="drama-empty">
-                            <UserRound className="size-7" />
-                            <span>{category !== undefined || filter !== "all" ? "没有符合筛选的设定" : kind === "look" ? "选择角色后可添加造型，或从已有作品关联素材" : `可新增${CAST_KIND_LABEL[kind]}，也可从已有作品关联素材`}</span>
+                        <div className="drama-empty drama-cast-empty">
+                            <span className="drama-cast-empty-icon" aria-hidden>
+                                <UserRound className="size-6" />
+                            </span>
+                            <strong>{category !== undefined || filter !== "all" ? "没有符合筛选的设定" : kind === "look" ? "当前还没有角色造型设定" : `当前还没有${CAST_KIND_LABEL[kind]}设定`}</strong>
+                            <span>
+                                {category !== undefined || filter !== "all"
+                                    ? "尝试清除创作分类或切换状态筛选"
+                                    : kind === "look"
+                                      ? "选择角色后可添加分章造型，或从已有作品关联素材"
+                                      : `可新增${CAST_KIND_LABEL[kind]}设定，也可从已有作品关联素材保持人物与场景一致`}
+                            </span>
+                            {category === undefined && filter === "all" ? (
+                                <div className="drama-empty-actions">
+                                    <Button type="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
+                                        新增设定
+                                    </Button>
+                                    <Button icon={<Link2 className="size-4" />} onClick={() => setImporting(true)}>
+                                        关联已有作品素材
+                                    </Button>
+                                </div>
+                            ) : null}
                         </div>
                     ) : null}
                 </div>
@@ -1011,6 +1031,7 @@ export const SettingsPanel = memo(function SettingsPanel({
                                             {budgetMicro ? ` / ${formatCredits(budgetMicro)}` : " · 不限预算"}
                                         </span>
                                     </div>
+                                    <ProductionCosts key={projectId} projectId={projectId} paused={production.status === "paused"} />
                                     {production.canvasSpentMicrocredits > 0 ? (
                                         <p className="drama-cfg-note">
                                             其中流水线 {formatCredits(Math.max(0, spent - production.canvasSpentMicrocredits))}，精修画布 {formatCredits(production.canvasSpentMicrocredits)}。

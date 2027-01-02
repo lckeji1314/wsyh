@@ -10,7 +10,7 @@ import { batchCellAnchor, type BatchScroll } from "@/lib/canvas/canvas-batch-ref
 import { CanvasNodeType, type CanvasConnection, type CanvasDisplayConnection, type CanvasNodeData, type Position } from "@/types/canvas";
 import { useCanvasVisualNode } from "./canvas-node-resize-motion";
 import { activeConnectionPath, canvasConnectionPath } from "@/lib/canvas/canvas-connection-path";
-import { CANVAS_SCREEN_CONTROL_SCALE, canvasScreenStrokeWidth, observeCanvasGestureActive } from "@/lib/canvas/canvas-live-viewport";
+import { CANVAS_SCREEN_CONTROL_SCALE, canvasScreenStrokeWidth, observeCanvasGestureActive, registerCanvasScreenControl } from "@/lib/canvas/canvas-live-viewport";
 import { CANVAS_CONNECTION_HIT_WIDTH, connectionHandleY, nearestPointOnCubicBezier } from "@/lib/canvas/canvas-connection-geometry";
 export { activeConnectionPath, canvasConnectionPath, connectionHandleY };
 
@@ -47,6 +47,8 @@ function useReducedConnectionMotion() {
     return reduced;
 }
 
+export const MAX_ANIMATED_CONNECTIONS = 20;
+
 export const ConnectionPath = React.memo(
     function ConnectionPath({
         connection,
@@ -59,6 +61,9 @@ export const ConnectionPath = React.memo(
         active,
         selected = false,
         visualMode = "full",
+        screenSpaceHit = false,
+        hoverPreview = false,
+        initialCut,
         hideVisual = false,
         onSelect,
         onDelete: deleteConnection,
@@ -74,7 +79,12 @@ export const ConnectionPath = React.memo(
         active: boolean;
         /** 仅真正选中（非相关高亮）时显示剪刀，剪刀跟随鼠标投影到曲线最近点。 */
         selected?: boolean;
-        visualMode?: "full" | "hover-only";
+        visualMode?: "full" | "hover-only" | "bulk";
+        /** 仅在父 SVG 自身承担缩放时使用固定屏幕命中宽度。 */
+        screenSpaceHit?: boolean;
+        /** 批量透明路径继续接收鼠标，悬停时只挂载原高亮图形。 */
+        hoverPreview?: boolean;
+        initialCut?: Position;
         hideVisual?: boolean;
         onSelect: (connectionId: string, event: ReactMouseEvent<SVGPathElement>) => void;
         onDelete?: (connectionId: string) => void;
@@ -85,11 +95,11 @@ export const ConnectionPath = React.memo(
         const from = useCanvasVisualNode(sourceFrom);
         const to = useCanvasVisualNode(sourceTo);
         const onDelete = deleteConnection && canDisconnect(connection, from, to) ? deleteConnection : undefined;
-        const [hovered, setHovered] = useState(false);
-        const [scissorsPoint, setScissorsPoint] = useState<Position | null>(null);
+        const [hovered, setHovered] = useState(hoverPreview);
+        const [scissorsPoint, setScissorsPoint] = useState<Position | null>(initialCut ?? null);
         const [scissorsExit, setScissorsExit] = useState<"hidden" | "enter" | "exit">("hidden");
         const [scissorsReleaseBlocked, setScissorsReleaseBlocked] = useState(false);
-        const [connectionHovered, setConnectionHovered] = useState(false);
+        const [connectionHovered, setConnectionHovered] = useState(hoverPreview);
         const scissorsRef = useRef<SVGGElement>(null);
         const scissorsGate = useRef(false);
         const scissorsInside = useRef(false);
@@ -185,11 +195,13 @@ export const ConnectionPath = React.memo(
         const targetCell = batchCellAnchor(to, connection.toHandleId, toBatchScroll);
         const emphasized = !hideVisual && (active || hovered || selected);
         const showVisual = !hideVisual && (visualMode === "full" || hovered || selected || (active && reduced));
-        const showEmphasis = !hideVisual && emphasized;
+        // 大选集保留静态选中描边，只有指针所在的连线运行流光动画。
+        const showEmphasis = emphasized && (visualMode !== "bulk" || hovered);
         if (!pathD) return null;
 
         return (
             <g
+                ref={screenSpaceHit && (showVisual || showEmphasis || selected) ? registerCanvasScreenControl : undefined}
                 onPointerMove={(event) => {
                     if (selected && event.pointerType !== "touch") updateScissors(event);
                 }}
@@ -211,12 +223,13 @@ export const ConnectionPath = React.memo(
                     </text>
                 ) : null}
                 <path
-                    data-connection-id={connection.id}
+                    data-connection-id={hoverPreview ? undefined : connection.id}
                     d={pathD}
                     stroke="transparent"
                     strokeWidth={2 * CANVAS_CONNECTION_HIT_WIDTH}
                     fill="none"
-                    style={{ cursor: "pointer", pointerEvents: "stroke", strokeWidth: canvasScreenStrokeWidth(2 * CANVAS_CONNECTION_HIT_WIDTH) }}
+                    vectorEffect={screenSpaceHit ? "non-scaling-stroke" : undefined}
+                    style={{ cursor: "pointer", pointerEvents: hoverPreview ? "none" : "stroke", strokeWidth: screenSpaceHit ? undefined : canvasScreenStrokeWidth(2 * CANVAS_CONNECTION_HIT_WIDTH) }}
                     onMouseEnter={() => {
                         setHovered(true);
                         setConnectionHovered(true);
@@ -311,6 +324,9 @@ export const ConnectionPath = React.memo(
         previous.onDelete === next.onDelete &&
         previous.onContextMenu === next.onContextMenu &&
         previous.visualMode === next.visualMode &&
+        previous.screenSpaceHit === next.screenSpaceHit &&
+        previous.hoverPreview === next.hoverPreview &&
+        previous.initialCut === next.initialCut &&
         previous.hideVisual === next.hideVisual &&
         previous.fromScrollTop === next.fromScrollTop &&
         previous.toScrollTop === next.toScrollTop &&

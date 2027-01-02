@@ -3,8 +3,10 @@
     grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr);
     gap: var(--space-4);
     align-items: center;
-    padding-block-end: var(--space-4);
-    border-block-end: 1px solid var(--user-border);
+    padding: var(--space-4);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-2xl, 16px);
+    background: var(--user-surface);
 }
 .ecs-sample-pair {
     display: flex;

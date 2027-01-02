@@ -16,7 +16,7 @@ func TestDramaSourceExcerptAcrossPlanningWritingAndReview(t *testing.T) {
 	settings := DramaSettings{EpisodeMode: DramaEpisodeModeAuto, Models: fakeDramaModels, MediaMode: DramaMediaManual}
 	settings.EpisodeSeconds, settings.NovelDialogueMode = 60, production.NovelDialogueAdapted
 	settings.Storyboard.SegmentMode, settings.Storyboard.SegmentSeconds = production.SegmentFixed, 5
-	summary, err := service.CreateDrama(owner, CreateDramaRequest{Name: "渡口", Settings: settings, Chapters: []DramaChapterInput{{Title: "第一章", Text: first + later}}})
+	summary, err := service.CreateDrama(owner, CreateDramaRequest{Name: "渡口", Start: true, Settings: settings, Chapters: []DramaChapterInput{{Title: "第一章", Text: first + later}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,11 @@ func TestDramaSourceExcerptAcrossPlanningWritingAndReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	warningJob := &model.DramaJob{ID: newID(), ProjectID: project.ID, Kind: model.DramaJobScript, EpisodeID: warningEpisode.ID, PayloadJSON: fmt.Sprintf(`{"revision":%d,"novelDialogueMode":"adapted"}`, refreshedWarningEpisode.Revision)}
+	_, sourceHash, err := run.episodeScriptSources(refreshedWarningEpisode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warningJob := &model.DramaJob{ID: newID(), ProjectID: project.ID, Kind: model.DramaJobScript, EpisodeID: warningEpisode.ID, PayloadJSON: fmt.Sprintf(`{"revision":%d,"novelDialogueMode":"adapted","scriptSourceHash":%q}`, refreshedWarningEpisode.Revision, sourceHash)}
 	const partial = `{"episode":{"synopsis":"乘船离开","hook":"替换钩子","cliffhanger":"谁在岸上"},"shots":[null,{"camera":5,"action":"望向岸边","dialogue":"走吧。","durationSeconds":"3.5秒","sourceQuote":"她把门关上。"}]}`
 	if err := run.applyScript(warningJob, result(partial)); err != nil {
 		t.Fatalf("missing source quote should not block script application: %v", err)
@@ -114,7 +118,17 @@ func TestDramaSourceExcerptAcrossPlanningWritingAndReview(t *testing.T) {
 	if warningItem == nil || warningItem.Severity != "warning" {
 		t.Fatalf("episode warning should be listed in inbox: %+v", warningSummary.Inbox)
 	}
-	reset, err := service.RescriptDramaEpisode(owner, project.ID, warningEpisode.ID)
+	// 已有分镜的第二集先进入对比，原有分镜及其告警在选稿前继续保留。
+	pending, err := service.RescriptDramaEpisode(owner, project.ID, warningEpisode.ID)
+	if err != nil || !pending.Episode.RewriteReviewRequired || pending.Episode.Warning != storedWarning.Warning || pending.Episode.DurationMs != storedWarning.DurationMs || len(pending.Shots) != 1 {
+		t.Fatalf("rescript should preserve the current board until a decision: %+v, %v", pending.Episode, err)
+	}
+	// 第三集没有可保留的镜头，重新改编应清除上次尝试留下的告警和时长。
+	emptyID := episodes[2].ID
+	if err := service.repo.UpdateDramaEpisodeUser(emptyID, map[string]any{"warning": storedWarning.Warning, "duration_ms": storedWarning.DurationMs}); err != nil {
+		t.Fatal(err)
+	}
+	reset, err := service.RescriptDramaEpisode(owner, project.ID, emptyID)
 	if err != nil || reset.Episode.Warning != "" || reset.Episode.DurationMs != 0 || len(reset.Shots) != 0 {
 		t.Fatalf("old script state survived rescript: %+v, %v", reset.Episode, err)
 	}
@@ -131,7 +145,7 @@ func TestDramaSourceExcerptAcrossPlanningWritingAndReview(t *testing.T) {
 		t.Fatalf("episode source review = %+v, chapter refs = %+v, %v", detail.DialogueCheck, detail.Chapters, err)
 	}
 	changed := "原文替换。" + later
-	if _, err := service.UpdateDramaChapter(owner, project.ID, chapterID, UpdateDramaChapterRequest{Text: &changed}); err != nil {
+	if _, err := service.UpdateDramaChapter(owner, project.ID, chapterID, UpdateDramaChapterRequest{ExpectedUpdatedAt: testDramaChapterStamp(t, service, project.ID, chapterID), Text: &changed}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := run.loadEpisodeSources(episode); err == nil {

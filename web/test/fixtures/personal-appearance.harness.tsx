@@ -1,17 +1,10 @@
-import { SUPPORTED_LOCALES } from "../../src/i18n/locales";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { createJSONStorage } from "zustand/middleware";
-import { DEFAULT_CANVAS_APPEARANCE } from "../../src/lib/canvas/agent-appearance";
-import { DEFAULT_CLASSIC_SKIN } from "../../src/lib/skin-themes";
+import { DEFAULT_CANVAS_APPEARANCE, normalizeCanvasAppearance } from "../../src/lib/canvas/agent-appearance";
 import { useAppearanceStore } from "../../src/stores/use-appearance-store";
 import { useUserStore } from "../../src/stores/use-user-store";
-import { personalAppearanceMessages } from "../../src/i18n/personal-appearance-messages";
-import { longyingInkTheme } from "../../src/themes/longying-ink";
-import { useThemePack } from "../../src/themes/use-theme-pack";
-import { registerThemePack } from "../../src/themes/registry";
 
 const dom = new Window({ url: "https://canvas.example/settings" });
 const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -19,34 +12,20 @@ for (const [key, value] of Object.entries({ window: dom, document: dom.document,
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 }
-const { useAppearancePreferencesStore, useEffectiveCanvasAppearance, usePersonalAppearancePreferences } = await import("../../src/stores/use-appearance-preferences-store");
+const { useEffectiveCanvasAppearance } = await import("../../src/stores/use-appearance-preferences-store");
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const { MemoryRouter } = await import("react-router");
 const { BannerAnnouncementsSlider } = await import("../../src/components/layout/banner-announcements-slider");
 const { apiClient } = await import("../../src/services/api/request");
-useAppearancePreferencesStore.persist.setOptions({ storage: createJSONStorage(() => dom.localStorage) });
 const initialAppearance = useAppearanceStore.getState().appearance;
 const initialUser = useUserStore.getState().user;
 let root: Root | undefined;
 let container: HTMLDivElement;
 
 function Preview() {
-    const skin = useAppearanceStore((state) => state.appearance.activeSkin);
-    const themePack = useThemePack();
+    const brand = useAppearanceStore((state) => state.appearance.brandName);
     const canvas = useEffectiveCanvasAppearance();
-    const preferences = usePersonalAppearancePreferences();
-    return (
-        <output
-            data-skin={skin.id}
-            data-pack={themePack?.id ?? ""}
-            data-avatar={preferences.avatar}
-            data-type={canvas.avatarType}
-            data-bundle={canvas.avatarBundleResourceId}
-            data-name={canvas.agentName}
-            data-scope={canvas.avatarAssetScope ?? "public"}
-            data-entry={canvas.live2dEntry}
-        />
-    );
+    return <output data-brand={brand} data-type={canvas.avatarType} data-bundle={canvas.avatarBundleResourceId} data-name={canvas.agentName} data-entry={canvas.live2dEntry} />;
 }
 
 async function render() {
@@ -72,7 +51,6 @@ afterEach(async () => {
         });
     root = undefined;
     container?.remove();
-    useAppearancePreferencesStore.setState({ byUser: {} });
     useUserStore.setState({ user: initialUser });
     useAppearanceStore.setState({ appearance: initialAppearance });
     dom.localStorage.clear();
@@ -86,128 +64,38 @@ afterAll(() => {
     }
 });
 
-test("account avatar preferences never override the active site theme", async () => {
-    const siteSkin = longyingInkTheme.skin;
+test("accounts follow the site brand and assistant when the administrator changes the appearance", async () => {
     const siteCanvas = { ...DEFAULT_CANVAS_APPEARANCE, agentName: "测试助手", avatarBundleResourceId: "site-bundle" };
-    const site = { ...initialAppearance, activeSkin: siteSkin, canvas: siteCanvas };
+    const site = { ...initialAppearance, brandName: "测试影棚", canvas: siteCanvas };
     useAppearanceStore.setState({ appearance: site });
     await account("creator-a");
     const output = await render();
-    expect(output.dataset.skin).toBe(siteSkin.id);
-    expect(output.dataset.pack).toBe(longyingInkTheme.id);
-    expect(output.dataset.bundle).toBe("site-bundle");
-    await act(async () => {
-        useAppearancePreferencesStore.getState().update("creator-a", { avatar: "classic" });
-    });
-    expect(output.dataset.skin).toBe(siteSkin.id);
-    expect(output.dataset.pack).toBe(longyingInkTheme.id);
+    expect(output.dataset.brand).toBe(site.brandName);
     expect(output.dataset.type).toBe("bundle");
-    expect(output.dataset.bundle).toBe("");
-    expect(output.dataset.name).toBe("测试助手");
-    expect(useAppearanceStore.getState().appearance).toBe(site);
-    await account("creator-b");
-    expect(output.dataset.skin).toBe(siteSkin.id);
     expect(output.dataset.bundle).toBe("site-bundle");
-    await act(async () => {
-        useAppearancePreferencesStore.getState().update("creator-b", { avatar: "orb" });
-    });
-    expect(output.dataset.type).toBe("orb");
-    const updatedSite = { ...site, activeSkin: DEFAULT_CLASSIC_SKIN };
+    expect(output.dataset.name).toBe("测试助手");
+
+    await account("creator-b");
+    expect(output.dataset.brand).toBe(site.brandName);
+    expect(output.dataset.bundle).toBe("site-bundle");
+
+    const updatedSite = { ...site, brandName: "新影棚", canvas: { ...siteCanvas, agentName: "更新后的助手", avatarBundleResourceId: "new-bundle" } };
     await act(async () => {
         useAppearanceStore.setState({ appearance: updatedSite });
     });
-    expect(output.dataset.skin).toBe(DEFAULT_CLASSIC_SKIN.id);
-    expect(output.dataset.pack).toBe("");
-    await account("creator-a");
-    expect(output.dataset.type).toBe("bundle");
-    expect(output.dataset.skin).toBe(DEFAULT_CLASSIC_SKIN.id);
-    expect(output.dataset.pack).toBe("");
+    expect(output.dataset.brand).toBe(updatedSite.brandName);
+    expect(output.dataset.name).toBe("更新后的助手");
+    expect(output.dataset.bundle).toBe("new-bundle");
     await account(null);
-    expect(output.dataset.bundle).toBe("site-bundle");
-    expect(output.dataset.skin).toBe(DEFAULT_CLASSIC_SKIN.id);
+    expect(output.dataset.brand).toBe(updatedSite.brandName);
+    expect(output.dataset.bundle).toBe("new-bundle");
     expect(useAppearanceStore.getState().appearance).toBe(updatedSite);
-
-    const pendingSkin = { ...siteSkin, id: "site-lazy-theme" };
-    await act(async () => useAppearanceStore.setState({ appearance: { ...site, activeSkin: pendingSkin } }));
-    expect(output.dataset.pack).toBe("");
-    await act(async () => registerThemePack({ ...longyingInkTheme, id: pendingSkin.id, skin: pendingSkin }));
-    expect(output.dataset.pack).toBe(pendingSkin.id);
-    await act(async () => useAppearanceStore.setState({ appearance: updatedSite }));
-    await act(async () => registerThemePack({ ...longyingInkTheme, id: "inactive-theme" }));
-    expect(output.dataset.pack).toBe("");
 });
 
-test("avatar preferences survive reload without restoring a personal theme", async () => {
-    const site = { ...initialAppearance, activeSkin: { ...DEFAULT_CLASSIC_SKIN, id: "site-custom" } };
-    useAppearanceStore.setState({ appearance: site });
-    await account("creator-a");
-    useAppearancePreferencesStore.getState().update("creator-a", { avatar: "orb" });
-    const serialized = dom.localStorage.getItem("canvas:personal-appearance");
-    expect(serialized).toContain("creator-a");
-    expect(serialized).not.toContain("skinId");
-    const saved = JSON.parse(serialized!);
-    saved.state.byUser["creator-a"].skinId = "longying-ink";
-    useAppearancePreferencesStore.setState({ byUser: {} });
-    dom.localStorage.setItem("canvas:personal-appearance", JSON.stringify(saved));
-    await useAppearancePreferencesStore.persist.rehydrate();
-    const output = await render();
-    expect(output.dataset.avatar).toBe("orb");
-    expect(output.dataset.skin).toBe("site-custom");
-    expect(output.dataset.pack).toBe("");
-    expect(useAppearancePreferencesStore.getState().byUser["creator-a"]).not.toHaveProperty("skinId");
-    expect(() => useAppearancePreferencesStore.getState().update("", { avatar: "orb" })).toThrow();
-    await act(async () => {
-        useAppearancePreferencesStore.getState().update("creator-a", { avatar: "site" });
-    });
-    expect(output.dataset.skin).toBe("site-custom");
-    expect(output.dataset.avatar).toBe("site");
-    expect(useAppearanceStore.getState().appearance).toBe(site);
-});
-
-test("all supported interface languages include the personal appearance controls", () => {
-    expect(Object.keys(personalAppearanceMessages)).toHaveLength(SUPPORTED_LOCALES.length);
-    for (const messages of Object.values(personalAppearanceMessages)) {
-        expect(Object.keys(messages).sort()).toEqual(Object.keys(personalAppearanceMessages["zh-CN"]).sort());
-        expect(Object.values(messages).every((message) => message.trim().length > 0)).toBe(true);
-    }
-});
-
-test("custom uploads keep private URLs, state mapping and account isolation after reload", async () => {
-    await account("creator-a");
-    const output = await render();
-    await act(async () => {
-        useAppearancePreferencesStore.getState().update("creator-a", { avatar: "custom", customAvatar: { type: "bundle", resourceId: "private-bundle", clipStates: { idle: "idle", running: "work" } } });
-    });
-    expect(output.dataset.scope).toBe("personal");
-    expect(output.dataset.bundle).toBe("private-bundle");
-    const serialized = dom.localStorage.getItem("canvas:personal-appearance")!;
-    await act(async () => {
-        useAppearancePreferencesStore.setState({ byUser: {} });
-        dom.localStorage.setItem("canvas:personal-appearance", serialized);
-        await useAppearancePreferencesStore.persist.rehydrate();
-    });
-    expect(output.dataset.bundle).toBe("private-bundle");
-    expect(useAppearancePreferencesStore.getState().byUser["creator-a"].customAvatar?.clipStates?.running).toBe("work");
-    await account("creator-b");
-    expect(output.dataset.scope).toBe("public");
-    expect(output.dataset.bundle).not.toBe("private-bundle");
-    await account("creator-a");
-    await act(async () => {
-        useAppearancePreferencesStore.getState().update("creator-a", { avatar: "custom", customAvatar: { type: "live2d", resourceId: "private-model", entry: "model/avatar.model3.json" } });
-    });
-    expect(output.dataset.type).toBe("live2d");
-    expect(output.dataset.entry).toBe("model/avatar.model3.json");
-    expect(output.dataset.scope).toBe("personal");
-    await account(null);
-    expect(output.dataset.scope).toBe("public");
-});
-
-test("custom avatar preferences reject unowned URL inputs, missing uploads and invalid clip names", () => {
-    const update = useAppearancePreferencesStore.getState().update;
-    expect(() => update("creator-a", { avatar: "custom" })).toThrow();
-    expect(() => update("creator-a", { customAvatar: { type: "live2d", resourceId: "model", entry: "../avatar.model3.json" } })).toThrow();
-    expect(() => update("creator-a", { customAvatar: { type: "bundle", resourceId: "https://other.example/avatar" } })).toThrow();
-    expect(() => update("creator-a", { customAvatar: { type: "bundle", resourceId: "private-bundle", clipStates: { idle: "../video" } } })).toThrow();
+test("legacy orb or incomplete live2d settings normalize cleanly to character roles", async () => {
+    expect(normalizeCanvasAppearance({ avatarType: "orb" }).avatarType).toBe("bundle");
+    expect(normalizeCanvasAppearance({ avatarType: "live2d", live2dResourceId: "", live2dEntry: "" }).avatarType).toBe("bundle");
+    expect(normalizeCanvasAppearance({ avatarType: "live2d", live2dResourceId: "res-1", live2dEntry: "char.model3.json" }).avatarType).toBe("live2d");
 });
 
 test("announcement rotation pauses for reading and preserves the selected notice when the feed changes", async () => {

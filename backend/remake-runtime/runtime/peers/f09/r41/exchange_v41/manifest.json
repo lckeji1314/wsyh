@@ -1,0 +1,83 @@
+{
+ "api": {
+  "09": {
+   "conditions": "bind approved version, selected output and source. No automatic approval.",
+   "entry": "product41.inspect_product(frame_bgr, references, *, alternatives=None, roi_xywh=None, empty_background=None, support_mask=None)",
+   "exchange": "handoff09.frame_packet -> handoff09.consume(source,packet,proof,expected_snapshot)",
+   "input": "authorised BGR view maps, independent same-pose empty plate, half-open display ROI",
+   "output": "f09.product.v4, f09.pack_geometry.v4.3, review_points",
+   "source": "product41.py"
+  },
+  "11": {
+   "conditions": "global frame, original PTS, exact samples only. Pixel verification does not imply observed pose.",
+   "entry": "motion41.compile_scene(result,refs,receipt,motion,transitions,entries,*,pixels,assets,background=None,hidden=())",
+   "exchange": "motion41.edit(scene,slot,axis,frame,value)",
+   "input": "1..8 bound display slots, <=2048 frames, <=640x480 pixels by area, same-source BGR + C05",
+   "output": "f11.composite.v41, motion41.Player(scene,assets,background).at(source_frame,pts)",
+   "source": "motion41.py"
+  }
+ },
+ "artifacts": [],
+ "base_sources": {
+  "f09_bridge/__init__.py": "908727f8d9ab52600a9764527b9b373bade63aa3780e79ffca1b4fa028f53c3b",
+  "f09_bridge/exchange.py": "7c9f16764050a2af7f0115569cd59bdbcceb29d586b9c4d7cdc89a3f772eae74",
+  "f09_bridge/visibility.py": "d9d09a81111f195231d093fb2e83383999218d847d2584a2d68525bacd2fa279",
+  "f09_product/__init__.py": "7c964e32a9e785296d59eb0655f3019e9a6d5205c9666a3ac9c111bb9330593c",
+  "f09_product/appearance.py": "ee9ac8a27eab7cc7bef6cdee5d5c20d3c500f07970e7c1462a894f306bf4ca19",
+  "f09_product/bundle.py": "43e3aeb25ddade76df617f845e31659b4be2dfc786ba234f4ccc70cca18a4bd0",
+  "f09_product/contracts.py": "129ea22c73530b4f82dd037c55d5eefec2aaf7c4d44515c65c553297e0534973",
+  "f10_layout/__init__.py": "f9d7083be64d28306d052105003a0cf5545d75e8acb60b47dca53faac36ebee1",
+  "f10_layout/pages.py": "5b7a665fc852b9af3c42bd24f192029699070bd3f58f3e821462b64f29447261",
+  "f10_layout/regions.py": "3c93dc6f4e1ef7ef910513b257a6d087910a3f339f013ba2449fcd2277914335",
+  "f11_motion/__init__.py": "28a42bbfbe92a18d177ed15819357bc88dcc48b21ad945591d0f407a7976b47c",
+  "f11_motion/program.py": "d3fc5e63dce39ef7e08d0e6337d7ef4dd2de0b5f28a13e02965361a7737586aa",
+  "licenses/LICENSE-open-design": "9d95806a26532623360eb84bb17d298f394b55ef73fb4c0796d99b4319b2b0da",
+  "licenses/open-design.NOTICE.md": "b9114162590ee1c1cddbd6f6e575730eae8ee3e1a0f3c098d003d5114771eef7",
+  "licenses/openmotion.LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+  "licenses/photo.LICENSE": "569506e4b2d4f8707fbf81e982e75d06e4b5bd0efcad9603512799f4c59cf533",
+  "licenses/photo.json": "f9ac2d5d50c8d9a9570a24b16733b330669366ad435700bf30ed1e6b1a790ee1",
+  "licenses/rea.LICENSE": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458",
+  "licenses/rea.NOTICE": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b",
+  "licenses/rea.json": "137600fda46a192ca545f171985bd228127afd056efb4d5e7e032cdf6c698edd",
+  "licenses/round3.json": "6337bf4798e34b523806972cf872978ccf02e4e10e099b0530d0fe1da6968cb6",
+  "licenses/ui-animation.LICENSE": "81ac64b19ea7ae7f9a8d197705df58f48ffca02c74fca13e565dedf4f7595b46",
+  "licenses/ui-animation.SOURCES.md": "d23005a7bd84a1386f68acc6941d0daa5ee786be823bb348e4c110e5c522da95",
+  "r4/__init__.py": "20608a45068bd22c0dad6e39885b51b5a552a4afc784a8ff6e326d94add32394",
+  "r4/composite.py": "0c4362cee39aadd86d899e564a66f202a6e461205630e38cbc086abd14263fb4",
+  "r4/deps.py": "41ced6580f6f5e84a4e9656fbb17f675bae61ee7903c38fc4cc5509b220d997e",
+  "r4/link.py": "cabc8d6bbb380681f202d91e3a6f757e291ea6a64f79aed9b6fa07af3239886a",
+  "r4/ocr.py": "19753c78435e7200d44dc63ce40c1a3c894ab82bbde032ab8693fe4e99ef9a92",
+  "r4/product.py": "31ed1712784602fdc0bf5c41d0f4b367ca57c9ebc345063d7df0dcfa12006244",
+  "run.py": "06efb3c9c57347522aedee6b99a5c6af9e3a5532c408737eca1e68f7c962fd38",
+  "vendor10/__init__.py": "b7d6f20100f532ddd10fef62fa138c127f3e15ec88d92643c6d97357030b74c2",
+  "vendor10/photo.py": "51758283b42efcd1b75720dffb35ad76fc2ead22b0b3b85c11decc42cbb6f383",
+  "vendor10/rea.py": "6c5d9ecf52489c9b2765f77505adb573e5d70f261007a0b5e7e6e3b65a21f4a8",
+  "vendor11/openmotion.py": "ae29e448dad6524680ff4e3eeceb29a1ae8b399e8db06b9644aade7d952d8815"
+ },
+ "branch": "F",
+ "derived_from": {
+  "base_sources_sha256": "f1a877710fe7e0e8634fbb49b01f20f9c26136c22e38a57e89f9fc0a9c9a6d0b",
+  "exchange_v41_sha256": "443fc4ead51bd4b42fce4e46e6b07b65c581a80bbac4cce275fd32fed38a6f2f",
+  "original_modules": [
+   "09",
+   "10",
+   "11"
+  ]
+ },
+ "limitations": [
+  "Runtime files only. Validate local receipts before use.",
+  "No OCR, dictionaries, learned models or weight-loading entry points."
+ ],
+ "modules": [
+  "09",
+  "11"
+ ],
+ "schema_version": "wsyh.exchange.v41",
+ "sources": {
+  "handoff09.py": "71ad4bf8ca9a16d59ab77dada8d30dbf3ddb13bc2480579443eeb65a3de87882",
+  "motion41.py": "5f3b76626b3bbc5e544453fb98b8251287ce72da1a06b80a15b120b10de5b7f3",
+  "product41.py": "f3192914a1ff6e57685285573e0389fa1d8d69384d5b933dc670506f347d20fe"
+ },
+ "status": "ready",
+ "tests": []
+}

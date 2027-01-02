@@ -11,25 +11,38 @@ import (
 	"yingce/backend/internal/model"
 )
 
+// EcommerceVideoBinding identifies the saved product selection at submission.
+// Unlike an image slot, it does not require a particular first-frame attachment.
+type EcommerceVideoBinding struct {
+	RoundID         string `json:"roundId"`
+	SkuID           string `json:"skuId"`
+	ProjectRevision int64  `json:"projectRevision"`
+}
+
 type TaskInput struct {
-	EcommerceProjectID    string          `json:"ecommerceProjectId,omitempty"`
-	EcommerceSampleTaskID string          `json:"ecommerceSampleTaskId,omitempty"`
-	Kind                  string          `json:"kind"`
-	ToolID                string          `json:"toolId"`
-	PresetID              string          `json:"presetId,omitempty"`
-	ToolVersion           int             `json:"toolVersion,omitempty"`
-	PresetVersion         int             `json:"presetVersion,omitempty"`
-	TemplateMode          string          `json:"templateMode,omitempty"`
-	TemplateValues        map[string]any  `json:"templateValues,omitempty"`
-	Workbench             *TaskWorkbench  `json:"workbench,omitempty"`
-	Prompt                string          `json:"prompt"`
-	Model                 string          `json:"model,omitempty"`
-	LogicalModelID        string          `json:"logicalModelId,omitempty"`
-	ChannelID             string          `json:"channelId,omitempty"`
-	ModelChoice           *ModelChoice    `json:"modelChoice,omitempty"`
-	Parameters            map[string]any  `json:"parameters,omitempty"`
-	References            []TaskReference `json:"references,omitempty"`
-	Batch                 *TaskBatch      `json:"batch,omitempty"`
+	EcommerceVideoBinding   *EcommerceVideoBinding `json:"ecommerceVideoBinding,omitempty"`
+	EcommerceProjectID      string                 `json:"ecommerceProjectId,omitempty"`
+	EcommerceRoundID        string                 `json:"ecommerceRoundId,omitempty"`
+	EcommerceImageID        string                 `json:"ecommerceImageId,omitempty"`
+	EcommerceSourceTaskID   string                 `json:"ecommerceSourceTaskId,omitempty"`
+	EcommerceSampleTextOnly bool                   `json:"ecommerceSampleTextOnly,omitempty"`
+	EcommerceSampleTaskID   string                 `json:"ecommerceSampleTaskId,omitempty"`
+	Kind                    string                 `json:"kind"`
+	ToolID                  string                 `json:"toolId"`
+	PresetID                string                 `json:"presetId,omitempty"`
+	ToolVersion             int                    `json:"toolVersion,omitempty"`
+	PresetVersion           int                    `json:"presetVersion,omitempty"`
+	TemplateMode            string                 `json:"templateMode,omitempty"`
+	TemplateValues          map[string]any         `json:"templateValues,omitempty"`
+	Workbench               *TaskWorkbench         `json:"workbench,omitempty"`
+	Prompt                  string                 `json:"prompt"`
+	Model                   string                 `json:"model,omitempty"`
+	LogicalModelID          string                 `json:"logicalModelId,omitempty"`
+	ChannelID               string                 `json:"channelId,omitempty"`
+	ModelChoice             *ModelChoice           `json:"modelChoice,omitempty"`
+	Parameters              map[string]any         `json:"parameters,omitempty"`
+	References              []TaskReference        `json:"references,omitempty"`
+	Batch                   *TaskBatch             `json:"batch,omitempty"`
 }
 
 // TaskBatch 关联同一次提交拆出的多个任务（例如一次生成 3 条视频），

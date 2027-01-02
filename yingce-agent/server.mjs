@@ -1,10 +1,9 @@
-import { spawn } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RunDirectories } from "./run-directories.mjs";
 import { AdmissionError, SessionAdmission } from "./session-admission.mjs";
+import { WarmProcesses } from "./warm-processes.mjs";
 
 function positiveInt(raw, fallback, max) {
   const parsed = Number(raw);
@@ -47,7 +46,7 @@ function readBody(request, limit, timeout, signal) {
 function sendError(response, error) {
   if (response.destroyed || response.writableEnded) return;
   if (response.headersSent) {
-    response.end(`${JSON.stringify({ event: "runtime_error", message: error.message })}\n`);
+    response.end(`${JSON.stringify({ event: "runtime_error", message: error.message, reason: error.reason })}\n`);
     return;
   }
   response.writeHead(error.status || 500, {
@@ -55,7 +54,22 @@ function sendError(response, error) {
     connection: "close",
     ...(error.status === 429 || error.status === 503 ? { "retry-after": "5" } : {}),
   });
-  response.end(JSON.stringify({ error: error.message }));
+  response.end(JSON.stringify({ error: error.message, ...(error instanceof AdmissionError && error.reason ? { reason: error.reason } : {}) }));
+}
+
+// Only the authenticated backend supplies admission hints. Do not read
+// queued request bodies or store any account, prompt or token in the queue.
+function admissionHints(headers) {
+  const principal = headers["x-yingce-agent-principal"] ?? "";
+  const recovery = headers["x-yingce-agent-recovery"];
+  const raw = headers["x-yingce-agent-queue-deadline"];
+  const deadline = raw === undefined ? undefined : Number(raw);
+  if ((principal && !/^[a-f0-9]{64}$/.test(principal)) ||
+      (recovery !== undefined && recovery !== "0" && recovery !== "1") ||
+      (raw !== undefined && (!/^\d+$/.test(raw) || !Number.isSafeInteger(deadline)))) {
+    throw new AdmissionError(400, "Invalid Agent admission metadata", "invalid_admission");
+  }
+  return { principal, deadline, recovery: recovery === "1" };
 }
 
 export async function createAgentServer(options = {}) {
@@ -78,88 +92,18 @@ export async function createAgentServer(options = {}) {
   });
   const requests = new Set();
   const cleanups = new Set();
+  const pool = await new WarmProcesses(options, directories, gate, runtimePath, memoryMB, killGrace).initialize();
   const authorized = request => {
     const actual = Buffer.from(request.headers.authorization || "");
     const expected = Buffer.from(`Bearer ${serviceToken}`);
     return actual.length === expected.length && timingSafeEqual(actual, expected);
   };
 
-  async function execute(body, response, signal) {
-    const directory = await directories.create();
-    let child;
-    let killTimer;
-    let exited;
-    try {
-      if (signal.aborted) throw new AdmissionError(499, "Agent request cancelled");
-      child = spawn(process.execPath, [`--max-old-space-size=${memoryMB}`, runtimePath], {
-        cwd: dirname(runtimePath),
-        env: {
-          PATH: process.env.PATH || "", NODE_ENV: "production", PI_OFFLINE: "1",
-          YINGCE_AGENT_RUN_DIR: directory.path,
-          HOME: directory.path, TMPDIR: directory.path,
-        },
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      const stop = () => {
-        // A disconnected slow client must not leave stdout paused and delay close/cleanup.
-        child.stdout.unpipe(response);
-        child.stdout.resume();
-        if (child.exitCode !== null || child.signalCode !== null) return;
-        child.kill("SIGTERM");
-        killTimer ||= setTimeout(() => child.kill("SIGKILL"), killGrace);
-        killTimer.unref();
-      };
-      signal.addEventListener("abort", stop, { once: true });
-      let childError;
-      let sawRuntimeError = false;
-      let outputTail = "";
-      child.on("error", error => { childError = error; });
-      child.stdin.on("error", error => { childError ||= error; stop(); });
-      exited = new Promise(resolve => child.once("close", (code, exitSignal) => resolve({ code, exitSignal })));
-      try {
-        if (child.pid) await directory.childStarted(child.pid);
-        if (signal.aborted) stop();
-        if (!response.destroyed) {
-          response.writeHead(200, { "content-type": "application/x-ndjson" });
-          response.flushHeaders();
-        }
-        child.stdout.on("data", chunk => {
-          const text = outputTail + chunk.toString("utf8");
-          sawRuntimeError ||= text.includes('"runtime_error"') || text.includes('"bridge_error"');
-          outputTail = text.slice(-32);
-        });
-        // pipe pauses the child when the HTTP client is slow; stderr also respects backpressure.
-        child.stdout.pipe(response, { end: false });
-        child.stderr.pipe(process.stderr, { end: false });
-        child.stdin.end(body);
-        const result = await exited;
-        if (childError) throw childError;
-        if (result.code !== 0 && !signal.aborted && !sawRuntimeError) throw new Error(`Agent runtime exited ${result.exitSignal || `with code ${result.code}`}`);
-        if (!response.destroyed) response.end();
-      } finally {
-        signal.removeEventListener("abort", stop);
-      }
-    } finally {
-      if (child && child.exitCode === null && child.signalCode === null) {
-        child.stdout.unpipe(response);
-        child.stdout.resume();
-        child.stderr.resume();
-        child.kill("SIGKILL");
-        await exited;
-      }
-      clearTimeout(killTimer);
-      child?.stdin.destroy();
-      child?.stdout.destroy();
-      child?.stderr.destroy();
-      await directory.cleanup();
-    }
-  }
-
   const server = createServer(async (request, response) => {
     request.pause();
     if (request.method === "GET" && request.url === "/healthz") {
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ ok: !gate.closed, active: gate.active, limit: gate.limit, sessionCap, queued: gate.waiters.length, queueLimit: gate.maxQueue }));
+      response.end(JSON.stringify({ ok: !gate.closed, active: gate.active, limit: gate.limit, sessionCap, queued: gate.waiters.length, queueLimit: gate.maxQueue, ...pool.inspect() }));
       return;
     }
     if (!authorized(request)) {
@@ -182,16 +126,41 @@ export async function createAgentServer(options = {}) {
         response.end(JSON.stringify({ ok: true, active: gate.active, requestedLimit: next, limit: gate.limit, sessionCap, queued: gate.waiters.length }));
         return;
       }
+      if (request.method === "POST" && request.url === "/v1/session-slot") {
+        if (request.headers["transfer-encoding"] || Number(request.headers["content-length"] ?? 0) !== 0) {
+          throw new AdmissionError(400, "Session slots accept no request body");
+        }
+        release = gate.tryReserve();
+        if (!release) throw new AdmissionError(429, "Agent sessions are busy", "queue_full");
+        pool.reconcile();
+        // A lease lives only while the authenticated caller keeps this stream
+        // open. Request cancellation, socket loss and shutdown all release it.
+        request.resume();
+        response.writeHead(200, {
+          "content-type": "application/octet-stream",
+          "cache-control": "no-store",
+          "x-yingce-session-slot": "1",
+          connection: "close",
+        });
+        response.flushHeaders();
+        if (!controller.signal.aborted) {
+          await new Promise(resolve => controller.signal.addEventListener("abort", resolve, { once: true }));
+        }
+        return;
+      }
       if (request.method !== "POST" || request.url !== "/v1/runs") throw new AdmissionError(404, "not found");
       // A queued request holds only the bounded HTTP stream, never a 32 MiB body.
-      release = await gate.acquire(controller.signal);
+      const start = performance.now();
+      release = await gate.acquire(controller.signal, admissionHints(request.headers));
+      response.setHeader("X-Yingce-Agent-Queue-Ms", (performance.now() - start).toFixed(3));
       const body = await readBody(request, 32 * 1024 * 1024, bodyTimeout, controller.signal);
       JSON.parse(body.toString("utf8"));
-      const execution = execute(body, response, controller.signal);
+      const execution = pool.execute(body, response, controller.signal);
       cleanups.add(execution);
       try { await execution; } finally { cleanups.delete(execution); }
     } catch (error) {
-      sendError(response, error instanceof SyntaxError ? new AdmissionError(400, "invalid JSON request") : error);
+      sendError(response, error instanceof SyntaxError ? new AdmissionError(400, "invalid JSON request") :
+        error instanceof AdmissionError ? error : new AdmissionError(500, "Agent execution failed"));
       if (!(error instanceof AdmissionError) && !(error instanceof SyntaxError) && !controller.signal.aborted) console.error("Agent request failed", error);
     } finally {
       release?.();
@@ -213,9 +182,10 @@ export async function createAgentServer(options = {}) {
     for (const controller of requests) controller.abort();
     server.closeAllConnections();
     await Promise.allSettled([...cleanups]);
+    await pool.close();
     await new Promise(resolve => server.close(resolve));
   })();
-  return { server, close, gate, directories };
+  return { server, close, gate, directories, pool };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

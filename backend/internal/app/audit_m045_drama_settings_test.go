@@ -39,7 +39,7 @@ func TestDramaCorruptSettingsDoNotEnableAutoMedia(t *testing.T) {
 	if len(summary.Episodes) == 0 || fake.byKind["video"] != 0 {
 		t.Fatalf("manual media must hold before release: %+v %v", summary.Episodes, fake.byKind)
 	}
-	if _, err := svc.ApproveDramaEpisode("usr-drama", project, summary.Episodes[0].ID, ApproveDramaEpisodeRequest{}); err != nil {
+	if _, err := svc.ApproveDramaEpisode("usr-drama", project, summary.Episodes[0].ID, testDramaReviewInput(t, svc, "usr-drama", project, summary.Episodes[0].ID)); err != nil {
 		t.Fatal(err)
 	}
 	runDramaTicks(t, svc, project, 20)

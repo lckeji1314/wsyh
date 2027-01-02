@@ -47,7 +47,6 @@ mock.module("antd", () => ({ ...antd, App: { ...antd.App, useApp: () => ({ messa
 mock.module("@/lib/user-session", () => ({ applyUserSession: async () => {} }));
 
 const { AuthScene } = await import("../../src/pages/auth/auth-scene");
-const { AuthRoutePanel } = await import("../../src/pages/auth/auth-route-panel");
 const { AuthDialogHost } = await import("../../src/components/auth/auth-dialog-host");
 const { referralLink } = await import("../../src/services/api/referral");
 const { ApiError, http } = await import("../../src/services/api/request");
@@ -76,7 +75,6 @@ const baseSettings: AuthSettings = {
     emailVerificationRequired: false,
     smsBindingAvailable: false,
     emailBindingAvailable: false,
-    loginMode: "page",
     captcha: { provider: "none" },
     smsLogin: true,
     emailLogin: true,
@@ -101,13 +99,13 @@ beforeEach(async () => {
     notifications.length = 0;
     window.sessionStorage.clear();
     useAuthSettingsStore.setState({ settings: null, status: "idle", loadedAt: 0 });
-    useAuthDialogStore.setState({ open: false, view: "login", next: null });
+    useAuthDialogStore.setState({ open: false, view: "login", next: null, callback: null });
     useUserStore.setState({ user: null, hydrated: true } as Partial<ReturnType<typeof useUserStore.getState>>);
     invalidateAuthSessionCache();
     post = spyOn(http, "post").mockImplementation(async (path, body) => {
         writes.push({ path: String(path), body: (body || {}) as Record<string, unknown> });
         if (path === "/auth/login") {
-            throw new ApiError("尚未注册", { status: 404, reason: "account_not_registered", details: { accountKind: "username" } });
+            throw new ApiError("账号或密码不正确", { status: 401 });
         }
         if (path === "/auth/register") {
             return { user };
@@ -150,141 +148,119 @@ async function submitForm() {
     await act(async () => document.querySelector("form")!.dispatchEvent(new dom.Event("submit", { bubbles: true, cancelable: true })));
 }
 
-test("page 模式：通过 referralLink 生成的 /register?ref= 预填推广码，登录不显示也不发送", async () => {
+async function openEntry(url: URL, settings: AuthSettings = baseSettings) {
+    useAuthSettingsStore.setState({ settings, status: "ready", loadedAt: Date.now() });
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+
+    await act(async () => {
+        root!.render(
+            <MotionConfig reducedMotion="always">
+                <antd.ConfigProvider theme={{ token: { motion: false } }}>
+                    <MemoryRouter initialEntries={[url.pathname + url.search]}>
+                        <LocationProbe />
+                        <Routes>
+                            <Route path="/register" element={<AuthScene />} />
+                            <Route path="/login" element={<AuthScene />} />
+                            <Route path="/" element={<div data-home>home</div>} />
+                            <Route path="/projects" element={<div data-projects>projects</div>} />
+                        </Routes>
+                        <AuthDialogHost />
+                    </MemoryRouter>
+                </antd.ConfigProvider>
+            </MotionConfig>,
+        );
+    });
+    // 首次打开时等待 AuthDialog 懒加载。
+    for (let i = 0; i < 50 && !document.querySelector('[role="dialog"]'); i++) {
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+    }
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+    expect(document.querySelector("[data-location]")?.textContent).toBe("/");
+}
+
+async function switchForm(label: string) {
+    const button = Array.from(document.querySelectorAll("button")).find((element) => element.textContent?.trim() === label);
+    expect(button, `Missing button: ${label}`).toBeTruthy();
+    await act(async () => button!.click());
+}
+
+async function agree() {
+    const checkbox = document.querySelector<HTMLInputElement>('.auth-agreement-row input[type="checkbox"]')!;
+    expect(checkbox.checked).toBe(false);
+    await act(async () => checkbox.click());
+}
+
+async function submitRegistration() {
+    await input("用户名", "new-user");
+    await input("密码", "local-test-only-password");
+    await input("确认密码", "local-test-only-password");
+    await agree();
+    await submitForm();
+}
+
+test("推广链接直接打开注册弹窗，清空推广码后再次渲染和提交都不恢复旧值", async () => {
     const url = new URL(referralLink("ab23cd45", "http://localhost"));
     expect(url.pathname).toBe("/register");
     expect(url.searchParams.get("ref")).toBe("ab23cd45");
+    await openEntry(url);
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="推广码（选填）"]')!.value).toBe("AB23CD45");
+    expect(document.querySelector('input[autocomplete="current-password"]')).toBeNull();
 
-    useAuthSettingsStore.setState({ settings: { ...baseSettings, loginMode: "page" }, status: "ready", loadedAt: Date.now() });
-    const host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
-
-    await act(async () => {
-        root!.render(
-            <MotionConfig reducedMotion="always">
-                <antd.ConfigProvider theme={{ token: { motion: false } }}>
-                    <MemoryRouter initialEntries={[url.pathname + url.search]}>
-                        <LocationProbe />
-                        <Routes>
-                            <Route element={<AuthScene />}>
-                                <Route path="/register" element={<AuthRoutePanel view="register" />} />
-                                <Route path="/login" element={<AuthRoutePanel view="login" />} />
-                            </Route>
-                            <Route path="/" element={<div data-home>home</div>} />
-                        </Routes>
-                    </MemoryRouter>
-                </antd.ConfigProvider>
-            </MotionConfig>,
-        );
-    });
-
-    // 登录阶段：不显示推广码输入框，提交登录请求不带 referralCode
-    expect(document.querySelector('input[aria-label="推广码（选填）"]')).toBeNull();
-    expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain("密码登录");
-    expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
-    await input("用户名 / 邮箱", "new-user");
-    await input("密码", "local-test-only-password");
-    await act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
-    await submitForm();
-
-    expect(writes[0]?.path).toBe("/auth/login");
-    expect(writes[0]?.body.acceptedTerms).toBe(true);
-    expect(writes[0]?.body.referralCode).toBeUndefined();
-
-    // 进入注册视图：首次渲染即自动预填格式化后的推广码
-    const refInput = document.querySelector<HTMLInputElement>('input[aria-label="推广码（选填）"]');
-    expect(refInput).toBeTruthy();
-    expect(refInput!.value).toBe("AB23CD45");
-
-    // 清空后 rerender 不恢复旧值
     await input("推广码（选填）", "");
-    expect(refInput!.value).toBe("");
-    await act(async () => {
-        root!.render(
-            <MotionConfig reducedMotion="always">
-                <antd.ConfigProvider theme={{ token: { motion: false } }}>
-                    <MemoryRouter initialEntries={[url.pathname + url.search]}>
-                        <LocationProbe />
-                        <Routes>
-                            <Route element={<AuthScene />}>
-                                <Route path="/register" element={<AuthRoutePanel view="register" />} />
-                                <Route path="/login" element={<AuthRoutePanel view="login" />} />
-                            </Route>
-                            <Route path="/" element={<div data-home>home</div>} />
-                        </Routes>
-                    </MemoryRouter>
-                </antd.ConfigProvider>
-            </MotionConfig>,
-        );
-    });
+    await act(async () => useAuthSettingsStore.setState({ settings: { ...baseSettings } }));
     expect(document.querySelector<HTMLInputElement>('input[aria-label="推广码（选填）"]')!.value).toBe("");
+    await submitRegistration();
 
-    await input("确认密码", "local-test-only-password");
-    const agreement = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    expect(agreement.checked).toBe(false);
-    await act(async () => agreement.click());
-    await submitForm();
-    expect(writes[1]?.path).toBe("/auth/register");
-    expect(writes[1]?.body.acceptedTerms).toBe(true);
-    expect(writes[1]?.body.referralCode).toBeUndefined();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ path: "/auth/register", body: { acceptedTerms: true, username: "new-user" } });
+    expect(writes[0].body).not.toHaveProperty("referralCode");
+    expect(window.sessionStorage.getItem("yingce:referral-code")).toBeNull();
+    expect(useAuthDialogStore.getState().open).toBe(false);
 });
 
-test("modal 模式：通过 referralLink 生成的 /register?ref= 跳转弹窗后预填并随注册提交", async () => {
+test("切换登录不显示也不发送推广码，返回注册后提交并进入指定页面", async () => {
     const url = new URL(referralLink("wx23ab45", "http://localhost"));
-    useAuthSettingsStore.setState({ settings: { ...baseSettings, loginMode: "modal" }, status: "ready", loadedAt: Date.now() });
-    const host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
-
-    await act(async () => {
-        root!.render(
-            <antd.ConfigProvider theme={{ token: { motion: false } }}>
-                <MemoryRouter initialEntries={[url.pathname + url.search]}>
-                    <LocationProbe />
-                    <AuthDialogHost />
-                    <Routes>
-                        <Route element={<AuthScene />}>
-                            <Route path="/register" element={<AuthRoutePanel view="register" />} />
-                            <Route path="/login" element={<AuthRoutePanel view="login" />} />
-                        </Route>
-                        <Route path="/" element={<div data-home>home</div>} />
-                    </Routes>
-                </MemoryRouter>
-            </antd.ConfigProvider>,
-        );
-    });
-    // 等待 lazy AuthDialog 加载完成
-    await act(async () => {
-        await new Promise((r) => setTimeout(r, 80));
-    });
-
-    expect(document.querySelector("[data-location]")?.textContent).toBe("/");
+    url.searchParams.set("next", "/projects?tab=mine");
+    await openEntry(url);
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="推广码（选填）"]')!.value).toBe("WX23AB45");
     expect(window.sessionStorage.getItem("yingce:referral-code")).toBe("WX23AB45");
+    await switchForm(i18n.t("auth.register.toLogin"));
     expect(document.querySelector('input[aria-label="推广码（选填）"]')).toBeNull();
-
-    expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain("密码登录");
-    expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+    expect(document.querySelector("form.auth-login")?.getAttribute("data-method")).toBe("password");
+    expect(document.querySelector('input[autocomplete="current-password"]')).toBeTruthy();
     await input("用户名 / 邮箱", "new-user");
     await input("密码", "local-test-only-password");
-    await act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await agree();
     await submitForm();
 
-    expect(writes[0]?.path).toBe("/auth/login");
-    expect(writes[0]?.body.acceptedTerms).toBe(true);
-    expect(writes[0]?.body.referralCode).toBeUndefined();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ path: "/auth/login", body: { acceptedTerms: true } });
+    expect(writes[0].body).not.toHaveProperty("referralCode");
+    expect(writes[0].body).not.toHaveProperty("autoRegister");
+    expect(document.querySelector('input[autocomplete="current-password"]')).toBeTruthy();
+    expect(document.querySelector('input[aria-label="确认密码"]')).toBeNull();
 
-    const refInput = document.querySelector<HTMLInputElement>('input[aria-label="推广码（选填）"]');
-    expect(refInput).toBeTruthy();
-    expect(refInput!.value).toBe("WX23AB45");
-
-    await input("确认密码", "local-test-only-password");
-    const agreement = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    expect(agreement.checked).toBe(false);
-    await act(async () => agreement.click());
-    await submitForm();
-    expect(writes[1]?.path).toBe("/auth/register");
-    expect(writes[1]?.body.acceptedTerms).toBe(true);
-    expect(writes[1]?.body.referralCode).toBe("WX23AB45");
+    await switchForm(i18n.t("auth.login.toRegister"));
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="推广码（选填）"]')!.value).toBe("WX23AB45");
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="密码"]')!.value).toBe("");
+    await submitRegistration();
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toMatchObject({ path: "/auth/register", body: { acceptedTerms: true, referralCode: "WX23AB45" } });
     expect(window.sessionStorage.getItem("yingce:referral-code")).toBeNull();
+    expect(useAuthDialogStore.getState().open).toBe(false);
+    expect(document.querySelector("[data-location]")?.textContent).toBe("/projects?tab=mine");
+});
+
+test("未开放注册时，推广链接只显示关闭提示和返回登录入口", async () => {
+    await openEntry(new URL(referralLink("ab23cd45", "http://localhost")), { ...baseSettings, registrationEnabled: false });
+    expect(document.body.textContent).toContain(i18n.t("auth.register.closed"));
+    expect(document.querySelector("form")).toBeNull();
+    await switchForm(i18n.t("auth.register.toLogin"));
+    expect(document.querySelector('input[autocomplete="current-password"]')).toBeTruthy();
+    expect(document.body.textContent).not.toContain(i18n.t("auth.login.toRegister"));
+    expect(writes).toEqual([]);
 });

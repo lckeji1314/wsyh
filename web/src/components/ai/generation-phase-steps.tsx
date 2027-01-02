@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+import { currentLocale } from "@/i18n";
 import { GENERATION_PHASE_STEPS } from "@/lib/generation-task-display";
 import { progressFillStyle } from "@/lib/progress-fill";
 
@@ -6,13 +8,16 @@ import { progressFillStyle } from "@/lib/progress-fill";
  * --gen-steps-* 变量提供。当前段没有真实百分比时显示流动光带，有真实百分比时按比例填充。
  */
 export function GenerationPhaseSteps({ step, progress, className }: { step: number; progress?: number | null; className?: string }) {
+    const { t } = useTranslation();
     const value = typeof progress === "number" && Number.isFinite(progress) ? Math.max(0, Math.min(100, Math.round(progress))) : null;
-    const finished = step >= GENERATION_PHASE_STEPS.length;
-    const current = GENERATION_PHASE_STEPS[Math.min(step, GENERATION_PHASE_STEPS.length - 1)];
-    const summary = finished ? "生成进度：已完成" : `生成进度：${current}${value !== null ? ` ${value}%` : ""}`;
+    const labels = GENERATION_PHASE_STEPS.map((key) => t(key));
+    const finished = step >= labels.length;
+    const current = labels[Math.min(step, labels.length - 1)];
+    const percent = value === null ? "" : (value / 100).toLocaleString(currentLocale(), { style: "percent" });
+    const summary = finished ? t("create.thread.progressDone") : t("create.thread.progress", { phase: [current, percent].filter(Boolean).join(" ") });
     return (
         <ol className={className ? `generation-phase-steps ${className}` : "generation-phase-steps"} aria-label={summary}>
-            {GENERATION_PHASE_STEPS.map((label, index) => {
+            {labels.map((label, index) => {
                 const state = index < step ? "done" : index === step ? "active" : "todo";
                 const determinate = state === "active" && value !== null;
                 return (

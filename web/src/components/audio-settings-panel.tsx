@@ -4,6 +4,7 @@ import { Button, Input, InputNumber, Radio, Select } from "antd";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { ImageSettingsTheme } from "@/components/image-settings-panel";
 import { ImageParameterInput } from "@/components/image-parameter-fields";
+import { Switch } from "@/components/ui/base/switch";
 import { IconButton } from "@/components/ui/base/buttons/icon-button";
 import { audioOptionLabel, audioParameterHint, audioParameterIssue, audioParameterLabel, type AudioCapabilityConfig, type AudioDialogueLine, type AudioParameter } from "@/lib/audio-parameters";
 import type { ImageParameterValue } from "@/lib/image-parameters";
@@ -41,6 +42,7 @@ type AudioSettingsPanelProps = {
 };
 
 export function AudioSettingsPanel({ config, voicePicker, referenceAudioLabels, references = [], onBindingsChange, onConfigChange, theme, showTitle = true, className = "w-[var(--panel-width-compact)] space-y-4" }: AudioSettingsPanelProps) {
+    const { t, i18n } = useTranslation();
     const listId = useId();
     const capability = audioCapabilityForConfig(config);
     if (capability) return <ProtocolAudioSettings key={config.model || config.audioModel} config={config} capability={capability} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} />;
@@ -50,7 +52,7 @@ export function AudioSettingsPanel({ config, voicePicker, referenceAudioLabels, 
     const miniMax = isMiniMaxSpeechConfig(config);
     const voice = normalizeAudioVoiceForConfig(config, config.audioVoice);
     const voices = audioVoiceOptionsForConfig(config);
-    const currentVoice = voices.some((item) => item.value === voice) ? voices : [{ value: voice, label: voice || "不指定音色" }, ...voices];
+    const currentVoice = voices.some((item) => item.value === voice) ? voices : [{ value: voice, label: voice || t("canvasA.audioSettings.noVoice") }, ...voices];
     const formats = audioFormatOptionsForConfig(config);
     const format = normalizeAudioFormatForConfig(config, config.audioFormat);
     const speed = normalizeAudioSpeedValue(config.audioSpeed);
@@ -60,21 +62,22 @@ export function AudioSettingsPanel({ config, voicePicker, referenceAudioLabels, 
     const characterReferences = references.filter((reference) => reference.active && reference.kind === "character");
     return (
         <ImageSettingsTheme theme={theme}>
-            <section className={className} style={{ color: theme.node.text }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} aria-label="音频生成参数">
-                {showTitle ? <h3 className="text-base font-semibold">音频设置</h3> : null}
+            <section className={`audio-settings-panel ${className}`} style={{ color: theme.node.text }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} aria-label={t("create.audioSettings.group")}>
+                {showTitle ? <h3 className="media-settings-panel-title">{t("create.audioSettings.title")}</h3> : null}
                 <Radio.Group
-                    aria-label="音频生成模式"
+                    aria-label={t("create.sound.mode")}
+                    className="media-segmented-radios"
                     value={config.audioMode === "tts" || config.audioMode === "unified_edit" ? config.audioMode : referenceAudioLabels?.length ? "unified_edit" : "tts"}
                     onChange={(event) => onConfigChange("audioMode", event.target.value)}
                     options={[
-                        { label: "朗读", value: "tts" },
-                        { label: "配音", value: "unified_edit" },
+                        { label: t("create.sound.readAloud"), value: "tts" },
+                        { label: t("create.sound.dub"), value: "unified_edit" },
                     ]}
                 />
                 {referenceVoice && characterReferences.length && onBindingsChange ? (
-                    <fieldset className="space-y-2">
-                        <legend className="text-xs" style={{ color: theme.node.muted }}>
-                            角色音色对应 <span className="opacity-70">仅本次生成</span>
+                    <fieldset className="image-param-section">
+                        <legend className="image-param-title">
+                            {t("create.sound.voiceMapping")} <span className="opacity-70">{t("create.sound.thisRunOnly")}</span>
                         </legend>
                         {characterReferences.map((character) => {
                             const audioNodeId = config.audioVoiceBindings?.find((binding) => binding.characterNodeId === character.nodeId)?.audioNodeId || "";
@@ -86,17 +89,17 @@ export function AudioSettingsPanel({ config, voicePicker, referenceAudioLabels, 
                                     </span>
                                     <div className="flex w-7 items-center justify-center">{boundAudio ? <CanvasReferenceAudioPreview reference={boundAudio} compact buttonOnly /> : null}</div>
                                     <Select
-                                        aria-label={`${character.title || character.label}的参考音频`}
+                                        aria-label={t("create.sound.audioForCharacter", { name: character.title || character.label })}
                                         size="small"
                                         className="min-w-0 w-full"
                                         value={boundAudio?.nodeId}
-                                        placeholder="选择参考音频"
+                                        placeholder={t("create.sound.selectAudio")}
                                         options={audioReferences.map((audio) => ({ value: audio.nodeId, label: canvasReferenceDisplayName(audio) }))}
                                         onChange={(value) => onBindingsChange([...(config.audioVoiceBindings || []).filter((binding) => binding.characterNodeId !== character.nodeId), { characterNodeId: character.nodeId, audioNodeId: value }])}
                                     />
                                     {!boundAudio && audioNodeId ? (
                                         <span role="alert" className="col-span-3 text-xs">
-                                            引用已失效，请重新选择参考音频
+                                            {t("create.sound.expiredReference")}
                                         </span>
                                     ) : null}
                                 </div>
@@ -104,38 +107,36 @@ export function AudioSettingsPanel({ config, voicePicker, referenceAudioLabels, 
                         })}
                     </fieldset>
                 ) : null}
-                <fieldset className="space-y-2">
-                    <legend className="mb-2 text-xs" style={{ color: theme.node.muted }}>
-                        音色
-                    </legend>
+                <fieldset className="image-param-section">
+                    <legend className="image-param-title">{t("create.audioSettings.fields.voice")}</legend>
                     {referenceVoice ? (
                         <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                            当前使用参考音色：{referenceAudioLabels!.join("、")}。可用 @音频编号或上方角色对应指定音色；本次不使用音色 ID。
+                            {t("create.sound.activeVoices", { voices: referenceAudioLabels!.join(i18n.language === "zh-CN" || i18n.language === "ja-JP" ? "、" : ", ") })}
                         </p>
                     ) : voicePicker ? (
                         voicePicker
                     ) : evoLinkSeed ? (
                         <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                            可连接最多 3 段参考音频；不连接时按提示词生成。参考音频将随本次任务发送给 EvoLink，不创建永久音色 ID。
+                            {t("create.sound.seedReferences")}
                         </p>
                     ) : doubao ? (
                         <>
                             <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                                无参考素材时按提示词生成；可连接最多 3 段音频或 1 张图片，图片与音频不能混用。
+                                {t("create.sound.doubaoReferences")}
                             </p>
-                            <Input aria-label="豆包音色 ID" value={voice} allowClear placeholder="留空按提示词生成，或输入可用的音色 ID" onChange={(event) => selectVoice(event.target.value.trim())} />
+                            <Input aria-label={t("create.sound.doubaoVoice")} value={voice} allowClear placeholder={t("create.sound.voicePlaceholder")} onChange={(event) => selectVoice(event.target.value.trim())} />
                             {referenceAudioLabels !== undefined ? (
                                 <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                                    {config.audioMode === "unified_edit" ? "请连接参考音频后生成配音。" : "文本朗读使用所选音色；已连接的参考音频不参与本次生成。"}
+                                    {config.audioMode === "unified_edit" ? t("create.sound.connectAudio") : t("create.sound.readVoice")}
                                 </p>
                             ) : null}
                             <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                                仅填写当前模型已开通的音色或复刻音色 ID；不自动套用旧版音色列表。图片参考模式不使用此音色。
+                                {t("create.sound.doubaoVoiceHint")}
                             </p>
                         </>
                     ) : (
                         <>
-                            <Input aria-label="渠道音色 ID" value={qwenAudio ? voice : config.audioVoice || ""} list={listId} placeholder="输入渠道音色 ID" onChange={(event) => selectVoice(event.target.value)} />
+                            <Input aria-label={t("create.sound.channelVoice")} value={qwenAudio ? voice : config.audioVoice || ""} list={listId} placeholder={t("create.sound.enterChannelVoice")} onChange={(event) => selectVoice(event.target.value)} />
                             <datalist id={listId}>
                                 {currentVoice.map((item) => (
                                     <option value={item.value} key={item.value}>
@@ -143,29 +144,31 @@ export function AudioSettingsPanel({ config, voicePicker, referenceAudioLabels, 
                                     </option>
                                 ))}
                             </datalist>
-                            <Radio.Group aria-label="常用音色" value={voice} onChange={(event) => selectVoice(event.target.value)} options={currentVoice} className="media-option-radios flex flex-wrap gap-2" />
+                            <Radio.Group aria-label={t("create.sound.commonVoices")} value={voice} onChange={(event) => selectVoice(event.target.value)} options={currentVoice} className="media-pill-radios" />
                         </>
                     )}
                 </fieldset>
-                <fieldset>
-                    <legend className="mb-2 text-xs" style={{ color: theme.node.muted }}>
-                        音频格式
-                    </legend>
-                    <Radio.Group aria-label="音频格式" value={format} options={formats} onChange={(event) => onConfigChange("audioFormat", event.target.value)} className="media-option-radios flex flex-wrap gap-2" />
+                <fieldset className="image-param-section">
+                    <legend className="image-param-title">{t("create.audioSettings.fields.response_format")}</legend>
+                    <Radio.Group aria-label={t("create.audioSettings.fields.response_format")} value={format} options={formats} onChange={(event) => onConfigChange("audioFormat", event.target.value)} className="media-pill-radios" />
                 </fieldset>
-                <fieldset className="space-y-2">
-                    <legend className="mb-2 text-xs" style={{ color: theme.node.muted }}>
-                        语速
-                    </legend>
+                <fieldset className="image-param-section">
+                    <legend className="image-param-title">{t("create.audioSettings.fields.speed")}</legend>
                     {referenceVoice ? (
                         <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                            参考音色模式请在提示词中描述语速和停顿；当前反代不使用语速倍率参数。
+                            {t("create.sound.referencePace")}
                         </p>
                     ) : (
                         <>
-                            <Radio.Group aria-label="常用语速" value={speed} options={["0.75", "1", "1.25", "1.5"].map((value) => ({ value, label: audioSpeedLabel(value) }))} onChange={(event) => onConfigChange("audioSpeed", event.target.value)} />
+                            <Radio.Group
+                                aria-label={t("create.sound.commonSpeeds")}
+                                className="media-segmented-radios"
+                                value={speed}
+                                options={["0.75", "1", "1.25", "1.5"].map((value) => ({ value, label: audioSpeedLabel(value) }))}
+                                onChange={(event) => onConfigChange("audioSpeed", event.target.value)}
+                            />
                             <InputNumber
-                                aria-label="自定义语速"
+                                aria-label={t("create.sound.customSpeed")}
                                 min={miniMax || evoLinkSeed || qwenAudio ? 0.5 : 0.25}
                                 max={miniMax || evoLinkSeed || qwenAudio ? 2 : 4}
                                 step={0.05}
@@ -177,7 +180,7 @@ export function AudioSettingsPanel({ config, voicePicker, referenceAudioLabels, 
                             />
                             {doubao ? (
                                 <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                                    1x 为正常语速。情绪克制、低声不等于慢速；提示词也不要重复要求放慢或拖长尾音。
+                                    {t("create.sound.normalSpeed")}
                                 </p>
                             ) : null}
                         </>
@@ -185,32 +188,44 @@ export function AudioSettingsPanel({ config, voicePicker, referenceAudioLabels, 
                 </fieldset>
                 {evoLinkSeed ? (
                     <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                        在画布连接参考音频，提示词写清要说的台词与语气。第 1 段参考音频在提示词中写作 @audio1；未写时影策会自动补上。当前插件仅支持参考音频，不支持参考图片。
+                        {t("create.sound.seedInstructions")}
                     </p>
                 ) : qwenAudio ? (
-                    <label className="flex flex-col gap-2 text-xs" style={{ color: theme.node.muted }}>
-                        声音指令（可选）
-                        <Input.TextArea aria-label="声音指令" rows={3} value={config.audioInstructions || ""} placeholder="例如：用自然、平静的语气说" onChange={(event) => onConfigChange("audioInstructions", event.target.value)} />
-                        <span>提示词只写要朗读的文本。可填写系统音色或已有的自定义音色 ID；自定义音色由独立的 Voice Enrollment 接口创建，有效期由 EvoLink 控制。</span>
+                    <label className="image-param-section text-xs" style={{ color: theme.node.muted }}>
+                        <span className="image-param-title">{t("create.sound.instructionsOptional")}</span>
+                        <Input.TextArea
+                            aria-label={t("create.sound.instructions")}
+                            rows={3}
+                            value={config.audioInstructions || ""}
+                            placeholder={t("create.sound.calmExample")}
+                            onChange={(event) => onConfigChange("audioInstructions", event.target.value)}
+                        />
+                        <span>{t("create.sound.qwenInstructions")}</span>
                     </label>
                 ) : doubao ? (
                     <details className="space-y-2 text-xs" style={{ color: theme.node.muted }}>
-                        <summary className="cursor-pointer">豆包提示词写法</summary>
-                        <p className="leading-5">在节点的提示词输入框中写声音要求和台词，不是在这里填写。以下为写法建议，效果需试听确认。</p>
-                        <p className="leading-5">建议结构：说话方式 + 情绪与节奏 + 要说的原文。默认自然语速、停顿简短，避免堆叠“缓慢、舒缓、娓娓道来”等要求。</p>
-                        <p className="leading-5">例如：用自然、亲切的语气说，正常语速，句间短暂停顿，不拖尾音。只说：“大家好，欢迎来到影策工作台。”</p>
-                        <p className="leading-5">参考音频：连接素材后使用 @Audio1、@Audio2、@Audio3，编号与参考顺序对应。例如：参考 @Audio1 的音色，以正常语速说：“我们出发吧。”</p>
-                        <p className="leading-5">参考图片：最多连接 1 张图片，写清要说的台词；不要与参考音频混用。</p>
-                        <p className="leading-5">当前豆包协议没有独立发送声音指令、语言和方言参数；这些要求写入节点提示词，不保证每项都能精确执行。</p>
+                        <summary className="image-param-title cursor-pointer">{t("create.sound.doubaoGuide")}</summary>
+                        <p className="leading-5">{t("create.sound.doubaoGuideInput")}</p>
+                        <p className="leading-5">{t("create.sound.doubaoStructure")}</p>
+                        <p className="leading-5">{t("create.sound.doubaoExample")}</p>
+                        <p className="leading-5">{t("create.sound.doubaoAudio")}</p>
+                        <p className="leading-5">{t("create.sound.doubaoImage")}</p>
+                        <p className="leading-5">{t("create.sound.doubaoLimits")}</p>
                     </details>
                 ) : miniMax ? (
                     <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                        {voicePicker ? "提示词中只需填写要朗读的文字。" : "MiniMax 按输入文本与音色 ID 合成语音，可填写账号已有的复刻音色 ID。"}
+                        {voicePicker ? t("create.sound.readOnly") : t("create.sound.miniMaxGuide")}
                     </p>
                 ) : (
-                    <label className="flex flex-col gap-2 text-xs" style={{ color: theme.node.muted }}>
-                        声音指令
-                        <Input.TextArea aria-label="声音指令" rows={3} value={config.audioInstructions || ""} placeholder="例如：自然、温暖的旁白" onChange={(event) => onConfigChange("audioInstructions", event.target.value)} />
+                    <label className="image-param-section text-xs" style={{ color: theme.node.muted }}>
+                        <span className="image-param-title">{t("create.sound.instructions")}</span>
+                        <Input.TextArea
+                            aria-label={t("create.sound.instructions")}
+                            rows={3}
+                            value={config.audioInstructions || ""}
+                            placeholder={t("create.sound.narrationExample")}
+                            onChange={(event) => onConfigChange("audioInstructions", event.target.value)}
+                        />
                     </label>
                 )}
             </section>
@@ -220,6 +235,7 @@ export function AudioSettingsPanel({ config, voicePicker, referenceAudioLabels, 
 
 function ProtocolAudioSettings({ config, capability, onConfigChange, theme, showTitle, className }: Pick<AudioSettingsPanelProps, "config" | "onConfigChange" | "theme" | "showTitle" | "className"> & { capability: AudioCapabilityConfig }) {
     const { t } = useTranslation();
+    const fieldPrefix = useId();
     const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
     let values: Record<string, unknown> = {};
     let parseIssue = "";
@@ -242,31 +258,53 @@ function ProtocolAudioSettings({ config, capability, onConfigChange, theme, show
         const field = { ...parameter, label: audioParameterLabel(parameter), description: audioParameterHint(parameter) };
         const value = values[field.name];
         const issue = (value !== undefined && value !== "") || touched.has(field.name) ? audioParameterIssue(field, value) : "";
+        const inputId = `${fieldPrefix}-${field.name}`;
+        const title = (
+            <>
+                {field.label}
+                {field.required ? <span className="ml-1">{t("create.modelSettings.required")}</span> : null}
+            </>
+        );
         return (
-            <fieldset key={field.name} className="min-w-0 space-y-2" disabled={Boolean(parseIssue)}>
-                <legend className="mb-2 text-xs" style={{ color: theme.node.muted }}>
-                    {field.label}
-                    {field.required ? <span className="ml-1">{t("create.modelSettings.required")}</span> : null}
-                </legend>
-                {field.type === "dialogue" ? (
-                    <AudioDialogueInput field={field} value={value} onChange={(next) => update(field, next)} />
-                ) : field.type === "json" ? (
-                    <AudioJSONInput field={field} value={value} onChange={(next) => update(field, next)} />
-                ) : field.type === "string" && !field.values?.length && (field.multiline || (field.maxLength || 0) > 160) ? (
-                    <Input.TextArea aria-label={field.label} rows={3} maxLength={field.maxLength} value={typeof value === "string" ? value : ""} status={issue ? "error" : undefined} onChange={(event) => update(field, event.target.value || undefined)} />
+            <fieldset key={field.name} className="image-param-section" disabled={Boolean(parseIssue)}>
+                {field.type === "boolean" && !field.values?.length ? (
+                    <div className="image-param-header media-switch-row">
+                        <label className="image-param-title" htmlFor={inputId}>
+                            {title}
+                        </label>
+                        <Switch id={inputId} size="sm" aria-label={field.label} disabled={Boolean(parseIssue)} checked={value === true} onChange={(next) => update(field, next)} />
+                    </div>
                 ) : (
-                    <ImageParameterInput
-                        field={field}
-                        placeholder={t("create.modelSettings.defaultValue")}
-                        optionLabel={(option) => audioOptionLabel(field, option)}
-                        value={value as ImageParameterValue | undefined}
-                        onChange={(next) => update(field, next)}
-                    />
+                    <>
+                        <legend className="image-param-title">{title}</legend>
+                        {field.type === "dialogue" ? (
+                            <AudioDialogueInput field={field} value={value} onChange={(next) => update(field, next)} />
+                        ) : field.type === "json" ? (
+                            <AudioJSONInput field={field} value={value} onChange={(next) => update(field, next)} />
+                        ) : field.type === "string" && !field.values?.length && (field.multiline || (field.maxLength || 0) > 160) ? (
+                            <Input.TextArea
+                                aria-label={field.label}
+                                rows={3}
+                                maxLength={field.maxLength}
+                                value={typeof value === "string" ? value : ""}
+                                status={issue ? "error" : undefined}
+                                onChange={(event) => update(field, event.target.value || undefined)}
+                            />
+                        ) : (
+                            <ImageParameterInput
+                                field={field}
+                                placeholder={t("create.modelSettings.defaultValue")}
+                                optionLabel={(option) => audioOptionLabel(field, option)}
+                                value={value as ImageParameterValue | undefined}
+                                onChange={(next) => update(field, next)}
+                            />
+                        )}
+                    </>
                 )}
                 {field.description ? (
-                    <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
+                    <span className="text-xs leading-relaxed break-words" style={{ color: theme.node.muted }}>
                         {field.description}
-                    </p>
+                    </span>
                 ) : null}
                 {issue ? (
                     <p role="alert" className="text-xs text-status-error">
@@ -278,8 +316,8 @@ function ProtocolAudioSettings({ config, capability, onConfigChange, theme, show
     };
     return (
         <ImageSettingsTheme theme={theme}>
-            <section className={className} style={{ color: theme.node.text }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} aria-label={t("create.audioSettings.group")}>
-                {showTitle ? <h3 className="text-base font-semibold">{t("create.audioSettings.title")}</h3> : null}
+            <section className={`audio-settings-panel ${className}`} style={{ color: theme.node.text }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} aria-label={t("create.audioSettings.group")}>
+                {showTitle ? <h3 className="media-settings-panel-title">{t("create.audioSettings.title")}</h3> : null}
                 {parseIssue ? (
                     <div className="space-y-2">
                         <p role="alert" className="text-xs text-status-error">
@@ -290,8 +328,8 @@ function ProtocolAudioSettings({ config, capability, onConfigChange, theme, show
                 ) : null}
                 {primary.map(renderField)}
                 {advanced.length ? (
-                    <details className="space-y-3" open={advanced.some((field) => audioParameterIssue(field, values[field.name])) || undefined}>
-                        <summary className="cursor-pointer text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{t("create.audioSettings.more")}</summary>
+                    <details className="audio-settings-more" open={advanced.some((field) => audioParameterIssue(field, values[field.name])) || undefined}>
+                        <summary className="image-param-title cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{t("create.audioSettings.more")}</summary>
                         {advanced.map(renderField)}
                     </details>
                 ) : null}

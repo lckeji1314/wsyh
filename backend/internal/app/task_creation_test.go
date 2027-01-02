@@ -13,6 +13,103 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestRemakeAnalysisOperationRecovery(t *testing.T) {
+	svc, db, _, _ := creationTestService(t)
+	req := creationTextRequest()
+	req.Operation = "text"
+	req.IdempotencyKey = newID()
+	req.Input["metadata"] = map[string]any{
+		"source": "remake", "stage": "analysis", "batchIndex": 0, "batchCount": 2, "clientOperationId": req.IdempotencyKey,
+	}
+	if task, err := svc.RemakeAnalysisOperation("user", req.IdempotencyKey); err != nil || task != nil {
+		t.Fatalf("unsubmitted operation: %+v %v", task, err)
+	}
+	type receipt struct {
+		task *model.Task
+		err  error
+	}
+	results := make(chan receipt, 2)
+	for range 2 {
+		go func() {
+			task, err := svc.CreateTask("user", req)
+			results <- receipt{task, err}
+		}()
+	}
+	a, b := <-results, <-results
+	if a.err != nil || b.err != nil || a.task == nil || b.task == nil || a.task.ID == "" || a.task.ID != b.task.ID {
+		t.Fatalf("concurrent receipts: %+v %+v", a, b)
+	}
+	for _, table := range []any{&model.Task{}, &model.BillingOrder{}, &model.CreditLedgerEntry{}} {
+		var count int64
+		if err := db.Model(table).Count(&count).Error; err != nil || count != 1 {
+			t.Fatalf("expected one %T, got %d: %v", table, count, err)
+		}
+	}
+	task, err := svc.RemakeAnalysisOperation("user", req.IdempotencyKey)
+	if err != nil || task == nil || task.ID != a.task.ID || task.Billing == nil || !strings.Contains(task.InputJSON, req.IdempotencyKey) {
+		t.Fatalf("missing receipt or operation metadata: %+v %v", task, err)
+	}
+	if task, err := svc.RemakeAnalysisOperation("other", req.IdempotencyKey); err != nil || task != nil {
+		t.Fatalf("cross-account receipt: %+v %v", task, err)
+	}
+	if _, err := svc.RemakeAnalysisOperation("t:team", req.IdempotencyKey); err == nil {
+		t.Fatal("team workspace used personal receipt")
+	}
+	req.TraceID, req.RequestID = newID(), newID()
+	if replay, err := svc.CreateTask("user", req); err != nil || replay == nil || replay.ID != a.task.ID {
+		t.Fatalf("request tracing changed the operation: %+v %v", replay, err)
+	}
+	req.Input["metadata"].(map[string]any)["batchIndex"] = 1
+	_, err = svc.CreateTask("user", req)
+	if conflict, ok := err.(*AppError); !ok || conflict.Status != 409 {
+		t.Fatalf("same operation accepted another batch: %v", err)
+	}
+	req.IdempotencyKey = newID()
+	if _, err := svc.CreateTask("user", req); err == nil {
+		t.Fatal("mismatched operation accepted")
+	}
+}
+
+func TestDigitalHumanQuoteBeforeAdmission(t *testing.T) {
+	approved := int64(5000000)
+	req := CreateTaskRequest{MaxChargeMicrocredits: &approved}
+	meta := map[string]any{"source": "digital-human", "digitalHumanBillingMode": "per_second", "digitalHumanQuantity": float64(5)}
+	input := map[string]any{"metadata": meta}
+	order := model.BillingOrder{Capability: "video", BillingMode: "per_second", Quantity: 5, AmountMicrocredits: approved}
+	if err := checkDigitalHumanQuote(req, input, &order); err != nil || !order.ChargeLimitSet || order.ChargeLimitMicrocredits != approved {
+		t.Fatalf("confirmed video cap missing: %+v %v", order, err)
+	}
+	reject := func() {
+		t.Helper()
+		err, ok := checkDigitalHumanQuote(req, input, &order).(*AppError)
+		if !ok || err.Status != 409 || err.Reason != "digital_human_quote_changed" {
+			t.Fatalf("expected a fresh quote, got %v", err)
+		}
+	}
+	order.Quantity = 10
+	reject()
+	order.Quantity = 5
+	order.AmountMicrocredits++
+	reject()
+	order.AmountMicrocredits = approved
+	order.BillingMode = "fixed_request"
+	reject()
+	req.MaxChargeMicrocredits = nil
+	order.BillingMode = "per_second"
+	reject()
+	order = model.BillingOrder{Capability: "audio", BillingMode: "per_second", Quantity: 5, AmountMicrocredits: approved}
+	meta["digitalHumanRateSeconds"], meta["digitalHumanRateMicrocredits"] = json.Number("5"), float64(approved)
+	if err := checkDigitalHumanQuote(req, input, &order); err != nil || order.ChargeLimitSet {
+		t.Fatalf("estimated audio wrongly capped: %v", err)
+	}
+	meta["digitalHumanRateSeconds"] = 5.1
+	reject()
+	meta["source"] = "canvas"
+	if err := checkDigitalHumanQuote(req, input, &order); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWorkbenchKindFromTaskInputRequiresWorkbenchMetadataAndMatchingTaskType(t *testing.T) {
 	input := map[string]any{
 		"mode":     "image",

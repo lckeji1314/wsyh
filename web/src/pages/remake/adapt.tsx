@@ -1,6 +1,6 @@
 // 复刻再创作使用工作区表面、边框和文字 token。参考图与数字人只随“采用改编”写入草稿。
 import { App, Button, Checkbox, Input, InputNumber, Select } from "antd";
-import { Check, Copy, PencilLine, RotateCcw } from "lucide-react";
+import { Check, Copy, RotateCcw } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { DigitalHumanPicker } from "@/components/digital-human/picker";
@@ -75,12 +75,11 @@ export function AdaptPanel({ draft, onChange, disabled }: Props) {
     }
     return (
         <section className="rm-adapt-panel" aria-label="调整创作方案">
-            <header className="rm-adapt-heading">
-                <h3>
-                    <PencilLine size={16} />
-                    改编方案
-                </h3>
-                <span>先预览再采用，保留原始分析</span>
+            <header className="rm-adapt-heading rm-adapt-top">
+                <div className="rm-adapt-title">
+                    <h3>替换与改编</h3>
+                    <span>先在右侧核对提示词变化，确认后再写入当前方案，原始拆解始终保留</span>
+                </div>
                 <Button disabled={disabled || uploading || !changed} size="small" type="text" onClick={reset} icon={<RotateCcw size={13} />}>
                     撤销本次调整
                 </Button>

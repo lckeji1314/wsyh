@@ -13,7 +13,9 @@ import {
 import { resolvePrevisObjectBox } from "@/lib/canvas/previs/previs-frame-bounds";
 import { previsMannequinExtents, resolvePrevisMannequinProfile } from "@/lib/canvas/previs/previs-mannequin";
 import { previsPathEase } from "@/lib/canvas/previs/previs-motion-path";
-import { PREVIS_AUTO_ASPECT_FALLBACK, previsAspectValue, previsFramingDistance } from "@/lib/canvas/previs/previs-optics";
+import { PREVIS_AUTO_ASPECT_FALLBACK, previsAspectValue, previsFramingDistance, previsGateWidth } from "@/lib/canvas/previs/previs-optics";
+import { samplePrevisLens, trackPrevisFocus } from "@/lib/canvas/previs/previs-camera-focus";
+import { resolvePrevisViewUp, type PrevisComposition } from "@/lib/canvas/previs/previs-composition";
 import { interpolatePrevisCameraTarget, interpolatePrevisKeyframeLift, interpolatePrevisTransform } from "@/lib/canvas/previs/previs-scene";
 import { evaluatePrevisTravel } from "@/lib/canvas/previs/previs-travel";
 import type { PrevisCamera, PrevisCameraFollowSide, PrevisCameraMoveParams, PrevisCameraMoveSegment, PrevisCameraTechnique, PrevisObject, PrevisScene, PrevisVec3 } from "@/types/previs";
@@ -34,6 +36,10 @@ export type PrevisCameraState = {
     /** 基础 transform 的欧拉角，决定 up（含 transform 自带的滚转）。 */
     rotation: PrevisVec3;
     focalLength: number;
+    aperture: number;
+    focusDistance: number;
+    projection?: PrevisComposition;
+    tracking?: boolean;
     /** 运镜叠加的滚转（弧度），正值画面向右倾。 */
     roll: number;
 };
@@ -154,7 +160,7 @@ export function resolvePrevisSubjectState(object: PrevisObject, time: number): P
 }
 
 /** aspect：镜头画幅宽高比，跟拍景别按它换算取景距离（自适应画幅固定用 16:9，避免调整窗口时机位跟着变）。 */
-type Context = { objects: Map<string, PrevisObject>; aspect: number };
+type Context = { objects: Map<string, PrevisObject>; aspect: number; sensor?: PrevisCamera["sensor"] };
 
 function subjectAt(context: Context, move: PrevisCameraMoveSegment, time: number) {
     const object = move.subjectId ? context.objects.get(move.subjectId) : undefined;
@@ -270,11 +276,11 @@ function framedShotSize(side: PrevisCameraFollowSide, move: PrevisCameraMoveSegm
     return side === "behind" || side === "front" || side === "left" || side === "right" ? resolvePrevisCameraFollowShotSize(move.params?.shotSize) : undefined;
 }
 
-function followPose(subject: PrevisSubjectState, aimSubject: PrevisSubjectState, move: PrevisCameraMoveSegment, optics: { focalLength: number; aspect: number }) {
+function followPose(subject: PrevisSubjectState, aimSubject: PrevisSubjectState, move: PrevisCameraMoveSegment, optics: { focalLength: number; aspect: number; sensor?: PrevisCamera["sensor"] }) {
     const side = resolvePrevisCameraFollowSide(move.params?.side);
     const size = framedShotSize(side.value, move);
     const focalLength = Number.isFinite(optics.focalLength) && optics.focalLength > 0 ? optics.focalLength : 35;
-    const distance = previsCameraMoveNumber(move, "distance") ?? (size ? previsFramingDistance(size.extent * subject.height, focalLength, optics.aspect) : side.distance);
+    const distance = previsCameraMoveNumber(move, "distance") ?? (size ? previsFramingDistance(size.extent * subject.height, focalLength, optics.aspect, optics.sensor) : side.distance);
     const height = previsCameraMoveNumber(move, "height") ?? subject.height * (size ? size.eye : side.heightRatio);
     const framedTarget = aimPoint(aimSubject, move, size?.aim);
     const forward = subject.forward;
@@ -403,7 +409,7 @@ function applyMove(state: State, move: PrevisCameraMoveSegment, time: number, co
             const lag = side === "pov" || side === "shoulder" ? 0 : (number("lag") ?? 0.25);
             const anchor = resolvePrevisSubjectState(object, Math.max(move.start, hold - lag));
             const current = lag ? resolvePrevisSubjectState(object, hold) : anchor;
-            const pose = followPose(anchor, current, move, { focalLength: state.focalLength, aspect: context.aspect });
+            const pose = followPose(anchor, current, move, { focalLength: state.focalLength, aspect: context.aspect, sensor: context.sensor });
             const weight = entryWeight(move, time);
             const via = side === "left" ? "left" : "right";
             const position = arcBlend(state.position, pose.position, current, via, weight);
@@ -445,11 +451,29 @@ function isLayer(move: PrevisCameraMoveSegment) {
     return Boolean(resolvePrevisCameraTechnique(move.technique)?.layer);
 }
 
+// 工作台的对象数组与运镜数组以不可变方式提交。复用同一版本的索引，撤销丢弃的版本可被 GC 回收。
+const orderedMoveCache = new WeakMap<PrevisCameraMoveSegment[], PrevisCameraMoveSegment[]>();
+const objectIndexCache = new WeakMap<PrevisObject[], Map<string, PrevisObject>>();
+const noObjects = new Map<string, PrevisObject>();
+
+function objectIndex(objects: PrevisObject[]) {
+    const cached = objectIndexCache.get(objects);
+    if (cached && cached.size === objects.length) return cached;
+    const index = new Map(objects.map((object) => [object.id, object]));
+    objectIndexCache.set(objects, index);
+    return index;
+}
+
 /** 求值顺序：主运镜按开始时间，叠加层（手持、震动）最后。未知手法与非法时间直接跳过。 */
 export function orderedPrevisCameraMoves(moves: PrevisCameraMoveSegment[] | undefined) {
-    return (moves ?? [])
+    if (!moves?.length) return [];
+    const cached = orderedMoveCache.get(moves);
+    if (cached && cached.length === moves.length) return cached;
+    const ordered = moves
         .filter((move) => resolvePrevisCameraTechnique(move.technique) && Number.isFinite(move.start) && Number.isFinite(move.duration) && move.duration > 0)
         .toSorted((left, right) => Number(isLayer(left)) - Number(isLayer(right)) || left.start - right.start || left.id.localeCompare(right.id));
+    orderedMoveCache.set(moves, ordered);
+    return ordered;
 }
 
 /** 求值时可见的场景字段：对象必需；镜头用于取跟拍景别的画幅（不传时按 16:9）。 */
@@ -465,19 +489,30 @@ export function resolvePrevisCameraFramingAspect(scene: PrevisCameraEvaluationSc
     return shot ? previsAspectValue(shot.aspectRatio, PREVIS_AUTO_ASPECT_FALLBACK) : PREVIS_AUTO_ASPECT_FALLBACK;
 }
 
-export function evaluatePrevisCamera(scene: PrevisCameraEvaluationScene, camera: PrevisCamera, time: number): PrevisCameraState {
+export function evaluatePrevisCamera(scene: PrevisCameraEvaluationScene, camera: PrevisCamera, time: number, viewportAspect?: number): PrevisCameraState {
     const t = Number.isFinite(time) ? time : 0;
     const transform = interpolatePrevisTransform(camera.transform, camera.keyframes, t);
     const moves = orderedPrevisCameraMoves(camera.moves);
     const target = interpolatePrevisCameraTarget(camera.keyframes, t) ?? camera.target;
-    let state: State = { position: transform.position, target, focalLength: camera.focalLength, roll: 0 };
+    const lens = samplePrevisLens(camera, t);
+    const objects = camera.focusSubjectId || moves.some((move) => move.subjectId) ? objectIndex(scene.objects) : noObjects;
+    let state: State = { position: transform.position, target, focalLength: lens.focalLength, roll: 0 };
     if (moves.length) {
-        const context: Context = { objects: new Map(scene.objects.map((object) => [object.id, object])), aspect: resolvePrevisCameraFramingAspect(scene, camera.id) };
+        const context: Context = { objects, aspect: resolvePrevisCameraFramingAspect(scene, camera.id), sensor: camera.sensor };
         for (const move of moves) state = applyMove(state, move, t, context);
         // 降镜、摇臂下降不钻到地面以下。
         if (state.position[1] < 0.05) state = { ...state, position: [state.position[0], 0.05, state.position[2]] };
     }
-    return { ...state, rotation: transform.rotation };
+    const result: PrevisCameraState = { ...state, rotation: transform.rotation, aperture: lens.aperture, focusDistance: lens.focusDistance };
+    if (!camera.focusSubjectId) return result;
+    const subject = objects.get(camera.focusSubjectId);
+    if (!subject?.visible || subject.binding || (subject.visibleRange && (t < subject.visibleRange.start || t >= subject.visibleRange.end))) return result;
+    const shot = scene.shots?.find((item) => item.id === scene.activeShotId) ?? scene.shots?.find((item) => item.cameraId === camera.id);
+    const aspect = shot ? previsAspectValue(shot.aspectRatio, viewportAspect) : PREVIS_AUTO_ASPECT_FALLBACK;
+    const direction = sub(state.target, state.position);
+    const up = rollPrevisUp(resolvePrevisViewUp(transform.rotation, direction), direction, state.roll);
+    const focus = trackPrevisFocus(subject, t, { ...state, up, near: camera.near, aspect, gateWidth: previsGateWidth(aspect, camera.sensor) }, camera);
+    return focus ? { ...result, ...focus, tracking: true } : result;
 }
 
 /** 运镜叠加的滚转：把 up 绕视线旋转，正值让画面顶部向右倾。 */

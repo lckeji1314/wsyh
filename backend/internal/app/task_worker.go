@@ -11,6 +11,7 @@ import (
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
+	"yingce/backend/internal/repository"
 )
 
 const newAPIChannel2TaskSyncMaxAge = 5 * time.Minute
@@ -53,6 +54,11 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 	s.startSiteTrafficCleanup(ctx)
 	s.startProviderCancellationReconciliation(ctx)
 	s.startBillingReviewAudit(ctx)
+	w.startDispatcher(ctx)
+}
+
+func (w *taskWorkerCoordinator) startDispatcher(ctx context.Context) {
+	s := w.service
 	s.runWorkerLoop(func(ctx context.Context) {
 		slots := make(chan struct{}, maxChannelConcurrencyLimit)
 		dispatch := func() {
@@ -84,6 +90,7 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 					}
 					return
 				}
+				s.RecordAgentStage(task.ID, "task_claimed")
 				slots <- struct{}{}
 				started := s.runWorkerTask(func() {
 					defer func() {
@@ -193,7 +200,11 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	}
 	if task.MediaRecoveryJSON != "" {
 		result, recoveryErr := s.resumeTaskMedia(ctx, task)
-		return s.finishTaskMediaRecovery(task, result, recoveryErr)
+		err := s.finishTaskMediaRecovery(task, result, recoveryErr)
+		if task.Status == model.TaskStatusSucceeded {
+			s.observeTaskQuality(task, task.InputJSON)
+		}
+		return err
 	}
 
 	// Creation and manual retry admission can precede execution by a long time.
@@ -207,6 +218,39 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 		return err
 	}
 	if task.ProviderRequestID == "" && task.PollStage != "accepted" && task.PollStage != "poll" {
+		if task.Operation == cloudAgentStepOperation && task.AgentRunID != "" && task.ApprovalID != "" {
+			if err := s.checkCloudAgentChildDispatch(task); err != nil {
+				attempts, readErr := s.repo.RouteAttempts(task.ID, task.RouteRun)
+				if readErr != nil {
+					return readErr
+				}
+				if !routeAttemptsIncludeSubmission(attempts) {
+					uncertain := legacyConservativeSubmission(task, attempts) || s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, err)
+					return terminal.markPreparationFailure(task, "子任务未通过父运行校验", err, uncertain, "委派已停止")
+				}
+			}
+		}
+		if task.AgentRunID != "" && isEcommerceQualityTask(task) {
+			unsent, readErr := s.professionalQualityUnsent(task)
+			if readErr != nil {
+				return readErr
+			}
+			if !unsent {
+				return terminal.markPreparationFailure(task, "商品检查等待核账", creationConflict("请核对原检查任务和订单"), true, "未重新派发")
+			}
+			if err := s.checkProfessionalQualityDispatch(task); err != nil {
+				uncertain := s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, err)
+				return terminal.markPreparationFailure(task, "商品检查授权不可用", err, uncertain, "授权或作品已变化，未向上游派发")
+			}
+		}
+		if task.Operation == projectVisionOperation {
+			if err := s.checkProjectVisionDispatch(task); err != nil {
+				attempts, readErr := s.repo.RouteAttempts(task.ID, task.RouteRun)
+				uncertain := readErr != nil || routeAttemptsIncludeSubmission(attempts) || legacyConservativeSubmission(task, attempts) ||
+					s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, err)
+				return terminal.markPreparationFailure(task, "视觉核验授权不可用", err, uncertain, "记忆或素材授权失效，未向上游派发")
+			}
+		}
 		if teamID, ok := model.TeamIDFromContentKey(task.UserID); ok {
 			if err := s.authorizeQueuedTeamTask(task, teamID); err != nil {
 				return terminal.markPreparationFailure(task, "团队授权不可用", err, task.Attempts > 1, "团队授权已失效")
@@ -245,6 +289,10 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 			return readErr
 		}
 		if !routeAttemptsIncludeSubmission(attempts) {
+			if err := s.authorizeNarrationDispatch(task); err != nil {
+				uncertain := legacyConservativeSubmission(task, attempts) || s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, err)
+				return terminal.markPreparationFailure(task, "配音计划授权不可用", err, uncertain, "配音授权或报价失效，未向上游派发")
+			}
 			if capacityErr := s.requireStoredFileCapacityForTask(task.UserID, task.Type, policy); capacityErr != nil {
 				uncertain := legacyConservativeSubmission(task, attempts) || s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, capacityErr)
 				return terminal.markPreparationFailure(task, "文件容量不足", capacityErr, uncertain, "账号文件容量不足，上游请求未发出")
@@ -274,7 +322,11 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	}
 	routeAttempt, err := s.beginTaskRouteAttempt(task)
 	if err != nil {
-		return terminal.markPreparationFailure(task, "路由准备失败", err, isRouteDispatchUncertain(err), "路由准备失败，上游请求未发出")
+		if errors.Is(err, repository.ErrTaskLeaseLost) {
+			return err
+		}
+		uncertain := task.ProviderRequestID != "" || isRouteDispatchUncertain(err)
+		return terminal.markPreparationFailure(task, "路由准备失败", err, uncertain, "路由准备失败，上游请求未发出")
 	}
 	if err := s.taskBilling().MarkBillingRunning(task.BillingOrderID); err != nil {
 		uncertain := task.ProviderRequestID != "" || s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, err)
@@ -287,6 +339,9 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	if stateErr != nil {
 		return stateErr
 	}
+	if errors.Is(routeResult.err, repository.ErrTaskLeaseLost) {
+		return routeResult.err
+	}
 	select {
 	case leaseErr := <-leaseLost:
 		return fmt.Errorf("任务租约失效，停止保存上游结果：%w", leaseErr)
@@ -296,6 +351,15 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	latestMedia, readErr := s.repo.Task(task.ID)
 	if readErr != nil {
 		return readErr
+	}
+	if latestMedia.UserID != task.UserID || latestMedia.RouteRun != task.RouteRun || latestMedia.RouteID != task.RouteID ||
+		latestMedia.BillingOrderID != task.BillingOrderID ||
+		(latestMedia.Status != model.TaskStatusRunning && latestMedia.Status != model.TaskStatusCancelled) {
+		return repository.ErrTaskStateConflict
+	}
+	if latestMedia.Status == model.TaskStatusRunning && (latestMedia.LeaseOwner != task.LeaseOwner ||
+		latestMedia.LeaseExpiresAt == nil || !latestMedia.LeaseExpiresAt.After(time.Now())) {
+		return repository.ErrTaskLeaseLost
 	}
 	task.MediaRecoveryJSON, task.MediaStage = latestMedia.MediaRecoveryJSON, latestMedia.MediaStage
 	task.ProviderRequestID, task.PollStage = latestMedia.ProviderRequestID, latestMedia.PollStage
@@ -333,12 +397,14 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 		_, terminalErr := terminal.handleResultPersistenceFailure(task, fmt.Errorf("序列化画布操作失败：%w", err))
 		return terminalErr
 	}
+	inputBeforeCompletion := task.InputJSON
 	if err := s.saveTaskCompletionWithinStorageQuota(task, resultJSON, opsJSON, len(canvasOps) > 0); err != nil {
 		s.noteAgentMemoryCompactTask(*task, nil, err)
 		_, terminalErr := terminal.handleResultPersistenceFailure(task, err)
 		return terminalErr
 	}
 	s.noteAgentMemoryCompactTask(*task, result, nil)
+	defer s.observeTaskQuality(task, inputBeforeCompletion)
 	return terminal.handleSuccess(task)
 }
 

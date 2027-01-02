@@ -1,6 +1,6 @@
 import { scopedLocalStorage } from "@/lib/user-scope";
 import { apiBaseURL } from "@/services/api/request";
-import type { JianyingDraftOptions } from "@/services/api/drama-export";
+import type { AssetPackageOptions, JianyingDraftOptions } from "@/services/api/drama-export";
 
 // 在同源空白 iframe 内提交表单，仅对这个下载文档使用 strict-origin，避免站点 no-referrer 将 POST 的 Origin 置为 null。
 // 浏览器下载管理器接收流式 ZIP；校验失败时 iframe 收到 JSON 信封，由调用方提示。
@@ -78,8 +78,19 @@ export function exportDramaJianyingDraft(projectId: string, episodeId: string, o
     );
 }
 
-export function exportDramaAssetPackage(projectId: string, options: { episodeIds: string[]; media: boolean; prompts: boolean }, onError: (message: string) => void) {
-    submitArchiveForm(`/dramas/${encodeURIComponent(projectId)}/asset-package`, [...options.episodeIds.map((id): [string, string] => ["episodeId", id]), ["media", options.media ? "1" : "0"], ["prompts", options.prompts ? "1" : "0"]], onError);
+export function exportDramaAssetPackage(projectId: string, options: AssetPackageOptions & { revision: string; allowIncomplete: boolean; allowStale: boolean }, onError: (message: string) => void) {
+    return submitArchiveForm(
+        `/dramas/${encodeURIComponent(projectId)}/asset-package`,
+        [
+            ...options.episodeIds.map((id): [string, string] => ["episodeId", id]),
+            ["media", options.media ? "1" : "0"],
+            ["prompts", options.prompts ? "1" : "0"],
+            ["revision", options.revision],
+            ["allowIncomplete", options.allowIncomplete ? "1" : "0"],
+            ["allowStale", options.allowStale ? "1" : "0"],
+        ],
+        onError,
+    );
 }
 
 /** 剪映草稿目录是本机路径，只作为当前账号的界面偏好保存在本地。 */

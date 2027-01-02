@@ -45,6 +45,7 @@ export function TaskListRow({
     const stageLabel = generationTaskStageLabel(task);
     const showsProgress = generationTaskShowsProgress(task);
     const failureDetail = failed ? taskDistinctFailureDetail(task) : "";
+    const modelLabel = formatModelName(effectiveConfig, task);
     const openFromRow = (event: MouseEvent<HTMLElement>) => {
         if (event.target instanceof Element && event.target.closest("button, a, input")) return;
         onOpen();
@@ -59,7 +60,9 @@ export function TaskListRow({
                 <div className="task-center-row-meta">
                     <TaskStatusPill task={task} />
                     <span>{formatTaskKind(task)}</span>
-                    <span>{formatModelName(effectiveConfig, task)}</span>
+                    <span className="truncate min-w-0" title={modelLabel}>
+                        {modelLabel}
+                    </span>
                     <span className="task-center-row-canvas" title={canvasLabel}>
                         <FolderKanban aria-hidden="true" />
                         <span>{canvasLabel}</span>
@@ -82,14 +85,16 @@ export function TaskListRow({
                     </p>
                 ) : null}
             </div>
-            <div className="task-center-row-time">
-                <TaskDate value={task.createdAt} />
-            </div>
-            {creditsEnabled ? (
-                <div className="task-center-row-billing">
-                    <TaskBilling billing={task.billing} />
+            <div className="task-center-row-summary">
+                <div className="task-center-row-time">
+                    <TaskDate value={task.createdAt} />
                 </div>
-            ) : null}
+                {creditsEnabled ? (
+                    <div className="task-center-row-billing">
+                        <TaskBilling billing={task.billing} />
+                    </div>
+                ) : null}
+            </div>
             <div className="task-center-row-actions">
                 {failed ? (
                     <Tooltip title={task.type === "voice_profile" ? "请回到音色库核对创建结果" : retryBlocked ? t("library.tasks.row.retryBlocked") : task.canRecoverMedia ? t("library.tasks.row.retrySaveHint") : t("library.tasks.row.retryTask")}>

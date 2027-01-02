@@ -110,6 +110,16 @@ func registerTaskReadRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 func registerPersonalTaskActions(r *gin.RouterGroup, svc *service.Service) {
+	r.GET("/tasks/remake-analysis/:operationId", withUser(svc, func(c *gin.Context, user *model.User) {
+		task, err := svc.RemakeAnalysisOperation(user.ID, c.Param("operationId"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, struct {
+			Task *service.TaskDetail `json:"task,omitempty"`
+		}{Task: task})
+	}))
 	r.POST("/tasks/:id/text-deltas", withUser(svc, func(c *gin.Context, user *model.User) {
 		var req struct {
 			Content string `json:"content"`

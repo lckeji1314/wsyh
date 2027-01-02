@@ -8,21 +8,46 @@ import (
 )
 
 func RegisterRemakeMediaRoutes(api *gin.RouterGroup, svc *service.Service) {
+	api.POST("/remake/media/frames", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req service.RemakeFrameSelectionRequest
+		if err := decodeStrictJSON(c, &req, 4096); err != nil {
+			failBind(c, err)
+			return
+		}
+		result, err := svc.SelectRemakeFrames(c.Request.Context(), user.ID, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		ok(c, result)
+	})
 	api.POST("/remake/media", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		var input struct {
-			ResourceID   string `json:"resourceId"`
-			ExtractAudio bool   `json:"extractAudio"`
-		}
+		mode := "professional"
+		input := struct {
+			ResourceID         string  `json:"resourceId"`
+			ExtractAudio       bool    `json:"extractAudio"`
+			AnalysisMode       *string `json:"analysisMode"`
+			RenderedResourceID string  `json:"renderedResourceId"`
+		}{AnalysisMode: &mode}
 		if err = decodeStrictJSON(c, &input, 4096); err != nil {
 			failBind(c, err)
 			return
 		}
-		job, err := svc.AnalyzeRemakeMedia(user.ID, input.ResourceID, input.ExtractAudio)
+		if input.AnalysisMode == nil {
+			mode = ""
+		}
+		job, err := svc.AnalyzeRemakeMediaMode(user.ID, input.ResourceID, input.ExtractAudio, mode, input.RenderedResourceID)
 		if err != nil {
 			failService(c, err)
 			return

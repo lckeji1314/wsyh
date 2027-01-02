@@ -11,7 +11,12 @@ test("运行中不锁死输入框：Enter 排队，⌘/Ctrl+Enter 插话，都�
     const panel = moduleGroupSource("components/canvas/canvas-cloud-agent-panel.tsx");
 
     // 运行中默认排队；修饰键走插话（先生成队列项，失败时这条留在队首）。
-    expect(panel).toContain("if (enqueueOutboxItem(outboxItemFromDraft(value, options, composerExtras))) {");
+    // 选项卡也可在运行中触发发送。即使没有输入框附件，也要保留已经锁定的目标。
+    expect(panel).toContain("const queuedExtras = composerExtras ?? (targetScope ? { attachmentNodeIds: [], excludeSelection: true, targetScope } : undefined);");
+    expect(panel).toContain("if (enqueueOutboxItem(outboxItemFromDraft(value, options, queuedExtras))) {");
+    expect(panel).toContain("...(extras?.targetScope ? { targetScope: extras.targetScope } : {})");
+    expect(panel).toContain("...(extras?.professionalSources?.length ? { professionalSources: extras.professionalSources } : {})");
+    expect(panel).toContain("const blocked = agentOutboxInterjectBlocker(item, outboxInterjectContext());");
     expect(panel).toContain("const interjectOutboxItem = async (item: AgentOutboxItem) => {");
     expect(panel).toContain("sendAgentInterjection(activeRun.id, { text: value, messageId })");
     // messageId 取队列项 ID，重试时服务端按它去重。
@@ -21,9 +26,9 @@ test("运行中不锁死输入框：Enter 排队，⌘/Ctrl+Enter 插话，都�
     expect(panel).toContain('interjection: "sent"');
 
     // 主按钮禁用条件不含 busy/running：运行中仍能排队或插话。
-    expect(panel).toContain("submitDisabled={composerSubmitDisabled}");
     const composer = panel.match(/<AgentChatComposer[\s\S]*?submitDisabled=\{([^\n]+)\}/)?.[1];
-    expect(composer).toBe("composerSubmitDisabled");
+    expect(composer).toBe("composerSubmitDisabled || lockingTarget || ((wrongTargetCanvas || mustRelockForAnswer) && !pendingNow?.request)");
+    expect(composer).not.toMatch(/\b(busy|running)\b/);
     // 停止按钮由 running 驱动，发送按钮由我们自己的请求驱动，两者不再互斥
     expect(panel).toContain("sending={busy}");
     expect(panel).toContain("running={running}");

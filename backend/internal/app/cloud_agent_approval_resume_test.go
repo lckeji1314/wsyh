@@ -158,15 +158,14 @@ func TestUnansweredCallPlaceholderAdvisesSnapshotUpdate(t *testing.T) {
 // 与真实工具失败同形态，模型与界面都能按码识别这是审批暂停的副作用。
 func TestUnansweredCallPlaceholderIsStructuredError(t *testing.T) {
 	messages := []map[string]any{
-		{"role": "assistant", "content": []interface{}{
-			map[string]interface{}{"type": "toolCall", "id": "call_a", "name": "generate_media", "arguments": map[string]interface{}{}},
-		}},
+		{"role": "assistant", "content": []any{runtimeToolCallPart("call_a", "generate_media"), runtimeToolCallPart("call_b", "generate_media")}},
+		{"role": "toolResult", "toolCallId": "call_a", "content": cloudAgentPiApprovalPauseText, "isError": true},
 	}
-	repaired := repairRuntimeUnansweredCalls(messages, nil)
-	if len(repaired) != 2 {
+	repaired := repairRuntimeUnansweredCalls(messages, []map[string]any{canonicalCallMessage("call_a", "call_b")})
+	if len(repaired) != 3 {
 		t.Fatalf("应补齐 1 条占位结果：got %d messages", len(repaired))
 	}
-	placeholder, _ := repaired[1]["content"].([]interface{})
+	placeholder, _ := repaired[2]["content"].([]interface{})
 	text, _ := placeholder[0].(map[string]interface{})["text"].(string)
 	var decoded map[string]any
 	if err := json.Unmarshal([]byte(text), &decoded); err != nil {

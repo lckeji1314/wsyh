@@ -1,0 +1,174 @@
+.ecs-spec-export {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    max-height: calc(100dvh - 150px);
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    overflow-wrap: anywhere;
+}
+
+.ecs-spec-export-body,
+.ecs-spec-export-panel,
+.ecs-spec-export-notes,
+.ecs-spec-export-grid > :is(div, label),
+.ecs-spec-export-list > li > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.ecs-spec-export-body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-1);
+}
+
+.ecs-spec-export-panel {
+    border-block: 1px solid var(--user-border);
+    padding-block: var(--space-3);
+}
+
+.ecs-spec-export-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-5);
+}
+
+.ecs-spec-export-grid > :is(div, label),
+.ecs-spec-export-notes,
+.ecs-spec-export-list > li > div {
+    gap: var(--space-1);
+}
+
+.ecs-spec-export-row,
+.ecs-spec-export footer,
+.ecs-spec-export nav,
+.ecs-spec-export-color,
+.ecs-spec-export-size {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+}
+
+.ecs-spec-export nav {
+    justify-content: flex-start;
+}
+
+.ecs-spec-export button[aria-pressed="true"] {
+    outline: 1px solid currentColor;
+    outline-offset: -1px;
+    color: var(--user-ink);
+    background-color: var(--user-surface-muted);
+}
+
+.ecs-spec-export .ant-input-number {
+    width: 100%;
+}
+
+.ecs-spec-export-size {
+    flex-wrap: nowrap;
+}
+
+.ecs-spec-export-size .ant-input-number {
+    min-width: 0;
+    flex: 1;
+}
+
+.ecs-spec-export-color input {
+    width: var(--space-8);
+    height: var(--space-8);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-sm);
+    padding: var(--space-1);
+    cursor: pointer;
+    background: var(--user-surface-muted);
+}
+
+.ecs-spec-export p,
+.ecs-spec-export-grid > :is(div, label) > span:first-child,
+.ecs-spec-export-list span,
+.ecs-spec-export-row > span,
+.ecs-spec-export footer span[role="status"],
+.ecs-spec-export footer > span {
+    margin: 0;
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    line-height: 1.6;
+}
+
+.ecs-spec-export a {
+    color: var(--user-ink);
+    text-decoration: underline;
+}
+
+.ecs-spec-export a svg {
+    display: inline;
+}
+
+.ecs-spec-export summary {
+    cursor: pointer;
+}
+
+.ecs-spec-export summary:focus-visible,
+.ecs-spec-export input[type="color"]:focus-visible {
+    outline: 2px solid var(--user-ink);
+    outline-offset: var(--space-1);
+}
+
+.ecs-spec-export .ecs-spec-export-note,
+.ecs-spec-export-list span.ecs-spec-export-note,
+.ecs-spec-export footer > span[role="alert"] {
+    color: color-mix(in srgb, var(--status-warning) 72%, var(--user-ink));
+}
+
+.ecs-spec-export-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-bottom: 1px solid var(--user-border);
+    font-variant-numeric: tabular-nums;
+}
+
+.ecs-spec-export-list > li {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+    border-top: 1px solid var(--user-border);
+    padding-block: var(--space-2);
+}
+
+.ecs-spec-export-list > li > .ecs-spec-export-thumb {
+    place-items: center;
+    place-content: center;
+    justify-self: center;
+    overflow: hidden;
+    grid-template-rows: minmax(0, 1fr);
+    outline: 1px solid var(--user-border);
+}
+
+.ecs-spec-export .ecs-spec-export-thumb img {
+    max-width: 100%;
+    max-height: 100%;
+}
+
+@media (max-width: 620px) {
+    .ecs-spec-export-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .ecs-spec-export-list > li {
+        grid-template-columns: 96px minmax(0, 1fr);
+        gap: var(--space-1) var(--space-3);
+    }
+    .ecs-spec-export-list > li > span {
+        grid-column: 2;
+    }
+    .ecs-spec-export-list > li > .ecs-spec-export-thumb {
+        grid-row: span 2;
+    }
+}

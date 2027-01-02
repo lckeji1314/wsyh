@@ -116,13 +116,49 @@ func testCuratedGitHubUpdate(t *testing.T, key, notice string) {
 	if err := svc.EnsureSkillPackages(); err != nil {
 		t.Fatal(err)
 	}
-	current, err := svc.repo.Skill(key)
-	if err != nil || current.Name != seed.Name || current.Description != seed.Description || current.SourceCommit != commit || current.Instruction != nextText || current.CurrentVersionID == seed.CurrentVersionID {
-		t.Fatalf("synced presentation, contents, or restart freshness: %#v %v", current, err)
+	// 内容有变化时只登记待审核候选，重复检查和重启都不会改动在线版本。
+	staged, err := svc.repo.Skill(key)
+	if err != nil || staged.Name != seed.Name || staged.Description != seed.Description || staged.SourceCommit != commit || staged.Instruction != seed.Instruction || staged.CurrentVersionID != seed.CurrentVersionID || staged.ContentHash != seed.ContentHash || staged.SyncStatus != "update_available" {
+		t.Fatalf("detected update changed the live version before review: %#v %v", staged, err)
 	}
 	var versionCount int64
+	if err := db.Model(&model.SkillVersion{}).Where("skill_id = ?", key).Count(&versionCount).Error; err != nil || versionCount != 1 {
+		t.Fatalf("versions before review %d, err=%v", versionCount, err)
+	}
+	candidates, err := svc.repo.PendingSkillUpdateCandidates(key, model.SkillUpdateSourceGitHub)
+	if err != nil || len(candidates) != 1 {
+		t.Fatalf("pending update candidates: %#v %v", candidates, err)
+	}
+	candidate := candidates[0]
+	if candidate.CandidateCommit != commit || candidate.CurrentVersionID != seed.CurrentVersionID || candidate.CurrentContentHash != seed.ContentHash || candidate.CandidateContentHash == seed.ContentHash {
+		t.Fatalf("candidate does not describe the detected revision: %#v", candidate)
+	}
+	liveFile, err := svc.SkillPackageFile("owner", key, "SKILL.md")
+	if err != nil || liveFile.Content != seed.Instruction {
+		t.Fatalf("staged update replaced the readable live package: %#v %v", liveFile, err)
+	}
+	admin, err := svc.repo.User("owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ApplySkillUpdateCandidate(admin, &candidate); err != nil {
+		t.Fatal(err)
+	}
+	current, err := svc.repo.Skill(key)
+	if err != nil || current.Name != seed.Name || current.Description != seed.Description || current.SourceCommit != commit || current.Instruction != nextText || current.CurrentVersionID == seed.CurrentVersionID || current.CurrentVersionID != candidate.CandidateVersionID {
+		t.Fatalf("approved update presentation, contents, or restart freshness: %#v %v", current, err)
+	}
 	if err := db.Model(&model.SkillVersion{}).Where("skill_id = ?", key).Count(&versionCount).Error; err != nil || versionCount != 2 {
 		t.Fatalf("versions after competing updates %d, err=%v", versionCount, err)
+	}
+	if err := svc.EnsureBuiltinSkills(); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := svc.repo.PendingSkillUpdateCandidates(key, model.SkillUpdateSourceBuiltin); err != nil || len(pending) != 0 {
+		t.Fatalf("restart suggested replacing the approved GitHub package with an unchanged release: %#v %v", pending, err)
+	}
+	if saved, err := svc.repo.Skill(key); err != nil || saved.CurrentVersionID != current.CurrentVersionID || saved.ContentHash != current.ContentHash {
+		t.Fatalf("restart replaced the reviewed GitHub package: %#v %v", saved, err)
 	}
 	for name, reviewed := range legalFiles {
 		file, err := svc.SkillPackageFile("owner", key, name)

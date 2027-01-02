@@ -3,6 +3,7 @@ import { Plus, Users } from "lucide-react";
 import type { PrevisScene, PrevisShot } from "@/types/previs";
 import { getPrevisCardPreview, setPrevisCardPreview } from "@/lib/canvas/previs/previs-preview";
 import type { PrevisViewportHandle } from "./previs-viewport";
+import { measurePrevis, previsOptimizationEnabled } from "@/lib/canvas/previs/previs-performance";
 
 type Props = {
     scene: PrevisScene;
@@ -44,7 +45,7 @@ function useShotFrames({ scene, active, viewport, ready, paused }: Props) {
         };
     }, []);
     useEffect(() => {
-        if (paused || !ready || !viewport.current) return;
+        if (paused || !ready || !viewport.current || !previsOptimizationEnabled("previews")) return;
         const shots = new Set(scene.shots);
         const entries = cache.current;
         for (const [key, entry] of entries) {
@@ -71,8 +72,14 @@ function useShotFrames({ scene, active, viewport, ready, paused }: Props) {
             else timer = window.setTimeout(next, 48);
         };
         const next = () => {
+            if (cancelled || !viewport.current) return;
+            // 拖动时不给 GPU 排入同步读回。显式截帧、录制和监视器不走这条后台队列。
+            if (viewport.current.deferThumbnail?.()) {
+                timer = window.setTimeout(schedule, 180);
+                return;
+            }
             const item = queue.shift();
-            if (cancelled || !item || !viewport.current) return;
+            if (!item) return;
             const { shot, index } = item;
             const finish = () => {
                 if (cancelled) return;
@@ -84,7 +91,8 @@ function useShotFrames({ scene, active, viewport, ready, paused }: Props) {
             };
             try {
                 surface ??= viewport.current.createShotSurface({ longEdge: 384 });
-                const canvas = surface.render("beauty", frameTime(shot, index), shot.id);
+                const target = surface;
+                const canvas = measurePrevis("preview", () => target.render("beauty", frameTime(shot, index), shot.id));
                 canvas.toBlob(
                     (blob) => {
                         if (cancelled) return;

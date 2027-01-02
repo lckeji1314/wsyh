@@ -1,3 +1,4 @@
+import type { TopupProductKind } from "@/services/api/payments";
 import { workspacePath, workspaceTeamId } from "./workspace-routes";
 
 export const WORKSPACE_WALLET_OPEN_EVENT = "wallet:open";
@@ -5,13 +6,13 @@ export const WORKSPACE_WALLET_OPEN_EVENT = "wallet:open";
 export type WorkspaceWalletOpenDetail = {
     paymentOrderId?: string;
     paymentInvalid?: boolean;
-    /** 打开后所在的标签，默认“充值”。 */
+    /** 打开后所在的标签，默认“套餐购买”。 */
     tab?: "topup" | "redeem" | "income" | "history" | "orders";
-    /** 充值页的商品分类，默认积分套餐；积分功能关闭时使用存储套餐。 */
-    category?: "credits" | "storage" | "membership";
+    /** 默认积分充值，积分功能关闭时使用存储扩容。 */
+    category?: TopupProductKind;
 };
 
-/** 工作台任意入口打开积分中心弹窗，不再进入独立钱包页。 */
+/** 打开个人积分中心悬浮页，团队空间仍进入团队钱包。 */
 export function openWorkspaceWallet(detail: WorkspaceWalletOpenDetail = {}) {
     if (workspaceTeamId) {
         window.location.assign(workspacePath("/wallet"));

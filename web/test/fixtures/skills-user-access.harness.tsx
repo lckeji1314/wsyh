@@ -217,13 +217,17 @@ test("普通用户能在真实技能页浏览正文，旧技能所有者也没�
     expect(detail.querySelector('button[aria-label="放大查看技能展示图"]')).toBeNull();
     expect(detail.querySelector('button[aria-label="收藏"]')?.getAttribute("aria-pressed")).toBe("false");
     expect(detail.querySelector<HTMLButtonElement>('button[aria-label="我的技能"]')?.disabled).toBe(true);
-    expect(detail.querySelector(".skill-package-actions")?.textContent).not.toContain("同步");
+    expect(detail.querySelector(".skill-package-actions")?.textContent).not.toContain("检查更新");
+    expect(detail.querySelector(".skill-package-raw-link")).toBeNull();
+    expect(detail.textContent).not.toContain("源码");
+    expect(detail.textContent).not.toContain("case05_general_bad.md");
     expect(detail.querySelector(".skill-package-actions")?.textContent).not.toContain("技能信息");
     expect(detail.querySelector(".skill-package-actions")?.textContent).not.toContain("作者工作台");
     await act(async () => useUserStore.setState({ user: { ...useUserStore.getState().user!, role: "admin" } }));
-    expect(host.textContent).toContain("安装技能");
+    expect(host.textContent).not.toContain("安装技能");
     expect(host.querySelector('button[aria-label^="在工作台编辑"], button[aria-label^="在工作台查看"]')).not.toBeNull();
-    for (const label of ["同步", "技能信息", "作者工作台"]) expect(detail.querySelector(`button[aria-label="${label}"]`)).not.toBeNull();
+    for (const label of ["检查更新", "技能信息", "作者工作台"]) expect(detail.querySelector(`button[aria-label="${label}"]`)).not.toBeNull();
+    expect(detail.textContent).toContain("源码");
 });
 
 test("普通用户可更换短剧写作技能，编辑工作台只向管理员展示", async () => {
@@ -388,7 +392,7 @@ test("参考图模板从全库搜索文件，大文件给出原文入口，超�
     client.clear();
 });
 
-test("精选技能定位到 GitHub 子目录，管理员能单独同步平台维护的技能", async () => {
+test("只有管理员能查看精选技能的 GitHub 来源和检查更新", async () => {
     catalogSkill = {
         ...skill,
         source: 3,
@@ -415,12 +419,15 @@ test("精选技能定位到 GitHub 子目录，管理员能单独同步平台维
     const detail = document.querySelector(".skill-package-shell")!;
     expect(detail.querySelector("header img")).toBeNull();
     expect(detail.querySelector('button[aria-label="已加入"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(detail.querySelector(".skill-package-header a")).toBeNull();
+    expect(detail.textContent).not.toContain("最近检查");
+    expect(detail.textContent).not.toContain("检查失败");
+    expect(detail.querySelector(".skill-package-actions")?.textContent).not.toContain("检查更新");
+    await act(async () => useUserStore.setState({ user: { ...useUserStore.getState().user!, role: "admin" } }));
     expect(detail.querySelector(".skill-package-header a")?.getAttribute("href")).toBe(`https://github.com/owner/skills/tree/main/skills/${encodeURIComponent("分镜")}`);
     expect(detail.textContent).toContain("最近检查");
-    expect(detail.textContent).toContain("同步失败，当前版本仍可使用");
-    expect(detail.querySelector(".skill-package-actions")?.textContent).not.toContain("同步");
-    await act(async () => useUserStore.setState({ user: { ...useUserStore.getState().user!, role: "admin" } }));
-    expect(detail.querySelector(".skill-package-actions")?.textContent).toContain("同步");
+    expect(detail.textContent).toContain("检查失败，当前版本仍可使用");
+    expect(detail.querySelector(".skill-package-actions")?.textContent).toContain("检查更新");
     expect(detail.querySelector(".skill-package-actions")?.textContent).not.toContain("技能信息");
 });
 
@@ -477,6 +484,35 @@ test("技能卡片和详情显示首张图片，封面加载失败时仍可打�
     expect(detail.querySelector('button[aria-label="放大查看技能展示图"]')).toBeNull();
     expect(detail.querySelector("main")?.textContent).toContain("工作法正文");
     expect(detail.querySelector(".skill-package-actions")?.textContent).toContain("收藏");
+});
+
+test("后台按初始值编辑技能，转为私有需确认且只提交展示设置", async () => {
+    useUserStore.setState({ user: { ...useUserStore.getState().user!, role: "admin" } });
+    const item = { ...skill, customAuthorName: "工作室", initialAddedCount: 7, initialLikeCount: 14, initialPurchaseCount: 30, addedCount: 9, likeCount: 15, purchaseCount: 2 };
+    await act(async () =>
+        root.render(
+            <App>
+                <SkillEditorDrawer open skill={item} admin={{ save: updateAdminSkillInfo }} onSaved={() => {}} onClose={() => {}} />
+            </App>,
+        ),
+    );
+    const drawer = document.querySelector(".admin-drawer-panel")!;
+    const field = (name: string) => drawer.querySelector<HTMLInputElement>(`input#${name}`)!;
+    expect(field("customAuthorName").value).toBe("工作室");
+    expect(field("initialAddedCount").value).toBe("7");
+    expect(field("initialLikeCount").value).toBe("14");
+    expect(field("initialPurchaseCount").value).toBe("30");
+    const submissions = () => request.mock.calls.filter(([config]) => config.url === "/admin/skills/legacy-owned").map(([config]) => config.data);
+    const save = Array.from(drawer.querySelectorAll("button")).find((button) => button.textContent?.includes("保存技能"))!;
+    await act(async () => drawer.querySelector<HTMLButtonElement>('button[aria-label="公开状态"]')!.click());
+    await act(async () => save.click());
+    expect(submissions()).toHaveLength(0);
+    expect(document.body.textContent).toContain("恢复公开后原有权益继续有效");
+    const confirm = Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.includes("确认改为私有"))!;
+    await act(async () => confirm.click());
+    expect(submissions()).toHaveLength(1);
+    expect(submissions()[0]).toMatchObject({ customAuthorName: "工作室", initialAddedCount: 7, initialLikeCount: 14, initialPurchaseCount: 30, isPrivate: true });
+    expect(submissions()[0]).not.toHaveProperty("purchaseCount");
 });
 
 test("管理员保存资料时保留原同源封面，其他媒体地址需要有效 HTTP(S) 链接", async () => {

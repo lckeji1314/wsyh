@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
-import type { JianyingDraftPreview } from "../../src/services/api/drama-export";
+import type { AssetPackagePreview, JianyingDraftPreview } from "../../src/services/api/drama-export";
 
 const dom = new Window({ url: "http://localhost/projects/project" });
 for (const [key, value] of Object.entries({
@@ -26,7 +26,7 @@ for (const [key, value] of Object.entries({
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("antd");
-const { JianyingDraftPanel } = await import("../../src/pages/projects/studio/asset-transfer");
+const { AssetPackageModal, JianyingDraftPanel } = await import("../../src/pages/projects/studio/asset-transfer");
 const { http } = await import("../../src/services/api/request");
 const exports = await import("../../src/services/drama-export");
 
@@ -51,7 +51,7 @@ let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let posts: Array<{ url: string; body: any; config: any }>;
 let forms: Array<{ action: string; method: string; source: Document; fields: Record<string, string>; episodeIds: string[] }>;
-let preflight: () => Promise<JianyingDraftPreview>;
+let preflight: () => Promise<JianyingDraftPreview | AssetPackagePreview>;
 let closes: number;
 
 beforeEach(() => {
@@ -254,7 +254,7 @@ test("asset archive posts from its own origin-preserving document under the site
     pagePolicy.name = "referrer";
     pagePolicy.content = "no-referrer";
     document.head.append(pagePolicy);
-    exports.exportDramaAssetPackage("project", { episodeIds: ["a", "b"], media: true, prompts: false }, () => {});
+    exports.exportDramaAssetPackage("project", { episodeIds: ["a", "b"], media: true, prompts: false, revision: "package-1", allowIncomplete: false, allowStale: true }, () => {});
     expect(forms).toHaveLength(1);
     const [form] = forms;
     expect(form.source).toBe(document.querySelector("iframe")?.contentDocument);
@@ -265,5 +265,56 @@ test("asset archive posts from its own origin-preserving document under the site
     expect(form.episodeIds).toEqual(["a", "b"]);
     expect(form.fields.media).toBe("1");
     expect(form.fields.prompts).toBe("0");
+    expect(form.fields.revision).toBe("package-1");
+    expect(form.fields.allowIncomplete).toBe("0");
+    expect(form.fields.allowStale).toBe("1");
     pagePolicy.remove();
+});
+
+test("资产包按选择预检，缺失及旧版本分别确认，重新选择后确认失效", async () => {
+    preflight = async () => ({
+        revision: "checked",
+        totalSegments: 0,
+        availableSegments: 0,
+        mediaBytes: 128,
+        manifestBytes: 600,
+        missingCount: 1,
+        staleCount: 1,
+        issues: [
+            { kind: "missing", label: "角色甲", reason: "参考图不可用" },
+            { kind: "stale", label: "角色乙", reason: "旧版本" },
+        ],
+    });
+    await act(async () =>
+        root.render(
+            <App>
+                <AssetPackageModal
+                    projectId="project"
+                    open
+                    episodes={[]}
+                    onClose={() => {
+                        closes++;
+                    }}
+                />
+            </App>,
+        ),
+    );
+    await click("检查打包内容");
+    expect(posts[0].url).toBe("/dramas/project/asset-package/preview");
+    expect(posts[0].body).toEqual({ episodeIds: [], media: true, prompts: true });
+    expect(button("确认打包").disabled).toBe(true);
+    await toggle("确认跳过");
+    expect(button("确认打包").disabled).toBe(true);
+    await toggle("确认保留");
+    expect(button("确认打包").disabled).toBe(false);
+    await toggle("提示词：");
+    expect(forms).toHaveLength(0);
+    await click("检查打包内容");
+    expect(button("确认打包").disabled).toBe(true);
+    await toggle("确认跳过");
+    await toggle("确认保留");
+    await click("确认打包");
+    expect(forms).toHaveLength(1);
+    expect(forms[0].fields).toMatchObject({ revision: "checked", allowIncomplete: "1", allowStale: "1", prompts: "0" });
+    expect(closes).toBe(1);
 });

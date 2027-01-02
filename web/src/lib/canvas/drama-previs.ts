@@ -34,7 +34,7 @@ export type DramaPrevisRequest = {
 };
 
 const ASPECT_RATIOS: ReadonlySet<string> = new Set(["auto", "2.39:1", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]);
-const SHOT_SIZES: Record<string, PrevisShotSize> = {
+export const PREVIS_DRAMA_SHOT_SIZES: Record<string, PrevisShotSize> = {
     大远景: "extreme_wide",
     远景: "wide",
     全景: "full",
@@ -75,7 +75,7 @@ export function buildDramaPrevisScene({ episode, segment, shots, aspectRatio }: 
         cameraId: cameras[index].id,
         duration: shot.durationMs / 1000,
         aspectRatio: aspectRatio as PrevisAspectRatio,
-        shotSize: SHOT_SIZES[shot.shotSize] || scene.shots[0].shotSize,
+        shotSize: PREVIS_DRAMA_SHOT_SIZES[shot.shotSize] || scene.shots[0].shotSize,
         prompt: [
             "【制作台镜头脚本】",
             shot.scene && `场景：${shot.scene}`,

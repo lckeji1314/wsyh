@@ -45,6 +45,7 @@ export type FeatureAvailability = {
     ecommerceEnabled: boolean;
     ecommerceVideoEnabled: boolean;
     localBridgeEnabled: boolean;
+    skillScriptEnabled: boolean;
     configured?: boolean;
     updatedBy?: string;
     updatedAt?: string;
@@ -64,6 +65,7 @@ export const defaultFeatureAvailability: FeatureAvailability = {
     ecommerceEnabled: false,
     ecommerceVideoEnabled: false,
     localBridgeEnabled: false,
+    skillScriptEnabled: false,
 };
 
 type UserStore = {
@@ -96,7 +98,7 @@ export const useUserStore = create<UserStore>()((set) => ({
     setUser: (user) => set({ user }),
     setRuntimeLimits: (runtimeLimits) => set({ runtimeLimits: runtimeLimits || { activeTaskLimit: 5, resourceUploadMB: 200, recycleBinRetentionDays: 30 } }),
     setDrawingEngine: (drawingEngine) => set({ drawingEngine: drawingEngine || { defaultEngine: DEFAULT_DRAWING_ENGINE } }),
-    setFeatures: (features) => set({ features: features ? { ...defaultFeatureAvailability, ...features } : defaultFeatureAvailability }),
+    setFeatures: (features) => set({ features: features ? { ...defaultFeatureAvailability, ...features, skillScriptEnabled: false } : defaultFeatureAvailability }),
     setReferralAvailable: (available) => set({ referralAvailable: Boolean(available) }),
     setUserGroup: (userGroup) => set({ userGroup: userGroup || null }),
     setHydrated: (hydrated) => set({ hydrated }),

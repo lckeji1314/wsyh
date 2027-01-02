@@ -17,8 +17,10 @@ import {
     type PrevisVec3,
 } from "@/types/previs";
 import { type PrevisModeCapabilities } from "@/lib/canvas/previs/previs-modes";
+import { normalizePrevisHexColor, normalizePrevisHexDraft } from "@/lib/canvas/previs/previs-color";
 import { PREVIS_ACTOR_ARCHETYPES, PREVIS_ACTOR_COLORS, previsActorArchetypeLabel, previsActorProfileForArchetype, previsBoneLabel, previsPoseLabel } from "@/lib/canvas/previs/previs-scene";
-import { PREVIS_ASPECT_RATIOS, previsAspectOption, previsHorizontalFov } from "@/lib/canvas/previs/previs-optics";
+import { PREVIS_ASPECT_RATIOS, previsAspectOption, previsAspectValue, previsGateWidth, previsHorizontalFov, previsVerticalFov } from "@/lib/canvas/previs/previs-optics";
+import { PREVIS_MAX_LENS_KEYS, editPrevisLensKey, samplePrevisLens, type PrevisLensValues } from "@/lib/canvas/previs/previs-camera-focus";
 import { previsPilotCameraAt, updatePrevisPilotPoint } from "@/lib/canvas/previs/previs-pilot";
 import { snapPrevisTime } from "@/lib/canvas/previs/previs-animation-semantics";
 import { Button, ColorPicker, Dropdown, Input, InputNumber, type MenuProps, Slider } from "antd";
@@ -101,34 +103,34 @@ function ActorMotionSection({ object, playhead, onUpdate }: { object: PrevisObje
     );
 }
 
-const PREVIS_HEX_COLOR_PATTERN = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-
-function normalizePrevisHexColor(value: string, fallback = "#ffffff") {
-    const trimmed = value.trim().toLowerCase();
-    if (!PREVIS_HEX_COLOR_PATTERN.test(trimmed)) return fallback;
-    if (trimmed.length === 4)
-        return `#${trimmed
-            .slice(1)
-            .split("")
-            .map((part) => part + part)
-            .join("")}`;
-    return trimmed;
-}
-
-function HexColorInput({ value, onChange, label = "十六进制颜色" }: { value: string; onChange: (value: string) => void; label?: string }) {
+export function HexColorInput({ value, onChange, label = "十六进制颜色", className }: { value: string; onChange: (value: string) => void; label?: string; className?: string }) {
     const normalized = normalizePrevisHexColor(value);
     const [draft, setDraft] = useState(normalized);
     useEffect(() => setDraft(normalized), [normalized]);
     const commit = () => {
-        const next = normalizePrevisHexColor(draft, "");
-        if (!next) {
-            setDraft(normalized);
-            return;
-        }
+        const next = normalizePrevisHexColor(draft, normalized);
         setDraft(next);
-        onChange(next);
+        if (next !== normalized) onChange(next);
     };
-    return <Input size="small" aria-label={label} value={draft} maxLength={9} onChange={(event) => setDraft(event.target.value)} onBlur={commit} onPressEnter={commit} placeholder="#RRGGBB" />;
+    return (
+        <Input
+            size="small"
+            className={className}
+            aria-label={label}
+            value={draft}
+            maxLength={9}
+            spellCheck={false}
+            onChange={(event) => setDraft(normalizePrevisHexDraft(event.target.value))}
+            onBlur={commit}
+            onPressEnter={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                event.stopPropagation();
+                commit();
+            }}
+            placeholder="#RRGGBB"
+        />
+    );
 }
 
 export const poseOptions: Array<{ label: string; value: PrevisPose }> = [
@@ -543,23 +545,22 @@ function GuideStep({ index, title, hint, done = false, children }: { index: numb
 }
 
 function ColorRow({ value, swatches, label, onChange }: { value: string; swatches?: readonly string[]; label: string; onChange: (color: string) => void }) {
+    const normalized = normalizePrevisHexColor(value);
     return (
-        <div className="previs-color-row">
+        <div className="previs-actor-colors">
             {swatches?.map((color) => (
                 <button
                     key={color}
                     type="button"
-                    className={`previs-actor-color ${value.toLowerCase() === color ? "is-active" : ""}`}
+                    className={`previs-actor-color ${normalized === color ? "is-active" : ""}`}
                     style={{ background: color }}
                     aria-label={`设置颜色 ${color}`}
-                    aria-pressed={value.toLowerCase() === color}
+                    aria-pressed={normalized === color}
                     onClick={() => onChange(color)}
                 />
             ))}
-            <ColorPicker value={normalizePrevisHexColor(value)} size="small" onChange={(color) => onChange(color.toHexString())} />
-            <div className="previs-color-row__hex">
-                <HexColorInput value={value} onChange={onChange} label={label} />
-            </div>
+            <ColorPicker value={normalized} size="small" onChange={(color) => onChange(color.toHexString())} />
+            <HexColorInput value={normalized} onChange={onChange} label={label} />
         </div>
     );
 }
@@ -606,6 +607,168 @@ const CAMERA_MOTION_TABS: Array<{ id: CameraMotionTab; label: string; hint: stri
 ];
 const FOCAL_PRESETS = [18, 24, 35, 50, 85, 135];
 
+type Sensor = NonNullable<PrevisCamera["sensor"]>;
+const SENSOR_PRESETS = [
+    { value: "legacy", label: "原取景 · 36 mm 水平" },
+    { value: "full", label: "全画幅 · 36 × 24 mm", width: 36, height: 24 },
+    { value: "s35", label: "Super 35 · 24.89 × 18.66 mm", width: 24.89, height: 18.66 },
+    { value: "custom", label: "自定义尺寸" },
+];
+
+function PrevisLensInspector({ camera, shot, objects, time, animate, update }: { camera: PrevisCamera; shot: PrevisShot; objects: PrevisObject[]; time: number; animate: boolean; update: (patch: Partial<PrevisCamera>) => void }) {
+    const sensor = camera.sensor;
+    const aspect = previsAspectValue(shot.aspectRatio);
+    const lens = samplePrevisLens(camera, time);
+    const keyed = Boolean(camera.lensKeys?.length);
+    const atKey = camera.lensKeys?.some((k) => Math.abs(k.time - time) < 1e-6);
+    const full = !atKey && (camera.lensKeys?.length ?? 0) >= PREVIS_MAX_LENS_KEYS;
+    const locked = Boolean(camera.focusSubjectId && camera.subjectHeightRatio);
+    const lockedLens = (keyed && !animate) || full;
+    const edit = (patch: Partial<PrevisLensValues>) => {
+        if (keyed) update({ lensKeys: editPrevisLensKey(camera, time, patch) });
+        else update({ ...patch, ...(patch.focalLength !== undefined && { fov: previsHorizontalFov(patch.focalLength, previsGateWidth(aspect, sensor)) }) });
+    };
+    const updateSensor = (sensor?: Sensor) => update({ sensor, fov: previsHorizontalFov(camera.focalLength, previsGateWidth(aspect, sensor)) });
+    const [custom, setCustom] = useState(false);
+    const preset = !sensor ? "legacy" : custom ? "custom" : (SENSOR_PRESETS.find((p) => p.width === sensor.width && p.height === sensor.height)?.value ?? "custom");
+    const focusOptions = useMemo(
+        () => [{ label: "手动焦面", value: "" }, ...objects.filter((object) => object.visible && object.kind !== "layout" && !object.modelScene && !object.binding).map((object) => ({ label: object.name, value: object.id }))],
+        [objects],
+    );
+    const subject = camera.focusSubjectId ? objects.find((item) => item.id === camera.focusSubjectId) : undefined;
+    const actor = subject?.kind === "actor" || subject?.primitive === "character";
+    const anchor = camera.focusAnchor ?? (actor ? "eyes" : "center");
+    const setFocal = (focalLength: number) => edit({ focalLength });
+    return (
+        <InspectorGroup title="镜头" hint={`${Number(lens.focalLength.toFixed(1))}mm · f/${Number(lens.aperture.toFixed(1))}`}>
+            <div className="previs-focal-chips" role="group" aria-label="常用焦段">
+                {FOCAL_PRESETS.map((value) => (
+                    <button key={value} type="button" disabled={locked || lockedLens} className={`previs-focal-chip ${lens.focalLength === value ? "is-active" : ""}`} aria-pressed={lens.focalLength === value} onClick={() => setFocal(value)}>
+                        {value}
+                    </button>
+                ))}
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+                <Field label="焦距 mm">
+                    <InputNumber className="w-full" size="small" min={1} max={300} precision={1} disabled={locked || lockedLens} value={lens.focalLength} onChange={(v) => v != null && setFocal(v)} />
+                </Field>
+                <Field label="光圈 f/">
+                    <InputNumber className="w-full" size="small" min={0.7} max={32} step={0.1} precision={1} disabled={lockedLens} value={lens.aperture} onChange={(v) => v != null && edit({ aperture: v })} />
+                </Field>
+                <Field label="对焦 m">
+                    <InputNumber className="w-full" size="small" min={0.1} max={200} step={0.1} precision={2} disabled={Boolean(camera.focusSubjectId) || lockedLens} value={lens.focusDistance} onChange={(v) => v != null && edit({ focusDistance: v })} />
+                </Field>
+            </div>
+            {animate && (
+                <Button size="small" block disabled={full} onClick={() => update({ lensKeys: editPrevisLensKey(camera, time, atKey ? "delete" : {}) })}>
+                    {atKey ? "移除此处光学帧" : "记录光学关键帧"} · {time.toFixed(2)}s
+                </Button>
+            )}
+            {keyed && <div className="previs-inspector-note">{full ? "光学帧已达上限，先移除不需要的关键帧。" : animate ? "调整数值会在当前时刻写入光学帧。" : "光学参数由关键帧控制，切换到动画模式可编辑。"}</div>}
+            <div className="grid grid-cols-2 gap-2">
+                <Field label="构图辅助">
+                    <Switch checked={!!camera.guides} onChange={(guides) => update({ guides })} />
+                </Field>
+                <Field label="彩色景深">
+                    <Switch checked={!!camera.depthOfField} onChange={(depthOfField) => update({ depthOfField })} />
+                </Field>
+            </div>
+            <details className="previs-inspector-advanced">
+                <summary>传感器与追焦</summary>
+                <div className="previs-inspector-advanced__body">
+                    <Field label="感光面">
+                        <Select
+                            className="w-full"
+                            size="small"
+                            value={preset}
+                            options={SENSOR_PRESETS}
+                            onChange={(value: string) => {
+                                setCustom(value === "custom");
+                                const selected = SENSOR_PRESETS.find((p) => p.value === value);
+                                updateSensor(value === "legacy" ? undefined : { width: selected?.width ?? sensor?.width ?? 36, height: selected?.height ?? sensor?.height ?? 24, fit: sensor?.fit });
+                            }}
+                        />
+                    </Field>
+                    {sensor && preset === "custom" && (
+                        <div className="grid grid-cols-2 gap-2">
+                            <Field label="宽 mm">
+                                <InputNumber className="w-full" size="small" min={1} max={100} step={0.1} value={sensor.width} onChange={(v) => v != null && updateSensor({ ...sensor, width: v })} />
+                            </Field>
+                            <Field label="高 mm">
+                                <InputNumber className="w-full" size="small" min={1} max={100} step={0.1} value={sensor.height} onChange={(v) => v != null && updateSensor({ ...sensor, height: v })} />
+                            </Field>
+                        </div>
+                    )}
+                    {sensor && (
+                        <Field label="画幅适配">
+                            <Select
+                                className="w-full"
+                                size="small"
+                                value={sensor.fit ?? "crop"}
+                                options={[
+                                    { label: "按传感器裁切", value: "crop" },
+                                    { label: "保持水平视角", value: "horizontal" },
+                                    { label: "保持垂直视角", value: "vertical" },
+                                ]}
+                                onChange={(fit: "crop" | "horizontal" | "vertical") => updateSensor({ ...sensor, fit: fit === "crop" ? undefined : fit })}
+                            />
+                        </Field>
+                    )}
+                    <div className="previs-inspector-note">
+                        {shot.aspectRatio === "auto" ? "按 16:9 估算" : "基础视角"} · 横 {previsHorizontalFov(lens.focalLength, previsGateWidth(aspect, sensor)).toFixed(1)}° · 纵 {previsVerticalFov(lens.focalLength, aspect, sensor).toFixed(1)}°
+                    </div>
+                    <Field label="对焦主体">
+                        <Select
+                            className="w-full"
+                            size="small"
+                            value={camera.focusSubjectId || ""}
+                            options={focusOptions}
+                            onChange={(id: string) => update({ focusSubjectId: id || undefined, focusAnchor: undefined, focusOffset: undefined, subjectHeightRatio: id ? camera.subjectHeightRatio : undefined })}
+                        />
+                    </Field>
+                    {camera.focusSubjectId && (
+                        <>
+                            <Field label="追焦位置">
+                                <Select
+                                    className="w-full"
+                                    size="small"
+                                    value={anchor}
+                                    options={[
+                                        { value: "center", label: "主体中心" },
+                                        ...(actor || subject?.rig?.boneMap?.head
+                                            ? [
+                                                  { value: "eyes", label: "双眼中心（估算）" },
+                                                  { value: "head", label: "头部" },
+                                                  { value: "chest", label: "胸口" },
+                                                  { value: "leftHand", label: "左手" },
+                                                  { value: "rightHand", label: "右手" },
+                                              ]
+                                            : []),
+                                        { value: "custom", label: "自定义局部坐标" },
+                                    ]}
+                                    onChange={(value: NonNullable<PrevisCamera["focusAnchor"]>) => update({ focusAnchor: value, focusOffset: value === "custom" ? [0, 0, 0] : undefined })}
+                                />
+                            </Field>
+                            {anchor === "custom" && <Vec3Field label="局部焦点" unit="m" value={camera.focusOffset ?? [0, 0, 0]} onChange={(offset) => update({ focusOffset: offset.map((v) => Math.max(-100, Math.min(100, v))) as PrevisVec3 })} />}
+                            <div className="previs-inspector-note">缺少关节时按体型估算。锁定占比会自动调整焦距，覆盖变焦段。</div>
+                            <div className="grid grid-cols-2 gap-2">
+                                <Field label="锁定占比">
+                                    <Switch checked={locked} onChange={(checked) => update({ subjectHeightRatio: checked ? 0.65 : undefined })} />
+                                </Field>
+                                {locked && (
+                                    <Field label="画面高度 %">
+                                        <InputNumber className="w-full" size="small" min={5} max={200} step={5} value={Math.round((camera.subjectHeightRatio ?? 0.65) * 100)} onChange={(v) => v != null && update({ subjectHeightRatio: v / 100 })} />
+                                    </Field>
+                                )}
+                            </div>
+                        </>
+                    )}
+                </div>
+            </details>
+        </InspectorGroup>
+    );
+}
+
 /**
  * 镜头检查器：没选中对象时显示。
  * 画面（机位/景别/画幅/时长）→ 镜头（焦段/光圈）→ 机位（对齐视图/坐标）→ 运镜 → 镜头意图。
@@ -644,7 +807,6 @@ export function ShotInspector({
     onTransferCameraPath?: (input: { actorId: string; keepHeight: boolean; cameraMode: PrevisPathCameraMode }) => void;
     onDeleteSketchPath?: (id: string) => void;
 }) {
-    const setFocal = (focalLength: number) => onUpdateCamera({ focalLength, fov: previsHorizontalFov(focalLength) });
     const pose = camera && previsPilotCameraAt(camera, playhead);
     const editPose = (change: { position?: PrevisVec3; target?: PrevisVec3 }) => {
         if (!camera || !pose) return;
@@ -690,26 +852,7 @@ export function ShotInspector({
             </InspectorGroup>
             {camera ? (
                 <>
-                    <InspectorGroup title="镜头" hint={`${camera.focalLength}mm · f/${camera.aperture}`}>
-                        <div className="previs-focal-chips" role="group" aria-label="常用焦段">
-                            {FOCAL_PRESETS.map((value) => (
-                                <button key={value} type="button" className={`previs-focal-chip ${camera.focalLength === value ? "is-active" : ""}`} aria-pressed={camera.focalLength === value} onClick={() => setFocal(value)}>
-                                    {value}
-                                </button>
-                            ))}
-                        </div>
-                        <div className="grid grid-cols-3 gap-2">
-                            <Field label="焦距">
-                                <InputNumber className="w-full" size="small" min={12} max={200} value={camera.focalLength} onChange={(focalLength) => setFocal(focalLength || 35)} />
-                            </Field>
-                            <Field label="光圈 f/">
-                                <InputNumber className="w-full" size="small" min={0.7} max={32} step={0.1} value={camera.aperture} onChange={(aperture) => onUpdateCamera({ aperture: aperture || 2.8 })} />
-                            </Field>
-                            <Field label="对焦 m">
-                                <InputNumber className="w-full" size="small" min={0.1} max={200} step={0.1} value={camera.focusDistance} onChange={(focusDistance) => onUpdateCamera({ focusDistance: focusDistance || 5 })} />
-                            </Field>
-                        </div>
-                    </InspectorGroup>
+                    <PrevisLensInspector key={camera.id} camera={camera} shot={shot} objects={scene.objects} time={snapPrevisTime(playhead, shot.fps)} animate={capabilities.keyframes} update={onUpdateCamera} />
                     <InspectorGroup title="机位">
                         <Button size="small" block icon={<Camera className="size-3.5" />} onClick={onAlignCameraToView}>
                             摄影机对齐当前视图

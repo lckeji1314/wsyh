@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
 	"yingce/backend/internal/skills"
@@ -91,6 +92,9 @@ func (r *dramaRun) restoreSkillSections(reading *dramaSkillReading, ids []int) (
 			return nil, errors.New("依赖技能已不可用，请重新执行此步骤")
 		}
 		for _, entry := range catalog {
+			if entry.PurchaseRequired {
+				return nil, kernel.SkillPurchaseRequired()
+			}
 			if entry.Status != model.SkillStatusEnabled || (!entry.Added && entry.OwnerID != userID) || skills.NormalizeSkillAgentMode(entry.AgentMode) != model.UserSkillAgentModeAuto {
 				return nil, errors.New("依赖技能已不允许自动引用，请重新执行此步骤")
 			}

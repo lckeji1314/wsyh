@@ -19,7 +19,8 @@ func testCanvasHistory(t *testing.T, db *gorm.DB) {
 			t.Fatal(err)
 		}
 	}
-	if err := db.AutoMigrate(&model.CanvasSnapshot{}, &model.CanvasSnapshotResource{}, &model.CanvasShare{}, &model.Task{}, &model.CloudAgentExecution{}); err != nil {
+	if err := db.AutoMigrate(&model.CanvasSnapshot{}, &model.CanvasSnapshotResource{}, &model.CanvasShare{}, &model.Task{}, &model.CloudAgentExecution{},
+		&model.AgentProjectMemory{}, &model.AgentProjectMemoryRevision{}); err != nil {
 		t.Fatal(err)
 	}
 	repo := New(db)
@@ -132,8 +133,22 @@ func testCanvasHistory(t *testing.T, db *gorm.DB) {
 	if items[0].Revision != project.Revision-1 || len(items) != 20 {
 		t.Fatal("forced pre-restore backup missing or retention exceeded")
 	}
+	scope := model.AgentProjectMemoryScope{UserID: "owner", OwnerKey: "owner", ProjectKind: "canvas", ProjectID: project.ID}
+	memory, revision := projectMemoryTestRows(scope, "standalone-canvas")
+	if err := repo.ApplyAgentProjectMemory(&memory, &revision, 0); err != nil {
+		t.Fatal(err)
+	}
 	if err := repo.DeleteCanvasProject("owner", project.ID); err != nil {
 		t.Fatal(err)
+	}
+	if err := db.Where("memory_id = ?", memory.ID).Take(&model.AgentProjectMemoryRevision{}).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("canvas deletion left memory revisions: %v", err)
+	}
+	if _, err := repo.AgentProjectMemory(scope, memory.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("canvas deletion left memory: %v", err)
+	}
+	if err := repo.ApplyAgentProjectMemory(&memory, &revision, 0); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("late replay after canvas deletion: %v", err)
 	}
 	db.Model(&model.CanvasSnapshot{}).Where("canvas_id = ?", project.ID).Count(&count)
 	db.Model(&model.CanvasSnapshotResource{}).Count(&refCount)

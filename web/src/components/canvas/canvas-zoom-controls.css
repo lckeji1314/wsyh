@@ -1,7 +1,7 @@
 .canvas-workspace-zoom-controls {
-    left: var(--space-2);
-    bottom: var(--space-2);
-    max-width: calc(100% - 16px);
+    left: 12px;
+    bottom: 12px;
+    max-width: calc(100% - 24px);
 }
 .canvas-zoom-controls,
 .canvas-view-pill,
@@ -13,8 +13,9 @@
 .canvas-view-pill {
     position: relative;
     isolation: isolate;
-    padding: 6px;
-    color: var(--cn-muted);
+    padding: 4px;
+    gap: 1px;
+    color: var(--canvas-frame-muted, var(--cn-muted));
     --readout-size: 56px;
 }
 .canvas-view-pill[data-wide="true"] {
@@ -25,9 +26,10 @@
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    border-radius: var(--r-lg);
-    background: color-mix(in srgb, var(--canvas-workspace-base, var(--dock-surface)) 80%, transparent);
-    backdrop-filter: blur(10px);
+    border: 1px solid var(--canvas-island-border, var(--cn-stroke));
+    border-radius: 12px;
+    background: var(--canvas-island-surface, var(--dock-surface));
+    box-shadow: var(--canvas-island-highlight, inset 0 1px 0 transparent), var(--canvas-island-shadow, var(--shadow-sm));
 }
 .canvas-view-pill > button,
 .canvas-zoom-menu button {
@@ -42,9 +44,10 @@
 .canvas-view-pill > button {
     justify-content: center;
     flex: none;
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
     padding: 0;
+    border-radius: 8px;
 }
 .canvas-view-pill > button:is(:hover, :focus-visible, [aria-pressed="true"], [aria-expanded="true"]),
 .canvas-zoom-menu button:is(:hover, :focus-visible, [aria-pressed="true"]):enabled {

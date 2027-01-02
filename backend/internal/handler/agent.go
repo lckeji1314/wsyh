@@ -18,6 +18,9 @@ import (
 
 // Agent orchestration is durable; the browser stream never drives execution.
 func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
+	registerAgentProjectMemoryRoutes(r, svc)
+	registerAgentRecoveryRoutes(r, svc)
+	registerAgentProductionRoutes(r, svc)
 	r.GET("/agent/capabilities", withUser(svc, func(c *gin.Context, user *model.User) {
 		skillsEnabled, tools, err := svc.CloudAgentSkillCapabilities(user.ID)
 		if err != nil {
@@ -34,7 +37,12 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		view, err := svc.CloudAgentSkillUsage(user.ID)
+		scope, present := c.GetQueryArray("runId")
+		if present && (len(scope) != 1 || scope[0] == "" || len(scope[0]) > 80 || strings.TrimSpace(scope[0]) != scope[0]) {
+			fail(c, http.StatusBadRequest, errors.New("runId 无效"))
+			return
+		}
+		view, err := svc.CloudAgentSkillUsage(user.ID, scope...)
 		if err != nil {
 			failService(c, err)
 			return
@@ -162,10 +170,22 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failBind(c, err)
 			return
 		}
+		if req.BranchID != "" || req.MemoryScope != "" {
+			fail(c, http.StatusBadRequest, errors.New("分支归属和记忆范围由服务端确定"))
+			return
+		}
+		if target := req.TargetScope; target != nil && (target.Digest != "" || target.Binding != "" || target.SnapshotHash != "" || target.CurrentRevision != 0) {
+			fail(c, http.StatusBadRequest, errors.New("选区快照和绑定版本由服务端确定"))
+			return
+		}
+		svc.RecordAgentStage("", "auth_complete")
 		run, err := svc.CreateCloudAgentRun(user.ID, req, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
+		}
+		if run != nil {
+			svc.RecordAgentStage(run.ID, "create_response")
 		}
 		ok(c, gin.H{"run": run})
 	}
@@ -324,6 +344,8 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
 		c.Header("X-Accel-Buffering", "no")
+		wake, unwatch := svc.WatchCloudAgentRun(user.ID, run.ID)
+		defer unwatch()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		revision := run.Revision
@@ -346,7 +368,7 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 				}
 				options.SinceSeq, options.FromStart = int(after), true
 				if after < int64(run.EventCount) {
-					run, err = svc.CloudAgentRun(user.ID, c.Param("id"), options)
+					run, err = svc.CloudAgentReplayNextPage(user.ID, run, int(after))
 					continue
 				}
 				// A cleanup or new revision can commit while the page is in flight.
@@ -375,9 +397,10 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			select {
 			case <-c.Request.Context().Done():
 				return
+			case <-wake:
 			case <-ticker.C:
-				run, err = svc.CloudAgentRunIfChanged(user.ID, c.Param("id"), revision, options)
 			}
+			run, err = svc.CloudAgentRunIfChanged(user.ID, c.Param("id"), revision, options)
 		}
 	}))
 }

@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import type { InspirationCanvas, InspirationReference, UserInspiration } from "@/services/api/inspirations";
 export type { InspirationCanvas, InspirationReference } from "@/services/api/inspirations";
 
@@ -35,6 +36,6 @@ export type CreationInspiration = {
 };
 
 export function catalogIdOf(item: CreationInspiration): string {
-    if (!item.id) throw new Error("缺少灵感 ID");
+    if (!item.id) throw new Error(translate("create.hall.missingId"));
     return item.id;
 }

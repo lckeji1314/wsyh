@@ -67,3 +67,9 @@ func Unauthorized(message string) *AppError {
 func Forbidden(message string) *AppError {
 	return NewAppError(403, message)
 }
+
+func SkillPurchaseRequired() *AppError {
+	err := Forbidden("请先使用实付充值积分解锁该技能，再安装或使用")
+	err.Reason = ReasonSkillPurchaseRequired
+	return err
+}

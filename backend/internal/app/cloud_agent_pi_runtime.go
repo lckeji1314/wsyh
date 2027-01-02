@@ -14,25 +14,27 @@ import (
 type cloudAgentPiBridge = agentruntime.Bridge
 
 type cloudAgentPiProcessRequest struct {
-	BridgeURL     string           `json:"bridgeURL"`
-	BridgeToken   string           `json:"bridgeToken"`
-	SessionJSONL  string           `json:"sessionJSONL,omitempty"`
-	SessionId     string           `json:"sessionId,omitempty"`
-	UserId        string           `json:"userId,omitempty"`
-	CanvasId      string           `json:"canvasId,omitempty"`
-	RunId         string           `json:"runId,omitempty"`
-	Prompt        string           `json:"prompt"`
-	SystemPrompt  string           `json:"systemPrompt"`
-	EnabledSkills []map[string]any `json:"enabledSkills,omitempty"`
-	Profile       map[string]any   `json:"profile,omitempty"`
-	Features      map[string]any   `json:"features,omitempty"`
-	Tools         []map[string]any `json:"tools"`
-	Compaction    map[string]any   `json:"compaction,omitempty"`
-	Permissions   map[string]any   `json:"permissions,omitempty"`
-	Model         map[string]any   `json:"model"`
+	sessionRevision int64
+	BridgeURL       string           `json:"bridgeURL"`
+	BridgeToken     string           `json:"bridgeToken"`
+	SessionJSONL    string           `json:"sessionJSONL,omitempty"`
+	SessionId       string           `json:"sessionId,omitempty"`
+	UserId          string           `json:"userId,omitempty"`
+	CanvasId        string           `json:"canvasId,omitempty"`
+	RunId           string           `json:"runId,omitempty"`
+	Prompt          string           `json:"prompt"`
+	SystemPrompt    string           `json:"systemPrompt"`
+	EnabledSkills   []map[string]any `json:"enabledSkills,omitempty"`
+	Profile         map[string]any   `json:"profile,omitempty"`
+	Features        map[string]any   `json:"features,omitempty"`
+	Tools           []map[string]any `json:"tools"`
+	Compaction      map[string]any   `json:"compaction,omitempty"`
+	Permissions     map[string]any   `json:"permissions,omitempty"`
+	Model           map[string]any   `json:"model"`
 }
 
 func runCloudAgentPi(ctx context.Context, request cloudAgentPiProcessRequest, bridge cloudAgentPiBridge) error {
+	bridge = bindPiSnapshotCursor(request, bridge)
 	runtimeRequest := agentruntime.ProcessRequest{
 		BridgeURL: request.BridgeURL, BridgeToken: request.BridgeToken,
 		SessionJSONL: request.SessionJSONL,

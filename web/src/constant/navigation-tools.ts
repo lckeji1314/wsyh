@@ -1,5 +1,5 @@
 // label 是中文源文案（用于搜索与兜底），界面显示用 labelKey 经 i18n 翻译。
-import { CircleDollarSign, Component, Film, Layers, ListTodo, Plug, Settings, Sparkles, WandSparkles, Workflow } from "lucide-react";
+import { CircleDollarSign, Compass, Component, Film, Layers, LayoutGrid, ListTodo, Plug, Settings, Sparkles } from "lucide-react";
 
 export const navigationTools = [
     {
@@ -20,7 +20,7 @@ export const navigationTools = [
         slug: "canvas",
         label: "画布",
         labelKey: "nav.tools.canvas",
-        icon: Workflow,
+        icon: LayoutGrid,
         section: "创作空间",
     },
     {
@@ -41,7 +41,7 @@ export const navigationTools = [
         slug: "skills",
         label: "技能库",
         labelKey: "nav.tools.skills",
-        icon: WandSparkles,
+        icon: Compass,
         section: "工作台管理",
     },
     {

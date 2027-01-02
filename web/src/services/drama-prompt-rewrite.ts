@@ -1,5 +1,6 @@
 import { DRAMA_IMAGE_REFERENCE_TOKEN } from "@/lib/drama/asset-references";
 import { dramaChoiceToModel } from "@/lib/drama/model-choice";
+import type { ThinkingRequest } from "@/lib/text-thinking";
 import type { DramaModelChoice, DramaSegment } from "@/services/api/drama";
 import { runBackendGenerationTask } from "@/services/api/generation-task";
 import type { AiConfig } from "@/stores/use-config-store";
@@ -13,6 +14,7 @@ export async function rewriteDramaVideoPrompt(input: {
     model: DramaModelChoice;
     config: AiConfig;
     signal: AbortSignal;
+    thinkingLevel?: ThinkingRequest;
     onTextDelta?: (text: string) => void;
     preserveMentions?: boolean;
 }) {
@@ -39,6 +41,7 @@ export async function rewriteDramaVideoPrompt(input: {
         prompt: JSON.stringify({ currentPrompt: prompt, instruction, seconds: request.seconds, maxChars, references }),
         metadata: { source: "drama-prompt-rewrite", domainProjectId: input.projectId, episodeId: input.episodeId, segmentId: input.segment.id },
         signal: input.signal,
+        thinkingLevel: input.thinkingLevel,
         onTextDelta: input.onTextDelta,
     });
     const rewritten = (result.text || "")

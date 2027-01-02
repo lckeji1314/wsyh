@@ -37,18 +37,18 @@ export function FeedbackInboxPane() {
     const displayedFeedbacks = activeTab === "active" ? activeFeedbacks : archivedFeedbacks;
 
     return (
-        <section className="space-y-4" aria-label={t("account.feedback.tabInbox")}>
+        <section className="pb-8" aria-label={t("account.feedback.tabInbox")}>
             {/* Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 pb-4">
-                <div>
-                    <h3 className="text-base font-semibold text-foreground">{t("account.settings.feedbacks.title")}</h3>
-                    <p className="text-xs text-muted-foreground mt-0.5">{t("account.settings.feedbacks.description")}</p>
+            <div className="settings-pane-header">
+                <div className="min-w-0">
+                    <h2>{t("account.settings.feedbacks.title")}</h2>
+                    <p>{t("account.settings.feedbacks.description")}</p>
                 </div>
-                <div className="flex items-center gap-2">
-                    <Button size="small" icon={<RefreshCw className={cn("size-3.5", loading && "animate-spin")} />} onClick={() => void loadData()}>
+                <div className="settings-pane-header-actions">
+                    <Button icon={<RefreshCw className={cn("size-3.5", loading && "animate-spin")} />} onClick={() => void loadData()}>
                         {t("common.refresh")}
                     </Button>
-                    <Button type="primary" size="small" icon={<Plus className="size-3.5" />} onClick={() => setSubmitModalOpen(true)}>
+                    <Button type="primary" icon={<Plus className="size-3.5" />} onClick={() => setSubmitModalOpen(true)}>
                         {t("account.feedback.tabSubmit")}
                     </Button>
                 </div>
@@ -56,7 +56,7 @@ export function FeedbackInboxPane() {
 
             {/* Tabs & Controls */}
             {feedbacks.length > 0 ? (
-                <div className="flex items-center justify-between">
+                <div className="mb-4 flex items-center justify-between">
                     <Segmented
                         value={activeTab}
                         onChange={(v) => setActiveTab(v as "active" | "archived")}
@@ -76,18 +76,18 @@ export function FeedbackInboxPane() {
                     <span>{t("account.settings.feedbacks.loading")}</span>
                 </div>
             ) : feedbacks.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-16 text-muted-foreground text-xs gap-3 rounded-2xl border border-dashed border-border/60 bg-muted/10">
+                <div className="settings-surface-card flex flex-col items-center justify-center py-16 text-muted-foreground text-xs gap-3">
                     <Inbox className="size-10 text-muted-foreground/30" />
                     <div className="text-center">
                         <p className="font-medium text-foreground">{t("account.settings.feedbacks.empty")}</p>
                         <p className="text-[var(--fs-label)] text-muted-foreground/80 mt-1">{t("account.settings.feedbacks.emptyHint")}</p>
                     </div>
-                    <Button type="primary" size="small" onClick={() => setSubmitModalOpen(true)}>
+                    <Button size="small" onClick={() => setSubmitModalOpen(true)}>
                         {t("account.feedback.submitFirst")}
                     </Button>
                 </div>
             ) : displayedFeedbacks.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-16 text-muted-foreground text-xs gap-3 rounded-2xl border border-dashed border-border/60 bg-muted/10">
+                <div className="settings-surface-card flex flex-col items-center justify-center py-16 text-muted-foreground text-xs gap-3">
                     {activeTab === "active" ? (
                         <>
                             <CheckCircle2 className="size-8 text-green-500/80" />
@@ -171,7 +171,7 @@ function FeedbackDetailCard({ item, onPreviewVideo }: { item: FeedbackItem; onPr
     });
 
     return (
-        <div className="rounded-xl border border-border/70 bg-card p-4 transition-colors duration-150 hover:border-border space-y-3 text-xs">
+        <div className="settings-surface-card p-4 transition-colors duration-150 space-y-3 text-xs">
             <div className="flex items-start justify-between gap-3 flex-wrap">
                 <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">

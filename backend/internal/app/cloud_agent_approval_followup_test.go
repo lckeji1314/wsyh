@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
@@ -143,6 +145,85 @@ func TestCloudAgentPiSessionYieldsApprovedCallToApprovalFollowUp(t *testing.T) {
 	}
 	if _, revision := approvalFollowUpCanvas(t, s); revision != 2 {
 		t.Fatalf("approved call executed twice: canvas revision=%d", revision)
+	}
+}
+
+func TestCloudAgentApprovalHandoffFencesPreviousOwner(t *testing.T) {
+	s, runID, approvalID := approvalFollowUpFixture(t)
+	key := cloudAgentApprovalFollowUpKey(runID, approvalID)
+	if !s.claimCloudAgentApprovalFollowUp(key) {
+		t.Fatal("cannot reserve follow-up")
+	}
+	if err := s.DecideCloudAgentApproval("user", runID, approvalID, "approve", ""); err != nil {
+		t.Fatal(err)
+	}
+	s.releaseCloudAgentApprovalFollowUp(key)
+	previous, _ := agentInterjectionState(t, s, runID)
+	var successor bool
+	err := s.runCloudAgentHandoff(t.Context(), "user", runID, true, func(ctx context.Context) error {
+		id, token, ok := repository.CloudAgentRunnerFromContext(ctx)
+		if !ok || id != runID || token == "" {
+			t.Fatal("approval has no bound owner")
+		}
+		afterCloudAgentHandoff(ctx, func() { successor = true })
+		if err := s.repo.ReleaseCloudAgentRunner("user", runID, token); err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := s.repo.ClaimCloudAgentRunner("user", runID, "replacement", time.Minute)
+		if err != nil || !claimed {
+			t.Fatalf("replacement could not acquire the same run: %v", err)
+		}
+		return s.continueApprovedCloudAgentCallOwned(ctx, "user", runID, approvalID)
+	})
+	if !errors.Is(err, repository.ErrCloudAgentRunnerLost) || successor {
+		t.Fatalf("expired callback started another session: %v %t", err, successor)
+	}
+	latest, state := agentInterjectionState(t, s, runID)
+	if latest.Revision != previous.Revision || !cloudAgentApprovedCallPending(latest, &state, approvalID) {
+		t.Fatalf("old callback changed the checkpoint or failed its successor: %+v", latest.Status)
+	}
+	if title, revision := approvalFollowUpCanvas(t, s); title != "原标题" || revision != 1 {
+		t.Fatal("stale callback wrote to the canvas")
+	}
+	replacement := repository.WithCloudAgentRunner(t.Context(), runID, "replacement")
+	if err := s.repo.ValidateCloudAgentRunner(replacement, "user", runID); err != nil {
+		t.Fatalf("old release disturbed active lease: %v", err)
+	}
+	if err := s.repo.ReleaseCloudAgentRunner("user", runID, "replacement"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.continueApprovedCloudAgentCall("user", runID, approvalID); err != nil {
+		t.Fatal(err)
+	}
+	if title, revision := approvalFollowUpCanvas(t, s); title != "新标题" || revision != 2 {
+		t.Fatalf("valid successor did not finish exactly once: %s %d", title, revision)
+	}
+}
+
+func TestCloudAgentApprovalHandoffReleasesBeforeResume(t *testing.T) {
+	s, runID, approvalID := approvalFollowUpFixture(t)
+	if err := s.DecideCloudAgentApproval("user", runID, approvalID, "approve", ""); err != nil {
+		t.Fatal(err)
+	}
+	started := false
+	err := s.runCloudAgentHandoff(t.Context(), "user", runID, true, func(ctx context.Context) error {
+		afterCloudAgentHandoff(ctx, func() {
+			var err error
+			started, err = s.repo.ClaimCloudAgentRunner("user", runID, "successor", time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+		if started {
+			t.Fatal("handoff started before releasing its claim")
+		}
+		return nil
+	})
+	if err != nil || !started {
+		t.Fatalf("resume could not claim the released run: %v", err)
+	}
+	if err := s.repo.ReleaseCloudAgentRunner("user", runID, "successor"); err != nil {
+		t.Fatal(err)
 	}
 }
 

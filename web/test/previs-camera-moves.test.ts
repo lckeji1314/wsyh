@@ -13,7 +13,7 @@ import {
     resolvePrevisShotCameraMove,
 } from "@/lib/canvas/previs/previs-camera-techniques";
 import { previsAspectValue, previsFramingDistance, previsVerticalFov } from "@/lib/canvas/previs/previs-optics";
-import { compilePrevisPrompt } from "@/lib/canvas/previs/previs-prompt-compiler";
+import { compilePrevisPrompt, compilePrevisShotNotes } from "@/lib/canvas/previs/previs-prompt-compiler";
 import { createPrevisActor, createPrevisCamera, createPrevisObject, createPrevisScene, previsIdentityTransform } from "@/lib/canvas/previs/previs-scene";
 import { createDialogueCoverage, createDramaCoverage } from "@/lib/canvas/previs/previs-shot-tools";
 import { applyPrevisActorTravel } from "@/lib/canvas/previs/previs-travel";
@@ -102,6 +102,11 @@ describe("短剧机位", () => {
         const group = createDramaCoverage(scene, "group", "", "", 0);
         expect(group.cameras[1].target[0]).toBeCloseTo(1);
         expect(group.shots[1].name).toBe("多人全景");
+        c.visibleRange = { start: 2, end: 5 };
+        expect(() => createDramaCoverage(scene, "group", "", "", 0)).toThrow("三位可见演员");
+        expect(createDramaCoverage(scene, "group", "", "", 2).shots[1].name).toBe("多人全景");
+        expect(() => createDramaCoverage(scene, "group", "", "", 5)).toThrow("三位可见演员");
+        c.visibleRange = undefined;
         c.visible = false;
         expect(() => createDramaCoverage(scene, "group", "", "", 0)).toThrow("三位可见演员");
         expect(() => createDramaCoverage(scene, "reverse", a.id, c.id, 0)).toThrow("两位");
@@ -289,6 +294,29 @@ describe("跟拍", () => {
         expect(horizontalOffset(evaluatePrevisCamera(fixed.scene, fixed.camera, 3).position, subject.root)).toBeCloseTo(3, 4);
     });
 
+    test("输出提示词只保留本镜入画的主体和绑定资源，区分首帧与全段", () => {
+        const actor = createPrevisActor("迟到演员");
+        const child = createPrevisObject("box", "门外的包");
+        const hidden = createPrevisActor("镜外演员");
+        actor.visibleRange = { start: 2, end: 4 };
+        actor.motions = [{ id: "a", motion: "wave", start: 1, duration: 2 }];
+        child.binding = { parentId: actor.id, reference: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
+        child.assetId = "outside-bag";
+        child.visibleRange = { start: 4, end: 5 };
+        hidden.visibleRange = { start: 6, end: 7 };
+        hidden.motions = [{ id: "b", motion: "wave", start: 0, duration: 6 }];
+        const { scene, camera } = setup([], [actor, child, hidden]);
+        camera.focusSubjectId = actor.id;
+        const prompt = compilePrevisPrompt(scene, scene.shots[0]);
+        expect(prompt).toContain("迟到演员");
+        expect(prompt).not.toContain("门外的包");
+        expect(prompt).not.toContain("outside-bag");
+        expect(prompt).not.toContain("镜外演员");
+        const notes = compilePrevisShotNotes(scene, scene.shots[0]);
+        expect(notes.action).toContain("迟到演员 在 2–3 秒");
+        expect(notes.action).not.toContain("镜外演员");
+        expect(notes.imagePrompt).not.toContain("跟焦迟到演员");
+    });
     test("提示词写出绕行过渡与跟拍景别", () => {
         const { scene } = walkScene((id) => [move("follow", 0, 3, { subjectId: id, params: { side: "shoulder" } }), move("follow", 2.4, 3.6, { subjectId: id, params: { side: "front", shotSize: "close_up", blend: 2.1 } })]);
         const prompt = compilePrevisPrompt(scene, scene.shots[0]);

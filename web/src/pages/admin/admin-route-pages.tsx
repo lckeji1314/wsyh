@@ -101,7 +101,7 @@ export function CreditOperationsPage() {
 
 export function AccessSettingsPage() {
     return (
-        <AdminPageFrame title="登录与注册" description="先控制账号创建，再配置第三方登录入口、服务协议与登录打开方式" scroll>
+        <AdminPageFrame title="登录与注册" description="管理新用户注册、第三方登录、服务协议、人机验证与两步验证" scroll>
             <AccessSettingsPanel />
         </AdminPageFrame>
     );

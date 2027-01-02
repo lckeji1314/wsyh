@@ -12,6 +12,22 @@
 
 三个 `linux/amd64` 镜像使用相同版本号构建，同时保留提交 SHA 标签；生产更新使用版本标签拉取后固定为仓库 digest。三个镜像都完成后，工作流构建 Host Updater，上传 `open-ai-canvas-host-updater-linux-amd64`、`docker-compose.deploy.yml`、`install-host-updater.sh`、`image-digests.json` 和 `SHA256SUMS`，最后才将草稿 Release 发布。失败或未完成的草稿不会出现在更新页面。此私有工作流只发布 amd64 平台。
 
+### 万世映画私有仓库改名与在线更新
+
+万世映画使用私有仓库 [lckeji1314/wsyh](https://github.com/lckeji1314/wsyh)。宿主机的更新源为 `CANVAS_UPDATER_REPOSITORY="lckeji1314/wsyh"`。修改站点品牌或源码构建标签不会切换已部署的应用。
+
+| 组件 | GHCR 镜像 | 部署变量 |
+| --- | --- | --- |
+| 前端 | `ghcr.io/lckeji1314/wsyh-web` | `CANVAS_WEB_IMAGE` |
+| 后端和迁移 | `ghcr.io/lckeji1314/wsyh-backend` | `CANVAS_BACKEND_IMAGE` |
+| 独立助手 | `ghcr.io/lckeji1314/wsyh-yingce-agent` | `CANVAS_YINGCE_AGENT_IMAGE` |
+
+1. **核对现状。** 确认没有执行中的更新或回退。记录当前 Release、三个镜像的完整摘要及回退所需的旧包，保留私有访问权限和备份。先在新前缀准备当前版本的三个私有镜像，核验版本标签、平台和清单摘要，并以更新器的 Docker 配置验证可读性。检查发布工作流对新包的写入权限。不要仅替换旧摘要前面的仓库名。
+2. **在同一维护窗口切换。** 备份宿主机更新器配置，保留原有访问权限。重命名原 GitHub 仓库后，将本地 `origin` 指向 `https://github.com/lckeji1314/wsyh.git`，检查分支和标签。宿主机仅将 `/etc/open-ai-canvas-updater.env` 中的 `CANVAS_UPDATER_REPOSITORY` 改为 `lckeji1314/wsyh`，再重启 `open-ai-canvas-updater.service`。保留部署目录、Compose 项目名、数据卷、业务容器、当前应用的 `.env` 和历史摘要。不要依赖旧地址的网页跳转下载私有附件。
+3. **复核后再发版。** 后台检查更新应返回新仓库及正确版本。验证私有 Release 附件可下载，三项镜像可按摘要拉取。检查失败时暂停发版，恢复可用的仓库名称、更新器配置和本地远端地址。改名本身不需要恢复数据库。保留原发布附件，旧镜像在回退仍依赖它们时不得删除。
+
+官方同步继续使用 `upstream` 指向 `https://github.com/ddcat-ai/open-ai-canvas.git`，私有开发和发版分支保持 `codex/local-custom`。安装脚本的官方公开下载地址不适合直接重装私有部署。已部署服务器改名仅调整更新来源，首次接入私有仓库见下节。
+
 ### 一次性接入
 
 先确认现有 Compose、数据库和数据挂载，并确认后台没有正在执行的升级或回退。应用仍运行官方版本时，可以先更换宿主机更新器，再通过已有后台页面升级应用；安装更新器不会改写当前应用的 `CANVAS_IMAGE_TAG` 或切换容器。

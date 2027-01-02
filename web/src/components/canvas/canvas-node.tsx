@@ -181,10 +181,14 @@ export const CanvasNode = React.memo(function CanvasNode({
     const preservesMediaSize = canvasNodePreservesMediaSize(data);
     const [pointerInside, setHovered] = useState(false);
     const hovered = pointerInside || overviewHovered;
+    const [focusWithin, setFocusWithin] = useState(false);
     const hoverTimer = useRef<number | undefined>(undefined);
     const [isEditingContent, setIsEditingContent] = useState(false);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const editing = isEditingTitle || isEditingContent;
+    const effectiveRenderLOD: CanvasNodeRenderLOD = hovered || focusWithin || isEditingContent || isEditingTitle || mediaActive || isConnectionTarget || isFocusRelated || (isSelected && !hideConnectionRails) ? "full" : renderLOD;
+    const showChrome = effectiveRenderLOD === "full";
+    const showMediaLabels = showChrome || effectiveRenderLOD === "compact";
     useEffect(() => {
         if (!editing || !onInlineEditingChange) return;
         onInlineEditingChange(data.id, true);
@@ -194,25 +198,23 @@ export const CanvasNode = React.memo(function CanvasNode({
     const hasImageContent = data.type === CanvasNodeType.Image && Boolean(data.metadata?.content);
     const hasVideoContent = data.type === CanvasNodeType.Video && Boolean(data.metadata?.content);
     const hasAudioContent = data.type === CanvasNodeType.Audio && Boolean(data.metadata?.content || data.metadata?.storageKey);
-    const mediaDimensionLabel = formatMediaDimensionLabel(data, data.type === CanvasNodeType.Image ? preservesMediaSize : hasVideoContent);
+    const mediaDimensionLabel = showChrome ? formatMediaDimensionLabel(data, data.type === CanvasNodeType.Image ? preservesMediaSize : hasVideoContent) : null;
     const isComposerNode = data.type === CanvasNodeType.Config;
     const hasMediaContent = hasImageContent || hasVideoContent || hasAudioContent || (data.type === CanvasNodeType.Model && Boolean(data.metadata?.storageKey || data.metadata?.content));
     const producedModelStored = data.metadata?.producedModel;
     const showProducedModel = showImageInfo && hasMediaContent && Boolean(producedModelStored);
     const isBatchRoot = data.type === CanvasNodeType.Image && Boolean(data.metadata?.isBatchRoot) && (batchCount > 1 || Boolean(data.metadata?.imageLayerGroup));
     const isBatchChild = data.type === CanvasNodeType.Image && Boolean(data.metadata?.batchRootId);
-    const showVersionBadge = !readOnly && Boolean(openMediaVersions) && hasMediaVersionHistory(data);
+    const showVersionBadge = showChrome && !readOnly && Boolean(openMediaVersions) && hasMediaVersionHistory(data);
     const dramaStale = !readOnly && Boolean(dramaStaleNodeIds?.has(data.id));
     const showStatusTrack = Boolean(resourceLabel || data.metadata?.locked || isBatchRoot || (isBatchChild && !readOnly) || (hasMediaContent && !readOnly) || showVersionBadge || dramaStale);
     const isActive = isConnectionTarget || isSelected || isFocusRelated;
     const showConnectionRails = !isConnecting && !hideConnectionRails && (hovered || isSelected || isFocusRelated);
-    const effectiveRenderLOD: CanvasNodeRenderLOD = renderLOD === "full" || hovered || isEditingContent || isEditingTitle || mediaActive ? "full" : renderLOD;
-    const showChrome = effectiveRenderLOD === "full";
     const thumbnail = data.width * scale < CANVAS_THUMBNAIL_WIDTH;
     const compactPort = data.type === CanvasNodeType.Image ? data.width * scale < 320 : thumbnail;
     const nodeState = isFocusRelated ? "focus" : isConnectionTarget ? "target" : isSelected ? "selected" : isRelated && !isBatchChild ? "related" : "idle";
-    const showOutputConnection = getNodeDefinition(data.type)?.showOutputConnection !== false;
-    const assetTags = data.metadata?.assetTags?.filter((tag) => tag.trim()) || [];
+    const showOutputConnection = showChrome && getNodeDefinition(data.type)?.showOutputConnection !== false;
+    const assetTags = showChrome ? data.metadata?.assetTags?.filter((tag) => tag.trim()) : undefined;
     const scriptMinHeight = data.type === CanvasNodeType.Script ? storyboardMinNodeHeight(data.metadata?.storyboardComposerHeight) : null;
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const nodeRef = useRef<HTMLDivElement>(null);
@@ -223,9 +225,9 @@ export const CanvasNode = React.memo(function CanvasNode({
     const imageActions = hasImageContent && !readOnly && !thumbnail && !isBatchRoot && !isBatchChild && !data.metadata?.imageLayer && !data.metadata?.imageLayerGroup && !data.metadata?.layerExtraction;
     const canReplace = imageActions && !onPickReference && !isConnecting && !data.metadata?.locked && generationStatus !== "loading" && data.metadata?.fileUpload !== "uploading" && onReplaceMedia;
     const generationRevealing = useGenerationReveal(generationStatus, disableMediaEffects);
-    const statusShownInContent = canvasNodeRendersStatusContent(data, { isBatchRoot, isEditingContent, hasCustomRenderer: Boolean(renderNodeContent) });
+    const statusShownInContent = showChrome && canvasNodeRendersStatusContent(data, { isBatchRoot, isEditingContent, hasCustomRenderer: Boolean(renderNodeContent) });
     const statusBadge = generationStatus === "success" ? (generationRevealing ? generationStatus : undefined) : (generationStatus === "loading" || generationStatus === "error") && !statusShownInContent ? generationStatus : undefined;
-    const canResyncTask = canvasNodeCanResyncTask(data.metadata, data.type);
+    const canResyncTask = showChrome && isBatchChild && generationStatus === "error" && canvasNodeCanResyncTask(data.metadata, data.type);
 
     useEffect(() => {
         const textarea = textareaRef.current;
@@ -268,6 +270,9 @@ export const CanvasNode = React.memo(function CanvasNode({
     useCanvasConnectionTilt(nodeRef, shellRef, connectionTilt);
     // 只在挂载时读一次：Agent 刚建的节点带着错开的延迟入场，之后的重渲染不再重放。
     const [entranceDelay] = useState(() => agentNodeEntranceDelay(data.id));
+    // 普通视频远景只展示封面。保持媒体 DOM 和授权生命周期，展开时再给标题、徽章和端口设置主题变量。
+    const posterOnly =
+        effectiveRenderLOD === "preview" && data.type === CanvasNodeType.Video && preservesMediaSize && !isActive && !isRelated && !isConnecting && !onPickReference && !forceInputMounted && !data.metadata?.previsSceneId && !data.metadata?.fileUpload;
 
     return (
         <div
@@ -279,6 +284,10 @@ export const CanvasNode = React.memo(function CanvasNode({
             data-node-kind={data.metadata?.workflowKind === "character" ? "character" : data.type}
             data-popover-anchor-container
             data-node-lod={effectiveRenderLOD}
+            onFocusCapture={() => setFocusWithin(true)}
+            onBlurCapture={(event) => {
+                if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setFocusWithin(false);
+            }}
             data-thumbnail={thumbnail || undefined}
             data-agent-enter={entranceDelay === null ? undefined : "true"}
             className={`node-element canvas-node-fidelity absolute flex select-none flex-col ${dragOffset ? "cursor-grabbing" : data.type === CanvasNodeType.Drawing ? "cursor-pointer" : "cursor-default"} ${isSelected && data.type === CanvasNodeType.Video ? "z-[var(--z-node-toolbar)]" : isSelected || isFocusRelated || isConnectionTarget ? "z-[var(--z-node-active)]" : "z-[var(--z-node)]"}`}
@@ -289,22 +298,26 @@ export const CanvasNode = React.memo(function CanvasNode({
                     height: data.height,
                     contain: "layout style",
                     "--node-radius": "12px",
-                    "--canvas-node-surface": palette.surface,
-                    "--canvas-node-reserved-surface": palette.reservedSurface,
                     "--canvas-node-border-color": palette.border,
-                    "--canvas-node-divider-color": palette.divider,
-                    "--canvas-node-selected-border": data.type === CanvasNodeType.Image && preservesMediaSize ? (themeName === "dark" ? "#e2e2e2" : "#303030") : palette.selectedBorder,
-                    "--canvas-node-title-color": theme.node.label,
-                    "--canvas-node-title-active": theme.node.text,
-                    "--canvas-node-muted-color": theme.node.muted,
-                    "--canvas-node-panel-color": themeName === "dark" ? "#171717" : "#ffffff",
-                    "--canvas-node-loading-surface": themeName === "dark" ? "#2a2a2a" : "#ffffff",
-                    "--canvas-node-sweep-dot": themeName === "dark" ? "rgba(255, 255, 255, .3)" : "rgba(0, 0, 0, .22)",
-                    "--canvas-node-error-ink": themeName === "dark" ? "#f87171" : "#ef4444",
-                    "--canvas-handle-border": themeName === "dark" ? "#86909c" : "#919191",
-                    "--canvas-handle-bg": themeName === "dark" ? "#1e1e1ee6" : "transparent",
-                    "--canvas-script-surface": palette.surface,
-                    "--canvas-node-toolbar-focus": theme.node.activeStroke,
+                    ...(posterOnly
+                        ? undefined
+                        : {
+                              "--canvas-node-surface": palette.surface,
+                              "--canvas-node-reserved-surface": palette.reservedSurface,
+                              "--canvas-node-divider-color": palette.divider,
+                              "--canvas-node-selected-border": data.type === CanvasNodeType.Image && preservesMediaSize ? (themeName === "dark" ? "#e2e2e2" : "#303030") : palette.selectedBorder,
+                              "--canvas-node-title-color": theme.node.label,
+                              "--canvas-node-title-active": theme.node.text,
+                              "--canvas-node-muted-color": theme.node.muted,
+                              "--canvas-node-panel-color": themeName === "dark" ? "#171717" : "#ffffff",
+                              "--canvas-node-loading-surface": themeName === "dark" ? "#2a2a2a" : "#ffffff",
+                              "--canvas-node-sweep-dot": themeName === "dark" ? "rgba(255, 255, 255, .3)" : "rgba(0, 0, 0, .22)",
+                              "--canvas-node-error-ink": themeName === "dark" ? "#f87171" : "#ef4444",
+                              "--canvas-handle-border": themeName === "dark" ? "#86909c" : "#919191",
+                              "--canvas-handle-bg": themeName === "dark" ? "#1e1e1ee6" : "transparent",
+                              "--canvas-script-surface": palette.surface,
+                              "--canvas-node-toolbar-focus": theme.node.activeStroke,
+                          }),
                     ...(entranceDelay === null ? {} : { "--agent-enter-delay": `${entranceDelay}ms` }),
                 } as CSSProperties
             }
@@ -334,7 +347,7 @@ export const CanvasNode = React.memo(function CanvasNode({
             }}
             onPointerDownCapture={() => resizeMotion?.finishAll()}
         >
-            {showChrome ? (
+            {showMediaLabels ? (
                 <NodeExternalHeader
                     node={data}
                     scale={scale}
@@ -352,7 +365,7 @@ export const CanvasNode = React.memo(function CanvasNode({
             <div
                 ref={shellRef}
                 inert={Boolean(onPickReference)}
-                className="canvas-node-shell relative h-full w-full overflow-visible"
+                className={`canvas-node-shell relative h-full w-full overflow-visible ${showChrome ? "canvas-interactive-shell" : ""}`}
                 data-node-state={nodeState}
                 data-selected={isSelected || isFocusRelated ? "true" : undefined}
                 data-preserve-media-size={preservesMediaSize ? "true" : undefined}
@@ -427,7 +440,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                     }
                 >
                     {/* 节点状态徽章（对应 #97 决策2）：内容区已展示生成中/失败时不重复；完成徽章只在本次刚生成完时短暂出现。 */}
-                    {showChrome && statusBadge && data.type !== CanvasNodeType.Frame ? <NodeStatusBadge status={statusBadge} /> : null}
+                    {showMediaLabels && statusBadge && data.type !== CanvasNodeType.Frame ? <NodeStatusBadge status={statusBadge} /> : null}
                     <CanvasNodeContent
                         node={data}
                         theme={theme}
@@ -478,7 +491,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                     </div>
                 ) : null}
 
-                {showChrome && showStatusTrack ? (
+                {showMediaLabels && showStatusTrack ? (
                     <div className="canvas-node-badges absolute z-[var(--node-z-overlay)] flex min-w-0 items-center justify-end gap-1" data-compact={thumbnail || undefined} data-image-actions={imageActions || undefined}>
                         {resourceLabel && data.type !== CanvasNodeType.Image ? <ResourceLabelBadge reference={resourceLabel} /> : null}
                         {data.type === CanvasNodeType.Image && hasImageContent && data.metadata?.assetId ? <ArkCertificationBadge assetId={data.metadata.assetId} storageKey={data.metadata.storageKey} /> : null}
@@ -537,10 +550,10 @@ export const CanvasNode = React.memo(function CanvasNode({
                         <BatchChildActionButton theme={theme} label={data.metadata?.imageLayerGroup ? "下载合成图" : "下载主图"} icon={<Download className="size-3.5" />} onClick={() => downloadNode?.(data)} />
                     </div>
                 ) : null}
-                {showChrome && (assetTags.length || showProducedModel || (showImageInfo && hasImageContent)) ? (
+                {showChrome && (assetTags?.length || showProducedModel || (showImageInfo && hasImageContent)) ? (
                     <div className={`pointer-events-none absolute inset-x-3 z-[var(--node-z-overlay)] flex items-end justify-between gap-2 ${mediaActive && hasVideoContent ? "bottom-16" : "bottom-3"}`}>
                         <div className="flex min-w-0 items-end gap-1">
-                            {assetTags.length ? <AssetTagBadges tags={assetTags} theme={theme} /> : null}
+                            {assetTags?.length ? <AssetTagBadges tags={assetTags} theme={theme} /> : null}
                             {showProducedModel ? <CanvasNodeProducedModel stored={producedModelStored!} /> : null}
                         </div>
                         {showImageInfo && hasImageContent ? <CanvasNodeImageInfo node={data} /> : null}

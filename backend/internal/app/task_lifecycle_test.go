@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 func TestRetryImageTaskRejectsWhenStorageFullBeforeBillingReserve(t *testing.T) {
@@ -152,9 +153,11 @@ func TestWorkerKeepsSubmittedOrPollingImageTaskDispatchWhenStorageFull(t *testin
 		providerRequestID string
 		pollStage         string
 		attempt           string
+		blockResubmit     bool
 	}{
 		{name: "provider_request", providerRequestID: "upstream-request"},
-		{name: "poll_stage", pollStage: "poll"},
+		{name: "poll_stage", pollStage: "poll", providerRequestID: "upstream-request"},
+		{name: "poll_without_receipt", pollStage: "poll", blockResubmit: true},
 		{name: "accepted_attempt", attempt: "accepted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,10 +196,20 @@ func TestWorkerKeepsSubmittedOrPollingImageTaskDispatchWhenStorageFull(t *testin
 			}
 			probe := &storageAdmissionExecutionProbe{Service: s}
 			s.taskRouteExecutor = &taskRouteExecutor{port: probe}
-			_ = s.taskWorker().processClaimedTask(claimed, nil)
+			processErr := s.taskWorker().processClaimedTask(claimed, nil)
 			stored, err := s.repo.Task(task.ID)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.blockResubmit {
+				if !errors.Is(processErr, repository.ErrTaskLeaseLost) || probe.calls != 0 || strings.Contains(stored.Error, "账号文件容量已达到") {
+					t.Fatalf("poll without receipt: calls=%d error=%v task error=%q", probe.calls, processErr, stored.Error)
+				}
+				order, err := s.repo.BillingOrder(created.BillingOrderID)
+				if err != nil || order.Status == model.BillingStatusRefunded {
+					t.Fatalf("poll without receipt must preserve the pending charge: order=%+v error=%v", order, err)
+				}
+				return
 			}
 			if probe.calls != 1 || strings.Contains(stored.Error, "账号文件容量已达到") {
 				t.Fatalf("submitted path blocked: calls=%d error=%q", probe.calls, stored.Error)

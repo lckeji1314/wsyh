@@ -12,6 +12,10 @@ docs
 docs2
 data
 backend/data
+backend/agent-runtime/pi/node_modules
+backend/agent-runtime/pi/agent-sdk.bundle.mjs
+backend/agent-runtime/pi/agent-sdk.bundle.json
+backend/agent-runtime/pi/agent-sdk.NOTICE.txt
 backend/*.db
 backend/server
 backend/cmd/server/server

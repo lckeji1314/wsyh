@@ -38,9 +38,12 @@ export function CanvasSelectionToolbar({ anchorRef, containerRef, count, childre
             const containerBounds = container.getBoundingClientRect();
             const toolbarWidth = toolbarRef.current?.offsetWidth || 320;
             const toolbarHeight = toolbarRef.current?.offsetHeight || 38;
-            const halfWidth = Math.min(toolbarWidth / 2, Math.max(0, containerBounds.width / 2 - 12));
+            const workspaceRoot = container.closest<HTMLElement>(".canvas-main-with-workspace");
+            const workspaceInset = workspaceRoot ? Number.parseFloat(getComputedStyle(workspaceRoot).getPropertyValue("--canvas-workspace-inset")) || 12 : 12;
+            const leftSafe = Math.max(12, Math.min(workspaceInset + 8, containerBounds.width / 3));
+            const halfWidth = Math.min(toolbarWidth / 2, Math.max(0, (containerBounds.width - leftSafe - 12) / 2));
             const center = bounds.left - containerBounds.left + bounds.width / 2;
-            const left = Math.min(Math.max(center, 12 + halfWidth), Math.max(12 + halfWidth, containerBounds.width - 12 - halfWidth));
+            const left = Math.min(Math.max(center, leftSafe + halfWidth), Math.max(leftSafe + halfWidth, containerBounds.width - 12 - halfWidth));
             const boundsTop = bounds.top - containerBounds.top;
             const boundsBottom = bounds.bottom - containerBounds.top;
             const placement = boundsTop - toolbarHeight - 8 >= 68 ? "above" : "below";

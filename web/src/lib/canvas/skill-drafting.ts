@@ -1,5 +1,7 @@
 import { buildGenerationConfig } from "@/lib/canvas/canvas-project-generation";
+import { jsonStringPreview } from "@/lib/json-string-preview";
 import { PromptTemplateOperation, promptTemplateTaskPlaceholder } from "@/lib/prompts";
+import type { ThinkingRequest } from "@/lib/text-thinking";
 import { runBackendGenerationTask } from "@/services/api/generation-task";
 import type { AiConfig } from "@/stores/use-config-store";
 
@@ -23,8 +25,12 @@ export function parseSkillDraft(text: string): Partial<SkillDraft> {
             const raw = JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>;
             if (raw && typeof raw === "object") {
                 return {
-                    skillName: String(raw.skillName ?? raw.skill_name ?? "").trim().slice(0, MAX_NAME_LENGTH),
-                    description: String(raw.description ?? "").trim().slice(0, MAX_DESCRIPTION_LENGTH),
+                    skillName: String(raw.skillName ?? raw.skill_name ?? "")
+                        .trim()
+                        .slice(0, MAX_NAME_LENGTH),
+                    description: String(raw.description ?? "")
+                        .trim()
+                        .slice(0, MAX_DESCRIPTION_LENGTH),
                     instruction: String(raw.instruction ?? raw.instructions ?? "").trim(),
                     tag: typeof raw.tag === "string" && raw.tag.trim() ? raw.tag.trim() : undefined,
                 };
@@ -42,12 +48,24 @@ export function parseSkillDraft(text: string): Partial<SkillDraft> {
     };
 }
 
-export async function generateSkillDraft(idea: string, config: AiConfig, signal?: AbortSignal): Promise<Partial<SkillDraft>> {
-    const generationConfig = buildGenerationConfig(config, undefined, "text");
+export function skillDraftPreview(text: string) {
+    return ["skillName", "description", "instruction"]
+        .map((key) => jsonStringPreview(text, key))
+        .filter(Boolean)
+        .join("\n\n");
+}
+
+export function skillDraftConfig(config: AiConfig) {
+    return buildGenerationConfig(config, undefined, "text");
+}
+
+export async function generateSkillDraft(idea: string, config: AiConfig, signal?: AbortSignal, options: { thinkingLevel?: ThinkingRequest; onTextDelta?: (text: string) => void } = {}): Promise<Partial<SkillDraft>> {
     const result = await runBackendGenerationTask({
         mode: "text",
         prompt: promptTemplateTaskPlaceholder("技能草稿"),
-        config: generationConfig,
+        config: skillDraftConfig(config),
+        thinkingLevel: options.thinkingLevel,
+        onTextDelta: options.onTextDelta,
         metadata: {
             source: "skill-draft",
             promptTemplateOperation: PromptTemplateOperation.SkillDraft,

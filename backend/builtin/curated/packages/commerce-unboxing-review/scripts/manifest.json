@@ -1,0 +1,12 @@
+{
+  "protocol": "1",
+  "scripts": [
+    {
+      "path": "scripts/make_cards.py",
+      "title": "开箱测评卡片生成",
+      "type": "make_cards",
+      "requires": ["pillow"],
+      "readPackageFiles": []
+    }
+  ]
+}

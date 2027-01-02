@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/outbound"
+	"yingce/backend/internal/skills"
 )
 
 const ecommerceInstalledPrefix = "ecommerce_installed_skill."
@@ -55,15 +57,19 @@ func ecommerceInstalledTerms(text string) []string {
 
 type ecommerceInstalledSkill struct {
 	ecommerceskills.ManagedSkill
-	InstalledBy   string    `json:"installedBy"`
-	CustomName    string    `json:"customName"`
-	AutoUpdate    bool      `json:"autoUpdate"`
-	SourceRef     string    `json:"sourceRef"`
-	Subdir        string    `json:"subdir"`
-	LastCheckedAt time.Time `json:"lastCheckedAt"`
-	LastSyncedAt  time.Time `json:"lastSyncedAt"`
-	SyncError     string    `json:"syncError"`
-	PackageKey    string    `json:"packageKey"`
+	StorageRevision string                      `json:"storageRevision,omitempty"`
+	InstalledBy     string                      `json:"installedBy"`
+	CustomName      string                      `json:"customName"`
+	AutoUpdate      bool                        `json:"autoUpdate"`
+	SourceRef       string                      `json:"sourceRef"`
+	Subdir          string                      `json:"subdir"`
+	LastCheckedAt   time.Time                   `json:"lastCheckedAt"`
+	LastSyncedAt    time.Time                   `json:"lastSyncedAt"`
+	SyncError       string                      `json:"syncError"`
+	PackageKey      string                      `json:"packageKey"`
+	ScriptManifest  *skills.SkillScriptManifest `json:"scriptManifest,omitempty"`
+	PackageFiles    int                         `json:"packageFiles,omitempty"`
+	PackageBytes    int64                       `json:"packageBytes,omitempty"`
 }
 
 func (s *Service) ecommerceInstalledSkills() ([]ecommerceInstalledSkill, error) {
@@ -94,6 +100,14 @@ func (s *Service) saveEcommerceInstalledSkill(item ecommerceInstalledSkill) erro
 }
 
 func (s *Service) updateEcommerceInstalledSkill(id string, change func(*ecommerceInstalledSkill)) error {
+	return s.updateEcommerceInstalledSkillChecked(id, func(item *ecommerceInstalledSkill) error {
+		change(item)
+		return nil
+	})
+}
+
+// updateEcommerceInstalledSkillChecked 在乐观锁重试中执行变更；change 返回错误时立即中止，不再重试。
+func (s *Service) updateEcommerceInstalledSkillChecked(id string, change func(*ecommerceInstalledSkill) error) error {
 	for attempt := 0; attempt < 5; attempt++ {
 		row, err := s.repo.SystemSettingOptional(ecommerceInstalledPrefix + id)
 		if err != nil {
@@ -106,7 +120,9 @@ func (s *Service) updateEcommerceInstalledSkill(id string, change func(*ecommerc
 		if err := json.Unmarshal([]byte(row.ValueJSON), &current); err != nil {
 			return err
 		}
-		change(&current)
+		if err := change(&current); err != nil {
+			return err
+		}
 		raw, err := json.Marshal(current)
 		if err != nil {
 			return err
@@ -133,128 +149,152 @@ func (s *Service) commitEcommerceInstallation(item ecommerceInstalledSkill) erro
 		if !same {
 			continue
 		}
-		oldKey := ""
-		err = s.updateEcommerceInstalledSkill(existing.ID, func(current *ecommerceInstalledSkill) {
-			oldKey = current.PackageKey
-			item.ID, item.CustomName = current.ID, current.CustomName
-			*current = item
-		})
-		if err == nil && oldKey != "" {
-			_ = os.Remove(filepath.Join(s.dataDir, "ecommerce-skill-packages", oldKey))
-		}
-		return err
+		// 同来源再次安装是版本更新，不能用上传覆盖已采用的技能和历史包。
+		return s.stageEcommerceInstalledCandidate(context.Background(), existing, item)
 	}
 	return s.saveEcommerceInstalledSkill(item)
 }
 
-// Attachments stay on disk. Read only the entry point and reachable text,
-// independently of how much a particular model can use at planning time.
-func readEcommerceSkillPackage(filename, subdir string) ([]byte, string, error) {
+type ecommerceSkillArchive struct {
+	entry          string
+	instructions   string
+	scriptManifest *skills.SkillScriptManifest
+	scriptFiles    map[string][]byte
+	fileCount      int
+	totalBytes     int64
+}
+
+func readEcommerceSkillPackage(filename, subdir string) (*ecommerceSkillArchive, error) {
 	reader, err := zip.OpenReader(filename)
 	if err != nil {
-		return nil, "", BadAuthRequest("ZIP 技能包无效")
+		return nil, BadAuthRequest("ZIP 技能包无效")
 	}
 	defer reader.Close()
+	return parseEcommerceSkillPackage(&reader.Reader, subdir)
+}
+
+func readEcommerceZipFile(entry *zip.File, limit int, oversized string) ([]byte, error) {
+	if entry.UncompressedSize64 > uint64(limit) {
+		return nil, BadAuthRequest(oversized)
+	}
+	f, err := entry.Open()
+	if err != nil {
+		return nil, BadAuthRequest("无法解压技能包内文件")
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil {
+		return nil, BadAuthRequest("技能包内文件损坏")
+	}
+	if len(b) > limit {
+		return nil, BadAuthRequest(oversized)
+	}
+	return b, nil
+}
+
+func parseEcommerceSkillPackage(reader *zip.Reader, subdir string) (*ecommerceSkillArchive, error) {
 	if len(reader.File) > 50000 {
-		return nil, "", BadAuthRequest("技能包文件数量超过 50000")
+		return nil, BadAuthRequest("技能包文件数量超过 50000")
 	}
 	var total uint64
-	manifests := []*zip.File{}
-	seen := map[string]bool{}
+	manifests := []string{}
+	entries := map[string]*zip.File{}
 	for _, entry := range reader.File {
-		name := strings.ReplaceAll(entry.Name, "\\", "/")
-		clean := path.Clean(name)
-		if strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, ":") || entry.Mode()&os.ModeSymlink != 0 {
-			return nil, "", BadAuthRequest("技能包包含不安全路径或软链接")
+		name := strings.TrimPrefix(strings.ReplaceAll(entry.Name, "\\", "/"), "./")
+		if name == "" && entry.Name == "./" && entry.Mode().Type() == fs.ModeDir {
+			continue
+		}
+		if !fs.ValidPath(strings.TrimSuffix(name, "/")) || strings.ContainsAny(name, ":\x00") || (!entry.Mode().IsRegular() && entry.Mode().Type() != fs.ModeDir) {
+			return nil, BadAuthRequest("技能包包含不安全路径、软链接或特殊文件")
 		}
 		if entry.FileInfo().IsDir() {
 			continue
 		}
-		if seen[clean] {
-			return nil, "", BadAuthRequest("技能包包含重复路径")
+		if entries[name] != nil {
+			return nil, BadAuthRequest("技能包包含重复路径")
 		}
-		seen[clean] = true
+		entries[name] = entry
 		if entry.UncompressedSize64 > uint64(EcommerceSkillMaxBytes)-total {
-			return nil, "", BadAuthRequest("文件太大，技能包解压后不能超过 1GB")
+			return nil, BadAuthRequest("文件太大，技能包解压后不能超过 1GB")
 		}
 		total += entry.UncompressedSize64
-		if path.Base(clean) == "SKILL.md" && (subdir == "" || strings.HasSuffix(path.Dir(clean), "/"+subdir) || path.Dir(clean) == subdir) {
-			manifests = append(manifests, entry)
+		if path.Base(name) == "SKILL.md" && (subdir == "" || strings.HasSuffix(path.Dir(name), "/"+subdir) || path.Dir(name) == subdir) {
+			manifests = append(manifests, name)
 		}
 	}
 	if len(manifests) != 1 {
-		return nil, "", BadAuthRequest("请选择仅含一个 SKILL.md 的技能目录；合集请指定子目录")
+		return nil, BadAuthRequest("请选择仅含一个 SKILL.md 的技能目录；合集请指定子目录")
 	}
-	root := path.Dir(manifests[0].Name)
-	texts := map[string]*zip.File{}
-	for _, entry := range reader.File {
-		rel := strings.TrimPrefix(entry.Name, root+"/")
-		if root == "." {
-			rel = entry.Name
+	root := strings.TrimSuffix(manifests[0], "SKILL.md")
+	pkg := &ecommerceSkillArchive{scriptFiles: make(map[string][]byte)}
+	files := map[string]bool{}
+	for name, entry := range entries {
+		rel, inside := strings.CutPrefix(name, root)
+		if !inside {
+			continue
 		}
-		if rel == entry.Name && root != "." {
+		pkg.fileCount++
+		pkg.totalBytes += int64(entry.UncompressedSize64)
+		if strings.HasPrefix(strings.ToLower(rel), "scripts/") {
 			continue
 		}
 		ext := strings.ToLower(path.Ext(rel))
-		if ext != ".md" && ext != ".txt" && ext != ".markdown" {
-			continue
+		if ext == ".md" || ext == ".txt" || ext == ".markdown" {
+			files[rel] = true
 		}
-		// Keep large files in the index so an inline reference cannot silently
-		// disappear. Check their actual size only when the file is requested.
-		texts[rel] = entry
 	}
+	// 电商 ZIP 允许大型素材。脚本和资源按通用清单限额逐项校验，不进入策划正文。
+	manifest, err := skills.ReadSkillScriptManifest(func(name string, limit int) ([]byte, bool, error) {
+		entry := entries[root+name]
+		if entry == nil {
+			return nil, false, nil
+		}
+		b, err := readEcommerceZipFile(entry, limit, "脚本清单、脚本或声明资源超过大小限制")
+		if err == nil {
+			pkg.scriptFiles[name] = b
+		}
+		return b, true, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	pkg.scriptManifest = manifest
 	queue := []string{"SKILL.md"}
 	scheduled := map[string]bool{"SKILL.md": true}
 	blocks := []string{}
 	remaining := ecommerceskills.MaxPlanningTextBytes
-	files := map[string]bool{}
-	manifest := ""
-	for name := range texts {
-		files[name] = true
-	}
 	for len(queue) > 0 {
 		name := queue[0]
 		queue = queue[1:]
-		entry, ok := texts[name]
-		if !ok {
-			return nil, "", BadAuthRequest("技能引用缺失或不是文本：" + name)
+		if !files[name] {
+			return nil, BadAuthRequest("技能引用缺失或不是策划文本：" + name)
 		}
-		if entry.UncompressedSize64 > uint64(remaining) {
-			return nil, "", BadAuthRequest("技能及引用正文合计不能超过 8 MiB")
-		}
-		f, err := entry.Open()
+		b, err := readEcommerceZipFile(entries[root+name], remaining, "技能及引用正文合计不能超过 8 MiB")
 		if err != nil {
-			return nil, "", err
-		}
-		b, err := io.ReadAll(io.LimitReader(f, int64(remaining)+1))
-		f.Close()
-		if err != nil {
-			return nil, "", err
-		}
-		if len(b) > remaining {
-			return nil, "", BadAuthRequest("技能及引用正文合计不能超过 8 MiB")
+			return nil, err
 		}
 		if !utf8.Valid(b) {
-			return nil, "", BadAuthRequest("技能文本不是 UTF-8：" + name)
+			return nil, BadAuthRequest("技能文本不是 UTF-8：" + name)
 		}
 		remaining -= len(b)
 		body := string(b)
 		if name == "SKILL.md" {
-			manifest = body
+			pkg.entry = body
 		}
 		blocks = append(blocks, "文件 "+name+"：\n"+body)
 		for _, ref := range skillTextReferences(name, body, files) {
-			if scheduled[ref] {
+			if scheduled[ref] || strings.HasPrefix(strings.ToLower(ref), "scripts/") {
 				continue
 			}
 			if len(scheduled) >= ecommerceskills.MaxPlanningTextFiles {
-				return nil, "", BadAuthRequest("含 SKILL.md 在内最多读取 64 个文本文件")
+				return nil, BadAuthRequest("含 SKILL.md 在内最多读取 64 个文本文件")
 			}
 			scheduled[ref] = true
 			queue = append(queue, ref)
 		}
 	}
-	return []byte(strings.Join(blocks, "\n\n")), manifest, nil
+	pkg.instructions = strings.Join(blocks, "\n\n")
+	return pkg, nil
 }
 
 func (s *Service) installEcommerceReader(reader io.Reader, filename, subdir string) (ecommerceInstalledSkill, error) {
@@ -286,27 +326,30 @@ func (s *Service) installEcommerceReader(reader io.Reader, filename, subdir stri
 	if n == 0 || n > EcommerceSkillMaxBytes {
 		return item, BadAuthRequest("文件太大或为空，电商 Skills 最大支持 1GB")
 	}
-	var body []byte
-	var manifest string
+	var pkg *ecommerceSkillArchive
 	if isZip {
-		body, manifest, err = readEcommerceSkillPackage(temp, subdir)
+		pkg, err = readEcommerceSkillPackage(temp, subdir)
+		if err != nil {
+			return item, err
+		}
 	} else {
 		if n > limit {
 			return item, BadAuthRequest("Markdown 正文不能超过 8 MiB，大型附件请使用 ZIP")
 		}
-		body, err = os.ReadFile(temp)
-		manifest = string(body)
+		body, err := os.ReadFile(temp)
+		if err != nil {
+			return item, err
+		}
+		text := string(body)
+		pkg = &ecommerceSkillArchive{entry: text, instructions: text, fileCount: 1, totalBytes: n}
 	}
-	if err != nil {
-		return item, err
-	}
-	if !utf8.Valid(body) || strings.TrimSpace(manifest) == "" {
+	if !utf8.ValidString(pkg.instructions) || strings.TrimSpace(pkg.entry) == "" {
 		return item, BadAuthRequest("技能正文必须是 UTF-8 文本")
 	}
 	name := strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
 	description := "用户安装的电商策划方法"
 	// Accept the common scalar frontmatter without treating it as executable config.
-	for line := range strings.Lines(manifest) {
+	for line := range strings.Lines(pkg.entry) {
 		if strings.HasPrefix(line, "name:") {
 			name = strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "name:")), "\"'")
 		}
@@ -326,7 +369,11 @@ func (s *Service) installEcommerceReader(reader io.Reader, filename, subdir stri
 		return item, err
 	}
 	now := time.Now().UTC()
-	item = ecommerceInstalledSkill{ManagedSkill: ecommerceskills.ManagedSkill{ID: id, Name: name, Description: description, Group: "用户安装", Origin: "user-installed", Version: now.Format("20060102.150405"), Instructions: string(body), ContentHash: hex.EncodeToString(hash.Sum(nil)), Priority: 12, PureProduct: true, Terms: ecommerceInstalledTerms(name + " " + description), Types: []string{}, Categories: []string{}, Platforms: []string{}}, PackageKey: key, LastCheckedAt: now, LastSyncedAt: now}
+	item = ecommerceInstalledSkill{
+		ManagedSkill: ecommerceskills.ManagedSkill{ID: id, Name: name, Description: description, Group: "用户安装", Origin: "user-installed", Version: now.Format("20060102.150405"), Instructions: pkg.instructions, ContentHash: hex.EncodeToString(hash.Sum(nil)), Priority: 12, PureProduct: true, Terms: ecommerceInstalledTerms(name + " " + description), Types: []string{}, Categories: []string{}, Platforms: []string{}},
+		PackageKey:   key, StorageRevision: kernel.NewID(), LastCheckedAt: now, LastSyncedAt: now,
+		ScriptManifest: pkg.scriptManifest, PackageFiles: pkg.fileCount, PackageBytes: pkg.totalBytes,
+	}
 	return item, nil
 }
 
@@ -442,33 +489,30 @@ func (s *Service) startEcommerceSkillSyncWorker(ctx context.Context) {
 					if !item.AutoUpdate || time.Since(item.LastCheckedAt) < ecommerceSkillSyncInterval {
 						continue
 					}
+					now := time.Now().UTC()
 					discovery, err := s.DiscoverGitHubSkills(ctx, item.InstalledBy, SkillGitHubDiscoverRequest{URL: item.SourceURL, Ref: item.SourceRef, Subdir: item.Subdir})
 					var updated ecommerceInstalledSkill
 					changed := err == nil && discovery.SourceCommit != item.SourceCommit
 					if changed {
 						updated, err = s.fetchEcommerceGitHub(ctx, item.InstalledBy, item.SourceURL, item.SourceRef, item.Subdir)
 					}
-					oldKey := ""
-					saveErr := s.updateEcommerceInstalledSkill(item.ID, func(current *ecommerceInstalledSkill) {
-						current.LastCheckedAt = time.Now().UTC()
+					// 检测到新版本只登记待审核候选，在线版本在管理员审核通过后才切换。
+					var stageErr error
+					if changed && err == nil {
+						stageErr = s.stageEcommerceInstalledCandidate(ctx, item, updated)
+					}
+					if stageErr != nil {
+						_ = s.updateEcommerceInstalledSkill(item.ID, func(current *ecommerceInstalledSkill) { current.SyncError = stageErr.Error() })
+						continue
+					}
+					_ = s.updateEcommerceInstalledSkill(item.ID, func(current *ecommerceInstalledSkill) {
+						current.LastCheckedAt = now
 						if err != nil {
 							current.SyncError = err.Error()
 							return
 						}
 						current.SyncError = ""
-						if changed {
-							oldKey = current.PackageKey
-							updated.ID, updated.CustomName = current.ID, current.CustomName
-							*current = updated
-						}
 					})
-					if updated.PackageKey != "" {
-						if saveErr != nil {
-							os.Remove(filepath.Join(s.dataDir, "ecommerce-skill-packages", updated.PackageKey))
-						} else if oldKey != "" {
-							os.Remove(filepath.Join(s.dataDir, "ecommerce-skill-packages", oldKey))
-						}
-					}
 				}
 			}
 			select {

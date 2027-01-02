@@ -123,4 +123,43 @@ func TestDramaJianyingPreviewAndDownloadRoutes(t *testing.T) {
 	if response.Code != 409 || response.Header().Get("Content-Disposition") != "" {
 		t.Fatalf("changed data started attachment: %d", response.Code)
 	}
+	if err := db.AutoMigrate(&model.DramaCast{}, &model.DramaTake{}); err != nil {
+		t.Fatal(err)
+	}
+	const assets = "/dramas/project/asset-package"
+	const selection = `{"episodeIds":["episode"],"media":true,"prompts":true}`
+	for _, tc := range []struct {
+		path, payload string
+		signed        bool
+		want          int
+	}{
+		{assets + "/preview", selection, false, 401},
+		{assets + "/preview", `{"episodeIds":["other-episode"],"media":true}`, true, 404},
+		{assets + "/preview", `{"unknown":true,"media":true}`, true, 400},
+		{"/dramas/project/episodes/episode/import-prompts", `{"revision":1}`, false, 401},
+		{"/dramas/project/episodes/episode/import-prompts", `{"unknown":true}`, true, 400},
+	} {
+		if got := request(tc.path, "application/json", tc.payload, tc.signed); got.Code != tc.want {
+			t.Fatalf("%s got %d want %d: %s", tc.path, got.Code, tc.want, got.Body.String())
+		}
+	}
+	response = request(assets+"/preview", "application/json", selection, true)
+	var checked struct {
+		Data service.DramaAssetPackagePreview `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &checked); err != nil || response.Code != 200 || checked.Data.AvailableSegments != 1 || len(checked.Data.Revision) != 64 || response.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("package preview: %d %s", response.Code, response.Body.String())
+	}
+	form := url.Values{"episodeId": {"episode"}, "prompts": {"1"}, "media": {"1"}}
+	if got := request(assets, "application/x-www-form-urlencoded", form.Encode(), true); got.Code != 409 {
+		t.Fatalf("unchecked package status %d", got.Code)
+	}
+	form.Set("revision", checked.Data.Revision)
+	response = request(assets, "application/x-www-form-urlencoded", form.Encode(), true)
+	if response.Code != 200 || response.Header().Get("Content-Type") != "application/zip" {
+		t.Fatalf("package download: %d %s", response.Code, response.Body.String())
+	}
+	if _, err := zip.NewReader(bytes.NewReader(response.Body.Bytes()), int64(response.Body.Len())); err != nil {
+		t.Fatal(err)
+	}
 }

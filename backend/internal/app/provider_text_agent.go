@@ -72,6 +72,18 @@ func runAgentToolTask(ctx context.Context, input canvasGenerationInput) (map[str
 	applyAgentOutputLimit(body, agentStepOutputLimit(input), protocol)
 	thinking := applyAgentThinking(body, input, protocol)
 	normalizeAgentToolChoice(body, thinking, protocol)
+	if projectVisionRequest(ctx) {
+		delivery, err := prepareProjectVisionDelivery(input, body)
+		if err != nil {
+			return nil, err
+		}
+		result, err := postAgentRequest(ctx, input, path, body, protocol)
+		if err != nil {
+			return nil, err
+		}
+		result["projectVisionDelivery"] = delivery
+		return result, nil
+	}
 	result, err := postAgentRequest(ctx, input, path, body, protocol)
 	if protocol == "chat-completion" && isAgentToolChoiceCompatibilityError(err) {
 		if !isAutoAgentToolChoice(body["tool_choice"]) {
@@ -216,15 +228,35 @@ func runDeclarativeAgentTask(ctx context.Context, input canvasGenerationInput, a
 			spec.Body = body
 		}
 	}
-	body, err := executeDeclarativeAgentWithGeminiCache(ctx, input, spec)
+	var body []byte
+	var delivery projectVisionDelivery
+	if projectVisionRequest(ctx) {
+		// 单次独立核验不创建前缀缓存，只对最终实际交给协议的请求体出具回执。
+		delivery, err = prepareProjectVisionDelivery(input, protocolBodyObject(spec.Body))
+		if err != nil {
+			return nil, err
+		}
+		body, err = executeProtocolRequest(ctx, input.Config, spec)
+	} else {
+		body, err = executeDeclarativeAgentWithGeminiCache(ctx, input, spec)
+	}
 	if err != nil {
 		return nil, err
+	}
+	// Responses 的失败回包也可能带有部分正文，必须在插件提取正文和工具前判错。
+	if wire == protocol.TextWireResponses {
+		if code, message, failed := providerResponseBusinessFailure(body); failed {
+			return nil, textPayloadError(code, message)
+		}
 	}
 	parsed, err := adapter.ParseAgent(ctx, body)
 	if err != nil {
 		return nil, err
 	}
 	result := map[string]interface{}{"mode": "text", "text": parsed.Text, "toolCalls": []interface{}{}}
+	if len(delivery.SHA256) != 0 {
+		result["projectVisionDelivery"] = delivery
+	}
 	if parsed.Reasoning != "" {
 		result["reasoning"] = parsed.Reasoning
 	}
@@ -426,14 +458,14 @@ func isAutoAgentToolChoice(value interface{}) bool {
 	return ok && strings.EqualFold(strings.TrimSpace(choice), "auto")
 }
 
-func parseAgentToolPayload(payload map[string]interface{}, protocol string) (map[string]interface{}, error) {
+func parseAgentToolPayload(payload map[string]interface{}, wire string) (map[string]interface{}, error) {
 	if err := validateTextPayload(payload); err != nil {
 		return nil, err
 	}
 	result := map[string]interface{}{"mode": "text", "text": "", "toolCalls": []interface{}{}}
-	if protocol == "responses" {
-		result["text"] = firstNonEmpty(stringField(payload, "output_text"), extractResponseText(payload))
-		if reasoning := extractResponseReasoning(payload); reasoning != "" {
+	if wire == protocol.TextWireResponses {
+		result["text"] = firstNonEmpty(stringField(payload, "output_text"), protocol.ResponsesOutputText(payload))
+		if reasoning := protocol.ResponsesOutputReasoning(payload); reasoning != "" {
 			result["reasoning"] = reasoning
 		}
 		calls := make([]interface{}, 0)
@@ -457,9 +489,9 @@ func parseAgentToolPayload(payload map[string]interface{}, protocol string) (map
 				reason = "max_output_tokens"
 			}
 		}
-		return completeAgentTextResult(result, protocol, reason)
+		return completeAgentTextResult(result, wire, reason)
 	}
-	if protocol == "claude-api" {
+	if wire == protocol.TextWireClaude {
 		content := interfaceSlice(payload["content"])
 		calls := make([]interface{}, 0)
 		var blocks []interface{}
@@ -485,7 +517,7 @@ func parseAgentToolPayload(payload map[string]interface{}, protocol string) (map
 		if len(blocks) > 0 {
 			result["reasoningBlocks"] = blocks
 		}
-		return completeAgentTextResult(result, protocol, stringField(payload, "stop_reason"))
+		return completeAgentTextResult(result, wire, stringField(payload, "stop_reason"))
 	}
 	choices := interfaceSlice(payload["choices"])
 	if len(choices) == 0 {
@@ -504,7 +536,7 @@ func parseAgentToolPayload(payload map[string]interface{}, protocol string) (map
 		calls = append(calls, map[string]interface{}{"id": stringField(item, "id"), "type": "function", "function": map[string]interface{}{"name": stringField(function, "name"), "arguments": stringField(function, "arguments")}})
 	}
 	result["toolCalls"] = calls
-	return completeAgentTextResult(result, protocol, stringField(choice, "finish_reason"))
+	return completeAgentTextResult(result, wire, stringField(choice, "finish_reason"))
 }
 
 func completeAgentTextResult(result map[string]interface{}, wire, finishReason string) (map[string]interface{}, error) {

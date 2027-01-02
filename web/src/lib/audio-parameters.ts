@@ -8,6 +8,16 @@ export type AudioParameter = (ImageParameter & AudioParameterPresentation) | (St
 export type AudioReferenceConfig = { minAudios?: number; maxAudios?: number; maxImages?: number; maxVideos?: number };
 
 export type AudioCapabilityConfig = {
+    requiredOptions?: string[];
+    instructionsMaxChars?: number;
+    lyricsMaxChars?: number;
+    operations?: string[];
+    defaultOperation?: string;
+    promptMaxChars?: number;
+    promptLengthUnit?: "utf16" | string;
+    inputs?: Record<string, { min: number; max: number }>;
+    options?: Record<string, { values?: unknown[]; min?: number; max?: number; step?: number }>;
+    defaults?: Record<string, unknown>;
     output: "audio" | "text" | "mixed" | "data" | "file";
     promptRequired?: boolean;
     references: AudioReferenceConfig;
@@ -17,14 +27,15 @@ export type AudioCapabilityConfig = {
 
 export type AudioDialogueLine = { text: string; voice: string };
 
-export const audioBillingOptions = [
-    { value: "per_kchar", label: "按千字符", unit: "千字符" },
-    { value: "per_kchar_han", label: "按千字符（汉字计 2 个）", unit: "千字符（汉字计 2 个）" },
-    { value: "per_input_second", label: "按输入音频秒数（向上取整）", unit: "输入秒" },
-    { value: "per_input_minute", label: "按输入音频分钟数（按比例）", unit: "输入分钟" },
-    { value: "per_input_minute_ceil", label: "按输入音频分钟数（向上取整）", unit: "输入分钟（向上取整）" },
-    { value: "per_declared_minute", label: "按填写的音频分钟数", unit: "申报分钟" },
-] as const;
+export const audioBillingOptions = (["per_kchar", "per_kchar_han", "per_input_second", "per_input_minute", "per_input_minute_ceil", "per_declared_minute"] as const).map((value) => ({
+    value,
+    get label() {
+        return translate(`create.sound.rate.${value}`);
+    },
+    get unit() {
+        return translate(`create.sound.unit.${value}`);
+    },
+}));
 
 export type AudioBillingMode = (typeof audioBillingOptions)[number]["value"];
 
@@ -33,10 +44,9 @@ export function audioBillingUnit(mode: string) {
 }
 
 export function audioUsageLabel(mode: string, quantity: number) {
-    if (mode === "per_kchar" || mode === "per_kchar_han") return `${quantity} 个计费字符${mode === "per_kchar_han" ? "（汉字计 2 个）" : ""}`;
-    if (mode === "per_input_second") return `输入音频 ${quantity} 秒（向上取整）`;
-    if (mode === "per_input_minute_ceil") return `输入音频 ${quantity} 分钟（向上取整）`;
-    if (mode === "per_input_minute" || mode === "per_declared_minute") return `${mode === "per_input_minute" ? "输入音频" : "申报时长"} ${(quantity / 60000).toLocaleString("zh-CN", { maximumFractionDigits: 6 })} 分钟`;
+    if (!audioBillingOptions.some((option) => option.value === mode)) return;
+    const amount = mode === "per_input_minute" || mode === "per_declared_minute" ? quantity / 60_000 : quantity;
+    return translate(`create.sound.usage.${mode}`, { amount: amount.toLocaleString(i18n.language, { maximumFractionDigits: 6 }) });
 }
 
 const audioFieldNames: Record<string, string> = {

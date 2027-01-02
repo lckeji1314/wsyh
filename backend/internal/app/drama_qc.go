@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // dramaFrameMetrics 是单帧画面的零依赖本地画质指标（亮度、对比度、锐度）。
@@ -19,7 +18,6 @@ type dramaFrameMetrics struct {
 	meanLuma  float64
 	lumaStd   float64
 	sharpness float64
-	thumb     []float64 // 16x16 灰度降采样，用于帧间变化度检测（识别静态 PPT 废片）
 }
 
 func analyzeDramaPNGFrame(path string) (dramaFrameMetrics, error) {
@@ -77,34 +75,11 @@ func analyzeDramaPNGFrame(path string) (dramaFrameMetrics, error) {
 		sharpness = math.Max(0, lapSq/lapCount-lapMean*lapMean)
 	}
 
-	// 16x16 灰度缩略图，供帧间运动幅度检测。
-	const thumbN = 16
-	thumb := make([]float64, thumbN*thumbN)
-	for ty := 0; ty < thumbN; ty++ {
-		gy := min(gh-1, ty*gh/thumbN)
-		for tx := 0; tx < thumbN; tx++ {
-			gx := min(gw-1, tx*gw/thumbN)
-			thumb[ty*thumbN+tx] = gray[gy*gw+gx]
-		}
-	}
-
 	return dramaFrameMetrics{
 		meanLuma:  mean,
 		lumaStd:   math.Sqrt(variance),
 		sharpness: sharpness,
-		thumb:     thumb,
 	}, nil
-}
-
-func dramaFrameDiff(a, b []float64) float64 {
-	if len(a) == 0 || len(a) != len(b) {
-		return 0
-	}
-	var diff float64
-	for i := range a {
-		diff += math.Abs(a[i] - b[i])
-	}
-	return diff / float64(len(a))
 }
 
 // pickBestDramaTailFrame 在无显式切点（自然片尾）时，于片尾 0.6 秒窗口内采样最多 5 帧，
@@ -166,72 +141,4 @@ func pickBestDramaTailFrame(ctx context.Context, ffmpegBin, input, dir string, c
 		return "", fmt.Errorf("抽取尾帧失败：%s", truncateRunes(detail, 400))
 	}
 	return output, nil
-}
-
-// inspectDramaVideoQC 对刚生成的段视频执行零额外模型成本的本地硬质检：
-// 1. 严重缺时（实际时长不足目标的 40%，目标 >= 3 秒时校验）；
-// 2. 全黑/纯色废片（采样首/中/尾 3 帧亮度与方差全部极低）；
-// 3. 静止 PPT 废片（首/中/尾 3 帧几乎零像素变化）。
-// 返回空串表示通过质检；探测异常时不误杀正常视频。
-func inspectDramaVideoQC(ffmpegBin, input string, expectedSeconds int) string {
-	durationMs := probeMediaDurationMs(input)
-	if expectedSeconds >= 3 && durationMs > 0 && durationMs < int64(expectedSeconds)*400 {
-		return fmt.Sprintf("生成的视频仅 %.1f 秒，明显短于目标 %d 秒", float64(durationMs)/1000, expectedSeconds)
-	}
-	if durationMs <= 0 {
-		durationMs = int64(max(expectedSeconds, 2)) * 1000
-	}
-	dir, err := os.MkdirTemp("", "yingce-drama-qc-")
-	if err != nil {
-		return ""
-	}
-	defer os.RemoveAll(dir)
-
-	stamps := []float64{
-		float64(durationMs) * 0.15 / 1000,
-		float64(durationMs) * 0.50 / 1000,
-		float64(durationMs) * 0.85 / 1000,
-	}
-	metrics := make([]dramaFrameMetrics, 0, len(stamps))
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	for i, ts := range stamps {
-		outPath := filepath.Join(dir, fmt.Sprintf("qc-%d.png", i))
-		cmd := exec.CommandContext(ctx, ffmpegBin, "-hide_banner", "-loglevel", "error", "-ss", strconv.FormatFloat(ts, 'f', 3, 64), "-i", input, "-frames:v", "1", "-an", "-y", outPath)
-		hideCommandWindow(cmd)
-		if cmd.Run() != nil {
-			continue
-		}
-		if m, mErr := analyzeDramaPNGFrame(outPath); mErr == nil {
-			metrics = append(metrics, m)
-		}
-	}
-	if len(metrics) < 2 {
-		return ""
-	}
-	allBlank := true
-	for _, m := range metrics {
-		if m.meanLuma >= 10 || m.lumaStd >= 4 {
-			allBlank = false
-			break
-		}
-	}
-	if allBlank {
-		return "生成的视频画面全黑或无有效内容"
-	}
-	maxDiff := 0.0
-	for i := 1; i < len(metrics); i++ {
-		if d := dramaFrameDiff(metrics[i-1].thumb, metrics[i].thumb); d > maxDiff {
-			maxDiff = d
-		}
-	}
-	if len(metrics) == 3 {
-		if d := dramaFrameDiff(metrics[0].thumb, metrics[2].thumb); d > maxDiff {
-			maxDiff = d
-		}
-	}
-	if maxDiff < 0.8 {
-		return "生成的视频画面几乎静止，疑似未产生有效动态"
-	}
-	return ""
 }

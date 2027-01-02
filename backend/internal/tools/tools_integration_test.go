@@ -5,20 +5,35 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	_ "modernc.org/sqlite"
+
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/tools"
 )
 
-func TestToolsVisibilityTokensSeedAndReferences(t *testing.T) {
-	db, err := database.Open(database.Config{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "tools.db")})
+func openToolsTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	dsn := filepath.Join(t.TempDir(), "tools.db")
+	db, err := database.Open(database.Config{Driver: "sqlite", DSN: dsn})
+	if err != nil && strings.Contains(err.Error(), "CGO_ENABLED=0") {
+		db, err = gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: dsn}, &gorm.Config{})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
+	return db
+}
+
+func TestToolsVisibilityTokensSeedAndReferences(t *testing.T) {
+	db := openToolsTestDB(t)
 	sqlDB, _ := db.DB()
 	defer sqlDB.Close()
-	if err = database.MigrateSchema(db); err != nil {
+	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
 	repo := repository.New(db)
@@ -65,9 +80,22 @@ func TestToolsVisibilityTokensSeedAndReferences(t *testing.T) {
 			t.Fatal("storyboard image preset accepted for video")
 		}
 	}
-	custom, err := svc.Create("alice", tools.ToolMutationRequest{Type: "style", Label: "private", Prompt: "private style"})
-	if err != nil || custom.ID <= 1000091 {
+	custom, err := svc.Create("alice", tools.ToolMutationRequest{Type: "style", Label: "private", Tag: "anime", Prompt: "private style"})
+	if err != nil || custom.ID <= 1000091 || custom.Tag != "anime" {
 		t.Fatalf("custom: %+v %v", custom, err)
+	}
+	followSearch, err := svc.List("alice", tools.ToolListRequest{Type: "motion", Search: "跟拍", PageSize: 40})
+	if err != nil || followSearch.TotalCount == 0 {
+		t.Fatalf("chinese category substring search failed: %+v %v", followSearch, err)
+	}
+	for _, item := range followSearch.Tools {
+		if item.Tag != "follow" && !strings.Contains(item.Label, "跟拍") && !strings.Contains(item.Desc, "跟拍") {
+			t.Fatalf("unexpected follow search match: %+v", item)
+		}
+	}
+	customTagSearch, err := svc.List("alice", tools.ToolListRequest{Scope: "custom", Type: "style", Tag: "anime"})
+	if err != nil || customTagSearch.TotalCount != 1 || customTagSearch.Tools[0].ID != custom.ID {
+		t.Fatalf("custom tag filter failed: %+v %v", customTagSearch, err)
 	}
 	if _, err := svc.Detail("bob", custom.ID); err == nil {
 		t.Fatal("private tool leaked")

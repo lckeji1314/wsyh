@@ -3,10 +3,13 @@ import { Footprints, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { Switch } from "@/components/ui/base/switch";
+import { PREVIS_DEFAULT_TIME_BEZIER, previsPathHandle, validPrevisTimeBezier } from "@/lib/canvas/previs/previs-camera-curves";
 import {
     applyPrevisMotionPath,
+    clearPrevisMotionPath,
     describePrevisMotionPath,
     insertPrevisPathPoint,
+    isPrevisPathKeyframe,
     planPrevisMotionPath,
     PREVIS_PATH_EASINGS,
     PREVIS_PATH_MAX_POINTS,
@@ -16,9 +19,85 @@ import {
     updatePrevisPathPoint,
 } from "@/lib/canvas/previs/previs-motion-path";
 import { PREVIS_PATH_CAMERA_MODES, type PrevisPathCameraMode } from "@/lib/canvas/previs/previs-path-transfer";
-import type { PrevisKeyframe, PrevisMarker, PrevisMotionPath, PrevisSketchPath, PrevisTransform, PrevisVec3 } from "@/types/previs";
+import type { PrevisKeyframe, PrevisMarker, PrevisMotionPath, PrevisSketchPath, PrevisTimeBezier, PrevisTransform, PrevisVec3 } from "@/types/previs";
 
 type PathOwner = { id: string; transform: PrevisTransform; keyframes: PrevisKeyframe[]; motionPath?: PrevisMotionPath };
+
+/** 横轴为用时，纵轴为进度。拖动只预览，松开时提交一条撤销记录。 */
+export function PrevisTimeCurveEditor({ value, onChange }: { value: PrevisTimeBezier; onChange: (value: PrevisTimeBezier) => void }) {
+    const [drag, setDrag] = useState<{ id: number; index: number; curve: PrevisTimeBezier } | null>(null);
+    const base = validPrevisTimeBezier(value) ? value : PREVIS_DEFAULT_TIME_BEZIER;
+    const curve = drag?.curve ?? base;
+    const update = (index: number, number: number, from = curve) => {
+        const next: PrevisTimeBezier = [...from];
+        next[index] = Math.max(index < 2 ? 0 : from[index - 2], Math.min(index < 2 ? from[index + 2] : 1, Math.round(number * 1000) / 1000));
+        return next;
+    };
+    const [x1, y1, x2, y2] = curve.map((n, i) => (i % 2 ? 56 - 48 * n : 8 + 104 * n));
+    return (
+        <div className="flex items-center gap-2" role="group" aria-label="贝塞尔缓动">
+            <svg
+                className="w-28 shrink-0 touch-none"
+                viewBox="0 0 120 64"
+                role="img"
+                aria-label="横轴时间，纵轴进度。可拖动两个控制点"
+                onPointerMove={(event) => {
+                    if (!drag || event.pointerId !== drag.id) return;
+                    const transform = event.currentTarget.getScreenCTM();
+                    if (!transform) return;
+                    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+                    setDrag({ ...drag, curve: update(drag.index + 1, (56 - p.y) / 48, update(drag.index, (p.x - 8) / 104)) });
+                }}
+                onPointerUp={(event) => {
+                    if (drag?.id !== event.pointerId) return;
+                    if (drag.curve.some((n, i) => n !== base[i])) onChange(drag.curve);
+                    setDrag(null);
+                }}
+                onLostPointerCapture={() => setDrag(null)}
+                onPointerCancel={() => setDrag(null)}
+            >
+                <rect x="8" y="8" width="104" height="48" fill="none" stroke="currentColor" opacity=".18" />
+                <path d={`M8 56L${x1} ${y1} M112 8L${x2} ${y2}`} stroke="currentColor" opacity=".5" />
+                <path d={`M8 56C${x1} ${y1} ${x2} ${y2} 112 8`} stroke="var(--pd-a0)" fill="none" strokeWidth="2" />
+                {[0, 2].map((index) => (
+                    <circle
+                        key={index}
+                        cx={index ? x2 : x1}
+                        cy={index ? y2 : y1}
+                        r="5"
+                        className="cursor-grab"
+                        fill="var(--pd-a0)"
+                        onPointerDown={(event) => {
+                            if (!event.isPrimary || event.button !== 0) return;
+                            event.currentTarget.setPointerCapture(event.pointerId);
+                            setDrag({ id: event.pointerId, index, curve: base });
+                        }}
+                    />
+                ))}
+            </svg>
+            <div className="grid min-w-0 grid-cols-2 gap-1">
+                {["时间1", "进度1", "时间2", "进度2"].map((label, i) => (
+                    <InputNumber
+                        key={label}
+                        aria-label={`贝塞尔${label}`}
+                        title={label}
+                        size="small"
+                        className="w-full"
+                        prefix={["x₁", "y₁", "x₂", "y₂"][i]}
+                        step={0.05}
+                        min={0}
+                        max={1}
+                        value={curve[i]}
+                        controls={false}
+                        onChange={(v) => {
+                            if (v !== null && Number.isFinite(v)) onChange(update(i, v));
+                        }}
+                    />
+                ))}
+            </div>
+        </div>
+    );
+}
 
 /**
  * 参考轨迹（没选对象时画下的紫色虚线）：每条一行，可删除；给了 onApply 时点一行套用到当前对象。
@@ -174,12 +253,13 @@ export function PrevisPathSection({
             <div className="pv-path__head">
                 <div className="pv-path__summary">{describePrevisMotionPath(path, plan)}</div>
                 {showDelete ? (
-                    <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => onUpdate({ keyframes: [], motionPath: undefined })}>
+                    <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => onUpdate(clearPrevisMotionPath(owner))}>
                         删除路径
                     </Button>
                 ) : null}
             </div>
             {plan?.compressed ? <div className="previs-inspector-note">镜头时长不够，已整体加速压缩到 {plan.end.toFixed(1)}s 结束；加长镜头或缩短停留可恢复原速度。</div> : null}
+            {owner.keyframes.some((key) => !isPrevisPathKeyframe(key, owner.id)) ? <div className="previs-inspector-note">已保留手动关键帧。同一时刻以手动帧为准，实际运动可能偏离路径线。</div> : null}
             <div className="pv-camera-move__group">
                 <span className="pv-camera-move__group-label">速率</span>
                 <div className="pv-world__presets" role="group" aria-label="速度预设">
@@ -234,19 +314,27 @@ export function PrevisPathSection({
                             key={item.value}
                             type="button"
                             title={item.hint}
-                            aria-pressed={(path.easing ?? "linear") === item.value}
-                            className={`pv-world__chip ${(path.easing ?? "linear") === item.value ? "is-active" : ""}`}
-                            onClick={() => write({ ...path, easing: item.value })}
+                            aria-pressed={!path.timeBezier && (path.easing ?? "linear") === item.value}
+                            className={`pv-world__chip ${!path.timeBezier && (path.easing ?? "linear") === item.value ? "is-active" : ""}`}
+                            onClick={() => write({ ...path, easing: item.value, timeBezier: undefined })}
                         >
                             {item.label}
                         </button>
                     ))}
+                    <button type="button" className={`pv-world__chip ${path.timeBezier ? "is-active" : ""}`} aria-pressed={!!path.timeBezier} onClick={() => write({ ...path, timeBezier: path.timeBezier ?? PREVIS_DEFAULT_TIME_BEZIER })}>
+                        贝塞尔缓动
+                    </button>
                 </div>
+                {path.timeBezier && <PrevisTimeCurveEditor value={path.timeBezier} onChange={(timeBezier) => write({ ...path, timeBezier })} />}
             </div>
             <div className="previs-inspector-toggles">
                 <label className="previs-inspector-toggle">
                     <span>平滑曲线</span>
-                    <Switch checked={Boolean(path.curve)} onChange={(curve) => write({ ...path, curve })} />
+                    <Switch checked={Boolean(path.curve || path.bezierHandles)} disabled={!!path.bezierHandles} onChange={(curve) => write({ ...path, curve })} />
+                </label>
+                <label className="previs-inspector-toggle">
+                    <span>贝塞尔路径</span>
+                    <Switch checked={!!path.bezierHandles} onChange={(enabled) => write({ ...path, bezierHandles: enabled ? path.points.map(() => ({})) : undefined })} />
                 </label>
                 {locked ? (
                     <label className="previs-inspector-toggle">
@@ -256,10 +344,11 @@ export function PrevisPathSection({
                 ) : null}
             </div>
             {/* 逐点坐标、段速和停留是精调：默认收起，视口里拖点就能改大部分。 */}
-            <details className="previs-inspector-advanced">
+            <details className="previs-inspector-advanced" key={path.bezierHandles ? "bezier" : "default"} open={Boolean(path.bezierHandles)}>
                 <summary>途经点（{path.points.length} 个）</summary>
                 <div className="previs-inspector-advanced__body">
                     <div className="previs-inspector-note">高度以地面为 0 米；视口里拖动点改位置，按住 Shift 拖动改高度。</div>
+                    {path.bezierHandles ? <div className="previs-inspector-note">入、出手柄为相对途经点的偏移（米）。点击入或出可恢复自动切线。</div> : null}
                     <ol className="pv-path__points">
                         {path.points.map((point, index) => (
                             <li key={index}>
@@ -278,6 +367,36 @@ export function PrevisPathSection({
                                     />
                                     <InputNumber size="small" step={0.1} value={Number(point[2].toFixed(2))} prefix="Z" onChange={(z) => z !== null && write(updatePrevisPathPoint(path, index, { z }))} aria-label={`第 ${index + 1} 点 Z`} />
                                 </div>
+                                {path.bezierHandles &&
+                                    (["in", "out"] as const).map((side) => {
+                                        if (side === "in" ? index === 0 : index === path.points.length - 1) return null;
+                                        const label = side === "in" ? "入" : "出";
+                                        const offset = previsPathHandle(path, index, side);
+                                        const apply = (next?: PrevisVec3) => write({ ...path, bezierHandles: path.bezierHandles?.map((h, i) => (i === index ? { ...h, [side]: next } : h)) });
+                                        return (
+                                            <div key={side} className="pv-path__point-head">
+                                                <button type="button" className="pv-path__link" title="恢复自动切线" aria-label={`第 ${index + 1} 点恢复${label}手柄`} disabled={!path.bezierHandles?.[index]?.[side]} onClick={() => apply()}>
+                                                    {label}
+                                                </button>
+                                                {["X", "Y", "Z"].map((axis, n) => (
+                                                    <InputNumber
+                                                        key={axis}
+                                                        size="small"
+                                                        step={0.1}
+                                                        prefix={axis}
+                                                        value={Number(offset[n].toFixed(3))}
+                                                        aria-label={`第 ${index + 1} 点${label}手柄 ${axis}`}
+                                                        onChange={(v) => {
+                                                            if (v === null || !Number.isFinite(v)) return;
+                                                            const next: PrevisVec3 = [...offset];
+                                                            next[n] = v;
+                                                            apply(next);
+                                                        }}
+                                                    />
+                                                ))}
+                                            </div>
+                                        );
+                                    })}
                                 <div className="pv-path__point-tail">
                                     {index < path.points.length - 1 ? (
                                         <>

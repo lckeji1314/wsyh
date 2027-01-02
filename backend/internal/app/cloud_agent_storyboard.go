@@ -276,7 +276,14 @@ func prepareCloudAgentStoryboardEdit(repo *repository.Repository, userID, canvas
 	if err != nil {
 		return nil, err
 	}
+	scope := agentCanvasTarget(repo)
+	if err := checkAgentStructuredTarget(scope, canvas, doc, args.NodeID, args.LinkedNodeIDs); err != nil {
+		return nil, err
+	}
 	beforeHash := cloudAgentCanvasHash(doc)
+	if scope != nil && args.SnapshotHash == scope.SnapshotHash {
+		args.SnapshotHash = beforeHash
+	}
 	node, storyboard, rows, err := storyboardNodeFromDocument(doc, args.NodeID)
 	if err != nil {
 		return nil, err
@@ -302,7 +309,14 @@ func prepareCloudAgentStoryboardEdit(repo *repository.Repository, userID, canvas
 		return nil, cloudAgentFieldError("rowId", "not_found", "分镜行不存在，请先读取真实行ID")
 	}
 	if binding {
-		return prepareCloudAgentStoryboardBindings(canvas, doc, node, rows[index], index+1, args)
+		plan, err := prepareCloudAgentStoryboardBindings(canvas, doc, node, rows[index], index+1, args)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkAgentStructuredDelta(scope, canvas, doc); err != nil {
+			return nil, err
+		}
+		return plan, nil
 	}
 	next := make([]map[string]any, len(rows))
 	for i, row := range rows {
@@ -350,6 +364,9 @@ func prepareCloudAgentStoryboardEdit(repo *repository.Repository, userID, canvas
 	}
 	storyboard["rows"] = mapsAsAny(next)
 	metadata["storyboard"] = storyboard
+	if err := checkAgentStructuredDelta(scope, canvas, doc); err != nil {
+		return nil, err
+	}
 	return &cloudAgentStoryboardMutationPlan{
 		Canvas: canvas, Document: doc, BeforeJSON: canvas.PayloadJSON, BeforeSnapshotHash: beforeHash,
 		Preview: cloudAgentApprovalPreview{Kind: "canvas_mutation", Title: "确认修改分镜脚本", Description: "Agent 准备修改分镜脚本。批准后才会写入画布。", Items: []cloudAgentApprovalPreviewItem{{Operation: "edit_storyboard", NodeID: args.NodeID, NodeTitle: stringValue(node["title"]), NodeType: "script", NodeTypeLabel: "分镜脚本", Fields: fields, Summary: fmt.Sprintf("%s分镜脚本《%s》", map[string]string{"append": "追加镜头到", "update": "修改", "remove": "删除"}[args.Action], stringValue(node["title"]))}}},

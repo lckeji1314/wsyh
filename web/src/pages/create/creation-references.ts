@@ -88,8 +88,16 @@ export function replaceCreationAttachmentReference(prompt: string, attachments: 
     };
 }
 
+// 仅本地化界面上的附件编号。提示词展开和引用替换继续使用稳定的 label。
+export function creationReferenceLabel(reference: CreationReference) {
+    const index = reference.attachmentId && /^(?:图片|视频|音频|文件)(\d+)$/.exec(reference.label)?.[1];
+    if (!index) return reference.label;
+    const kind = reference.kind === "text" ? translate("create.audioSettings.output.file") : translate(`create.kind.${reference.kind}`);
+    return translate("library.tasks.params.numberedItem", { kind, index });
+}
+
 export function displayCreationPrompt(prompt: string, references: CreationReference[]) {
-    return references.reduce((value, reference) => value.split(canvasResourceMentionToken(reference)).join(`@${reference.label}`), prompt);
+    return references.reduce((value, reference) => value.split(canvasResourceMentionToken(reference)).join(`@${creationReferenceLabel(reference)}`), prompt);
 }
 
 export function expandCreationPrompt(prompt: string, references: CreationReference[], attachments: CreationAttachment[] = []) {
@@ -116,15 +124,15 @@ function attachmentReference(attachment: CreationAttachment, index: number): Cre
     const kind = creationAttachmentKind(attachment);
     const prefix = kind === "video" ? "视频" : kind === "audio" ? "音频" : kind === "file" ? "文件" : "图片";
     const label = `${prefix}${index + 1}`;
-    const name = attachment.name?.trim();
+    const name = attachment.name?.trim() || translate("library.tasks.params.numberedItem", { kind: translate(kind === "file" ? "create.audioSettings.output.file" : `create.kind.${kind}`), index: index + 1 });
     return {
         id: `upload:${attachment.id}`,
         nodeId: `upload:${attachment.id}`,
         kind: kind === "file" ? "text" : kind,
         label,
-        title: name || label,
+        title: name,
         // 保留编号 label 用于提示词展开与兼容替换，展示层优先显示附件名称。
-        displayLabel: name || label,
+        displayLabel: name,
         previewUrl: attachment.previewUrl || ("dataUrl" in attachment ? attachment.dataUrl : attachment.url),
         storageKey: attachment.storageKey,
         active: true,

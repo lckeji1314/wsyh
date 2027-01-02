@@ -1,6 +1,8 @@
 import { App, Button, Dropdown, Image } from "antd";
 import { ArrowLeft, ArrowUpRight, Check, Copy, ExternalLink, Heart, Info, MoreHorizontal, Pencil, Share2, Trash2, UserRound, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { currentLocale } from "@/i18n";
 
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { UserAvatar } from "@/components/layout/user-avatar";
@@ -44,6 +46,7 @@ export function InspirationDetailModal({
     onToggleFavorite: (item: CreationInspiration) => void;
     onShare: (item: CreationInspiration) => void;
 }) {
+    const { t } = useTranslation();
     const { message } = App.useApp();
     const copyText = useCopyText();
     const currentUser = useUserStore((state) => state.user);
@@ -87,7 +90,7 @@ export function InspirationDetailModal({
     }, [informationOpen]);
 
     const copyPrompt = async (text: string) => {
-        if (!(await copyText(text, "提示词已复制"))) return;
+        if (!(await copyText(text, t("create.thread.promptCopied")))) return;
         setCopied(true);
         if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
         copiedTimerRef.current = window.setTimeout(() => {
@@ -112,7 +115,7 @@ export function InspirationDetailModal({
             }}
         >
             <div className="inspiration-detail-topbar">
-                <button type="button" className="inspiration-detail-back" aria-label="返回灵感画廊" onClick={onClose}>
+                <button type="button" className="inspiration-detail-back" aria-label={t("create.hall.backToGallery")} onClick={onClose}>
                     <ArrowLeft aria-hidden="true" />
                 </button>
                 {showInformation ? (
@@ -126,7 +129,7 @@ export function InspirationDetailModal({
                         onClick={() => setInformationOpen((open) => !open)}
                     >
                         <Info aria-hidden="true" />
-                        <span>作品信息</span>
+                        <span>{t("create.hall.workInfo")}</span>
                     </button>
                 ) : null}
             </div>
@@ -139,11 +142,13 @@ export function InspirationDetailModal({
                     </div>
                     {owned && item.status && item.status !== "approved" ? (
                         <div className="inspiration-detail-review" role="status" data-status={item.status}>
-                            <strong>{item.status === "rejected" ? "审核未通过" : "等待审核"}</strong>
-                            <span>{item.status === "rejected" ? item.reviewNote || "请修改作品后重新提交。" : "审核通过后，其他人就能看到这份作品。"}</span>
+                            <strong>{item.status === "rejected" ? t("create.hall.notApproved") : t("create.hall.awaitingReview")}</strong>
+                            <span>{item.status === "rejected" ? item.reviewNote || t("create.hall.editAndResubmit") : t("create.hall.visibleOnceApproved")}</span>
                         </div>
                     ) : null}
-                    {!detailLoading && !detailError && (hasCanvas && !canUse ? <p className="inspiration-detail-hint">制作过程暂不可用，请等待审核后查看。</p> : !canUse ? <p className="inspiration-detail-hint">作者暂未提供制作过程。</p> : null)}
+                    {!detailLoading &&
+                        !detailError &&
+                        (hasCanvas && !canUse ? <p className="inspiration-detail-hint">{t("create.hall.workflowPending")}</p> : !canUse ? <p className="inspiration-detail-hint">{t("create.hall.workflowUnavailable")}</p> : null)}
                 </div>
                 <div className="inspiration-detail-actions">
                     <Button
@@ -161,15 +166,15 @@ export function InspirationDetailModal({
                             onUse(item);
                         }}
                     >
-                        {detailError ? "重试加载制作信息" : "查看制作过程"}
+                        {detailError ? t("create.hall.retryWorkflow") : t("create.hall.viewWorkflow")}
                     </Button>
-                    <Tooltip title={favorite ? "取消点赞" : "点赞"}>
-                        <button type="button" className="inspiration-icon-button" disabled={!canFavorite || busy} aria-label={favorite ? "取消点赞" : "点赞"} aria-pressed={favorite} onClick={() => onToggleFavorite(item)}>
+                    <Tooltip title={favorite ? t("create.hall.unlike") : t("create.hall.like")}>
+                        <button type="button" className="inspiration-icon-button" disabled={!canFavorite || busy} aria-label={favorite ? t("create.hall.unlike") : t("create.hall.like")} aria-pressed={favorite} onClick={() => onToggleFavorite(item)}>
                             <Heart aria-hidden="true" fill={favorite ? "currentColor" : "none"} />
                         </button>
                     </Tooltip>
-                    <Tooltip title={canShare ? "分享" : "审核通过后可分享"}>
-                        <button type="button" className="inspiration-icon-button" disabled={!canShare || busy} aria-label="分享作品" onClick={() => onShare(item)}>
+                    <Tooltip title={canShare ? t("create.hall.share") : t("create.hall.shareAfterApproval")}>
+                        <button type="button" className="inspiration-icon-button" disabled={!canShare || busy} aria-label={t("create.hall.shareWork")} onClick={() => onShare(item)}>
                             <Share2 aria-hidden="true" />
                         </button>
                     </Tooltip>
@@ -183,12 +188,12 @@ export function InspirationDetailModal({
                             menu={{
                                 onClick: () => setManagementOpen(false),
                                 items: [
-                                    { key: "edit", label: "编辑作品", icon: <Pencil className="size-4" />, disabled: busy || detailLoading || Boolean(detailError), onClick: () => onEdit(item) },
-                                    { key: "delete", label: "删除作品", icon: <Trash2 className="size-4" />, disabled: busy, danger: true, onClick: () => onDelete(item) },
+                                    { key: "edit", label: t("create.hall.editWork"), icon: <Pencil className="size-4" />, disabled: busy || detailLoading || Boolean(detailError), onClick: () => onEdit(item) },
+                                    { key: "delete", label: t("create.hall.deleteWork"), icon: <Trash2 className="size-4" />, disabled: busy, danger: true, onClick: () => onDelete(item) },
                                 ],
                             }}
                         >
-                            <button type="button" className="inspiration-icon-button" aria-label="管理作品">
+                            <button type="button" className="inspiration-icon-button" aria-label={t("create.hall.manageWork")}>
                                 <MoreHorizontal aria-hidden="true" />
                             </button>
                         </Dropdown>
@@ -196,14 +201,14 @@ export function InspirationDetailModal({
                 </div>
             </div>
             {showInformation && informationOpen ? (
-                <section id={informationId} className="inspiration-detail-information" aria-label="作品信息">
+                <section id={informationId} className="inspiration-detail-information" aria-label={t("create.hall.workInfo")}>
                     <div className="inspiration-detail-information-head">
-                        <h3>创作参数与素材</h3>
+                        <h3>{t("create.hall.settingsAndAssets")}</h3>
                         <button
                             ref={informationCloseRef}
                             type="button"
                             className="inspiration-detail-close-chip"
-                            aria-label="关闭作品信息"
+                            aria-label={t("create.hall.closeInfo")}
                             onClick={() => {
                                 setInformationOpen(false);
                                 informationToggleRef.current?.focus();
@@ -213,12 +218,12 @@ export function InspirationDetailModal({
                         </button>
                     </div>
                     <div className="inspiration-detail-information-body">
-                        {detailLoading ? <p role="status">正在加载制作信息…</p> : null}
+                        {detailLoading ? <p role="status">{t("create.hall.loadingWorkflow")}</p> : null}
                         {detailError ? (
                             <p role="alert">
                                 {detailError}{" "}
                                 <Button size="small" onClick={onRetryDetail}>
-                                    重试
+                                    {t("common.retry")}
                                 </Button>
                             </p>
                         ) : null}
@@ -226,10 +231,10 @@ export function InspirationDetailModal({
                         {item.prompt.trim() ? (
                             <section className="inspiration-reference-section">
                                 <div className="inspiration-prompt-heading">
-                                    <h3>提示词</h3>
+                                    <h3>{t("library.tasks.detail.prompt")}</h3>
                                     <button type="button" className="inspiration-copy-pill" data-copied={copied || undefined} onClick={() => copyPrompt(item.prompt)}>
                                         {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-                                        <span>{copied ? "已复制" : "复制"}</span>
+                                        <span>{copied ? t("canvasB.common.copied") : t("canvasB.common.copy")}</span>
                                     </button>
                                 </div>
                                 <div className="inspiration-prompt-block">{item.prompt}</div>
@@ -238,7 +243,7 @@ export function InspirationDetailModal({
                         {item.references?.length ? (
                             <section className="inspiration-reference-section">
                                 <h3>
-                                    参考素材 <span className="inspiration-reference-count">{item.references.length}</span>
+                                    {t("canvasB.mediaVersion.rowReferences")} <span className="inspiration-reference-count">{item.references.length.toLocaleString(currentLocale())}</span>
                                 </h3>
                                 <div className="inspiration-reference-grid">
                                     {item.references.map((reference, index) => (
@@ -295,6 +300,7 @@ function InspirationAuthorAvatar({ url }: { url?: string }) {
 
 function InspirationDetailMedia({ item, children, immersive, onImmersiveChange, keepVisible }: { item: CreationInspiration; children: ReactNode; immersive: boolean; onImmersiveChange: (value: boolean) => void; keepVisible: boolean }) {
     const [failed, setFailed] = useState(false);
+    const { t } = useTranslation();
     const isVideo = isInspirationVideoWork(item);
     if (!failed && isVideo && item.workUrl) {
         return (
@@ -302,7 +308,7 @@ function InspirationDetailMedia({ item, children, immersive, onImmersiveChange, 
                 fallback={
                     <>
                         <div className="inspiration-detail-stage">
-                            <MediaPlaceholder label="正在加载视频" />
+                            <MediaPlaceholder label={t("canvasA.assetPreview.videoLoading")} />
                         </div>
                         {children}
                     </>
@@ -336,7 +342,7 @@ function InspirationDetailMedia({ item, children, immersive, onImmersiveChange, 
                 ) : image ? (
                     <img className="inspiration-detail-image" src={image} alt={item.title} decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
                 ) : (
-                    <MediaPlaceholder label={item.mode === "canvas" ? "画布工作流模板（点击右下角查看制作过程）" : "暂无作品预览"} />
+                    <MediaPlaceholder label={item.mode === "canvas" ? t("create.hall.canvasPreview") : t("create.hall.noPreview")} />
                 )}
             </div>
             {children}
@@ -346,7 +352,8 @@ function InspirationDetailMedia({ item, children, immersive, onImmersiveChange, 
 
 export function InspirationReferencePreview({ reference, index }: { reference: InspirationReference; index: number }) {
     const [failed, setFailed] = useState(false);
-    const label = `${inspirationReferenceLabels[reference.kind] ?? "参考素材"} ${index + 1}`;
+    const { t } = useTranslation();
+    const label = t("create.hall.referenceLabel", { kind: inspirationReferenceLabels[reference.kind] ?? t("canvasB.mediaVersion.rowReferences"), index: (index + 1).toLocaleString(currentLocale()) });
     let url = "";
     try {
         url = inspirationReferenceUrl(reference);
@@ -358,15 +365,15 @@ export function InspirationReferencePreview({ reference, index }: { reference: I
             <figcaption>
                 <span>{label}</span>
                 {url ? (
-                    <a href={url} target="_blank" rel="noreferrer" aria-label={`打开${label}`}>
+                    <a href={url} target="_blank" rel="noreferrer" aria-label={t("create.hall.openReference", { label })}>
                         <ExternalLink className="size-4" aria-hidden="true" />
-                        <span>打开</span>
+                        <span>{t("canvasB.common.open")}</span>
                     </a>
                 ) : null}
             </figcaption>
             {!url || failed ? (
                 <p className="inspiration-reference-error" role="status">
-                    无法预览，请检查链接、素材类型或访问权限。
+                    {t("create.hall.previewFailed")}
                 </p>
             ) : (
                 <div className="inspiration-reference-media" data-kind={reference.kind}>

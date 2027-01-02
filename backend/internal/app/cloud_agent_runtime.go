@@ -1,11 +1,13 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"yingce/backend/internal/agent/orchestration"
 	"yingce/backend/internal/agentcontext"
 	"yingce/backend/internal/model"
 )
@@ -96,28 +98,42 @@ func (e *cloudAgentReadLoopError) Error() string {
 }
 
 type cloudAgentApproval struct {
-	Prepared  *cloudAgentPreparedMedia  `json:"prepared,omitempty"`
-	ModelName string                    `json:"modelName,omitempty"`
-	ID        string                    `json:"approvalId"`
-	Call      cloudAgentCall            `json:"call"`
-	CallHash  string                    `json:"callHash,omitempty"`
-	Preview   cloudAgentApprovalPreview `json:"preview"`
-	Decision  string                    `json:"decision,omitempty"`
-	Reason    string                    `json:"reason,omitempty"`
+	ScriptClaimed       bool                      `json:"scriptClaimed,omitempty"`
+	ProfessionalQuality *agentProfessionalQuote   `json:"professionalQuality,omitempty"`
+	Prepared            *cloudAgentPreparedMedia  `json:"prepared,omitempty"`
+	ModelName           string                    `json:"modelName,omitempty"`
+	ID                  string                    `json:"approvalId"`
+	Call                cloudAgentCall            `json:"call"`
+	CallHash            string                    `json:"callHash,omitempty"`
+	Preview             cloudAgentApprovalPreview `json:"preview"`
+	Decision            string                    `json:"decision,omitempty"`
+	Reason              string                    `json:"reason,omitempty"`
 }
 
 type cloudAgentRuntime struct {
-	RuntimeRunID   string                   `json:"-"`
-	Request        CloudAgentRequest        `json:"request"`
-	Policy         cloudAgentPolicySnapshot `json:"policy"`
-	ParentID       string                   `json:"parentId,omitempty"`
-	Fingerprint    string                   `json:"fingerprint,omitempty"`
-	CreativeAnchor cloudAgentCreativeAnchor `json:"creativeAnchor,omitempty"`
-	TextHistory    []providerTextMessage    `json:"textHistory,omitempty"`
-	Skills         []cloudAgentSkill        `json:"skills"`
+	ProductionPending     string `json:"productionPending,omitempty"`
+	productionObservation *productionObservation
+	// Transient server grant, never serialized into the checkpoint or returned to Pi.
+	runnerCtx        context.Context
+	Delivery         *CloudAgentDelivery         `json:"delivery,omitempty"`
+	TargetUndo       *cloudAgentTargetUndo       `json:"targetUndo,omitempty"`
+	RecoveryReceipts []cloudAgentRecoveryReceipt `json:"recoveryReceipts,omitempty"`
+	BranchSnapshot   []cloudAgentBranchTurn      `json:"branchSnapshot,omitempty"`
+	RuntimeRunID     string                      `json:"-"`
+	Request          CloudAgentRequest           `json:"request"`
+	Policy           cloudAgentPolicySnapshot    `json:"policy"`
+	ParentID         string                      `json:"parentId,omitempty"`
+	Fingerprint      string                      `json:"fingerprint,omitempty"`
+	CreativeAnchor   cloudAgentCreativeAnchor    `json:"creativeAnchor,omitempty"`
+	TextHistory      []providerTextMessage       `json:"textHistory,omitempty"`
+	Skills           []cloudAgentSkill           `json:"skills"`
 	// SkillVersions 是本轮可读技能（自动发现 + 固定）的冻结版本；SkillHints / Memory 是每次
 	// 模型请求前重新插入的冻结数据消息。
-	SkillVersions      map[string]string                     `json:"skillVersions,omitzero"`
+	SkillVersions map[string]string `json:"skillVersions,omitzero"`
+	// 已成功读取的入口与复检计数独立保存，压缩对话或清空读取缓存不影响本轮判断。
+	SkillEntryReads    map[string]string                     `json:"skillEntryReads,omitempty"`
+	ScriptChecks       map[string]agentScriptCheck           `json:"scriptChecks,omitempty"`
+	AutoScriptClaim    *cloudAgentApproval                   `json:"autoScriptClaim,omitempty"`
 	SkillHints         string                                `json:"skillHints,omitempty"`
 	Memory             cloudAgentMemorySnapshot              `json:"memory,omitempty"`
 	Profile            cloudAgentProfileSnapshot             `json:"profile"`
@@ -156,11 +172,18 @@ type cloudAgentRuntime struct {
 	CatalogRevision                int64                                   `json:"catalogRevision,omitempty"`
 	StoryboardTaskID               string                                  `json:"storyboardTaskId,omitempty"`
 	Plan                           []cloudAgentPlanItem                    `json:"plan,omitempty"`
+	Subagents                      []orchestration.Child                   `json:"subagents,omitempty"`
+	PlanRevision                   int                                     `json:"planRevision,omitempty"`
+	PlanReplanRequired             bool                                    `json:"planReplanRequired,omitempty"`
+	PlanHoldUntilStep              int                                     `json:"planHoldUntilStep,omitempty"`
+	PlanBatchID                    string                                  `json:"planBatchId,omitempty"`
 	ConfirmationRounds             int                                     `json:"confirmationRounds,omitempty"`
 	ConfirmationFingerprints       []string                                `json:"confirmationFingerprints,omitempty"`
 	PendingConfirmationFingerprint string                                  `json:"pendingConfirmationFingerprint,omitempty"`
 	PendingInterjections           []cloudAgentInterjection                `json:"pendingInterjections,omitempty"`
 	PendingPageObservation         *cloudAgentPageObservation              `json:"pendingPageObservation,omitempty"`
+	PiModelTaskID                  string                                  `json:"piModelTaskId,omitempty"` // 当前工具批次的模型任务，区分跨步复用的调用 ID。
+	PiStepReplay                   *cloudAgentStepReplay                   `json:"piStepReplay,omitempty"`
 	PiResumePrompt                 string                                  `json:"piResumePrompt,omitempty"`
 	TransientReferences            map[string]cloudAgentTransientReference `json:"transientReferences,omitempty"`
 	InterjectionIDs                []string                                `json:"interjectionIds,omitempty"`
@@ -231,11 +254,13 @@ type cloudAgentRuntime struct {
 }
 
 type cloudAgentTransientReference struct {
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	MIMEType   string    `json:"mimeType"`
-	ResourceID string    `json:"resourceId"`
-	ExpiresAt  time.Time `json:"expiresAt"`
+	SourceNodeID string    `json:"sourceNodeId,omitempty"`
+	SourceKey    string    `json:"sourceKey,omitempty"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	MIMEType     string    `json:"mimeType"`
+	ResourceID   string    `json:"resourceId"`
+	ExpiresAt    time.Time `json:"expiresAt"`
 }
 
 func (s *Service) ensureCloudAgentExecution(task *model.Task, initial cloudAgentState) error {
@@ -262,7 +287,8 @@ func (s *Service) ensureCloudAgentExecution(task *model.Task, initial cloudAgent
 	// not an active model task; validation and recovery use TaskIDs as the run's
 	// immutable task-history anchor. Leaving this nil makes every new Pi run
 	// fail its first checkpoint with "Agent runtime task history is invalid".
-	state := cloudAgentRuntime{Request: initial.Request, Policy: initial.Policy, ParentID: initial.ParentID, Fingerprint: initial.Fingerprint, CreativeAnchor: initial.CreativeAnchor, TextHistory: input.TextHistory, Skills: initial.Skills, SkillVersions: initial.SkillVersions, SkillHints: initial.SkillHints, Memory: initial.Memory, Profile: initial.Profile, Canonical: canonical, ActiveTaskID: "", TaskIDs: []string{task.ID}, Step: 0, Decisions: map[string]string{}, CatalogRevision: initial.CatalogRevision, Plan: initial.Plan, ConfirmationRounds: initial.ConfirmationRounds, ConfirmationFingerprints: append([]string(nil), initial.ConfirmationFingerprints...), PendingConfirmationFingerprint: "", Events: []CloudAgentEvent{}, StepLimits: limits}
+	state := cloudAgentRuntime{Request: initial.Request, Policy: initial.Policy, ParentID: initial.ParentID, Fingerprint: initial.Fingerprint, CreativeAnchor: initial.CreativeAnchor, TextHistory: input.TextHistory, Skills: initial.Skills, SkillVersions: initial.SkillVersions, SkillHints: initial.SkillHints, Memory: initial.Memory, Profile: initial.Profile, Canonical: canonical, ActiveTaskID: "", TaskIDs: []string{task.ID}, Step: 0, Decisions: map[string]string{}, CatalogRevision: initial.CatalogRevision, Plan: initial.Plan, PlanRevision: initial.PlanRevision, PlanReplanRequired: initial.PlanReplanRequired, ConfirmationRounds: initial.ConfirmationRounds, ConfirmationFingerprints: append([]string(nil), initial.ConfirmationFingerprints...), PendingConfirmationFingerprint: "", Events: []CloudAgentEvent{}, StepLimits: limits}
+	state.BranchSnapshot = initial.BranchSnapshot
 	if !carrier {
 		state.ActiveTaskID = task.ID
 		state.Step = 1
@@ -277,13 +303,18 @@ func (s *Service) ensureCloudAgentExecution(task *model.Task, initial cloudAgent
 	if len(state.Plan) > 0 {
 		// 继承的待办清单必须挂到本轮：前端按 plan-<runId> 展示清单，不发这条事件时
 		// 界面会一直停在上一轮（已结束）的清单上，显示"未完成项已停止"。
-		state.event(task.ID, "plan_updated", map[string]any{"items": state.Plan, "pendingTitles": cloudAgentPendingPlanItems(state.Plan), "inherited": true})
+		payload := cloudAgentPlanPayload(&state)
+		payload["inherited"] = true
+		state.event(task.ID, "plan_updated", payload)
 	}
 	// carrier 不直接作为模型调用（首个受管 cloud_agent_step 由 Pi 经模型桥创建），但两条路径的运行记录初始化一致。
 	// 上下文占用统一由 Pi SDK 在实际模型调用前上报；这里不再生成 Go 侧估算读数。
-	run := &model.CloudAgentExecution{ID: task.ID, UserID: task.UserID, Status: "running", Revision: 1, CreatedAt: task.CreatedAt, UpdatedAt: time.Now()}
+	run := &model.CloudAgentExecution{ID: task.ID, UserID: task.UserID, MemoryScope: initial.Request.MemoryScope, Status: "running", Revision: 1, CreatedAt: task.CreatedAt, UpdatedAt: time.Now()}
 	if err := cloudAgentSave(run, &state); err != nil {
 		return err
+	}
+	if initial.Request.Production != nil {
+		return s.ensureProductionRun(run, initial)
 	}
 	return s.repo.EnsureCloudAgent(run)
 }

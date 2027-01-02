@@ -22,6 +22,7 @@ func cloudAgentToolGoldenRequests() map[string]CloudAgentRequest {
 }
 
 func TestCloudAgentToolSchemaGolden(t *testing.T) {
+	t.Setenv("CANVAS_SKILL_PYTHON_ENABLED", "")
 	for name, req := range cloudAgentToolGoldenRequests() {
 		t.Run(name, func(t *testing.T) {
 			raw, err := json.MarshalIndent(cloudAgentTools(req), "", "  ")

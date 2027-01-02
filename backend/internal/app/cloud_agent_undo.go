@@ -12,8 +12,9 @@ import (
 )
 
 // UndoCloudAgentCanvas restores only the latest Agent canvas mutation. It is
-// deliberately optimistic: the caller must prove that the canvas still has
-// the snapshot produced by that mutation. Submitted generation tasks are never
+// deliberately optimistic: the caller must prove the identity of the applied
+// mutation and the server checks the impacted graph. Legacy snapshots still
+// require a full match. Submitted generation tasks are never
 // undone, cancelled, or refunded by this method.
 func (s *Service) UndoCloudAgentCanvas(userID, runID, stepID, expectedSnapshotHash, reason string) (map[string]any, error) {
 	if strings.TrimSpace(userID) == "" || strings.TrimSpace(runID) == "" {
@@ -60,6 +61,13 @@ func (s *Service) UndoCloudAgentCanvas(userID, runID, stepID, expectedSnapshotHa
 			return creationConflict("待撤销的 Agent 操作已不是当前运行的最新变更")
 		}
 
+		state, err := cloudAgentDecode(current)
+		if err != nil {
+			return err
+		}
+		if err := repo.LockCanvasMutation(userID, mutation.CanvasID); err != nil {
+			return err
+		}
 		canvas, err := repo.CanvasProjectForUser(userID, mutation.CanvasID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -73,7 +81,11 @@ func (s *Service) UndoCloudAgentCanvas(userID, runID, stepID, expectedSnapshotHa
 		}
 		currentHash := cloudAgentCanvasHash(currentDoc)
 		if mutation.Status == "undone" {
-			if currentHash == mutation.BeforeSnapshotHash && (expectedSnapshotHash == currentHash || expectedSnapshotHash == mutation.AfterSnapshotHash) {
+			restoredHash := mutation.BeforeSnapshotHash
+			if local := state.TargetUndo; local != nil && local.StepID == mutation.StepID && local.UndoneHash != "" {
+				restoredHash = local.UndoneHash
+			}
+			if currentHash == restoredHash && (expectedSnapshotHash == currentHash || expectedSnapshotHash == mutation.AfterSnapshotHash) {
 				result = map[string]any{"accepted": true, "snapshotHash": currentHash}
 				return nil
 			}
@@ -88,26 +100,34 @@ func (s *Service) UndoCloudAgentCanvas(userID, runID, stepID, expectedSnapshotHa
 		if mutation.HasSubmittedTask {
 			return BadAuthRequest("已提交的生成任务不能撤销；任务不会取消或退款")
 		}
-		if expectedSnapshotHash != currentHash || mutation.AfterSnapshotHash != currentHash {
-			return creationConflict("画布已发生后续变化，未执行撤销")
-		}
-		if mutation.BeforeJSON == "" {
-			return BadAuthRequest("该 Agent 画布变更未保留可撤销快照")
-		}
-		beforeDoc, err := creationDocument(mutation.BeforeJSON)
-		if err != nil {
-			return BadAuthRequest("该 Agent 画布变更的撤销快照无效")
-		}
-		if cloudAgentCanvasHash(beforeDoc) != mutation.BeforeSnapshotHash {
-			return BadAuthRequest("该 Agent 画布变更的撤销快照校验失败")
-		}
-		previous := canvas.PayloadJSON
-		canvas.PayloadJSON = mutation.BeforeJSON
-		if err := saveCreationCanvasWithHistory(repo, canvas, previous); err != nil {
-			if errors.Is(err, repository.ErrCreationConflict) {
+		restoredHash := mutation.BeforeSnapshotHash
+		if state.Request.TargetScope != nil {
+			restoredHash, err = applyAgentTargetUndo(repo, &state, mutation, canvas, currentDoc, expectedSnapshotHash)
+			if err != nil {
+				return err
+			}
+		} else {
+			if expectedSnapshotHash != currentHash || mutation.AfterSnapshotHash != currentHash {
 				return creationConflict("画布已发生后续变化，未执行撤销")
 			}
-			return err
+			if mutation.BeforeJSON == "" {
+				return BadAuthRequest("该 Agent 画布变更未保留可撤销快照")
+			}
+			beforeDoc, err := creationDocument(mutation.BeforeJSON)
+			if err != nil {
+				return BadAuthRequest("该 Agent 画布变更的撤销快照无效")
+			}
+			if cloudAgentCanvasHash(beforeDoc) != mutation.BeforeSnapshotHash {
+				return BadAuthRequest("该 Agent 画布变更的撤销快照校验失败")
+			}
+			previous := canvas.PayloadJSON
+			canvas.PayloadJSON = mutation.BeforeJSON
+			if err := saveCreationCanvasWithHistory(repo, canvas, previous); err != nil {
+				if errors.Is(err, repository.ErrCreationConflict) {
+					return creationConflict("画布已发生后续变化，未执行撤销")
+				}
+				return err
+			}
 		}
 		if err := repo.MarkCloudAgentCanvasMutationUndone(userID, runID, mutation.ID, time.Now().UTC()); err != nil {
 			if errors.Is(err, repository.ErrCreationConflict) {
@@ -115,20 +135,20 @@ func (s *Service) UndoCloudAgentCanvas(userID, runID, stepID, expectedSnapshotHa
 			}
 			return err
 		}
-		state, err := cloudAgentDecode(current)
-		if err != nil {
-			return err
-		}
+		state.invalidateUndoneDelivery(runID, mutation.StepID, mutation.AfterSnapshotHash)
 		state.event(runID, "canvas_undone", map[string]any{
-			"canvasId":     mutation.CanvasID,
-			"stepId":       mutation.StepID,
-			"snapshotHash": mutation.BeforeSnapshotHash,
-			"reason":       strings.TrimSpace(reason),
+			"canvasId":             mutation.CanvasID,
+			"stepId":               mutation.StepID,
+			"previousSnapshotHash": currentHash,
+			"appliedSnapshotHash":  mutation.AfterSnapshotHash,
+			"snapshotHash":         restoredHash,
+			"preserveViewport":     state.Request.TargetScope != nil,
+			"reason":               strings.TrimSpace(reason),
 		})
 		if err := cloudAgentSave(current, &state); err != nil {
 			return err
 		}
-		result = map[string]any{"accepted": true, "snapshotHash": mutation.BeforeSnapshotHash}
+		result = map[string]any{"accepted": true, "snapshotHash": restoredHash}
 		return nil
 	})
 	if err != nil {

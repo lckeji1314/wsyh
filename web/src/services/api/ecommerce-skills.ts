@@ -1,4 +1,6 @@
-import { http } from "./request";
+import type { AdminSkillScriptItem } from "./admin-governance";
+import type { AdminSkillVersionList } from "./admin-skills";
+import { compactApiParams, http } from "./request";
 
 export type EcommerceManagedSkill = {
     id: string;
@@ -6,6 +8,7 @@ export type EcommerceManagedSkill = {
     description: string;
     group: string;
     version: string;
+    currentVersionId?: string;
     domain: string;
     sourceUrl: string;
     sourceRef: string;
@@ -23,9 +26,19 @@ export type EcommerceManagedSkill = {
     autoUpdate: boolean;
     lastCheckedAt: string;
     syncError: string;
+    scriptManifest?: {
+        protocol: "1";
+        scripts: Pick<AdminSkillScriptItem, "path" | "title" | "type" | "requires" | "readPackageFiles" | "adapter" | "stages" | "when">[];
+    };
 };
 
-export const listEcommerceManagedSkills = () => http.get<{ skills: EcommerceManagedSkill[] }>("/admin/ecommerce/skills");
+export const listEcommerceManagedSkills = (signal?: AbortSignal) => http.get<{ skills: EcommerceManagedSkill[] }>("/admin/ecommerce/skills", { signal });
+export function listEcommerceSkillVersions(id: string, page: number, pageSize: number, signal?: AbortSignal) {
+    return http.get<AdminSkillVersionList>(`/admin/ecommerce/skills/${encodeURIComponent(id)}/versions`, { params: compactApiParams({ page, pageSize }), signal });
+}
+export function rollbackEcommerceSkillVersion(id: string, input: { versionId: string; currentVersionId: string }) {
+    return http.post<{ skillId: string; versionId: string }>(`/admin/ecommerce/skills/${encodeURIComponent(id)}/rollback`, input);
+}
 export const installEcommerceSkillFile = (file: File, onProgress: (value: number) => void) => {
     const body = new FormData();
     body.append("file", file);

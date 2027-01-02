@@ -3,9 +3,9 @@
     inset: 0;
     overflow: clip;
     pointer-events: none;
-    z-index: var(--z-node-active);
+    z-index: calc(var(--z-toolbar) + 1);
     --collaboration-color: var(--foreground-muted);
-    --collaboration-surface: var(--popover);
+    --collaboration-surface: var(--canvas-island-surface, var(--popover));
 }
 
 .canvas-collaboration-graphics {
@@ -38,10 +38,10 @@
 
 .canvas-collaboration-members {
     position: absolute;
-    top: calc((var(--canvas-topbar-h) - 36px) / 2);
+    top: 10px;
     /* 与顶栏保持同一排，给居中的视图切换器预留位置。 */
-    left: calc(50% - 164px);
-    transform: translateX(-50%);
+    left: calc(50% - 148px);
+    transform: translateX(-100%);
     pointer-events: auto;
     color: var(--foreground);
     font-size: var(--fs-caption);
@@ -49,12 +49,14 @@
 
 .canvas-collaboration-members > summary {
     display: flex;
-    height: 36px;
+    height: 38px;
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1) var(--space-3);
-    border-radius: var(--r-full);
+    border: 1px solid var(--canvas-island-border, var(--cn-stroke));
+    border-radius: 12px;
     background: var(--collaboration-surface);
+    box-shadow: var(--canvas-island-highlight, inset 0 1px 0 transparent), var(--canvas-island-shadow, none);
     cursor: pointer;
     list-style: none;
     user-select: none;

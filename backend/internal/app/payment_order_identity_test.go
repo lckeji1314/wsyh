@@ -42,7 +42,7 @@ func TestPaymentProductRevisionConflictAndOldOrderRecovery(t *testing.T) {
 			t.Fatalf("revision=%d err=%v", revision, err)
 		}
 	}
-	order := model.PaymentOrder{ID: "old", ProductID: product.ID, ProductRevision: 1, UserID: actor.ID, IdempotencyKey: "existing", MerchantOrderNo: "old", ProviderID: "none", AmountFen: 80, ReferenceAmountFen: 100, PromotionDisplay: model.TopupPromotionAmount, StorageBytes: 12 << 30, BonusStorageBytes: 2 << 30}
+	order := model.PaymentOrder{ID: "old", ProductID: product.ID, ProductKind: product.Kind, ProductRevision: 1, UserID: actor.ID, IdempotencyKey: "existing", MerchantOrderNo: "old", ProviderID: "none", AmountFen: 80, ReferenceAmountFen: 100, StorageBytes: 12 << 30, BonusStorageBytes: 2 << 30}
 	if err := db.Create(&order).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -56,9 +56,9 @@ func TestPaymentProductRevisionConflictAndOldOrderRecovery(t *testing.T) {
 		t.Fatal("stale administrator update accepted")
 	}
 	input.Revision = 2
-	input.BadgeText, input.BadgeColor = "推荐", "#A17FC3"
+	input.BadgeText, input.UsageEstimate = "推荐", "约可存储 100 条视频"
 	updated, err := svc.UpdateTopupProduct(admin, product.ID, input)
-	if err != nil || updated.Revision != 3 || updated.BadgeText != "推荐" || updated.BadgeColor != "#A17FC3" {
+	if err != nil || updated.Revision != 3 || updated.BadgeText != "推荐" || updated.UsageEstimate != input.UsageEstimate {
 		t.Fatalf("updated=%+v err=%v", updated, err)
 	}
 }
@@ -79,7 +79,7 @@ func TestPaymentOrderRetryRecoversConcurrentCommitBeforeRevisionConflict(t *test
 			if err := db.Create(&product).Error; err != nil {
 				t.Fatal(err)
 			}
-			original := model.PaymentOrder{ID: "original", UserID: "user", ProductID: "product", ProductRevision: 1, IdempotencyKey: "retry-key", MerchantOrderNo: "original", ProviderID: "provider", PaymentMethod: "card", ProductKind: model.TopupProductKindStorage, AmountFen: 80, ReferenceAmountFen: 100, StorageBytes: 12 << 30, BonusStorageBytes: 2 << 30, PromotionDisplay: model.TopupPromotionAmount}
+			original := model.PaymentOrder{ID: "original", UserID: "user", ProductID: "product", ProductRevision: 1, IdempotencyKey: "retry-key", MerchantOrderNo: "original", ProviderID: "provider", PaymentMethod: "card", ProductKind: model.TopupProductKindStorage, AmountFen: 80, ReferenceAmountFen: 100, StorageBytes: 12 << 30, BonusStorageBytes: 2 << 30}
 			switch scenario {
 			case "different-product":
 				original.ProductID = "other-product"

@@ -1,4 +1,5 @@
 import { createClientUUID } from "@/lib/client-id";
+import { professionalNotes } from "@/lib/remake/media-evidence";
 import { remakeRules } from "@/lib/remake/prompt-rules";
 import type { EcommerceDraft, EcommercePlan } from "@/services/api/ecommerce";
 import type { RemakeMediaAnalysis } from "@/services/api/remake-media";
@@ -175,7 +176,8 @@ export function readScriptShots(raw: string, sourceIds: string[]): ScriptShot[] 
 }
 
 // 只标注随附视频内的相对秒数。保留全部候选切点，抽样时间用于定位，不把取证帧当作商品图。
-export function videoRemakeTimeline({ shots, durationMs, hasAudio, silences }: RemakeMediaAnalysis) {
+export function videoRemakeTimeline(media: RemakeMediaAnalysis, focus = "整体") {
+    const { shots, durationMs, hasAudio, silences } = media;
     if (typeof hasAudio !== "boolean" || !Array.isArray(silences) || silences.some(({ startMs, endMs }) => !Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) || startMs < 0 || endMs <= startMs || endMs > durationMs)) {
         throw new Error("视频音轨时间异常，请重新分析");
     }
@@ -192,7 +194,13 @@ export function videoRemakeTimeline({ shots, durationMs, hasAudio, silences }: R
         `回看定位（镜号@首/中/尾帧时间）${frames.join("，")}。仅据视频判断动作，帧时间不代表转场。`,
         silent ? "参考片段无可听声音，所有 originalVoiceover 必须留空。" : `有音轨，静音段留空，其他时段仅抄录听清的人声。${quiet.length ? `检测到的静音区间（最多列 12 段）${quiet.join("，")}。` : ""}`,
     ].join("\n");
-    return { text, silent };
+    const notes = professionalNotes(media, shots, {
+        motion: focus === "整体" || focus === "运镜",
+        action: focus === "整体",
+        rhythm: focus === "整体" || focus === "节奏",
+        sound: !silent && (focus === "整体" || focus === "节奏"),
+    });
+    return { text, silent, notes };
 }
 
 // 分析始终记录原片证据，借鉴范围只决定哪些拍法和叙事手法进入改编稿。

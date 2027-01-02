@@ -406,7 +406,11 @@ func prepareCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID
 		return nil, err
 	}
 	beforeHash := cloudAgentCanvasHash(doc)
-	if beforeHash != strings.TrimSpace(args.SnapshotHash) {
+	scope := agentCanvasTarget(repo)
+	if err := checkAgentTarget(scope, canvas, doc); err != nil {
+		return nil, err
+	}
+	if beforeHash != strings.TrimSpace(args.SnapshotHash) && (scope == nil || scope.SnapshotHash != strings.TrimSpace(args.SnapshotHash)) {
 		// 与 canvas_apply_ops 同一写法：过期快照是"可纠正的参数错误"，运行期把它当工具结果
 		// 交回模型重新读取，而不是走准入失败分支终止整轮。
 		return nil, &cloudAgentFieldArgumentError{
@@ -414,7 +418,29 @@ func prepareCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID
 			Field: "snapshotHash", Issue: "stale_snapshot",
 		}
 	}
-	selected, skipped, err := cloudAgentArrangeScope(doc, args)
+	visible := doc
+	if scope != nil {
+		selectedIDs := agentTargetSet(scope)
+		if len(selectedIDs) == 0 {
+			return nil, agentTargetOutside()
+		}
+		for _, id := range args.NodeIDs {
+			if !selectedIDs[id] {
+				return nil, agentTargetOutside()
+			}
+		}
+		for _, group := range args.Groups {
+			for _, id := range group.NodeIDs {
+				if !selectedIDs[strings.TrimSpace(id)] {
+					return nil, agentTargetOutside()
+				}
+			}
+		}
+		// An omitted list must only expand to the frozen selection. This is
+		// also the input to dry runs, including grouping and edge layout.
+		visible = scopedAgentCanvasDocument(&cloudAgentRuntime{Request: CloudAgentRequest{TargetScope: scope}}, doc)
+	}
+	selected, skipped, err := cloudAgentArrangeScope(visible, args)
 	if err != nil {
 		return nil, err
 	}
@@ -424,7 +450,7 @@ func prepareCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID
 	if len(selected) > cloudAgentArrangeMaxNodes {
 		return nil, cloudAgentFieldError("nodeIds", "item_count", fmt.Sprintf("一次最多整理 %d 个节点，请分批或用 nodeIds 指定范围", cloudAgentArrangeMaxNodes))
 	}
-	positions, labels, mode, err := cloudAgentArrangePositions(doc, args, selected)
+	positions, labels, mode, err := cloudAgentArrangePositions(visible, args, selected)
 	if err != nil {
 		return nil, err
 	}
@@ -438,6 +464,9 @@ func prepareCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID
 		if math.Abs(position.X-node.X) < 0.01 && math.Abs(position.Y-node.Y) < 0.01 {
 			continue
 		}
+		if scope != nil && scope.Rect != nil && !scope.Rect.contains(CloudAgentTargetRect{X: position.X, Y: position.Y, Width: node.Width, Height: node.Height}) {
+			return nil, agentTargetOutside()
+		}
 		moves = append(moves, cloudAgentArrangeMove{ID: node.ID, From: layout.Position{X: node.X, Y: node.Y}, To: position})
 	}
 	plan := &cloudAgentArrangePlan{
@@ -447,12 +476,12 @@ func prepareCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID
 	if len(moves) == 0 {
 		return plan, nil
 	}
-	titles := cloudAgentLayoutTitles(doc)
+	titles := cloudAgentLayoutTitles(visible)
 	for _, move := range moves {
 		move.Title = titles[move.ID]
 		plan.Moves = append(plan.Moves, move)
 	}
-	plan.Preview = cloudAgentArrangePreview(doc, plan)
+	plan.Preview = cloudAgentArrangePreview(visible, plan)
 	return plan, nil
 }
 

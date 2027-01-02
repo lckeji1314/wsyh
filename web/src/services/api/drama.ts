@@ -297,6 +297,7 @@ export type DramaSummary = {
 };
 
 export type DramaShot = {
+    updatedAt: string;
     deleteAfter?: string;
     sourceNumber?: string;
     id: string;
@@ -404,9 +405,10 @@ export type DramaJobAttempt = { taskId?: string; status: string; error?: string;
 export type DramaJobDetail = { job: DramaJob; target: string; attempts: DramaJobAttempt[] };
 
 /** reserved / episodeNumber 只在原著目录（listDramaChapters）里给出：尚未加入制作、以及使用这一章的第一集。 */
-export type DramaChapterRef = { id: string; title: string; position: number; wordCount: number; sourceExcerpt?: string; revisitReason?: string; reserved?: boolean; episodeNumber?: number };
+export type DramaChapterRef = { id: string; title: string; position: number; wordCount: number; updatedAt: string; sourceExcerpt?: string; revisitReason?: string; reserved?: boolean; episodeNumber?: number };
 
 export type DramaEpisodeDetail = {
+    reviewSnapshot?: string;
     sourceIssue?: string;
     /** 待采用的新分镜。shots 和 segments 始终指向当前在用稿。 */
     storyboardCandidate?: { shots: DramaShot[]; durationMs: number };
@@ -612,6 +614,8 @@ export type DramaModelUnavailable = { choice: DramaModelChoice; reason: string }
 export type DramaModelCatalog = { defaults: DramaModels; options: Record<DramaCapability, DramaModelOption[]>; unavailable?: Partial<Record<DramaCapability, DramaModelUnavailable[]>> };
 
 export type DramaEstimate = {
+    quoteStatus: "priced" | "free" | "partial" | "unavailable";
+    quoteRevision: string;
     episodes: number;
     shots: number;
     images: number;
@@ -625,7 +629,11 @@ export type DramaEstimate = {
     durationMinutes: number;
 };
 
+export type DramaBudgetMode = "auto" | "manual" | "unlimited";
+
 export type CreateDramaInput = {
+    budgetMode: DramaBudgetMode;
+    quoteRevision?: string;
     name: string;
     chapters: Array<{ title: string; text: string }>;
     settings: Partial<DramaSettings>;
@@ -641,7 +649,7 @@ export type CreateDramaInput = {
 };
 
 /** 草稿回填所需的原始正文与画风 ID；章节按当前分集方式从原始正文重新拆分。 */
-export type DramaDraftForm = { sourceText: string; styleId?: string };
+export type DramaDraftForm = { sourceText: string; styleId?: string; budgetMode?: DramaBudgetMode };
 
 export type DramaDraft = {
     projectId: string;
@@ -723,7 +731,7 @@ export function pauseDrama(projectId: string) {
 
 export function retryFailedDrama(projectId: string, scope: DramaRetryScope) {
     const path = `${base(projectId)}/retry-failed`;
-    return http.post<{ segments: number; casts: number }>(scope === "all" ? path : `${path}/${scope}`);
+    return http.post<{ segments: number; casts: number; held: number }>(scope === "all" ? path : `${path}/${scope}`);
 }
 
 export function listDramaJobs(projectId: string, limit = 60, signal?: AbortSignal) {
@@ -738,8 +746,10 @@ export function cancelDramaJob(projectId: string, jobId: string) {
     return http.post<DramaJob>(`${base(projectId)}/jobs/${encodeURIComponent(jobId)}/cancel`);
 }
 
+type DramaChapterResponse = { chapter: DramaChapterRef & { sourceText: string } };
+
 export function getDramaChapter(projectId: string, chapterId: string, signal?: AbortSignal) {
-    return http.get<{ chapter: { id: string; title: string; sourceText: string; wordCount: number; position: number } }>(`${base(projectId)}/chapters/${encodeURIComponent(chapterId)}`, { signal });
+    return http.get<DramaChapterResponse>(`${base(projectId)}/chapters/${encodeURIComponent(chapterId)}`, { signal });
 }
 
 export function getDramaEpisode(projectId: string, episodeId: string, signal?: AbortSignal) {
@@ -784,8 +794,8 @@ export function produceDramaChapters(projectId: string, input: { chapterIds: str
     return http.post<{ episodeIds: string[] }>(`${base(projectId)}/chapters/produce`, input);
 }
 
-export function updateDramaChapter(projectId: string, chapterId: string, patch: { title?: string; text?: string }) {
-    return http.patch<{ chapter: { id: string; title: string; sourceText: string; wordCount: number; position: number } }>(`${base(projectId)}/chapters/${encodeURIComponent(chapterId)}`, patch);
+export function updateDramaChapter(projectId: string, chapterId: string, patch: { title?: string; text?: string; expectedUpdatedAt: string }) {
+    return http.patch<DramaChapterResponse>(`${base(projectId)}/chapters/${encodeURIComponent(chapterId)}`, patch);
 }
 
 /** 在镜头前或后插入一个空镜头，归入同一剧情段。 */
@@ -809,9 +819,13 @@ export function insertFirstDramaShot(projectId: string, episodeId: string) {
     return http.post<{ shot: DramaShot }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/shots`);
 }
 
-export function approveDramaEpisode(projectId: string, episodeId: string, input?: { revision: number } | { useExistingPrompts: true; revision: number } | { storyboardDecision: "accept" | "discard"; revision: number }) {
+export function approveDramaEpisode(
+    projectId: string,
+    episodeId: string,
+    input: { revision: number; reviewSnapshot?: string; finalResourceId?: string } | { useExistingPrompts: true; revision: number } | { storyboardDecision: "accept" | "discard"; revision: number },
+) {
     const path = `${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/approve`;
-    return input ? http.post<DramaEpisodeDetail>(path, input) : http.post<DramaEpisodeDetail>(path);
+    return http.post<DramaEpisodeDetail>(path, input);
 }
 
 export function rescriptDramaEpisode(projectId: string, episodeId: string) {
@@ -849,8 +863,26 @@ export function updateDramaSegmentReferences(projectId: string, episodeId: strin
     return http.patch<{ saved: boolean }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/segments/${index}`, patch);
 }
 
-export function updateDramaShot(projectId: string, shotId: string, patch: DramaShotPatch) {
+export function updateDramaShot(projectId: string, shotId: string, patch: DramaShotPatch & { expectedUpdatedAt: string }) {
     return http.patch<{ shot: DramaShot }>(`${base(projectId)}/shots/${encodeURIComponent(shotId)}`, patch);
+}
+
+export type DramaPromptImportRequest = {
+    revision: number;
+    shots: Array<{ id: string; expectedUpdatedAt: string; imagePrompt?: string; videoPrompt?: string }>;
+    segments: Array<{ index: number; expectedRevision: number; videoPrompt: string }>;
+    confirmation?: string;
+};
+
+export type DramaPromptImportResult = {
+    confirmation: string;
+    applied: boolean;
+    segments: Array<{ index: number; changed: boolean; tailChanged: boolean; hasVideo: boolean; manual: boolean }>;
+    warnings?: string[];
+};
+
+export function importDramaPrompts(projectId: string, episodeId: string, request: DramaPromptImportRequest, signal?: AbortSignal) {
+    return http.post<DramaPromptImportResult>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/import-prompts`, request, { signal });
 }
 
 export function listDramaCast(projectId: string, signal?: AbortSignal) {
@@ -866,6 +898,42 @@ export function createDramaCast(projectId: string, input: CreateDramaCastInput) 
 
 export function importDramaCast(projectId: string, input: { sourceProjectId: string; castIds: string[]; matchByName: boolean; replaceExisting: boolean }) {
     return http.post<{ imported: number; skipped: number; cast: DramaCast[] }>(`${base(projectId)}/cast/import`, input);
+}
+
+export type DramaSpreadsheetImportRow = {
+    key: string;
+    sheet: string;
+    row: number;
+    name: string;
+    kind: string;
+    state: string;
+    aliases?: string[];
+    imageName?: string;
+    action: "create" | "update" | "skip" | "error";
+    castId?: string;
+    errors?: string[];
+};
+
+export type DramaSpreadsheetImportResult = {
+    previewDigest: string;
+    dryRun: boolean;
+    totalRows: number;
+    validRows: number;
+    errorRows: number;
+    imported: number;
+    updated: number;
+    skipped: number;
+    warnings?: string[];
+    rows: DramaSpreadsheetImportRow[];
+};
+
+export function importDramaCastSpreadsheet(projectId: string, file: File, options: { dryRun: true; replaceExisting: boolean } | { dryRun: false; replaceExisting: boolean; previewDigest: string }) {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("dryRun", String(options.dryRun));
+    form.append("replaceExisting", String(options.replaceExisting));
+    if (!options.dryRun) form.append("previewDigest", options.previewDigest);
+    return http.post<DramaSpreadsheetImportResult>(`${base(projectId)}/cast/spreadsheet-import`, form);
 }
 
 /** 按外观、独立风格和参考图方案编排提示词；不保存，也不调用模型。 */
@@ -929,7 +997,7 @@ export function reprocessDramaSegmentVideo(projectId: string, episodeId: string,
 
 /** 指定段号始终只请求这些段及其所需参考图。整集放行由 releaseDramaMedia 处理。 */
 export function generateDramaSegments(projectId: string, episodeId: string, input: { segments: number[]; videoModel?: DramaModelChoice; expectedRevision?: number }) {
-    return http.post<{ queued: number }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/segments/generate`, { ...input, onlySelected: true });
+    return http.post<{ queued: number; recovered?: number; held?: number }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/segments/generate`, { ...input, onlySelected: true });
 }
 
 export function regenerateDramaCasts(projectId: string, kind: DramaCastKind, restyleSegments: boolean) {

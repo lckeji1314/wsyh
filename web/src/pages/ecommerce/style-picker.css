@@ -34,8 +34,8 @@
 .commerce-direction-item:hover .commerce-direction-edit,
 .commerce-direction-edit:focus-visible {
     opacity: 1;
-    border-color: color-mix(in srgb, var(--user-accent) 45%, var(--user-border));
-    color: var(--user-accent);
+    border-color: var(--user-border-strong);
+    color: var(--user-ink);
 }
 .commerce-direction-edit:disabled {
     cursor: not-allowed;
@@ -48,19 +48,19 @@
     width: auto;
     height: 30px;
     padding: 0 12px;
-    border: 1px solid color-mix(in srgb, var(--user-accent) 40%, var(--user-border));
+    border: 1px solid var(--user-border);
     border-radius: 999px;
-    background: color-mix(in srgb, var(--user-accent) 12%, transparent);
-    color: var(--user-accent);
+    background: var(--user-surface);
+    color: var(--user-ink);
     font-size: 12px;
     font-weight: 600;
     transition:
         background 0.16s ease,
-        box-shadow 0.16s ease;
+        border-color 0.16s ease;
 }
 .commerce-direction-header .commerce-direction-library:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--user-accent) 20%, transparent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--user-accent) 14%, transparent);
+    border-color: var(--user-border-strong);
+    background: var(--user-surface-hover);
 }
 .commerce-direction-header .commerce-direction-library:disabled {
     cursor: not-allowed;
@@ -97,10 +97,10 @@
 .commerce-style-picker-modal .ant-modal-container {
     position: relative;
     min-width: 0;
-    border: 1px solid color-mix(in srgb, var(--user-accent) 24%, var(--user-border));
-    border-radius: 26px !important;
-    background: color-mix(in srgb, var(--user-surface) 97%, transparent) !important;
-    box-shadow: 0 40px 120px -30px rgb(0 0 0 / 60%) !important;
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-2xl, 20px) !important;
+    background: var(--user-surface) !important;
+    box-shadow: var(--cm-pop-shadow, 0 24px 64px -16px rgba(15, 23, 42, 0.28)) !important;
 }
 .commerce-style-picker-modal .ant-modal-header {
     position: absolute;
@@ -182,20 +182,26 @@
     flex: none;
     align-items: center;
     gap: 6px;
-    height: 36px;
-    padding: 0 14px;
+    height: 34px;
+    padding: 0 13px;
     border: 1px solid var(--user-border);
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--user-surface-muted) 70%, transparent);
+    border-radius: var(--r-full);
+    background: var(--user-surface);
     color: var(--user-ink-muted);
     cursor: pointer;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 500;
     transition:
-        color 0.2s ease,
-        background 0.25s ease,
-        border-color 0.25s ease,
-        box-shadow 0.25s ease;
+        color 0.18s ease,
+        background 0.18s ease,
+        border-color 0.18s ease;
+}
+.commerce-style-picker-tabs button[aria-selected="true"],
+.commerce-style-picker-tabs button.is-active {
+    border-color: var(--control-selected-border);
+    background: var(--control-selected-bg);
+    color: var(--control-selected-fg);
+    font-weight: 600;
 }
 .commerce-style-picker-tabs button small {
     min-width: 18px;
@@ -207,7 +213,7 @@
     text-align: center;
 }
 .commerce-style-picker-tabs button:hover {
-    border-color: color-mix(in srgb, var(--user-accent) 40%, var(--user-border));
+    border-color: var(--user-border-strong);
     color: var(--user-ink);
 }
 
@@ -237,20 +243,20 @@
     padding: 0;
     overflow: hidden;
     border: 1px solid var(--user-border);
-    border-radius: 18px;
-    background: color-mix(in srgb, var(--user-surface) 86%, transparent);
+    border-radius: var(--r-xl, 16px);
+    background: var(--user-surface);
     color: var(--user-ink);
     cursor: pointer;
     text-align: left;
     transition:
-        border-color 0.22s ease,
-        box-shadow 0.3s ease,
-        transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+        border-color 0.18s ease,
+        box-shadow 0.2s ease,
+        transform 0.2s ease;
 }
 .commerce-style-card-select:hover:not(:disabled) {
-    border-color: color-mix(in srgb, var(--user-accent) 55%, var(--user-border));
-    box-shadow: 0 18px 40px -22px rgb(0 0 0 / 70%);
-    transform: translateY(-3px);
+    border-color: var(--user-border-strong);
+    box-shadow: var(--shadow-sm, 0 6px 18px rgba(15, 23, 42, 0.08));
+    transform: translateY(-2px);
 }
 .commerce-style-card-select:disabled {
     cursor: not-allowed;
@@ -263,7 +269,7 @@
     height: 112px;
     padding: 12px 14px;
     overflow: hidden;
-    background: linear-gradient(135deg, var(--c1, var(--user-accent)), var(--c2, #6d61ca) 55%, var(--c3, #22d3ee));
+    background: linear-gradient(135deg, var(--c1, #27272a), var(--c2, #3f3f46) 55%, var(--c3, #71717a));
 }
 .commerce-style-card-art::before {
     position: absolute;
@@ -325,7 +331,7 @@
 }
 .commerce-style-card-meta em {
     flex: none;
-    color: var(--user-accent);
+    color: var(--user-ink);
     font-style: normal;
     font-weight: 650;
 }
@@ -365,9 +371,9 @@
     width: 28px;
     height: 28px;
     border-radius: 50%;
-    background: var(--user-accent);
-    color: var(--user-accent-ink, #fff);
-    box-shadow: 0 6px 16px -4px color-mix(in srgb, var(--user-accent) 80%, transparent);
+    background: var(--button-primary-bg, #18181b);
+    color: var(--button-primary-fg, #fff);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
     opacity: 0;
     pointer-events: none;
     transform: scale(0.4);
@@ -380,10 +386,8 @@
     transform: scale(1);
 }
 .commerce-style-card.is-chosen .commerce-style-card-select {
-    border-color: var(--user-accent);
-    box-shadow:
-        0 0 0 2px var(--user-accent),
-        0 22px 46px -24px color-mix(in srgb, var(--user-accent) 90%, transparent);
+    border-color: var(--control-selected-border);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--control-selected-border) 28%, transparent);
 }
 .commerce-style-card-edit {
     position: absolute;
@@ -416,9 +420,9 @@
 .commerce-style-card.is-editing {
     gap: 6px;
     padding: 12px;
-    border: 1px solid var(--user-accent);
-    background: color-mix(in srgb, var(--user-accent) 7%, var(--user-surface));
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--user-accent) 14%, transparent);
+    border: 1px solid var(--user-border-strong);
+    background: var(--user-surface);
+    box-shadow: 0 0 0 2px var(--control-focus-ring);
 }
 .commerce-style-card.is-editing input,
 .commerce-style-card.is-editing textarea {
@@ -443,7 +447,7 @@
 }
 .commerce-style-card.is-editing input:focus,
 .commerce-style-card.is-editing textarea:focus {
-    border-color: var(--user-accent);
+    border-color: var(--user-border-strong);
 }
 
 .commerce-style-custom {
@@ -461,9 +465,9 @@
     align-content: start;
     gap: 14px;
     padding: 18px;
-    border: 1px solid color-mix(in srgb, var(--user-accent) 30%, var(--user-border));
+    border: 1px solid var(--user-border);
     border-radius: 18px;
-    background: color-mix(in srgb, var(--user-accent) 6%, var(--user-surface));
+    background: var(--user-surface-muted);
 }
 .commerce-style-custom-form label {
     display: grid;
@@ -495,8 +499,8 @@
 }
 .commerce-style-custom-form input:focus,
 .commerce-style-custom-form textarea:focus {
-    border-color: var(--user-accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--user-accent) 18%, transparent);
+    border-color: var(--user-border-strong);
+    box-shadow: 0 0 0 2px var(--control-focus-ring);
 }
 .commerce-style-custom-form p {
     margin: 0;
@@ -532,8 +536,8 @@
         background 0.18s ease;
 }
 .commerce-style-inspirations button:hover {
-    border-color: color-mix(in srgb, var(--user-accent) 50%, var(--user-border));
-    background: color-mix(in srgb, var(--user-accent) 8%, var(--user-surface));
+    border-color: var(--user-border-strong);
+    background: var(--user-surface-hover);
 }
 .commerce-style-inspirations b {
     font-size: 13px;
@@ -572,8 +576,8 @@
 .commerce-style-picker-footer > span em {
     padding: 2px 8px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--user-accent) 14%, transparent);
-    color: var(--user-accent);
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
     font-size: 11px;
     font-style: normal;
     font-weight: 650;
@@ -649,16 +653,44 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: var(--space-1);
+    gap: 2px;
     height: auto;
-    min-height: 52px;
+    min-height: 48px;
     min-width: 0;
-    padding: var(--space-2) var(--space-3);
+    padding: 8px 14px;
     border-radius: var(--r-lg);
     font-size: var(--fs-ui);
-    line-height: var(--lh-body);
+    font-weight: 600;
+    line-height: 1.35;
     overflow-wrap: anywhere;
     white-space: normal;
+    cursor: pointer;
+    transition:
+        background-color 0.16s ease,
+        border-color 0.16s ease,
+        opacity 0.16s ease;
+}
+.commerce-direction-confirm,
+.commerce-style-picker-confirm {
+    border: 1px solid var(--user-border-strong);
+    background: var(--user-surface);
+    color: var(--user-ink);
+}
+.commerce-direction-confirm:hover:not(:disabled),
+.commerce-style-picker-confirm:hover:not(:disabled) {
+    background: var(--user-surface-hover);
+    border-color: var(--control-selected-border);
+}
+.commerce-direction-generate,
+.commerce-style-picker-generate {
+    border: 1px solid transparent;
+    background: var(--button-primary-bg, #18181b);
+    color: var(--button-primary-fg, #fff);
+}
+.commerce-direction-generate:hover:not(:disabled),
+.commerce-style-picker-generate:hover:not(:disabled) {
+    opacity: 0.92;
+    color: var(--button-primary-fg, #fff);
 }
 .commerce-direction-actions small {
     font-variant-numeric: tabular-nums;
@@ -773,6 +805,6 @@
     }
 }
 
-:root:not([data-skin="longying-ink"]) .commerce-direction-item > .flylep-direction-card {
+:root .app-user-workspace .commerce-direction-item > .flylep-direction-card {
     box-shadow: none;
 }

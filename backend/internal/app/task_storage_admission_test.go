@@ -115,6 +115,16 @@ func TestRequireStoredFileCapacityForTaskChecksDailyUploadHeadroom(t *testing.T)
 	}
 }
 
+func TestRequireStoredFileCapacityForTaskWithoutHistoryTables(t *testing.T) {
+	svc, db := newTimelineTaskTestService(t)
+	if err := db.Migrator().DropTable(&model.TaskLog{}, &model.ApiCallLog{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.requireStoredFileCapacityForTask("usr-admission-no-history", "canvas_image", defaultRuntimePolicy()); err != nil {
+		t.Fatalf("file capacity check depended on unrelated task history: %v", err)
+	}
+}
+
 func TestRequireStoredFileCapacityForTaskChecksAssetQuota(t *testing.T) {
 	for _, test := range []struct {
 		name      string

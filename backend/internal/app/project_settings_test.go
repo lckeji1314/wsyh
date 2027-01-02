@@ -20,6 +20,7 @@ func newProjectSettingsTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err := db.AutoMigrate(
 		&model.Project{}, &model.ProjectUnit{}, &model.Resource{}, &model.Asset{}, &model.AssetVersion{}, &model.AssetRepresentation{},
 		&model.CanvasProject{}, &model.EcommerceProject{}, &model.EcommerceRound{}, &model.StyleProfile{}, &model.ProjectAssetCandidate{}, &model.WorkflowInstance{}, &model.WorkflowStepInstance{},
+		&model.EcommerceDeliverable{}, &model.EcommerceDeliverySelection{}, &model.EcommerceBatch{}, &model.EcommerceBatchResource{}, &model.EcommerceBatchItem{},
 		&model.CanvasSnapshot{}, &model.CanvasSnapshotResource{},
 		&model.Shot{}, &model.ShotArtifact{}, &model.VoiceProfile{},
 		&model.Task{}, &model.TaskResourceReference{}, &model.TaskLog{}, &model.Result{}, &model.ApiCallLog{},
@@ -31,6 +32,7 @@ func newProjectSettingsTestService(t *testing.T) (*Service, *gorm.DB) {
 		&model.Announcement{}, &model.AnnouncementImageDraft{},
 		&model.DramaProduction{}, &model.DramaCast{}, &model.DramaEpisode{}, &model.DramaSegment{}, &model.DramaTake{},
 		&model.DramaRevision{}, &model.DramaRevisionResource{},
+		&model.DramaDependencySnapshot{}, &model.DramaQualityReport{}, &model.DramaVoiceBatchLine{}, &model.DramaRetake{},
 		&model.UserInspiration{},
 		&model.UserFeedback{},
 	); err != nil {

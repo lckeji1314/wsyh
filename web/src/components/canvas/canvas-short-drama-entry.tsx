@@ -13,10 +13,12 @@ import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import "./canvas-short-drama-entry.css";
 
 export function CanvasLinkedProjectEmptyState({ projectName, hasChapter, onAddFirstChapter, onOpenAssets, onAddText }: { projectName: string; hasChapter: boolean; onAddFirstChapter: () => void; onOpenAssets: () => void; onAddText: () => void }) {
-    const theme = canvasThemes[useActiveTheme()];
+    const activeTheme = useActiveTheme();
+    const theme = canvasThemes[activeTheme];
+    const surfaceBg = activeTheme === "dark" ? "#16181f" : "#ffffff";
     return (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center px-4 pb-16 pt-20">
-            <div className="pointer-events-auto w-full max-w-[440px] rounded-lg border p-3 shadow-sm backdrop-blur" data-canvas-no-zoom style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
+            <div className="pointer-events-auto w-full max-w-[460px] rounded-[14px] border p-4 shadow-md" data-canvas-no-zoom style={{ background: surfaceBg, borderColor: theme.toolbar.border, color: theme.node.text }}>
                 <div className="flex items-center gap-2">
                     <span className="grid size-8 shrink-0 place-items-center rounded-md" style={{ background: theme.toolbar.itemHover, color: theme.node.muted }}>
                         <FolderKanban className="size-4" />
@@ -60,11 +62,13 @@ export function CanvasLinkedProjectEmptyState({ projectName, hasChapter, onAddFi
 
 /** 关联短剧的精修画布为空：从短剧投送内容开始精修，写回只经“采用到短剧”。 */
 export function CanvasDramaEmptyState({ dramaName, studioPath, episodeLabel, onProjectEpisode, onAddText }: { dramaName: string; studioPath: string; episodeLabel?: string; onProjectEpisode?: () => void; onAddText: () => void }) {
-    const theme = canvasThemes[useActiveTheme()];
+    const activeTheme = useActiveTheme();
+    const theme = canvasThemes[activeTheme];
+    const surfaceBg = activeTheme === "dark" ? "#16181f" : "#ffffff";
     const actionStyle = { borderColor: theme.node.stroke, background: theme.node.fill, color: theme.node.text };
     return (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center px-4 pb-16 pt-20">
-            <div className="pointer-events-auto w-full max-w-[460px] rounded-lg border p-3 shadow-sm backdrop-blur" data-canvas-no-zoom style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
+            <div className="pointer-events-auto w-full max-w-[480px] rounded-[14px] border p-4 shadow-md" data-canvas-no-zoom style={{ background: surfaceBg, borderColor: theme.toolbar.border, color: theme.node.text }}>
                 <div className="flex items-center gap-2">
                     <span className="grid size-8 shrink-0 place-items-center rounded-md" style={{ background: theme.toolbar.itemHover, color: theme.node.muted }}>
                         <Clapperboard className="size-4" />
@@ -197,7 +201,7 @@ function CanvasGuidedCapabilities({
                     <textarea
                         rows={1}
                         value={prompt}
-                        placeholder="描述你想拍的故事，交给 Agent"
+                        placeholder="描述镜头、角色或故事，交给 Agent 编排…"
                         aria-label="描述你想拍的故事"
                         onChange={(event) => setPrompt(event.target.value)}
                         onKeyDown={(event) => {
@@ -709,39 +713,46 @@ function CanvasFreeformBoard({
             }}
         >
             <div className="canvas-entry-board__column" ref={contentRef} data-canvas-wheel-scroll>
-                <p className="canvas-entry-board__hint">
-                    <span>双击画布</span>
-                    <PointerDoubleClickIcon />
-                    <span>创建节点</span>
-                </p>
-                <div className="canvas-entry-board__cards" role="group" aria-label="选择创作起点" aria-busy={cardEntrance || undefined}>
-                    {cards.map((card, index) => {
-                        const Icon = card.icon;
-                        return (
-                            <button
-                                key={card.id}
-                                type="button"
-                                className="canvas-entry-board__card"
-                                style={{ "--entry-index": index } as CSSProperties}
-                                disabled={card.disabled}
-                                title={card.disabled ? `${card.label}当前不可用` : undefined}
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onDoubleClick={(event) => event.stopPropagation()}
-                                onClick={() => runCard(card)}
-                            >
-                                <Icon aria-hidden="true" />
-                                <span>{card.label}</span>
-                            </button>
-                        );
-                    })}
+                <div className="canvas-entry-board__slate">
+                    <div className="canvas-entry-board__header">
+                        <span className="canvas-entry-board__badge">场记台</span>
+                        <p className="canvas-entry-board__hint">
+                            <span>双击空白画布</span>
+                            <PointerDoubleClickIcon />
+                            <span>任意位置新建节点</span>
+                        </p>
+                    </div>
+                    <div className="canvas-entry-board__cards" role="group" aria-label="选择创作起点" aria-busy={cardEntrance || undefined}>
+                        {cards.map((card, index) => {
+                            const Icon = card.icon;
+                            return (
+                                <button
+                                    key={card.id}
+                                    type="button"
+                                    className="canvas-entry-board__card"
+                                    style={{ "--entry-index": index } as CSSProperties}
+                                    disabled={card.disabled}
+                                    title={card.disabled ? `${card.label}当前不可用` : undefined}
+                                    onPointerDown={(event) => event.stopPropagation()}
+                                    onDoubleClick={(event) => event.stopPropagation()}
+                                    onClick={() => runCard(card)}
+                                >
+                                    <span className="canvas-entry-board__card-icon" aria-hidden="true">
+                                        <Icon aria-hidden="true" />
+                                    </span>
+                                    <span className="canvas-entry-board__card-label">{card.label}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                    {cards.length === 0 ? (
+                        <button type="button" className="canvas-entry-board__empty" ref={triggerRef} onClick={onAddFirst}>
+                            <Plus aria-hidden="true" />
+                            添加第一项
+                        </button>
+                    ) : null}
+                    {extra ? <div className="canvas-entry-guided">{extra}</div> : null}
                 </div>
-                {cards.length === 0 ? (
-                    <button type="button" className="canvas-entry-board__empty" ref={triggerRef} onClick={onAddFirst}>
-                        <Plus aria-hidden="true" />
-                        添加第一项
-                    </button>
-                ) : null}
-                {extra ? <div className="canvas-entry-guided">{extra}</div> : null}
             </div>
             <CanvasEntryReflection stageRef={stageRef} contentRef={contentRef} />
             <CanvasEntryRipple stageRef={stageRef} active={rippleActive} />

@@ -20,7 +20,7 @@
 .canvas-command-menu {
     box-sizing: border-box;
     display: flex;
-    width: min(var(--canvas-menu-preferred-width, 220px), var(--canvas-menu-available-width, calc(100vw - 16px)));
+    width: min(var(--canvas-menu-preferred-width, 224px), var(--canvas-menu-available-width, calc(100vw - 16px)));
     max-height: var(--canvas-menu-available-height, calc(100dvh - 16px));
     flex-direction: column;
     gap: 2px;
@@ -28,11 +28,14 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
-    padding: 4px;
+    padding: 5px;
     border: 1px solid var(--canvas-menu-border, var(--border));
-    border-radius: 12px;
+    border-radius: 14px;
     background: var(--canvas-menu-surface, var(--surface-overlay, var(--background)));
-    box-shadow: var(--elevation-overlay, var(--elevation-300, 0 10px 28px -12px rgb(0 0 0 / 24%), 0 2px 5px rgb(0 0 0 / 8%)));
+    box-shadow:
+        inset 0 1px 0 rgb(255 255 255 / 6%),
+        0 14px 36px -12px rgb(0 0 0 / 38%),
+        0 2px 6px -1px rgb(0 0 0 / 12%);
     color: var(--canvas-menu-text, var(--text-primary));
     font-family: inherit;
     font-size: 13px;
@@ -40,7 +43,7 @@
     outline: none;
     pointer-events: auto;
     transform-origin: var(--canvas-menu-transform-origin, top left);
-    animation: canvas-command-menu-enter 100ms ease-out both;
+    animation: canvas-command-menu-enter 120ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .canvas-command-menu:focus-visible {

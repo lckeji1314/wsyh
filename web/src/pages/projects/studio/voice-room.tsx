@@ -1,3 +1,4 @@
+import { productionLabel } from "@/lib/drama/production-labels";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { App, Button, Checkbox, Input, InputNumber, Popconfirm, Select, Slider } from "antd";
 import { AudioLines, Headphones, Mic, Pause, Play, RotateCcw, Volume2 } from "lucide-react";
@@ -8,12 +9,15 @@ import { audioVoiceOptionsForConfig } from "@/lib/audio-generation";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { cutDubTrack, cutLayout, cutTimecode, type CutDub } from "@/lib/drama/episode-cut";
 import { voiceAnchor, type VoiceSettings, type VoiceVersion } from "@/lib/drama/voice-room";
+import { isActiveVoice } from "@/lib/drama/voice-batch";
+import { workspaceTeamId } from "@/lib/workspace-routes";
 import type { DramaCast, DramaEpisodeDetail } from "@/services/api/drama";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { modelOptionName } from "@/stores/use-config-store";
 import { CutAudioMonitor, useCutUrl } from "@/components/cut/cut-preview";
 import { CutTimedBlock, CutWaveform } from "@/components/cut/cut-track-block";
 import { useVoiceRoom } from "./use-voice-room";
+import { VoiceBatches } from "./voice-batches";
 import "@/components/cut/episode-cut.css";
 import "./voice-room.css";
 
@@ -39,6 +43,7 @@ function VoiceDesk({ projectId, detail, cast, onOpenFinal }: VoiceRoomProps) {
     const [captions, setCaptions] = useState(true);
     const [playing, setPlaying] = useState(false);
     const [review, setReview] = useState(false);
+    const [background, setBackground] = useState(false);
     const [chosen, setChosen] = useState<string[]>([]);
     const actors = useMemo(() => [...new Map(rows.map((row) => [row.actor, row])).values()], [rows]);
     const filtered = rows.filter((row) => !actor || row.actor === actor);
@@ -76,10 +81,10 @@ function VoiceDesk({ projectId, detail, cast, onOpenFinal }: VoiceRoomProps) {
     const clipDuration = cutLayout(editor.cut.clips).at(-1)?.end ?? 0;
     const duration = Math.max(1, clipDuration || room.duration);
     const editable = editor.ready && !playing;
-    const busy = !!running || !!batch;
-    const sendable = rows.filter((r) => !r.state.pending);
-    const missing = sendable.filter((r) => !r.versions.length);
-    const changed = sendable.filter((r) => r.changed);
+    const busy = !!running || !!batch || background;
+    const sendable = rows.filter((r) => !r.state.pending && !r.queued);
+    const missing = sendable.filter((r) => !r.versions.length && !r.produced);
+    const changed = sendable.filter((r) => r.changed && !r.matching && !r.produced);
     const selected = sendable.filter((r) => chosen.includes(r.id));
     const count = rows.filter((row) => row.adopted).length;
     const unresolved = useMemo(() => {
@@ -111,6 +116,35 @@ function VoiceDesk({ projectId, detail, cast, onOpenFinal }: VoiceRoomProps) {
         void room.update(row.id, { anchor, time: anchor ? undefined : ms });
     }
     const storageIssue = room.storage && room.storage !== "正在保存…";
+    const serverCount = room.server.data?.lines?.filter(isActiveVoice).length ?? 0;
+    const backgroundControls = !workspaceTeamId && (
+        <>
+            <Button
+                disabled={busy || !!storageIssue}
+                onClick={() => {
+                    player.current?.pause();
+                    setPlaying(false);
+                    setBackground(true);
+                }}
+            >
+                {productionLabel("voiceBatch")}
+                {serverCount ? " · " + serverCount + " 句进行中" : ""}
+            </Button>
+            {background && (
+                <VoiceBatches
+                    room={room}
+                    projectId={projectId}
+                    episode={detail.episode}
+                    chosen={chosen}
+                    close={() => setBackground(false)}
+                    onImport={(row, version) => {
+                        setBackground(false);
+                        focus(row, version);
+                    }}
+                />
+            )}
+        </>
+    );
     const reviewTools = unresolved.ids.length > 0 && (
         <>
             <Button
@@ -140,6 +174,7 @@ function VoiceDesk({ projectId, detail, cast, onOpenFinal }: VoiceRoomProps) {
                 <Mic size={28} />
                 <strong>这集还没有台词</strong>在分镜里填写对白、旁白或画外音后，配音间会自动分句。
                 {reviewTools}
+                {backgroundControls}
             </div>
         );
     return (
@@ -155,6 +190,7 @@ function VoiceDesk({ projectId, detail, cast, onOpenFinal }: VoiceRoomProps) {
                     <ModelPicker {...picker} value={room.model} placeholder="本集默认模型" onChange={(model) => void room.save({ model })} />
                 </div>
                 <div className="voice-actions">
+                    {backgroundControls}
                     {running ? (
                         <Button onClick={room.stop}>本句结束后停止</Button>
                     ) : (
@@ -225,7 +261,7 @@ function VoiceDesk({ projectId, detail, cast, onOpenFinal }: VoiceRoomProps) {
             </div>
             <div className="voice-notices" aria-live="polite">
                 {reviewTools}
-                <span>{progress || "改词仅影响本机配音，试听后采用到剪辑。原视频声音可在混音中单独调低。"}</span>
+                <span>{progress || "改词保存在本机。可选择后台配音，关页后继续生成。试听后分别采用到本机剪辑或后台成片。"}</span>
                 <span>
                     {room.storage || editor.storageStatus || "本机草稿"}
                     {storageIssue && (
@@ -295,7 +331,24 @@ function VoiceDesk({ projectId, detail, cast, onOpenFinal }: VoiceRoomProps) {
                         const isCurrent = row.id === current.id;
                         const latest = isCurrent ? version : row.versions[0];
                         const elapsed = latest?.asset.durationMs ?? 0;
-                        const state = running === row.id ? "处理中" : row.state.pending ? "待取回" : row.changed ? "已变更" : row.adopted ? "已采用" : latest ? "待试听" : "缺配音";
+                        const state =
+                            running === row.id
+                                ? "处理中"
+                                : row.state.pending
+                                  ? "待取回"
+                                  : row.queued
+                                    ? "后台生成中"
+                                    : row.changed
+                                      ? row.adopted
+                                          ? "已采用旧版"
+                                          : "已变更"
+                                      : row.adopted
+                                        ? "已采用"
+                                        : latest
+                                          ? "待试听"
+                                          : row.produced
+                                            ? "后台已完成"
+                                            : "缺配音";
                         return (
                             <section className="voice-line" key={row.id} data-active={isCurrent} style={accent(actors.findIndex((a) => a.actor === row.actor))}>
                                 <Checkbox aria-label={"选择 " + row.name + " " + row.text} disabled={busy} checked={chosen.includes(row.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, row.id] : chosen.filter((id) => id !== row.id))} />
@@ -326,6 +379,7 @@ function VoiceDesk({ projectId, detail, cast, onOpenFinal }: VoiceRoomProps) {
                                             {latest ? clock(elapsed) + " / " : ""}可用 {clock(row.availableMs)}
                                         </span>
                                         {elapsed > row.availableMs && <em>超出 {clock(elapsed - row.availableMs)}</em>}
+                                        {row.changed && row.adopted && <em>剪辑仍在使用旧录音{row.matching ? "，请选择匹配版本更新剪辑" : ""}</em>}
                                         {isCurrent && row.original !== row.text && (
                                             <Button size="small" type="text" disabled={busy || !!row.state.pending} onClick={() => void room.update(row.id, { edit: undefined })}>
                                                 恢复原文
@@ -339,6 +393,19 @@ function VoiceDesk({ projectId, detail, cast, onOpenFinal }: VoiceRoomProps) {
                                     {row.state.pending ? (
                                         <Button size="small" disabled={busy} onClick={() => void room.run(row.plan)}>
                                             取回结果
+                                        </Button>
+                                    ) : row.queued || (row.produced && !row.matching) ? (
+                                        <Button
+                                            size="small"
+                                            disabled={busy}
+                                            onClick={() => {
+                                                focus(row);
+                                                player.current?.pause();
+                                                setPlaying(false);
+                                                setBackground(true);
+                                            }}
+                                        >
+                                            查看后台
                                         </Button>
                                     ) : (
                                         <Button

@@ -4,6 +4,9 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, Dice5, Image as ImageIcon, LoaderCircle, MessageSquare, Music2, Play, Video, Workflow as WorkflowIcon, AppWindow, SlidersHorizontal } from "lucide-react";
 
 import { Switch } from "@/components/ui/base/switch";
+import { ModelPicker } from "@/components/model-picker";
+import { TextThinkingControl } from "@/components/text-thinking-control";
+import { navigateToSettings } from "@/lib/settings-navigation";
 
 import { configuredModelMatchesCapability, defaultConfig, normalizeRunningHubCapability, useEffectiveConfig, type AiConfig, type RunningHubCapability, type RunningHubWorkflow, type RunningHubWorkflowKind } from "@/stores/use-config-store";
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -73,11 +76,10 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
     const globalConfig = useEffectiveConfig();
     const runtimeStatuses = usePluginStore((state) => state.runtimeStatuses);
     const theme = canvasThemes[useActiveTheme()];
-    const mode = node.metadata?.generationMode === "video" || node.metadata?.generationMode === "audio" ? node.metadata.generationMode : "image";
+    const mode = node.metadata?.generationMode === "video" || node.metadata?.generationMode === "audio" || node.metadata?.generationMode === "text" ? node.metadata.generationMode : "image";
     node = { ...node, metadata: canonicalGenerationMetadata(node, mode) };
     const simpleMode = workspaceMode === "simple";
-    const resolvedProvider = resolveCanvasWorkflowProvider(node.metadata);
-    const workflowProvider = resolvedProvider;
+    const workflowProvider = mode === "text" ? "model" : resolveCanvasWorkflowProvider(node.metadata);
     const workflowCapability: RunningHubCapability = mode === "video" ? "video" : mode === "audio" ? "audio" : "image";
     const requirements: ModelRequirements = {
         capability: mode,
@@ -185,11 +187,11 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
                         ? `当前条目用途为${capabilityLabel(selectedRunningHubCapability || "image")}，请切换画布模式或重新选择条目`
                         : undefined
             : undefined);
-    const canGenerate = (hasComposerContent || (mode === "audio" ? inputSummary.textCount > 0 : hasAnyInput)) && !capabilityError;
+    const canGenerate = (hasComposerContent || (mode === "audio" || mode === "text" ? inputSummary.textCount > 0 : hasAnyInput)) && !capabilityError;
 
     return (
         <div className="canvas-config-node-panel thin-scrollbar flex h-full w-full cursor-move flex-col gap-4 overflow-y-auto px-4 pb-4 pt-8 text-sm" style={{ color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
-            <div className="flex min-h-9 items-center justify-between gap-3">
+            <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-3">
                 <div className="shrink-0 text-sm font-semibold">{simpleMode ? "快速生成" : workflowProvider === "model" ? "生成配置" : "工作流生成"}</div>
                 {simpleMode ? (
                     <span className="rounded-md px-2 py-1 text-[var(--fs-tiny)]" style={{ background: theme.node.fill, color: theme.node.muted }}>
@@ -201,8 +203,25 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
                             size="small"
                             className="canvas-config-mode !rounded-md !p-0.5"
                             value={mode}
-                            onChange={(value) => onConfigChange(node.id, { generationMode: value as CanvasGenerationMode, runningHubWorkflowId: undefined, runningHubWorkflowKind: undefined, workflowParameters: {} })}
+                            onChange={(value) =>
+                                onConfigChange(node.id, {
+                                    generationMode: value as CanvasGenerationMode,
+                                    ...(value === "text" ? { workflowProvider: "model", workflowTitle: undefined } : {}),
+                                    runningHubWorkflowId: undefined,
+                                    runningHubWorkflowKind: undefined,
+                                    workflowParameters: {},
+                                })
+                            }
                             options={[
+                                {
+                                    value: "text",
+                                    label: (
+                                        <span className="inline-flex items-center gap-1">
+                                            <MessageSquare className="size-3.5" />
+                                            文本
+                                        </span>
+                                    ),
+                                },
                                 {
                                     value: "image",
                                     label: (
@@ -280,6 +299,19 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
             {simpleMode ? (
                 <div className="rounded-lg px-3 py-2 text-[var(--fs-label)]" style={{ background: theme.node.fill, color: theme.node.muted }}>
                     将使用当前默认模型与生成参数
+                </div>
+            ) : mode === "text" ? (
+                <div className="flex min-w-0 cursor-default flex-wrap items-center gap-2" data-canvas-no-zoom onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+                    <ModelPicker
+                        config={config}
+                        value={config.model}
+                        capability="text"
+                        requirements={requirements}
+                        disabled={isRunning || Boolean(node.metadata?.locked)}
+                        onChange={(model) => onConfigChange(node.id, { model, thinkingLevel: undefined })}
+                        onMissingConfig={() => navigateToSettings({ continueCreation: true })}
+                    />
+                    <TextThinkingControl compact config={config} model={config.model} value={node.metadata?.thinkingLevel} disabled={isRunning || Boolean(node.metadata?.locked)} onChange={(thinkingLevel) => onConfigChange(node.id, { thinkingLevel })} />
                 </div>
             ) : (
                 <div className="flex min-w-0 flex-col gap-3">

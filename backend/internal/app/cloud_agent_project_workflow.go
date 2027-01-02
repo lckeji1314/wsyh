@@ -4,7 +4,6 @@ import (
 	"unicode/utf8"
 
 	agenttool "yingce/backend/internal/agent/tool"
-	"yingce/backend/internal/model"
 )
 
 const (
@@ -33,7 +32,7 @@ func (s *Service) cloudAgentCurrentProjectWorkflow(userID string, state *cloudAg
 		return "", err
 	}
 	for _, entry := range entries {
-		if entry.Installed && entry.VersionID == state.SkillVersions[entry.SkillID] && (entry.AgentMode == model.UserSkillAgentModeAuto || len(state.Skills) > 0) {
+		if entry.Installed && entry.VersionID == state.SkillVersions[entry.SkillID] && cloudAgentSkillCanUse(state, entry.SkillID, entry.AgentMode) {
 			return entry.VersionID, nil
 		}
 	}
@@ -56,6 +55,7 @@ func (s *Service) cloudAgentAttachProjectWorkflow(userID string, state *cloudAge
 	content, _ := fields["content"].(string)
 	const maxRunes = 1200
 	card["status"], card["skillName"] = "read", fields["skillName"]
+	card["contentHash"] = fields["contentHash"]
 	card["content"], card["truncated"] = truncateRunes(content, maxRunes), utf8.RuneCountInString(content) > maxRunes || fields["hasMore"] == true
 	return result, nil
 }

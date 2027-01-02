@@ -332,6 +332,7 @@ func applyCloudAgentDramaShotUpdate(repo *repository.Repository, userID string, 
 		if err != nil {
 			return err
 		}
+		args.Fields.ExpectedUpdatedAt = &current.Shot.UpdatedAt
 		_, err = cloudAgentDramaPageService(tx, service).UpdateDramaShot(userID, current.Project.ID, current.Shot.ID, args.Fields)
 		if err != nil {
 			return err

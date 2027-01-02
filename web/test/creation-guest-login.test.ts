@@ -15,7 +15,8 @@ function environment(user: unknown = null) {
     const scope = {
         useUserStore: { getState: () => ({ user }) },
         setLibraryOpen: (open: boolean) => events.push(["library", open]),
-        openAuth: (options: unknown) => events.push(["auth", options]),
+        setFrameTarget: (target?: string) => events.push(["frame", target]),
+        openAuth: (...args: unknown[]) => events.push(["auth", ...args]),
     };
     return { events, scope, requireCreationLogin: callback("index.tsx", "requireCreationLogin", scope) };
 }
@@ -30,15 +31,50 @@ test("游客打开素材库、上传、确认选择和拖入替换均进入登�
         const env = environment();
         const handler = callback("index.tsx", name, { ...env.scope, requireCreationLogin: env.requireCreationLogin });
         await handler(...args);
-        expect(env.events).toEqual([
-            ["library", false],
-            ["auth", { preferDialog: true }],
-        ]);
+        expect(env.events).toEqual([["library", false], ["auth"]]);
     }
 });
 
 test("已登录用户正常打开素材库", () => {
     const env = environment({ id: "user" });
     callback("index.tsx", "openReferenceLibrary", { ...env.scope, requireCreationLogin: env.requireCreationLogin })();
-    expect(env.events).toEqual([["library", true]]);
+    expect(env.events).toEqual([
+        ["frame", undefined],
+        ["library", true],
+    ]);
+});
+
+test("指定尾帧替换也必须先登录", () => {
+    const guest = environment();
+    callback("index.tsx", "openReferenceLibrary", { ...guest.scope, requireCreationLogin: guest.requireCreationLogin })("tail");
+    expect(guest.events).toEqual([["library", false], ["auth"]]);
+    const member = environment({ id: "user" });
+    callback("index.tsx", "openReferenceLibrary", { ...member.scope, requireCreationLogin: member.requireCreationLogin })("tail");
+    expect(member.events).toEqual([
+        ["frame", "tail"],
+        ["library", true],
+    ]);
+});
+
+test("采用灵感前已有文字或附件会先确认，不能提前复制素材", () => {
+    for (const [text, media] of [
+        ["已有提示", []],
+        ["", [{ id: "first" }]],
+    ] as const) {
+        const changes: unknown[] = [];
+        const item = { mode: "video", prompt: "新稿" };
+        const pick = callback("index.tsx", "handleUseInspiration", {
+            busy: false,
+            referenceReplacementBusy: false,
+            referenceDropBusy: false,
+            promptRef: { current: text },
+            attachmentsRef: { current: media },
+            setPendingChange: (change: unknown) => changes.push(change),
+            applyInspiration: () => {
+                throw Error("unexpected preparation");
+            },
+        });
+        pick(item);
+        expect(changes).toEqual([{ item }]);
+    }
 });

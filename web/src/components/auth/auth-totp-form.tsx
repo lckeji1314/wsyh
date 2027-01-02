@@ -47,6 +47,7 @@ export function AuthTOTPForm({ onAuthenticated, onCancel, onLock }: { onAuthenti
     useEffect(() => () => submission.current?.abort(), []);
 
     const challenge = step.kind === "challenge" ? step.challenge : null;
+    // 动态码填满后仍由用户确认，输入组件不会自动提交。
     const ready = step.kind === "verified" || step.kind === "retry" || (challenge && validTOTPCode(code, challenge.totp === "verify"));
     const submit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -87,14 +88,14 @@ export function AuthTOTPForm({ onAuthenticated, onCancel, onLock }: { onAuthenti
     };
 
     return (
-        <form className="auth-form auth-totp-form" onSubmit={submit}>
+        <form className="auth-form auth-totp-form" noValidate onSubmit={submit}>
             {step.kind === "loading" && <Skeleton active paragraph={{ rows: 2 }} />}
             {challenge && (
                 <>
                     {challenge.totp === "setup" && <TOTPSetup secret={challenge.secret} uri={challenge.uri} />}
                     <TOTPCodeInput
                         variant="login"
-                        invalid={Boolean(error)}
+                        error={error}
                         value={code}
                         onChange={(value) => {
                             setCode(value);
@@ -107,7 +108,7 @@ export function AuthTOTPForm({ onAuthenticated, onCancel, onLock }: { onAuthenti
                 </>
             )}
             {step.kind === "verified" && !!step.codes?.length && <TOTPRecoveryCodes codes={step.codes} />}
-            {error && (
+            {!challenge && error && (
                 <AuthNotice icon={<TriangleAlert className="size-3.5" />}>
                     <span role="alert">{error}</span>
                 </AuthNotice>
@@ -118,7 +119,7 @@ export function AuthTOTPForm({ onAuthenticated, onCancel, onLock }: { onAuthenti
                 </Button>
             )}
             {!savingCodes && (
-                <Button htmlType="button" size="large" block disabled={busy} onClick={onCancel}>
+                <Button type="text" htmlType="button" size="large" block disabled={busy} onClick={onCancel}>
                     {t("auth.recovery.back")}
                 </Button>
             )}

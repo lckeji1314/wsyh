@@ -135,7 +135,7 @@ export function TeamMembersPane() {
                             title: "成员",
                             key: "name",
                             render: (_, member) => (
-                                <div>
+                                <div className="min-w-0 wrap-anywhere">
                                     <strong>{member.displayName || member.username}</strong>
                                     <div className="text-xs text-foreground/60">@{member.username}</div>
                                 </div>
@@ -152,7 +152,7 @@ export function TeamMembersPane() {
                                         description={team.parentId ? "可用额度退回小组，已有小组素材保留。" : "同时移出该公司下的所有小组，每个空间分别回收该成员的可用额度。"}
                                         onConfirm={() => action.mutateAsync({ kind: "remove", id: member.id })}
                                     >
-                                        <Button danger size="small" disabled={busy}>
+                                        <Button danger size="small" disabled={busy} aria-label={`移除 ${member.displayName || member.username}`}>
                                             移除
                                         </Button>
                                     </Popconfirm>
@@ -253,11 +253,17 @@ export function TeamMembersPane() {
                     {query && candidates.data?.length === 0 ? <p>未找到可匹配的用户</p> : null}
                     {candidates.data?.map((candidate) => (
                         <div key={candidate.id} className="flex items-center justify-between gap-3 rounded-lg border border-border p-3">
-                            <div>
+                            <div className="min-w-0 wrap-anywhere">
                                 <strong>{candidate.displayName || candidate.username}</strong>
                                 <p className="text-xs text-foreground/60">@{candidate.username}</p>
                             </div>
-                            <Button size="small" disabled={candidate.status !== "available" || busy} onClick={() => action.mutate({ kind: "invite", id: candidate.id })}>
+                            <Button
+                                size="small"
+                                className="shrink-0"
+                                aria-label={candidate.status === "available" ? `邀请 ${candidate.displayName || candidate.username}` : undefined}
+                                disabled={candidate.status !== "available" || busy}
+                                onClick={() => action.mutate({ kind: "invite", id: candidate.id })}
+                            >
                                 {candidate.status === "member" ? "已加入" : candidate.status === "pending" ? "待接受" : "邀请"}
                             </Button>
                         </div>

@@ -64,22 +64,21 @@ type UpdatePaymentProviderConfigRequest struct {
 }
 
 type TopupProductRequest struct {
-	Revision                 int64                       `json:"revision"`
-	ReferenceAmountFen       int64                       `json:"referenceAmountFen"`
-	PromotionDisplay         model.TopupPromotionDisplay `json:"promotionDisplay"`
-	BadgeText                string                      `json:"badgeText"`
-	BadgeColor               string                      `json:"badgeColor"`
-	Featured                 bool                        `json:"featured"`
-	CardTheme                model.TopupCardTheme        `json:"cardTheme"`
-	Subtitle                 string                      `json:"subtitle"`
-	Perks                    []string                    `json:"perks"`
-	UrgencyText              string                      `json:"urgencyText"`
-	ShowUnitValue            bool                        `json:"showUnitValue"`
-	BonusCreditsMicrocredits int64                       `json:"bonusCreditsMicrocredits"`
-	BonusStorageBytes        int64                       `json:"bonusStorageBytes"`
-	Name                     string                      `json:"name"`
-	Kind                     model.TopupProductKind      `json:"kind"`
-	AmountFen                int64                       `json:"amountFen"`
+	Revision                 int64                  `json:"revision"`
+	ReferenceAmountFen       int64                  `json:"referenceAmountFen"`
+	BadgeText                string                 `json:"badgeText"`
+	CardTheme                model.TopupCardTheme   `json:"cardTheme"`
+	Featured                 bool                   `json:"featured"`
+	Subtitle                 string                 `json:"subtitle"`
+	UsageEstimate            string                 `json:"usageEstimate"`
+	UrgencyText              string                 `json:"urgencyText"`
+	ShowUnitValue            bool                   `json:"showUnitValue"`
+	Perks                    []string               `json:"perks"`
+	BonusCreditsMicrocredits int64                  `json:"bonusCreditsMicrocredits"`
+	BonusStorageBytes        int64                  `json:"bonusStorageBytes"`
+	Name                     string                 `json:"name"`
+	Kind                     model.TopupProductKind `json:"kind"`
+	AmountFen                int64                  `json:"amountFen"`
 	// Currency 为空时使用后台默认充值货币。
 	Currency            string                  `json:"currency"`
 	CreditsMicrocredits int64                   `json:"creditsMicrocredits"`
@@ -96,10 +95,9 @@ type TopupProductRequest struct {
 }
 
 type CreatePaymentOrderRequest struct {
-	MembershipVersion string `json:"membershipVersion"`
-	ProductRevision   int64  `json:"productRevision"`
-	ProductID         string `json:"productId"`
-	ProviderID        string `json:"providerId"`
+	ProductRevision int64  `json:"productRevision"`
+	ProductID       string `json:"productId"`
+	ProviderID      string `json:"providerId"`
 	// Method 是渠道内的支付方式 ID；渠道只启用一种方式时可留空。
 	Method         string `json:"method"`
 	IdempotencyKey string `json:"idempotencyKey"`
@@ -113,42 +111,38 @@ type PaymentCheckoutView struct {
 }
 
 type PaymentOrderView struct {
-	model.MembershipTerms
-	MembershipStartsAt       *time.Time                  `json:"membershipStartsAt,omitempty"`
-	MembershipEndsAt         *time.Time                  `json:"membershipEndsAt,omitempty"`
-	InvoiceStatus            string                      `json:"invoiceStatus,omitempty"`
-	InvoiceDeliveryStatus    string                      `json:"invoiceDeliveryStatus,omitempty"`
-	ProductRevision          int64                       `json:"productRevision"`
-	ReferenceAmountFen       int64                       `json:"referenceAmountFen"`
-	PromotionDisplay         model.TopupPromotionDisplay `json:"promotionDisplay"`
-	BonusCreditsMicrocredits int64                       `json:"bonusCreditsMicrocredits"`
-	BonusStorageBytes        int64                       `json:"bonusStorageBytes"`
-	ID                       string                      `json:"id"`
-	UserID                   string                      `json:"userId,omitempty"`
-	MerchantOrderNo          string                      `json:"merchantOrderNo"`
-	ProductID                string                      `json:"productId"`
-	ProductName              string                      `json:"productName"`
-	ProductKind              model.TopupProductKind      `json:"productKind"`
-	ProviderID               string                      `json:"providerId"`
-	PaymentMethod            string                      `json:"paymentMethod,omitempty"`
-	AmountFen                int64                       `json:"amountFen"`
-	Currency                 string                      `json:"currency"`
-	ChargeAmountFen          int64                       `json:"chargeAmountFen"`
-	ChargeCurrency           string                      `json:"chargeCurrency"`
-	ExchangeRate             string                      `json:"exchangeRate,omitempty"`
-	CreditsMicrocredits      int64                       `json:"creditsMicrocredits"`
-	StorageBytes             int64                       `json:"storageBytes,omitempty"`
-	StorageDurationDays      int                         `json:"storageDurationDays,omitempty"`
-	Status                   model.PaymentOrderStatus    `json:"status"`
-	ProviderStatus           string                      `json:"providerStatus,omitempty"`
-	ProviderTradeNo          string                      `json:"providerTradeNo,omitempty"`
-	Checkout                 PaymentCheckoutView         `json:"checkout"`
-	ExpiresAt                time.Time                   `json:"expiresAt"`
-	ProviderPaidAt           *time.Time                  `json:"providerPaidAt,omitempty"`
-	CreditedAt               *time.Time                  `json:"creditedAt,omitempty"`
-	ClosedAt                 *time.Time                  `json:"closedAt,omitempty"`
-	CreatedAt                time.Time                   `json:"createdAt"`
-	UpdatedAt                time.Time                   `json:"updatedAt"`
+	InvoiceStatus            string                   `json:"invoiceStatus,omitempty"`
+	InvoiceDeliveryStatus    string                   `json:"invoiceDeliveryStatus,omitempty"`
+	ProductRevision          int64                    `json:"productRevision"`
+	ReferenceAmountFen       int64                    `json:"referenceAmountFen"`
+	BonusCreditsMicrocredits int64                    `json:"bonusCreditsMicrocredits"`
+	BonusStorageBytes        int64                    `json:"bonusStorageBytes"`
+	ID                       string                   `json:"id"`
+	UserID                   string                   `json:"userId,omitempty"`
+	MerchantOrderNo          string                   `json:"merchantOrderNo"`
+	ProductID                string                   `json:"productId"`
+	ProductName              string                   `json:"productName"`
+	ProductKind              model.TopupProductKind   `json:"productKind"`
+	ProviderID               string                   `json:"providerId"`
+	PaymentMethod            string                   `json:"paymentMethod,omitempty"`
+	AmountFen                int64                    `json:"amountFen"`
+	Currency                 string                   `json:"currency"`
+	ChargeAmountFen          int64                    `json:"chargeAmountFen"`
+	ChargeCurrency           string                   `json:"chargeCurrency"`
+	ExchangeRate             string                   `json:"exchangeRate,omitempty"`
+	CreditsMicrocredits      int64                    `json:"creditsMicrocredits"`
+	StorageBytes             int64                    `json:"storageBytes,omitempty"`
+	StorageDurationDays      int                      `json:"storageDurationDays,omitempty"`
+	Status                   model.PaymentOrderStatus `json:"status"`
+	ProviderStatus           string                   `json:"providerStatus,omitempty"`
+	ProviderTradeNo          string                   `json:"providerTradeNo,omitempty"`
+	Checkout                 PaymentCheckoutView      `json:"checkout"`
+	ExpiresAt                time.Time                `json:"expiresAt"`
+	ProviderPaidAt           *time.Time               `json:"providerPaidAt,omitempty"`
+	CreditedAt               *time.Time               `json:"creditedAt,omitempty"`
+	ClosedAt                 *time.Time               `json:"closedAt,omitempty"`
+	CreatedAt                time.Time                `json:"createdAt"`
+	UpdatedAt                time.Time                `json:"updatedAt"`
 }
 
 type AdminPaymentOrderPage struct {
@@ -222,16 +216,11 @@ func (s *Service) CreatePaymentOrder(ctx context.Context, actor *model.User, req
 		}
 		return nil, paymentProductChanged()
 	}
-	if product.Kind != "" && product.Kind != model.TopupProductKindCredits && product.Kind != model.TopupProductKindStorage && product.Kind != model.TopupProductKindMembership {
+	if product.Kind != model.TopupProductKindCredits && product.Kind != model.TopupProductKindStorage {
 		return nil, BadAuthRequest("支付商品类型无效")
 	}
 	// 积分功能关闭时积分商品不可购买；存储空间商品不依赖积分功能。
-	if product.Kind == model.TopupProductKindMembership {
-		if request.MembershipVersion != product.UpdatedAt.Format(time.RFC3339Nano) {
-			return nil, BadAuthRequest("会员卡配置已变更，请重新打开钱包查看后购买")
-		}
-	}
-	if topupProductKind(product.Kind) == model.TopupProductKindCredits || (product.Kind == model.TopupProductKindMembership && product.CreditsMicrocredits > 0) {
+	if product.Kind == model.TopupProductKindCredits {
 		if err := s.RequireFeature(FeatureCredits); err != nil {
 			return nil, err
 		}
@@ -273,11 +262,10 @@ func (s *Service) CreatePaymentOrder(ctx context.Context, actor *model.User, req
 	}
 	now := time.Now()
 	order := &model.PaymentOrder{
-		MembershipTerms: product.MembershipTerms,
-		ProductRevision: product.Revision, ReferenceAmountFen: product.ReferenceAmountFen, PromotionDisplay: product.PromotionDisplay,
+		ProductRevision: product.Revision, ReferenceAmountFen: product.ReferenceAmountFen,
 		BonusCreditsMicrocredits: product.BonusCreditsMicrocredits, BonusStorageBytes: product.BonusStorageBytes,
 		ID: newID(), UserID: actor.ID, IdempotencyKey: idempotencyKey, MerchantOrderNo: newID(),
-		ProductID: product.ID, ProductName: product.Name, ProductKind: topupProductKind(product.Kind),
+		ProductID: product.ID, ProductName: product.Name, ProductKind: product.Kind,
 		StorageBytes: product.StorageBytes, StorageDurationDays: product.StorageDurationDays, ProviderID: provider.Descriptor().ID,
 		PluginID: provider.Descriptor().PluginID, PluginVersion: provider.Descriptor().PluginVersion, ProviderConfigID: config.ID, ProviderConfigVersion: config.Version,
 		AmountFen: product.AmountFen, Currency: productCurrency, CreditsMicrocredits: product.CreditsMicrocredits,
@@ -827,11 +815,10 @@ func paymentOrderView(order model.PaymentOrder) PaymentOrderView {
 		}
 	}
 	return PaymentOrderView{
-		ProductRevision: order.ProductRevision, ReferenceAmountFen: order.ReferenceAmountFen, PromotionDisplay: order.PromotionDisplay,
+		ProductRevision: order.ProductRevision, ReferenceAmountFen: order.ReferenceAmountFen,
 		BonusCreditsMicrocredits: order.BonusCreditsMicrocredits, BonusStorageBytes: order.BonusStorageBytes,
-		MembershipTerms: order.MembershipTerms, MembershipStartsAt: order.MembershipStartsAt, MembershipEndsAt: order.MembershipEndsAt,
 		ID: order.ID, UserID: order.UserID, MerchantOrderNo: order.MerchantOrderNo, ProductID: order.ProductID, ProductName: order.ProductName,
-		ProductKind: topupProductKind(order.ProductKind), StorageBytes: order.StorageBytes, StorageDurationDays: order.StorageDurationDays,
+		ProductKind: order.ProductKind, StorageBytes: order.StorageBytes, StorageDurationDays: order.StorageDurationDays,
 		ProviderID: order.ProviderID, PaymentMethod: order.PaymentMethod, AmountFen: order.AmountFen, Currency: order.Currency,
 		ChargeAmountFen: order.ChargeAmountFen, ChargeCurrency: order.ChargeCurrency, ExchangeRate: formatPaymentRate(order.ExchangeRateMicros),
 		CreditsMicrocredits: order.CreditsMicrocredits, Status: order.Status, ProviderStatus: order.ProviderStatus,

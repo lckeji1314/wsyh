@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AgentWelcome } from "@/components/canvas/canvas-agent-welcome";
 import { AgentConversation } from "@/components/canvas/canvas-cloud-agent-panel-parts";
 import { AgentChatComposer } from "@/components/canvas/canvas-cloud-agent-chat-ui";
-import { agentPermissionVisual } from "@/components/canvas/canvas-agent-permissions";
+import { agentPermissionVisual, permissionOptions } from "@/components/canvas/canvas-agent-permissions";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { AgentStatusCard, parseAgentStatusCard } from "@/components/canvas/agent-page-trail";
 import { DEFAULT_CANVAS_APPEARANCE, agentCopy } from "@/lib/canvas/agent-appearance";
@@ -38,6 +38,21 @@ test("drama conversations start with actions for the bound work", () => {
     expect(html).not.toContain("一起梳理当前画布");
 });
 
+test("运行槽位等待只显示真实服务端状态，取消或已入场时不保留等待文本", () => {
+    const event = { runId: "r", eventId: "r:2", type: "agent_queue", seq: 2, createdAt: "", payload: { reason: "queue_full", text: "队列已满，等待恢复", key: "private-marker" } };
+    const run = { id: "r", canvasId: "c", createdAt: "", updatedAt: "", status: "running", permissionMode: "request_approval", events: [event] } as const;
+    const render = (activity: "running" | "queued" | "stopping", reason: string) =>
+        renderToStaticMarkup(<AgentConversation {...conversationProps} run={{ ...run, events: [{ ...event, payload: { ...event.payload, reason } }] }} busy messages={[{ id: "m", role: "user", text: "请求" }]} activity={activity} />);
+    const waiting = render("queued", "queue_full");
+    expect(waiting).toContain('data-agent-queue="queue_full"');
+    expect(waiting).toContain("队列已满，等待恢复");
+    expect(waiting).toContain('role="status"');
+    expect(waiting).not.toContain("private-marker");
+    expect(waiting).not.toContain("正在处理");
+    expect(render("stopping", "queue_full")).not.toContain("队列已满");
+    expect(render("running", "admitted")).not.toContain("队列已满");
+});
+
 test("submission state is explicit instead of claiming the model is thinking", () => {
     const html = renderToStaticMarkup(<AgentConversation {...conversationProps} messages={[]} busy activity="submitting" />);
     expect(html).toContain("正在发送…");
@@ -67,6 +82,14 @@ test("素材排查按步骤显示诊断与实际浏览器结果，保留用户�
 
 test("assistant template replacement treats names literally", () => {
     expect(agentCopy("{agentName} / {agentName}", "$&小鱼")).toBe("$&小鱼 / $&小鱼");
+});
+
+test("权限选项保留画布自动编辑和收费确认，不再提供技能脚本运行", () => {
+    const descriptions = new Map(permissionOptions.map(({ value, description }) => [value, description]));
+    expect(descriptions.get("read_only")).toContain("不修改画布");
+    expect(descriptions.get("request_approval")).toContain("写入前");
+    expect(descriptions.get("auto")).toContain("媒体生成仍需确认");
+    for (const description of descriptions.values()) expect(description).not.toContain("运行技能脚本");
 });
 
 test("permission modes have distinct icons, not just distinct colors", () => {

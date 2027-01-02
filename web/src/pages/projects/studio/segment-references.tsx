@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { App, Button, Input } from "antd";
 import { ArrowDown, ArrowUp, Check, Library, Plus, RotateCcw, Search, Upload, ZoomIn } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CanvasImagePreview } from "@/components/canvas/canvas-image-preview";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
+import { replaceReferenceImage } from "@/lib/drama/retake";
 import type { DramaCast, DramaSegment, DramaSegmentReferencePatch, DramaShot } from "@/services/api/drama";
 import { uploadResourceFile } from "@/services/api/resources";
 import { linkProjectAsset } from "@/services/api/projects";
@@ -62,7 +63,16 @@ export function ReferenceBoard({
     const [uploadDraft, setUploadDraft] = useState<{ resourceId: string; name: string }>();
     const [voiceDraft, setVoiceDraft] = useState<string[] | null>(null);
     const [preview, setPreview] = useState<{ resourceId: string; name: string }>();
+    const [replacement, setReplacement] = useState<{ previousId: string; name: string; revision: number; file: File; previewUrl: string; uploadKey: string }>();
+    useEffect(
+        () => () => {
+            if (replacement) URL.revokeObjectURL(replacement.previewUrl);
+        },
+        [replacement],
+    );
     const fileRef = useRef<HTMLInputElement>(null);
+    const replaceFileRef = useRef<HTMLInputElement>(null);
+    const replaceTarget = useRef<{ previousId: string; name: string; revision: number } | null>(null);
     const busy = saving || uploading || addingImage;
     const openPreview = (image: { resourceId: string; name: string }) => {
         setMenuOpen(false);
@@ -117,6 +127,28 @@ export function ReferenceBoard({
             setUploadDraft(undefined);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "添加参考图失败");
+        } finally {
+            setUploading(false);
+        }
+    };
+
+    const replaceImage = async () => {
+        if (!replacement || busy) return;
+        if (replacement.revision !== segment.revision) {
+            message.warning("本段已更新，请重新选择要替换的图片");
+            return;
+        }
+        setUploading(true);
+        try {
+            const { file, previousId, name, revision, uploadKey } = replacement;
+            const resource = await uploadResourceFile(file, "image", { fileName: file.name, idempotencyKey: uploadKey });
+            const referenceImages = replaceReferenceImage(images, previousId, resource.id);
+            await linkProjectAsset(projectId, { assetId: resource.id, category: "material", title: name, source: "uploaded" });
+            void queryClient.invalidateQueries({ queryKey: ["project-asset-picker", projectId] });
+            await onSave({ expectedRevision: revision, referenceImages });
+            setReplacement(undefined);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "未替换参考图，请重新核对");
         } finally {
             setUploading(false);
         }
@@ -212,7 +244,21 @@ export function ReferenceBoard({
                 onPreview={openPreview}
                 onRaise={index > 0 ? () => save({ referenceImages: moved(images, index, index - 1) }) : undefined}
                 onLower={index < images.length - 1 ? () => save({ referenceImages: moved(images, index, index + 1) }) : undefined}
-            />
+            >
+                <Button
+                    type="text"
+                    size="small"
+                    icon={<Upload size={13} />}
+                    disabled={busy || index < 0}
+                    onClick={() => {
+                        if (!ref.resourceId) return;
+                        replaceTarget.current = { previousId: ref.resourceId, name: ref.name, revision: segment.revision };
+                        replaceFileRef.current?.click();
+                    }}
+                >
+                    替换本段图片
+                </Button>
+            </AssetCard>
         );
     };
     const independent = !request.firstFrameResourceId && !request.firstFramePending;
@@ -442,6 +488,54 @@ export function ReferenceBoard({
             {projectSource === "project" ? <ProjectReferencePicker projectId={projectId} onClose={() => setProjectSource(null)} onPick={addImage} /> : null}
             {projectSource === "episode" ? <EpisodeReferencePicker projectId={projectId} onClose={() => setProjectSource(null)} onPick={addImage} /> : null}
             {preview ? <CanvasImagePreview storageKey={`resource:${preview.resourceId}`} alt={preview.name} onClose={() => setPreview(undefined)} /> : null}
+            <input
+                ref={replaceFileRef}
+                type="file"
+                accept="image/*"
+                hidden
+                aria-label="替换本段图片"
+                onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    const target = replaceTarget.current;
+                    replaceTarget.current = null;
+                    if (!file || busy || !target) return;
+                    if (!file.type.startsWith("image/") || !file.size || file.size > 20 * 1024 * 1024) {
+                        message.error("请选择不超过 20 MB 的图片");
+                        return;
+                    }
+                    setReplacement({ ...target, file, previewUrl: URL.createObjectURL(file), uploadKey: crypto.randomUUID() });
+                }}
+            />
+            {replacement && (
+                <AppModal
+                    open
+                    title={`替换「${replacement.name}」`}
+                    rootClassName="drama-root"
+                    onCancel={() => {
+                        if (!uploading) setReplacement(undefined);
+                    }}
+                    okText="仅替换本段图片"
+                    cancelText="取消"
+                    confirmLoading={uploading}
+                    okButtonProps={{ disabled: busy || replacement.revision !== segment.revision }}
+                    onOk={() => void replaceImage()}
+                >
+                    <div className="grid grid-cols-2 gap-3">
+                        <figure>
+                            <div className="h-40 [&_img]:h-full [&_img]:w-full [&_img]:object-contain">
+                                <MediaThumb resourceId={replacement.previousId} alt="原参考图" />
+                            </div>
+                            <figcaption>原参考图</figcaption>
+                        </figure>
+                        <figure>
+                            <img className="h-40 w-full object-contain" src={replacement.previewUrl} alt="待替换图片" />
+                            <figcaption>待替换图片</figcaption>
+                        </figure>
+                    </div>
+                    <p className="mt-3">{replacement.revision !== segment.revision ? "本段已更新，请关闭窗口重新选择。" : "仅替换本段附加图片，保留原名称和其他参考图。保存后请核对提示词编号，不会自动购入新视频。"}</p>
+                </AppModal>
+            )}
         </section>
     );
 }

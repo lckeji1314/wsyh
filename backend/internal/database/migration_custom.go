@@ -67,7 +67,7 @@ var customSchemaMigrations = []migration{
 	{version: 135, name: "retire_wallet_product_copy", checksum: "sha256:retire-wallet-product-copy-v135", apply: migrateRetireWalletProductCopy},
 	{version: 136, name: "payment_invoice_requests", checksum: "sha256:payment-invoice-requests-v136", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.PaymentInvoiceRequest{}) }},
 	{version: 137, name: "banner_presentation_countdown", checksum: "sha256:banner-presentation-countdown-v137", apply: migrateBannerPresentationCountdown},
-	{version: 138, name: "topup_product_merchandising", checksum: "sha256:topup-product-merchandising-v138", apply: migrateTopupProductMerchandising},
+	{version: 138, name: "topup_product_merchandising", checksum: "sha256:topup-product-merchandising-v138", apply: addColumnsIfTableExistsMigration(&model.TopupProduct{}, "Subtitle", "PerksJSON")},
 	{version: 139, name: "database_backup_jobs", checksum: "sha256:database-backup-jobs-v139", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.DatabaseBackup{}) }},
 	{version: 140, name: "banner_recurring_schedule", checksum: "sha256:banner-recurring-schedule-v140", apply: migrateBannerRecurringSchedule},
 	{version: 141, name: "retire_discover_and_external_inspirations", checksum: "sha256:retire-discover-external-inspirations-v141", apply: migrateRetireDiscoverAndExternalInspirations},
@@ -154,6 +154,59 @@ var customSchemaMigrations = []migration{
 		}
 		return nil
 	}},
+	{version: 161, name: "wallet_pricing_cards", checksum: "sha256:wallet-pricing-cards-v161", apply: migrateWalletPricingCards},
+	{version: 162, name: "drama_production_control", checksum: "sha256:drama-production-control-v162", apply: migrateDramaProductionControl},
+	{version: 163, name: "agent_project_memories", checksum: "sha256:agent-project-memories-v163", apply: migrateAgentProjectMemories},
+	{version: 164, name: "cloud_agent_runner_lease", checksum: "sha256:cloud-agent-runner-lease-v164", apply: func(tx *gorm.DB) error {
+		// A previous binary's process does not own a migrated execution.
+		return ensureColumns(tx, &model.CloudAgentExecution{}, "RunnerToken", "RunnerExpiresAt")
+	}},
+	{version: 165, name: "agent_productions", checksum: "sha256:agent-productions-v165", apply: func(tx *gorm.DB) error {
+		// Historical conversations cannot be used to infer an owner's production
+		// scope or spending authority. Start both relations empty on upgrade.
+		return tx.AutoMigrate(&model.AgentProduction{}, &model.AgentProductionBinding{})
+	}},
+	{version: 166, name: "skill_entitlements", checksum: "sha256:skill-entitlements-v166", apply: func(tx *gorm.DB) error {
+		// 旧技能默认免费，已有安装状态不能推断为购买或赠送记录。
+		if err := ensureColumnsIfTableExists(tx, &model.Skill{}, "IsPaid", "PriceMicrocredits"); err != nil {
+			return err
+		}
+		return tx.AutoMigrate(&model.SkillEntitlement{})
+	}},
+	{version: 167, name: "skill_display_settings", checksum: "sha256:skill-display-settings-v167", apply: addColumnsIfTableExistsMigration(&model.Skill{}, "CustomAuthorName", "InitialPurchaseCount")},
+	{version: 168, name: "skill_governance", checksum: "sha256:skill-governance-v168", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.SkillUpdateCandidate{}, &model.AdminNotification{}, &model.SkillScriptApproval{}, &model.SkillScriptRun{})
+	}},
+	{version: 169, name: "quality_issues", checksum: "sha256:quality-issues-v169", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.QualityIssue{})
+	}},
+	{version: 170, name: "topup_product_marketing", checksum: "sha256:topup-product-marketing-v170", apply: migrateTopupProductMarketing},
+}
+
+func migrateTopupProductMarketing(tx *gorm.DB) error {
+	if err := ensureColumnsIfTableExists(tx, &model.TopupProduct{}, "CardTheme", "UrgencyText", "ShowUnitValue"); err != nil {
+		return err
+	}
+	if tx.Dialector.Name() == "postgres" && tx.Migrator().HasTable(&model.TopupProduct{}) && tx.Migrator().HasColumn(&model.TopupProduct{}, "Subtitle") {
+		if err := tx.Exec("ALTER TABLE topup_products ALTER COLUMN subtitle TYPE varchar(48)").Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateAgentProjectMemories(tx *gorm.DB) error {
+	// 旧会话没有可验证的项目或分支边界，保留空值，不从历史正文推测归属。
+	run := &model.CloudAgentExecution{}
+	if err := ensureColumns(tx, run, "MemoryScope"); err != nil {
+		return err
+	}
+	if !tx.Migrator().HasIndex(run, "MemoryScope") {
+		if err := tx.Migrator().CreateIndex(run, "MemoryScope"); err != nil {
+			return err
+		}
+	}
+	return tx.AutoMigrate(&model.AgentProjectMemory{}, &model.AgentProjectMemoryRevision{})
 }
 
 // V143 has already been applied locally. Retain its ledger identity and schema
@@ -275,18 +328,60 @@ func migrateBannerRecurringSchedule(tx *gorm.DB) error {
 	return nil
 }
 
-func migrateTopupProductMerchandising(tx *gorm.DB) error {
-	if !tx.Migrator().HasTable(&model.TopupProduct{}) {
-		return nil
+func migrateWalletPricingCards(tx *gorm.DB) error {
+	m := tx.Migrator()
+	if m.HasTable(&model.SystemSetting{}) {
+		if err := tx.Where("key = ?", "membership_sales").Delete(&model.SystemSetting{}).Error; err != nil {
+			return err
+		}
 	}
-	for _, field := range []string{"CardTheme", "Subtitle", "PerksJSON", "UrgencyText", "ShowUnitValue"} {
-		if !tx.Migrator().HasColumn(&model.TopupProduct{}, field) {
-			if err := tx.Migrator().AddColumn(&model.TopupProduct{}, field); err != nil {
-				return fmt.Errorf("添加商品营销展示字段 %s：%w", field, err)
+	if err := tx.Exec("DROP INDEX IF EXISTS idx_payment_orders_membership_ends_at").Error; err != nil {
+		return err
+	}
+	for _, target := range []struct {
+		table   string
+		columns []string
+	}{
+		{"users", []string{"membership_until"}},
+		{"payment_orders", []string{"membership_days", "membership_group", "membership_starts_at", "membership_ends_at", "promotion_display"}},
+		{"topup_products", []string{"membership_days", "membership_group", "badge_color", "card_theme", "urgency_text", "promotion_display", "show_unit_value"}},
+	} {
+		for _, column := range target.columns {
+			if !m.HasColumn(target.table, column) {
+				continue
+			}
+			if err := tx.Exec("ALTER TABLE " + target.table + " DROP COLUMN " + column).Error; err != nil {
+				return fmt.Errorf("清理字段 %s.%s：%w", target.table, column, err)
 			}
 		}
 	}
-	return nil
+	if !m.HasTable(&model.TopupProduct{}) {
+		return nil
+	}
+	if err := tx.Where("kind = ?", "membership").Delete(&model.TopupProduct{}).Error; err != nil {
+		return err
+	}
+	if err := ensureColumns(tx, &model.TopupProduct{}, "UsageEstimate"); err != nil {
+		return err
+	}
+	if err := tx.Exec("UPDATE topup_products SET subtitle = substr(subtitle, 1, 24), revision = revision + 1 WHERE length(subtitle) > 24").Error; err != nil {
+		return err
+	}
+	if tx.Dialector.Name() == "postgres" {
+		if err := tx.Exec("ALTER TABLE topup_products ALTER COLUMN subtitle TYPE varchar(24)").Error; err != nil {
+			return err
+		}
+	}
+	// 旧目录同类可有多个主推。优先保留已上架且按目录顺序排在最前的套餐。
+	if err := tx.Exec(`WITH ranked AS (
+		SELECT id, ROW_NUMBER() OVER (
+			PARTITION BY kind ORDER BY CASE WHEN enabled THEN 0 ELSE 1 END, sort_order, amount_fen, created_at, id
+		) AS position FROM topup_products WHERE featured = TRUE
+	) UPDATE topup_products SET featured = FALSE, revision = revision + 1
+	WHERE id IN (SELECT id FROM ranked WHERE position > 1)`).Error; err != nil {
+		return err
+	}
+	return tx.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_topup_products_featured_kind ON topup_products(kind) WHERE featured = TRUE").Error
 }
 
 func migrateBannerPresentationCountdown(tx *gorm.DB) error {
@@ -339,9 +434,9 @@ func migrateWalletProductOffers(tx *gorm.DB) error {
 		entity any
 		fields []string
 	}{
-		{&model.TopupProduct{}, []string{"Revision", "ReferenceAmountFen", "PromotionDisplay", "BadgeText", "BadgeColor", "Featured", "BonusCreditsMicrocredits", "BonusStorageBytes"}},
+		{&model.TopupProduct{}, []string{"Revision", "ReferenceAmountFen", "BadgeText", "Featured", "BonusCreditsMicrocredits", "BonusStorageBytes"}},
 		{&walletProductCopyV134{}, []string{"SellingPoints"}},
-		{&model.PaymentOrder{}, []string{"ProductRevision", "ReferenceAmountFen", "PromotionDisplay", "BonusCreditsMicrocredits", "BonusStorageBytes"}},
+		{&model.PaymentOrder{}, []string{"ProductRevision", "ReferenceAmountFen", "BonusCreditsMicrocredits", "BonusStorageBytes"}},
 	} {
 		if !tx.Migrator().HasTable(target.entity) {
 			continue

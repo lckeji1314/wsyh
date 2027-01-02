@@ -14,6 +14,15 @@ import (
 )
 
 func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
+	registerEcommerceQualityRoutes(r, svc)
+	registerEcommerceVideoQualityRoutes(r, svc)
+	registerEcommerceQueueRoutes(r, svc)
+	registerEcommerceBatchRoutes(r, svc)
+	registerEcommerceDeliveryRoutes(r, svc)
+	registerEcommerceDownloadRoutes(r, svc)
+	registerEcommerceSpecRoutes(r, svc)
+	registerEcommerceTranslationRoutes(r, svc)
+	registerEcommercePlanningAdmissionRoutes(r, svc)
 	skillAdmin := r.Group("", requireSkillAdministration(svc))
 	skillAdmin.POST("/admin/ecommerce/skills/install", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -141,6 +150,33 @@ func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
 		c.Header("Cache-Control", "private, no-store")
 		ok(c, gin.H{"skills": items})
 	})
+	skillAdmin.GET("/admin/ecommerce/skills/:id/versions", withUser(svc, func(c *gin.Context, user *model.User) {
+		page, pageSize, err := parsePaginationQuery(c, 20)
+		if err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		result, err := svc.AdminEcommerceSkillVersions(user, c.Param("id"), page, pageSize)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		ok(c, result)
+	}))
+	skillAdmin.POST("/admin/ecommerce/skills/:id/rollback", withUser(svc, func(c *gin.Context, user *model.User) {
+		var req service.AdminSkillRollbackRequest
+		if err := decodeStrictJSON(c, &req, 1<<10); err != nil {
+			failBind(c, err)
+			return
+		}
+		result, err := svc.AdminRollbackEcommerceSkillVersion(user, c.Param("id"), req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	}))
 	skillAdmin.PATCH("/admin/ecommerce/skills/:id", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -342,7 +378,7 @@ func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, errors.New("分页参数无效"))
 			return
 		}
-		projects, total, err := svc.EcommerceProjectPage(user.ID, page, pageSize)
+		projects, total, err := svc.SearchEcommerceProjectPage(c.Request.Context(), user.ID, page, pageSize, c.Query("q"))
 		if err != nil {
 			failService(c, err)
 			return

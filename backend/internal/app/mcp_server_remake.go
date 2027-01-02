@@ -188,24 +188,28 @@ func (s *Service) planRemakeWork(ctx context.Context, userID, tool string, args 
 	if plan.data != nil {
 		plan.consent = plan.consent || plan.data.Draft.Replacements["subjectResourceId"] != ""
 		if len(plan.jobs) == 0 {
-			plan.record, err = plan.newRecord(args)
-			if err != nil {
+			if err := s.prepareRemakeRecord(ctx, userID, plan, args); err != nil {
 				return nil, err
-			}
-			ids, e := creativeResourceIDs(plan.record)
-			if e != nil {
-				return nil, e
-			}
-			if len(ids) > 0 {
-				plan.resourceIDs = ids
-				plan.references, err = mcpCreativeResourceSnapshot(s.repo.WithContext(ctx), userID, ids)
-				if err != nil {
-					return nil, err
-				}
 			}
 		}
 	}
 	return plan, nil
+}
+
+// Both entry points prepare the same native draft and freeze the resource
+// versions. Each keeps its own approval, identity and receipt transaction.
+func (s *Service) prepareRemakeRecord(ctx context.Context, userID string, plan *mcpRemakeWorkPlan, args map[string]any) error {
+	var err error
+	plan.record, err = plan.newRecord(args)
+	if err != nil {
+		return err
+	}
+	plan.resourceIDs, err = creativeResourceIDs(plan.record)
+	if err != nil || len(plan.resourceIDs) == 0 {
+		return err
+	}
+	plan.references, err = mcpCreativeResourceSnapshot(s.repo.WithContext(ctx), userID, plan.resourceIDs)
+	return err
 }
 
 func (p *mcpRemakeWorkPlan) newRecord(args map[string]any) (CreativeRecordInput, error) {

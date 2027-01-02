@@ -7,10 +7,10 @@
 .drama-batch-trigger {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    height: 32px;
-    padding: 0 10px;
-    border: 1px solid var(--drama-line-strong);
+    gap: 5px;
+    height: 30px;
+    padding: 0 9px;
+    border: 1px solid var(--drama-line);
     border-radius: var(--radius-md);
     background: var(--surface);
     color: var(--foreground);
@@ -127,15 +127,14 @@
     position: sticky;
     top: 0;
     z-index: 3;
-    min-height: 52px;
+    min-height: 46px;
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-2);
-    padding: var(--space-2) clamp(12px, 1.5vw, 24px);
+    padding: 6px clamp(12px, 1.5vw, 20px);
     border-bottom: 1px solid var(--drama-line);
     background: var(--background);
-    box-shadow: 0 1px 0 color-mix(in oklab, var(--foreground) 3%, transparent);
 }
 .drama-sheet-tools-space {
     flex: 1;
@@ -184,7 +183,7 @@
     min-width: 0;
     container-type: inline-size;
     overflow-x: auto;
-    --sheet-cols: minmax(84px, 0.58fr) minmax(112px, 0.82fr) minmax(142px, 0.98fr) minmax(280px, 2.45fr) minmax(210px, 1.55fr) 140px;
+    --sheet-cols: minmax(76px, 0.48fr) minmax(128px, 0.92fr) minmax(136px, 0.95fr) minmax(264px, 2.3fr) minmax(196px, 1.45fr) 124px;
 }
 .drama-sheet-row,
 .drama-sheet-head {
@@ -218,8 +217,8 @@
     background: color-mix(in oklab, var(--foreground) 1.5%, var(--background));
 }
 .drama-sheet-row[data-active="true"] {
-    background: color-mix(in oklab, var(--foreground) 3%, var(--background));
-    box-shadow: inset 3px 0 var(--workspace-accent);
+    background: var(--user-surface-muted, color-mix(in oklab, var(--foreground) 3%, var(--background)));
+    box-shadow: inset 1px 0 var(--user-ink, var(--foreground));
 }
 .drama-sheet-row > * {
     min-width: 0;
@@ -488,7 +487,7 @@
 }
 .drama-sheet-editor:focus-within {
     height: 148px;
-    border-color: var(--workspace-accent);
+    border-color: var(--user-ink, var(--drama-line-strong));
     background: var(--background);
 }
 .drama-sheet-editor-input {
@@ -650,13 +649,17 @@
 }
 .drama-sheet-command:hover:enabled {
     background: var(--drama-sunken);
-    border-color: var(--workspace-accent);
+    border-color: var(--user-ink, var(--drama-line-strong));
     color: var(--foreground);
 }
 .drama-sheet-action-icons {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 1px;
+    padding: 2px;
+    border: 1px solid var(--drama-line);
+    border-radius: var(--radius-md);
+    background: var(--drama-sunken);
 }
 .drama-sheet-icon {
     width: 26px;

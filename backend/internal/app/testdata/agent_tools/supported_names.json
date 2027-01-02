@@ -26,6 +26,12 @@
   "skill_market_search",
   "skill_recommend",
   "task_get",
+  "delivery_verify",
+  "persona_get_profile",
+  "ecommerce_get_product",
+  "ecommerce_get_delivery",
+  "ecommerce_quality_check",
+  "remake_get_analysis",
   "canvas_inspect_image",
   "memory_update",
   "image_layer_split",
@@ -59,5 +65,8 @@
   "drama_open_view",
   "drama_shot_read",
   "drama_shot_update",
-  "drama_adopt_canvas_media"
+  "drama_adopt_canvas_media",
+  "production_read",
+  "production_prepare",
+  "production_control"
 ]

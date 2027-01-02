@@ -1,13 +1,14 @@
-import { referenceMediaLimitError, videoDurationAllowed, type VideoCapabilityConfig } from "@/lib/model-capabilities";
+import { referenceImageBoundsError, referenceMediaLimitError, videoCombinationError, videoDurationAllowed, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { resolveModelRequestConfig } from "@/stores/use-config-store";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 import type { ReferenceImage } from "@/types/image";
 
 import type { ResolvedAiConfig } from "./video-contracts";
 
-export function assertVideoCapability(profile: VideoCapabilityConfig, references: ReferenceImage[], videoReferences: ReferenceVideo[], audioReferences: ReferenceAudio[], seconds: string) {
+export function assertVideoCapability(profile: VideoCapabilityConfig, references: ReferenceImage[], videoReferences: ReferenceVideo[], audioReferences: ReferenceAudio[], config: Parameters<typeof videoCombinationError>[1]) {
     if (references.length > profile.references.maxImages) throw new Error("参考素材数量超过当前模型限制");
     const referenceError =
+        referenceImageBoundsError(profile.references, references) ||
         referenceMediaLimitError(
             "video",
             profile.references,
@@ -20,7 +21,9 @@ export function assertVideoCapability(profile: VideoCapabilityConfig, references
         );
     if (referenceError) throw new Error(referenceError);
     if (references.length < profile.references.minImages) throw new Error(`当前视频模型至少需要 ${profile.references.minImages} 张参考图`);
-    if (!videoDurationAllowed(profile, Number(seconds))) throw new Error("视频时长不在当前模型支持范围内");
+    if (!videoDurationAllowed(profile, Number(config.videoSeconds))) throw new Error("视频时长不在当前模型支持范围内");
+    const combinationError = videoCombinationError(profile, config, { images: references.length, videos: videoReferences.length, audios: audioReferences.length });
+    if (combinationError) throw new Error(combinationError);
     if (profile.references.maxImageBytes > 0 && references.some((image) => (image.bytes || 0) > profile.references.maxImageBytes)) throw new Error("参考图片文件超过当前模型大小限制");
     for (const video of videoReferences) {
         if (profile.references.maxVideoBytes > 0 && (video.bytes || 0) > profile.references.maxVideoBytes) throw new Error("参考视频文件超过当前模型大小限制");
@@ -53,7 +56,7 @@ export function normalizeVideoSize(value: string) {
     if (!Number.isFinite(widthRatio) || !Number.isFinite(heightRatio) || widthRatio <= 0 || heightRatio <= 0) return "1280x720";
     const aspect = widthRatio / heightRatio;
     const width = aspect >= 1 ? 1280 : Math.max(256, Math.round((720 * aspect) / 2) * 2);
-    const height = aspect >= 1 ? Math.max(256, Math.round((1280 / aspect) / 2) * 2) : 720;
+    const height = aspect >= 1 ? Math.max(256, Math.round(1280 / aspect / 2) * 2) : 720;
     return `${width}x${height}`;
 }
 

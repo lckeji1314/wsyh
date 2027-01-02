@@ -29,6 +29,7 @@ export function ArtworkGalleryShell({
     exportDisabled = false,
     selectedCount = 0,
     preparedDownload,
+    toolbarExtra,
     beforeContent,
     children,
 }: {
@@ -50,13 +51,14 @@ export function ArtworkGalleryShell({
     exportDisabled?: boolean;
     selectedCount?: number;
     preparedDownload?: { url: string; fileName: string };
+    toolbarExtra?: ReactNode;
     beforeContent?: ReactNode;
     children: ReactNode;
 }) {
     return (
         <section className={cn("artwork-gallery", className)} aria-label="作品">
             <header className="artwork-gallery-header">
-                <div className="artwork-gallery-heading">
+                <div className="artwork-gallery-lead">
                     <div className="artwork-gallery-title">
                         <h2>作品</h2>
                         <span>
@@ -64,27 +66,6 @@ export function ArtworkGalleryShell({
                             {generatingCount ? ` · ${generatingCount} ${unit}生成中` : ""}
                         </span>
                     </div>
-                    <div className="artwork-gallery-actions">
-                        {preparedDownload ? (
-                            <Button size="small" href={preparedDownload.url} download={preparedDownload.fileName}>
-                                下载已打包文件
-                            </Button>
-                        ) : null}
-                        {onExport ? (
-                            <Button
-                                size="small"
-                                icon={<Download size={14} />}
-                                loading={exportBusy}
-                                disabled={exportDisabled || (!exportCount && !exportCountUnknown)}
-                                onClick={onExport}
-                                aria-label={exportCountUnknown ? "导出全部" : `导出作品，共 ${exportCount} ${unit}`}
-                            >
-                                {exportCountUnknown ? "导出全部" : selectedCount ? `导出已选 ${exportCount}` : exportCount > 1 ? `导出全部 ${exportCount}` : "导出"}
-                            </Button>
-                        ) : null}
-                    </div>
-                </div>
-                <div className="artwork-gallery-toolbar">
                     <SegmentedControl<ArtworkGalleryFilter>
                         size="sm"
                         ariaLabel="按状态筛选作品"
@@ -97,25 +78,43 @@ export function ArtworkGalleryShell({
                             { value: "failed", label: failedBatches ? `失败 ${failedBatches}` : "失败" },
                         ]}
                     />
-                    <div className="artwork-gallery-search-tools">
-                        {search ? (
-                            <Input
-                                className="artwork-gallery-search"
-                                size="small"
-                                allowClear
-                                prefix={<Search size={14} />}
-                                placeholder={search.placeholder || "搜索提示词或场景"}
-                                aria-label="搜索作品"
-                                value={search.value}
-                                onChange={(event) => search.onChange(event.target.value)}
-                            />
-                        ) : null}
-                        {onRefresh ? (
-                            <Tooltip title="刷新">
-                                <Button size="small" type="text" className="artwork-gallery-refresh" icon={<RefreshCw size={14} />} aria-label="刷新作品列表" onClick={onRefresh} />
-                            </Tooltip>
-                        ) : null}
-                    </div>
+                    {toolbarExtra ? <div className="artwork-gallery-extra">{toolbarExtra}</div> : null}
+                </div>
+                <div className="artwork-gallery-search-tools">
+                    {preparedDownload ? (
+                        <Button size="small" href={preparedDownload.url} download={preparedDownload.fileName}>
+                            下载已打包文件
+                        </Button>
+                    ) : null}
+                    {onExport ? (
+                        <Button
+                            size="small"
+                            icon={<Download size={14} />}
+                            loading={exportBusy}
+                            disabled={exportDisabled || (!exportCount && !exportCountUnknown)}
+                            onClick={onExport}
+                            aria-label={exportCountUnknown ? "导出全部" : `导出作品，共 ${exportCount} ${unit}`}
+                        >
+                            {exportCountUnknown ? "导出全部" : selectedCount ? `导出已选 ${exportCount}` : exportCount > 1 ? `导出全部 ${exportCount}` : "导出"}
+                        </Button>
+                    ) : null}
+                    {search ? (
+                        <Input
+                            className="artwork-gallery-search"
+                            size="small"
+                            allowClear
+                            prefix={<Search size={14} />}
+                            placeholder={search.placeholder || "搜索提示词或场景"}
+                            aria-label="搜索作品"
+                            value={search.value}
+                            onChange={(event) => search.onChange(event.target.value)}
+                        />
+                    ) : null}
+                    {onRefresh ? (
+                        <Tooltip title="刷新">
+                            <Button size="small" type="text" className="artwork-gallery-refresh" icon={<RefreshCw size={14} />} aria-label="刷新作品列表" onClick={onRefresh} />
+                        </Tooltip>
+                    ) : null}
                 </div>
             </header>
             {beforeContent}

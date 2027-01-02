@@ -19,7 +19,7 @@ func cloudAgentHandleModelList(repo *repository.Repository, userID string, state
 	if service == nil {
 		return nil, BadAuthRequest("模型目录服务不可用")
 	}
-	intent, err := service.cloudAgentModelIntent(userID, state.Request.CanvasID, call.Function.Arguments)
+	intent, err := service.cloudAgentModelIntent(userID, state.Request.CanvasID, call.Function.Arguments, state.Request.TargetScope)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +114,12 @@ func cloudAgentHandleCanvasGetState(repo *repository.Repository, userID string, 
 	if includeRelated && args.Depth != nil {
 		return nil, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：includeRelated 与 depth 不能同时使用")}
 	}
+	if err := validateAgentTargetRead(state, args.NodeIDs); err != nil {
+		return nil, err
+	}
+	if err := validateAgentTargetRead(state, args.FocusNodeIDs); err != nil {
+		return nil, err
+	}
 	canvas, err := repo.CanvasProjectForUser(userID, state.Request.CanvasID)
 	if err != nil {
 		return nil, err
@@ -122,13 +128,32 @@ func cloudAgentHandleCanvasGetState(repo *repository.Repository, userID string, 
 	if err != nil {
 		return nil, err
 	}
-	if len(args.FocusNodeIDs) > 0 {
-		if includeRelated {
-			return cloudAgentCanvasStateWithRelated(repo, userID, state.Request.CanvasID, doc, args.Offset, args.FocusNodeIDs, args.StoryboardOffset, args.ConnectionOffset)
-		}
-		return cloudAgentCanvasStateWithFocus(repo, userID, state.Request.CanvasID, doc, args.Offset, args.FocusNodeIDs, depth, args.StoryboardOffset, args.ConnectionOffset)
+	if err := checkAgentTarget(state.Request.TargetScope, canvas, doc); err != nil {
+		return nil, err
 	}
-	return cloudAgentCanvasState(repo, userID, state.Request.CanvasID, doc, args.Offset, args.NodeIDs, args.StoryboardOffset, args.ConnectionOffset)
+	visible := scopedAgentCanvasDocument(state, doc)
+	var view any
+	switch {
+	case includeRelated:
+		view, err = cloudAgentCanvasStateWithRelated(repo, userID, state.Request.CanvasID, visible, args.Offset, args.FocusNodeIDs, args.StoryboardOffset, args.ConnectionOffset)
+	case len(args.FocusNodeIDs) > 0:
+		view, err = cloudAgentCanvasStateWithFocus(repo, userID, state.Request.CanvasID, visible, args.Offset, args.FocusNodeIDs, depth, args.StoryboardOffset, args.ConnectionOffset)
+	default:
+		view, err = cloudAgentCanvasState(repo, userID, state.Request.CanvasID, visible, args.Offset, args.NodeIDs, args.StoryboardOffset, args.ConnectionOffset)
+	}
+	if result, ok := view.(map[string]any); err == nil && ok {
+		if current, valid := result["canvasRevision"].(int64); !valid || current != canvas.Revision {
+			return nil, agentTargetChanged()
+		}
+		if state.Request.TargetScope == nil {
+			return view, nil
+		}
+		// Project only the visible objects. Existing tools still validate
+		// their snapshot hashes against the authoritative full document.
+		result["snapshotHash"] = cloudAgentCanvasHash(doc)
+		result["mediaSnapshotHash"] = cloudAgentMediaContentHash(doc)
+	}
+	return view, err
 }
 
 func cloudAgentHandleCanvasReadText(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
@@ -149,12 +174,18 @@ func cloudAgentHandleCanvasReadText(repo *repository.Repository, userID string, 
 	if args.MaxChars < 1 || args.MaxChars > 16000 {
 		return nil, &cloudAgentArgumentError{BadAuthRequest("maxChars 必须在1到16000之间")}
 	}
+	if err := validateAgentTargetRead(state, []string{args.NodeID}); err != nil {
+		return nil, err
+	}
 	canvas, err := repo.CanvasProjectForUser(userID, state.Request.CanvasID)
 	if err != nil {
 		return nil, err
 	}
 	doc, err := creationDocument(canvas.PayloadJSON)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkAgentTarget(state.Request.TargetScope, canvas, doc); err != nil {
 		return nil, err
 	}
 	nodes, err := creationObjects(doc["nodes"])
@@ -242,6 +273,12 @@ func cloudAgentHandleCanvasReadStoryboard(repo *repository.Repository, userID st
 	if err != nil {
 		return nil, err
 	}
+	if err := validateAgentTargetRead(state, []string{args.NodeID}); err != nil {
+		return nil, err
+	}
+	if err := checkAgentTarget(state.Request.TargetScope, canvas, doc); err != nil {
+		return nil, err
+	}
 	if _, _, _, err := storyboardNodeFromDocument(doc, args.NodeID); err != nil {
 		return nil, err
 	}
@@ -268,6 +305,12 @@ func cloudAgentHandleCanvasReadBatchTable(repo *repository.Repository, userID st
 	if err != nil {
 		return nil, err
 	}
+	if err := validateAgentTargetRead(state, []string{args.NodeID}); err != nil {
+		return nil, err
+	}
+	if err := checkAgentTarget(state.Request.TargetScope, canvas, doc); err != nil {
+		return nil, err
+	}
 	if _, _, _, _, err := batchTableNodeFromDocument(doc, args.NodeID); err != nil {
 		return nil, err
 	}
@@ -286,12 +329,18 @@ func cloudAgentHandleImageTextDetect(repo *repository.Repository, userID string,
 	if err := validateCloudAgentID(args.NodeID, "图片节点ID", 80); err != nil {
 		return nil, err
 	}
+	if err := validateAgentTargetRead(state, []string{args.NodeID}); err != nil {
+		return nil, err
+	}
 	canvas, err := repo.CanvasProjectForUser(userID, state.Request.CanvasID)
 	if err != nil {
 		return nil, err
 	}
 	doc, err := creationDocument(canvas.PayloadJSON)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkAgentTarget(state.Request.TargetScope, canvas, doc); err != nil {
 		return nil, err
 	}
 	nodes, err := creationObjects(doc["nodes"])

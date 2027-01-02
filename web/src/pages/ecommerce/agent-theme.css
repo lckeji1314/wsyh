@@ -1,8 +1,7 @@
 /* ==========================================================================
    电商 Agent 视觉层（与首页即梦式设计同源，最后加载）
-   - 令牌：中性面板 + 1px 细描边，白天 / 夜间各一套；不使用渐变。
-   - 按钮：单行按钮一律胶囊（999px），纯图标按钮为圆形；选中项与主操作用浅色胶囊（白天白底 + 发丝描边、夜间浅灰底）+ logo 色文字，
-     与首页“生成 / 画布”切换和发送圆一致，不用黑底蓝字。
+   - 令牌：中性面板 + 1px 细描边，白天 / 夜间各一套。
+   - 常规按钮圆角 8px，紧凑按钮 6px，图标发送键保留圆形。主操作跟随工作区主题。
    - 小号数字（队列角标、参考数、已选数、图层数）：强调色底 + 主题对应的反差字色，11px / 700 / 等宽数字。
    - 本文件是这些组件外观的唯一来源；workspace.css / studio.css 里被替代的旧规则已删除。
    ========================================================================== */
@@ -19,10 +18,10 @@
     .commerce-reference-preview-popover,
     .commerce-tool-tip
 ) {
-    --cm-accent: #2a6df4;
-    --cm-accent-ink: #ffffff;
-    --cm-accent-soft: color-mix(in srgb, var(--cm-accent) 12%, transparent);
-    --cm-logo: var(--ecommerce-brand-accent, #157cf5);
+    --cm-accent: var(--button-primary-bg, #18181b);
+    --cm-accent-ink: var(--button-primary-fg, #ffffff);
+    --cm-accent-soft: color-mix(in srgb, var(--user-ink) 8%, transparent);
+    --cm-logo: var(--user-ink);
     --cm-line: color-mix(in srgb, var(--user-ink) 9%, transparent);
     --cm-line-strong: color-mix(in srgb, var(--user-ink) 16%, transparent);
     --cm-card: color-mix(in srgb, var(--user-ink) 3.5%, var(--user-surface));
@@ -30,11 +29,11 @@
     --cm-chip: var(--user-surface);
     --cm-track: color-mix(in srgb, var(--user-ink) 6%, transparent);
     --cm-track-strong: color-mix(in srgb, var(--user-ink) 10%, transparent);
-    /* 选中项与主操作：与首页“生成 / 画布”切换、发送圆一致的浅色胶囊——白天白底 + 发丝描边，夜间浅灰底；文字和图标用 logo 色。 */
-    --cm-pill-bg: var(--ecommerce-control-bg, #ffffff);
-    --cm-pill-fg: var(--cm-logo);
-    --cm-pill-hover: #f5f6f8;
-    --cm-pill-shadow: 0 0 0 1px rgba(24, 24, 27, 0.12), 0 6px 16px -8px rgba(15, 23, 42, 0.3);
+    /* 选中项与主操作：遵循 Editorial Cinema Studio 高反差主按钮规范（亮色深墨底白字，暗色亮白底深墨字）。 */
+    --cm-pill-bg: var(--button-primary-bg, #18181b);
+    --cm-pill-fg: var(--button-primary-fg, #ffffff);
+    --cm-pill-hover: var(--button-primary-hover-bg, #27272a);
+    --cm-pill-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
     --cm-thumb-shadow: var(--ecommerce-control-shadow, 0 1px 2px rgba(15, 23, 42, 0.1), 0 4px 12px -6px rgba(15, 23, 42, 0.28));
     --cm-glass: color-mix(in srgb, var(--user-surface) 94%, transparent);
     --cm-panel-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 22px 50px -30px rgba(15, 23, 42, 0.3);
@@ -56,13 +55,14 @@ html.dark
         .commerce-reference-preview-popover,
         .commerce-tool-tip
     ) {
-    --cm-accent: #5aa5ff;
-    --cm-accent-ink: #0b1220;
-    --cm-accent-soft: color-mix(in srgb, var(--cm-accent) 16%, transparent);
-    --cm-pill-bg: var(--ecommerce-control-bg, #f3f4f6);
-    --cm-pill-hover: #e6e8ec;
-    --cm-pill-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.45);
-    --cm-thumb-shadow: none;
+    --cm-accent: var(--button-primary-bg, #f4f4f5);
+    --cm-accent-ink: var(--button-primary-fg, #111317);
+    --cm-accent-soft: color-mix(in srgb, var(--user-ink) 14%, transparent);
+    --cm-pill-bg: var(--button-primary-bg, #f4f4f5);
+    --cm-pill-fg: var(--button-primary-fg, #111317);
+    --cm-pill-hover: var(--button-primary-hover-bg, #ffffff);
+    --cm-pill-shadow: 0 2px 8px rgba(0, 0, 0, 0.38);
+    --cm-thumb-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 8px -2px rgba(0, 0, 0, 0.45);
     --cm-card: color-mix(in srgb, #fff 4%, var(--user-surface));
     --cm-card-hover: color-mix(in srgb, #fff 7.5%, var(--user-surface));
     --cm-chip: rgba(255, 255, 255, 0.035);
@@ -84,7 +84,7 @@ html.dark
     min-width: 18px;
     height: 18px;
     padding: 0 5px;
-    border-radius: 999px;
+    border-radius: 6px;
     background: var(--cm-accent);
     color: var(--cm-accent-ink);
     font-size: 11px;
@@ -170,7 +170,7 @@ html.dark
     height: 34px;
     padding: 0;
     border: 1px solid var(--cm-line);
-    border-radius: 50%;
+    border-radius: var(--r-md);
     background: var(--cm-chip);
     color: var(--user-ink-muted);
     cursor: pointer;
@@ -204,14 +204,14 @@ html.dark
     padding: 18px 16px 20px;
 }
 
-/* 收起后的唤出按钮：胶囊。 */
+/* 收起后的唤出按钮 */
 .commerce-workspace-dock {
     width: auto;
     height: 40px;
     gap: 6px;
     padding: 0 12px 0 6px;
     border: 1px solid var(--cm-line);
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-glass);
     color: var(--user-ink);
     box-shadow: var(--cm-float-shadow);
@@ -232,7 +232,7 @@ html.dark
 /* ---------- 对话流 ---------- */
 .commerce-request-message > small {
     padding: 3px 10px;
-    border-radius: 999px;
+    border-radius: 6px;
     background: var(--cm-track);
     color: var(--user-ink-muted);
     font-size: 10.5px;
@@ -298,7 +298,7 @@ html.dark
     min-height: 48px;
     padding: 8px 14px 8px 8px;
     border: 1px solid var(--cm-line);
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-card);
     color: var(--user-ink-muted);
     font-size: 12px;
@@ -321,7 +321,7 @@ html.dark
 .commerce-assistant-error .ant-btn,
 .flylep-stage-scroll > .ant-btn,
 .commerce-generated-card .ant-btn {
-    border-radius: 999px;
+    border-radius: var(--r-md);
 }
 .flylep-stage-scroll > .ant-btn {
     height: 40px;
@@ -405,7 +405,7 @@ html.dark
     min-height: 40px;
     padding: 0 18px;
     border: 1px solid var(--cm-line);
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-chip);
     color: var(--user-ink);
     font-weight: 500;
@@ -458,7 +458,7 @@ html.dark
     height: 30px;
     padding: 0 12px;
     border: 1px solid var(--cm-line);
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-chip);
     color: var(--user-ink);
     font-size: 12px;
@@ -526,7 +526,7 @@ html.dark
 }
 .commerce-direction-tags small {
     padding: 2px 8px;
-    border-radius: 999px;
+    border-radius: 6px;
     background: var(--cm-track);
     color: var(--user-ink-muted);
 }
@@ -537,7 +537,7 @@ html.dark
     width: 28px;
     height: 28px;
     border: 1px solid var(--cm-line);
-    border-radius: 50%;
+    border-radius: 6px;
     background: var(--user-surface);
     color: var(--user-ink-muted);
     opacity: 0.85;
@@ -562,7 +562,7 @@ html.dark
     min-height: 34px;
     padding: 0 14px;
     border: 1px solid var(--cm-line);
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-chip);
     color: var(--user-ink);
     cursor: pointer;
@@ -675,7 +675,7 @@ html.dark
     height: 20px;
     padding: 0;
     border: 1px solid var(--cm-line);
-    border-radius: 50%;
+    border-radius: 6px;
     background: var(--user-surface);
     color: var(--user-ink);
     box-shadow: var(--cm-float-shadow);
@@ -690,7 +690,7 @@ html.dark
     color: var(--user-ink);
 }
 
-/* 参数胶囊：与首页技能条同款（32px、细描边、中性底）。左右内边距 10px：面板最窄（340px）时第三行三个胶囊仍能排进一行，不额外占高度。 */
+/* 参数按钮左右各留 10px，让 340px 宽的面板仍可并排放下三个按钮。 */
 .flylep-composer-toolbar {
     display: flex;
     flex: none;
@@ -713,7 +713,7 @@ html.dark
     padding: 0 10px;
     overflow: visible;
     border: 1px solid var(--cm-line);
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-chip);
     color: var(--user-ink);
     cursor: pointer;
@@ -800,7 +800,7 @@ html.dark
     min-height: 32px;
     padding: 0 12px 0 10px;
     border: 1px solid var(--cm-line);
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-chip);
     color: var(--user-ink-muted);
     cursor: pointer;
@@ -884,7 +884,7 @@ html.dark
     border: 0;
     border-radius: 50%;
     background: var(--cm-pill-bg);
-    color: var(--cm-logo);
+    color: var(--cm-pill-fg);
     box-shadow: var(--cm-pill-shadow);
     cursor: pointer;
     letter-spacing: 0;
@@ -968,7 +968,7 @@ html.dark
     height: 28px;
     padding: 0;
     border: 0;
-    border-radius: 50%;
+    border-radius: 6px;
     background: var(--cm-track);
     color: var(--user-ink-muted);
     cursor: pointer;
@@ -990,7 +990,7 @@ html.dark
     min-height: 40px;
     padding: 0 14px;
     border: 1px solid transparent;
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: transparent;
     color: var(--user-ink);
     font-size: 12.5px;
@@ -1018,21 +1018,21 @@ html.dark
 }
 .flylep-type-menu button span {
     padding: 2px 8px;
-    border-radius: 999px;
+    border-radius: 6px;
     background: var(--cm-track);
 }
 .flylep-config-channel strong {
     min-width: 0;
     padding: 7px 14px;
     border: 1px solid var(--cm-line);
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-track);
     color: var(--user-ink);
 }
 .flylep-model-grid button,
 .flylep-ratio-grid button {
     border: 1px solid var(--cm-line);
-    border-radius: 14px;
+    border-radius: var(--r-md);
     background: var(--cm-card);
     box-shadow: none;
     transition:
@@ -1064,13 +1064,13 @@ html.dark
     grid-auto-flow: column;
     gap: 3px;
     padding: 3px;
-    border-radius: 999px;
+    border-radius: 10px;
     background: var(--cm-track);
 }
 .flylep-segment button {
     height: 32px;
     padding: 0 12px;
-    border-radius: 999px;
+    border-radius: 7px;
     color: var(--user-ink-muted);
     font-size: 12px;
     transition:
@@ -1081,10 +1081,12 @@ html.dark
     color: var(--user-ink);
 }
 .flylep-segment button.is-selected {
-    background: var(--cm-pill-bg);
-    color: var(--cm-pill-fg);
+    background: var(--user-surface-raised);
+    color: var(--user-ink);
     font-weight: 600;
-    box-shadow: var(--cm-thumb-shadow);
+    box-shadow:
+        var(--cm-thumb-shadow),
+        inset 0 0 0 1px var(--cm-line-strong);
 }
 .flylep-segment button:disabled {
     cursor: not-allowed;
@@ -1096,7 +1098,7 @@ html.dark
     border-radius: 20px;
 }
 .commerce-material-categories button {
-    border-radius: 999px;
+    border-radius: var(--r-md);
 }
 .commerce-material-categories button:hover,
 .commerce-material-categories button[aria-current="true"] {
@@ -1108,7 +1110,7 @@ html.dark
     min-height: 32px;
     padding: 0 12px;
     border: 1px solid var(--cm-line);
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-chip);
     color: var(--user-ink);
 }
@@ -1125,7 +1127,7 @@ html.dark
     gap: 2px;
     height: 22px;
     padding: 0 9px;
-    border-radius: 999px;
+    border-radius: 6px;
     background: var(--cm-accent);
     color: var(--cm-accent-ink);
     font-size: 11px;
@@ -1191,7 +1193,7 @@ html.dark
     background: var(--cm-track);
 }
 .commerce-market-grid > button {
-    border-radius: 14px;
+    border-radius: var(--r-md);
 }
 .commerce-market-grid > button:hover {
     background: var(--cm-track-strong);
@@ -1210,7 +1212,7 @@ html.dark
     min-height: 40px;
     padding: 0 14px;
     border-color: var(--cm-line);
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-card);
 }
 .commerce-language-options {
@@ -1218,7 +1220,7 @@ html.dark
     border-radius: 18px;
 }
 .commerce-language-options button {
-    border-radius: 999px;
+    border-radius: var(--r-md);
 }
 .commerce-language-options button:hover,
 .commerce-language-options button[aria-selected="true"] {
@@ -1228,7 +1230,7 @@ html.dark
     min-height: 38px;
     padding: 0 14px;
     border-color: var(--cm-line);
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-card);
 }
 .commerce-market-region input:focus {
@@ -1295,7 +1297,7 @@ html.dark
 }
 .commerce-selection-dimensions {
     padding: 4px 9px;
-    border-radius: 999px;
+    border-radius: 6px;
     background: var(--cm-pill-bg);
     color: var(--cm-pill-fg);
     box-shadow: var(--cm-pill-shadow);
@@ -1310,7 +1312,7 @@ html.dark
 }
 .commerce-selected-tools button,
 .commerce-multi-tools > button {
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: transparent;
     color: var(--user-ink);
 }
@@ -1339,7 +1341,7 @@ html.dark
     height: 26px;
     padding: 0 10px;
     border: 1px solid var(--cm-line);
-    border-radius: 999px;
+    border-radius: 6px;
     background: var(--cm-chip);
     color: var(--user-ink-muted);
 }
@@ -1380,11 +1382,11 @@ html.dark
 .commerce-confirm-footer .ant-btn {
     height: 38px;
     padding: 0 18px;
-    border-radius: 999px;
+    border-radius: var(--r-md);
     font-weight: 600;
 }
 
-/* ---------- 风格库弹窗：去掉流光与渐变，选中态用主题反色胶囊 ---------- */
+/* ---------- 风格库弹窗 ---------- */
 .commerce-style-picker-modal .ant-modal-container {
     border-color: var(--cm-line);
     background: var(--user-surface) !important;
@@ -1400,6 +1402,7 @@ html.dark
 }
 .commerce-style-picker-tabs button {
     border-color: var(--cm-line);
+    border-radius: var(--r-md);
     background: var(--cm-chip);
     color: var(--user-ink-muted);
 }
@@ -1417,6 +1420,7 @@ html.dark
 .commerce-style-picker-tabs button small {
     min-width: 18px;
     padding: 0 5px;
+    border-radius: 6px;
     background: var(--cm-track-strong);
     color: inherit;
     font-size: 11px;
@@ -1448,11 +1452,11 @@ html.dark
     color: var(--user-ink);
 }
 .commerce-style-card-palette small {
-    border-radius: 999px;
+    border-radius: 6px;
     background: var(--cm-track);
 }
 .commerce-style-card-edit {
-    border-radius: 50%;
+    border-radius: 6px;
 }
 .commerce-style-card.is-editing {
     border-color: var(--cm-accent);
@@ -1482,6 +1486,7 @@ html.dark
     background: var(--user-surface);
 }
 .commerce-style-picker-footer > span em {
+    border-radius: 6px;
     background: var(--cm-track);
     color: var(--user-ink-muted);
 }
@@ -1489,7 +1494,7 @@ html.dark
     height: 40px;
     padding: 0 18px;
     border-color: var(--cm-line);
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-chip);
 }
 .commerce-style-picker-later:hover {
@@ -1498,7 +1503,7 @@ html.dark
 .commerce-style-picker-confirm {
     height: 40px;
     padding: 0 20px;
-    border-radius: 999px;
+    border-radius: var(--r-md);
     background: var(--cm-pill-bg);
     color: var(--cm-pill-fg);
     box-shadow: var(--cm-pill-shadow);
@@ -1515,7 +1520,7 @@ html.dark
 
 /* ---------- 与全局图标按钮悬停规则的优先级 ----------
    styles/workspace-product.css 给“有 svg、没有 span 子元素”的按钮在悬停时强制中性底和正文色（!important），
-   还把过渡改成只有颜色。这里的主操作 / 选中态是浅色胶囊 + logo 色，悬停时需要同等优先级保持住，否则会变灰、文字变成正文色。 */
+   这里保留发送键和主操作的主题反差色和过渡。 */
 .ecommerce-page .flylep-composer .flylep-submit {
     transition:
         background 0.25s,
@@ -1524,8 +1529,8 @@ html.dark
         box-shadow 0.3s !important;
 }
 .ecommerce-page .flylep-composer .flylep-submit:not(:disabled):not([aria-busy="true"]):hover {
-    background: var(--cm-pill-bg) !important;
-    color: var(--cm-logo) !important;
+    background: var(--cm-pill-hover) !important;
+    color: var(--cm-pill-fg) !important;
 }
 .ecommerce-page .commerce-direction-message footer .commerce-direction-confirm:not(:disabled):hover,
 .ecommerce-page .commerce-direction-edit-actions button:last-child:not(:disabled):hover,
@@ -1538,7 +1543,7 @@ html.dark
 .ecommerce-page :is(button, a, label):focus-visible,
 .flylep-popover button:focus-visible,
 .commerce-market-layer button:focus-visible {
-    outline: 2px solid var(--cm-accent);
+    outline: 2px solid var(--control-focus-ring);
     outline-offset: 2px;
 }
 

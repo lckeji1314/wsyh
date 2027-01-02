@@ -1,6 +1,7 @@
 import { audioModelForConnection, audioReferenceCapacity, doubaoAudioInputError, isDoubaoAudioModel, maxModelInputCapacity, resolveCompatibleModel, type ModelInputSummary } from "@/lib/model-selection";
 import { getNodeAcceptedInputKinds, getNodeGenerationMode, getNodeInputKind, getNodeMaxInputCount } from "@/lib/canvas/node-registry";
 import { readNodeGenerationSpec, resolveGenerationSelection } from "@/lib/canvas/generation-contract";
+import { isEmptyVideoRemakeSlot } from "@/lib/canvas/canvas-resource-references";
 import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
 import { audioCapabilityForConfig } from "@/lib/audio-generation";
@@ -14,6 +15,7 @@ type CanvasConnectionPolicyOptions = {
 export function canvasConnectionError(config: AiConfig, nodes: CanvasNodeData[], connections: CanvasConnection[], candidate: ConnectionCandidate, options: CanvasConnectionPolicyOptions = {}) {
     const target = nodes.find((node) => node.id === candidate.toNodeId);
     if (!target) return "找不到连线目标节点";
+    if (target.metadata?.videoRemake && isEmptyVideoRemakeSlot(nodes.find((node) => node.id === candidate.fromNodeId))) return "请先为复刻参考图添加图片";
     if (target.type === CanvasNodeType.BatchTable && target.metadata?.locked) return "批量创作表已锁定";
     const acceptedInputKinds = getNodeAcceptedInputKinds(target.type);
     if (acceptedInputKinds.length) {
@@ -34,7 +36,9 @@ export function canvasConnectionError(config: AiConfig, nodes: CanvasNodeData[],
     }
     const mode = getNodeGenerationMode(target);
     if (!mode) return "";
-    const input = connectionInputSummary(target.id, nodes, connections, candidate);
+    // 拖线预览和批量连线校验先给自动空位让出名额，单图模型也能接入第一张参考图。
+    const inputs = target.metadata?.videoRemake ? connections.filter((edge) => edge.toNodeId !== target.id || !isEmptyVideoRemakeSlot(nodes.find((node) => node.id === edge.fromNodeId))) : connections;
+    const input = connectionInputSummary(target.id, nodes, inputs, candidate);
     const visualInputCount = input.imageCount + input.characterCount;
 
     if (mode === "model") return input.imageCount > 4 ? "3D 模型最多连接 4 张参考图片" : "";

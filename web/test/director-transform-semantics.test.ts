@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { Euler, Vector3 } from "three";
+import { Bone, Euler, Group, Scene, Vector3 } from "three";
+import { arrangePrevisDialogue, bindPrevisProps, createPrevisVisibility, duplicatePrevisGroup, evaluatePrevisBindings, removePrevisObjectWithBindings, resolvePrevisBoundDrag, unbindPrevisProps } from "../src/lib/canvas/previs/previs-object-bindings";
 
 import { advancePrevisPlayhead, applyPrevisTransformDelta, previsTransformDelta, resolvePrevisCameraAlignment, resolvePrevisKeyframeRecord, resolvePrevisObjectTransformEdit, snapPrevisTime } from "../src/lib/canvas/previs/previs-animation-semantics";
-import { createPrevisCamera, previsTransformPathLength, finitePrevisTransformKeyframes, interpolatePrevisTransform } from "../src/lib/canvas/previs/previs-scene";
+import { createPrevisObject, createPrevisScene, createPrevisActor, createPrevisCamera, previsTransformPathLength, finitePrevisTransformKeyframes, interpolatePrevisTransform } from "../src/lib/canvas/previs/previs-scene";
+import { continuePrevisScene, createDramaCoverage } from "../src/lib/canvas/previs/previs-shot-tools";
 import type { PrevisKeyframe, PrevisTransform } from "../src/types/previs";
 
 function transform(position: [number, number, number], rotation: [number, number, number] = [0, 0, 0], scale: [number, number, number] = [1, 1, 1]): PrevisTransform {
@@ -216,5 +218,232 @@ describe("raw playhead 与 snapped 目的时间的分工（#2 回归）", () => 
         const written = edit.keyframes.find((item) => Math.abs(item.time - snappedTime) < 0.001);
         expect(written?.transform.position[1]).toBeCloseTo(7, 6);
         expect(edit.keyframes.some((item) => Math.abs(item.time - rawTime) < 0.001)).toBe(false);
+    });
+});
+
+describe("组合道具、演员挂点与出入画时间", () => {
+    function fixture() {
+        const world = new Scene();
+        const actor = createPrevisActor("演员");
+        const prop = createPrevisObject("box", "手机", [3, 1, 0]);
+        const parent = new Group(),
+            child = new Group(),
+            hand = new Bone();
+        parent.userData.previsObjectId = actor.id;
+        child.userData.previsObjectId = prop.id;
+        hand.name = "DEF-handR";
+        hand.position.set(1, 1, 0);
+        parent.add(hand);
+        world.add(parent, child);
+        return { actor, prop, world, parent, child, hand, scene: { ...createPrevisScene(), objects: [actor, prop] } };
+    }
+
+    test("挂到真实手部关节，原位、旋转、重复求值和解除时不跳变", () => {
+        const { actor, prop, world, hand, child, scene } = fixture();
+        const attached = bindPrevisProps(scene, world, actor.id, [prop.id], 0, "rightHand");
+        expect(prop.binding).toBeUndefined();
+        evaluatePrevisBindings(world, attached.objects, 0);
+        expect(child.position.toArray()).toEqual([3, 1, 0]);
+        hand.rotation.y = Math.PI / 2;
+        for (const time of [1, 0, 2, 1]) {
+            evaluatePrevisBindings(world, attached.objects, time);
+            expect(child.position.x).toBeCloseTo(1);
+            expect(child.position.z).toBeCloseTo(-2);
+        }
+        const released = unbindPrevisProps(attached, world, [prop.id], 1).objects[1];
+        expect(released.binding).toBeUndefined();
+        expect(released.transform.position).toEqual(child.position.toArray());
+        expect(removePrevisObjectWithBindings(attached, actor.id, world, 1).objects).toEqual([released]);
+    });
+
+    test("移到挂点不改原始轨迹，显隐左闭右开，拖动写回原参考坐标", () => {
+        const { actor, prop, world, child, scene } = fixture();
+        prop.visibleRange = { start: 1, end: 2 };
+        const next = bindPrevisProps(scene, world, actor.id, [prop.id], 0, "rightHand", true);
+        for (const time of [2, 0, 1, 1.99]) {
+            evaluatePrevisBindings(world, next.objects, time);
+            expect(child.visible).toBe(time >= 1 && time < 2);
+            expect(child.position.toArray()).toEqual([1, 1, 0]);
+        }
+        const [from, to] = resolvePrevisBoundDrag(world, next.objects, next.objects[1], transform([1, 1, 0]), transform([1.5, 1, 0]));
+        expect(from.position).toEqual([3, 1, 0]);
+        expect(to.position).toEqual([3.5, 1, 0]);
+        evaluatePrevisBindings(world, next.objects, 2);
+        evaluatePrevisBindings(world, [actor, { ...prop, visibleRange: undefined }], 2);
+        expect(child.visible).toBe(true);
+    });
+
+    test("整组复制重新关联父对象并保留资产引用，禁止自绑定及层级循环", () => {
+        const { actor, prop, world, scene } = fixture();
+        prop.assetId = "shared-asset";
+        expect(() => bindPrevisProps(scene, world, prop.id, [prop.id], 0)).toThrow();
+        const group = bindPrevisProps(scene, world, actor.id, [prop.id], 0);
+        const clone = duplicatePrevisGroup(group, actor.id);
+        expect(clone.objects[3].binding?.parentId).toBe(clone.objects[2].id);
+        expect(clone.objects[2].id).not.toBe(actor.id);
+        expect(clone.objects[3].assetId).toBe("shared-asset");
+        expect(() => bindPrevisProps(group, world, prop.id, [actor.id], 0)).toThrow();
+    });
+
+    test("对话演员按实际间距排位，保留主角站位与手工走位帧", () => {
+        const { actor, scene } = fixture();
+        const other = createPrevisActor("对手", [3, 0, 0]);
+        other.keyframes = [keyframe("original", 0, other.transform)];
+        const result = arrangePrevisDialogue({ ...scene, objects: [actor, other] }, [actor.id, other.id], 1, 1.8);
+        expect(result.objects[0].transform.position).toEqual([0, 0, 0]);
+        expect(result.objects[1].keyframes[0]).toEqual(other.keyframes[0]);
+        const opponent = result.objects[1].keyframes[1].transform;
+        expect(opponent.position[2]).toBeCloseTo(1.8);
+        expect(Math.abs(opponent.rotation[1])).toBeCloseTo(Math.PI);
+    });
+
+    test("生效区间按父子交集及实际采样帧计算，不跨过左闭右开边界", () => {
+        const { actor, prop, world, scene } = fixture();
+        const linked = bindPrevisProps(scene, world, actor.id, [prop.id], 0);
+        const child = linked.objects[1];
+        actor.visibleRange = { start: 1, end: 3 };
+        child.visibleRange = { start: 2, end: 4 };
+        const query = createPrevisVisibility(linked.objects);
+        expect(query.interval(child)).toEqual({ start: 2, end: 3 });
+        for (const fps of [12, 24, 25, 30]) {
+            expect(query.frames(child, { duration: 5, fps })).toEqual({ start: 2 * fps, end: 3 * fps });
+            for (const t of [0, 2, 3, 2.5, 1.9]) expect(query.at(child, t)).toBe(t >= 2 && t < 3);
+            expect(query.frames(child, { duration: 2, fps })).toBeNull();
+        }
+        const shot = { duration: 2.2, fps: 24 };
+        expect(query.frames(child, shot)).toEqual({ start: 48, end: 53 });
+        expect(query.frames({ ...child, visibleRange: { start: 2.01, end: 2.02 } }, shot)).toBeNull();
+        expect(query.interval({ ...child, visibleRange: { start: 3, end: 4 } })).toBeNull();
+        expect(query.frames({ ...child, visible: false }, shot)).toBeNull();
+        const fraction = { ...child, visibleRange: { start: 50 / 24, end: 51 / 24 } };
+        expect(query.frames(fraction, shot)).toEqual({ start: 50, end: 51 });
+        const hiddenParent = createPrevisVisibility([child, { ...actor, visible: false }]);
+        expect(hiddenParent.at(child, 2.5)).toBe(false);
+        expect(hiddenParent.interval(child)).toBeNull();
+        expect(hiddenParent.frames(child, shot)).toBeNull();
+    });
+
+    test("父级缺失或循环绑定时，查询和视口都隐藏子对象", () => {
+        const { actor, prop, world, child, scene } = fixture();
+        const linked = bindPrevisProps(scene, world, actor.id, [prop.id], 0);
+        const object = linked.objects[1];
+        for (const objects of [[object], [object, { ...actor, binding: { ...object.binding!, parentId: object.id } }]]) {
+            const query = createPrevisVisibility(objects);
+            expect(query.at(object, 0)).toBe(false);
+            expect(query.frames(object, { duration: 5, fps: 24 })).toBeNull();
+            evaluatePrevisBindings(world, objects, 0);
+            expect(child.visible).toBe(false);
+        }
+    });
+
+    test("演员末帧隐藏只限制组合的实际显隐，重显后挂件保持自己的开关", () => {
+        for (const bone of [undefined, "rightHand"] as const) {
+            const { actor, prop, world, parent, child, scene } = fixture();
+            actor.visibleRange = { start: 0, end: 2 };
+            prop.visibleRange = { start: 2, end: 5 };
+            const linked = bindPrevisProps(scene, world, actor.id, [prop.id], 0, bone);
+            const shot = { ...linked.shots[0], duration: 5, fps: 24 as const };
+            const saved = structuredClone(linked);
+            evaluatePrevisBindings(world, linked.objects, 119 / 24);
+            expect([parent.visible, child.visible]).toEqual([false, false]);
+            const next = continuePrevisScene(linked, shot);
+            expect(linked).toEqual(saved);
+            expect(next.objects.map((item) => item.visible)).toEqual([false, true]);
+            expect(next.objects[1].binding).toEqual(linked.objects[1].binding);
+            world.remove(parent);
+            evaluatePrevisBindings(world, next.objects, 0);
+            expect(child.visible).toBe(false);
+            world.add(parent);
+            parent.visible = true;
+            evaluatePrevisBindings(world, [{ ...next.objects[0], visible: true }, next.objects[1]], 0);
+            expect(child.visible).toBe(true);
+            expect(
+                duplicatePrevisGroup(linked, actor.id)
+                    .objects.slice(2)
+                    .map((o) => o.visibleRange),
+            ).toEqual([actor.visibleRange, prop.visibleRange]);
+        }
+    });
+
+    test("接拍把人偶腾空量移到演员根节点时，根挂件与手挂件均保持末帧世界变换", () => {
+        const last = 119 / 24;
+        for (const bone of [undefined, "rightHand"] as const) {
+            const { actor, prop, world, parent, child, hand, scene } = fixture();
+            actor.visibleRange = { start: 2, end: 5 };
+            const end = transform([3, 1, -2], [0, Math.PI / 2, 0], [1.2, 2, 1.2]);
+            actor.keyframes = [keyframe("from", 0, actor.transform), { ...keyframe("to", last, end), lift: 1.5 }];
+            prop.visibleRange = { start: 2, end: 5 };
+            const linked = bindPrevisProps(scene, world, actor.id, [prop.id], 2, bone);
+            const original = structuredClone(linked);
+            const sample = (objects: typeof linked.objects, t: number, lift: number) => {
+                const body = objects[0];
+                const frame = interpolatePrevisTransform(body.transform, body.keyframes, t);
+                parent.position.set(...frame.position);
+                parent.rotation.set(...frame.rotation);
+                parent.scale.set(...frame.scale);
+                hand.position.set(1, 1 + lift, 0);
+                evaluatePrevisBindings(world, objects, t);
+                world.updateMatrixWorld(true);
+                expect(parent.visible && child.visible).toBe(true);
+                return child.matrixWorld.clone();
+            };
+            const before = sample(linked.objects, last, 1.5);
+            const next = continuePrevisScene(linked, { ...linked.shots[0], duration: 5, fps: 24 });
+            expect(linked).toEqual(original);
+            expect(next.objects[0].transform.position[1]).toBeCloseTo(4, 8);
+            const after = sample(next.objects, 0, 0);
+            before.elements.forEach((value, i) => expect(after.elements[i]).toBeCloseTo(value, 7));
+            const again = continuePrevisScene(next, next.shots[0]);
+            const repeated = sample(again.objects, 0, 0);
+            before.elements.forEach((value, i) => expect(repeated.elements[i]).toBeCloseTo(value, 7));
+        }
+    });
+
+    test("按播放头取景不选择已隐藏的演员，也不让暂时隐藏的墙挡住机位", () => {
+        const { actor, prop, scene } = fixture();
+        actor.visibleRange = { start: 2, end: 5 };
+        expect(() => createDramaCoverage({ ...scene, objects: [actor] }, "close", actor.id, "", 0)).toThrow("可见");
+        prop.transform = transform([0, 1, 0], [0, 0, 0], [25, 25, 25]);
+        prop.visibleRange = { start: 0, end: 2 };
+        expect(createDramaCoverage(scene, "close", actor.id, "", 2).shots.length).toBe(scene.shots.length + 1);
+    });
+
+    test("任意帧率和非整帧时长均以最后可采样帧为准，手动隐藏优先", () => {
+        for (const fps of [24, 25, 30] as const) {
+            for (const duration of [5, 1.01, 1 / fps]) {
+                const { actor, prop, scene } = fixture();
+                const last = (Math.ceil(duration * fps) - 1) / fps;
+                actor.visibleRange = { start: last, end: duration };
+                prop.visibleRange = { start: 0, end: last || duration };
+                const hidden = { ...prop, id: "manual", visible: false, visibleRange: actor.visibleRange };
+                const source = { ...scene, objects: [actor, prop, hidden] };
+                const next = continuePrevisScene(source, { ...source.shots[0], duration, fps });
+                expect(next.objects.map((o) => o.visible)).toEqual([true, last === 0, false]);
+                expect(next.objects.every((o) => o.visibleRange === undefined)).toBe(true);
+                expect(actor.visibleRange).toEqual({ start: last, end: duration });
+            }
+        }
+    });
+
+    test("末帧接拍冻结对象显隐，保留父子绑定而不改普通时间轨", () => {
+        const scene = createPrevisScene("接拍显隐");
+        const shot = { ...scene.shots[0], duration: 5, fps: 24 as const };
+        const parent = createPrevisActor("父演员");
+        const visibleAtEnd = createPrevisObject("box", "末帧可见", [1, 0.5, 0]);
+        visibleAtEnd.visibleRange = { start: 2, end: 5 };
+        const hiddenAtEnd = createPrevisObject("box", "末帧隐藏", [-1, 0.5, 0]);
+        hiddenAtEnd.visibleRange = { start: 0, end: 2 };
+        const child = createPrevisObject("box", "挂件", [0, 0.5, 0]);
+        child.binding = { parentId: parent.id, bone: undefined, reference: new Group().matrix.toArray() };
+        scene.objects = [parent, visibleAtEnd, hiddenAtEnd, child];
+        scene.shots = [shot];
+        scene.activeShotId = shot.id;
+        const continued = continuePrevisScene(scene, shot);
+        const end = (shot.duration * shot.fps - 1) / shot.fps;
+        expect(scene.objects.map((item) => item.visible)).toEqual([true, true, true, true]);
+        expect(continued.objects.map((item) => item.visible)).toEqual([true, true, false, true]);
+        expect(continued.objects.every((item) => item.visibleRange === undefined)).toBe(true);
+        expect(continued.objects[3].binding?.parentId).toBe(continued.objects[0].id);
+        expect(end).toBeCloseTo(119 / 24, 8);
     });
 });

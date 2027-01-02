@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, App, Button, Input, Progress, Select, Space, Switch, Tag, Typography, Upload } from "antd";
 import { Download, RefreshCw, Sparkles } from "lucide-react";
+import { Link } from "react-router";
 import { GitHubSkillSource } from "@/components/skills/github-skill-source";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { EcommerceLibraryPanel } from "./ecommerce-library-panel";
@@ -8,6 +9,35 @@ import { AdminDataTable } from "./components/admin-ui";
 import { AdminFieldTag } from "./ui/record";
 import { installEcommerceSkillFile, installEcommerceSkillGitHub, renameEcommerceSkill, listEcommerceManagedSkills, setEcommerceManagedSkillEnabled, type EcommerceManagedSkill } from "@/services/api/ecommerce-skills";
 import "./ecommerce-skills.css";
+
+function EcommerceSkillDetails({ skill }: { skill: EcommerceManagedSkill }) {
+    const manifest = skill.scriptManifest;
+    return (
+        <Space orientation="vertical" size={12} className="w-full min-w-0">
+            {manifest ? (
+                <section aria-label="脚本声明" className="flex min-w-0 flex-col gap-2">
+                    <Typography.Text strong>脚本声明 · 协议 v{manifest.protocol}</Typography.Text>
+                    <Typography.Text type="secondary">技能包中的脚本已停用。策划时仅使用技能文档。</Typography.Text>
+                    {manifest.scripts.map((script) => (
+                        <div className="min-w-0 break-all" key={script.path}>
+                            <Typography.Text strong>{script.title}</Typography.Text> <Typography.Text code>{script.path}</Typography.Text>
+                            <div>
+                                <Typography.Text type="secondary">
+                                    类型 {script.type} · {script.requires.length ? `依赖 ${script.requires.join("、")}` : "未声明外部依赖"}
+                                    {script.adapter && ` · 适配器 ${script.adapter}`}
+                                </Typography.Text>
+                            </div>
+                            {script.when && <div>运行条件 · {script.when}</div>}
+                            {script.readPackageFiles.length > 0 && <Typography.Text type="secondary">声明读取的资源 · {script.readPackageFiles.join("、")}</Typography.Text>}
+                        </div>
+                    ))}
+                </section>
+            ) : null}
+            {manifest && <Typography.Text strong>策划正文</Typography.Text>}
+            <Typography.Paragraph style={{ whiteSpace: "pre-wrap", margin: 0 }}>{skill.instructions}</Typography.Paragraph>
+        </Space>
+    );
+}
 
 export default function EcommerceSkillsPage() {
     const { message } = App.useApp();
@@ -47,7 +77,7 @@ export default function EcommerceSkillsPage() {
                     (!origin || skill.origin === origin) &&
                     (!group || skill.group === group) &&
                     (!status || skill.enabled === (status === "enabled")) &&
-                    [skill.name, skill.description, skill.group, skill.sourceUrl, skill.sourceSubdir, ...skill.terms].join(" ").toLowerCase().includes(search.trim().toLowerCase()),
+                    [skill.name, skill.description, skill.group, skill.sourceUrl, skill.sourceSubdir, ...(skill.terms ?? [])].join(" ").toLowerCase().includes(search.trim().toLowerCase()),
             ),
         [skills, group, status, search, origin],
     );
@@ -74,7 +104,7 @@ export default function EcommerceSkillsPage() {
             setInstallOpen(false);
             setUrl("");
             setSubdir("");
-            message.success("Skills 安装完成，已默认启用，Agent 将自动分析并按需调用");
+            message.success("技能已安装，电商 Agent 将按需选用已启用的策划方法。");
         } catch (cause) {
             setInstallError(cause instanceof Error ? cause.message : String(cause));
         } finally {
@@ -131,7 +161,7 @@ export default function EcommerceSkillsPage() {
                     内置精选 {skills.filter((skill) => skill.origin === "github-curated").length} · 用户安装 {skills.filter((skill) => skill.origin === "user-installed").length}
                 </Typography.Text>
             </Space>
-            <Alert type="info" showIcon message="安装后默认启用，Agent 从全部已启用 Skills 中分析匹配，每轮按需调用最多 8 项。GitHub 安装自动跟随来源分支更新；已提交任务保留当时的技能快照。" />
+            <Alert type="info" showIcon message="每轮最多选用 8 项已启用的方法。GitHub 来源每 6 小时检查更新，管理员通过后才切换版本。" />
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, width: "100%", minWidth: 0 }}>
                 <Input.Search allowClear placeholder="搜索技能、用途或来源" value={search} onChange={(event) => setSearch(event.target.value)} style={{ width: 300, minWidth: 0, maxWidth: "100%", flex: "0 1 300px" }} />
                 <Select
@@ -163,10 +193,10 @@ export default function EcommerceSkillsPage() {
                     size: "small",
                     loading,
                     dataSource: filtered,
-                    scroll: { x: 740 },
+                    scroll: { x: 860 },
                     rowClassName: (skill) => (skill.origin === "user-installed" ? "ecommerce-skill-installed" : ""),
                     pagination: { pageSize: 15, showSizeChanger: false },
-                    expandable: { expandedRowRender: (skill) => <Typography.Paragraph style={{ whiteSpace: "pre-wrap", margin: 0 }}>{skill.instructions}</Typography.Paragraph> },
+                    expandable: { rowExpandable: (skill) => Boolean(skill.currentVersionId), expandedRowRender: (skill) => <EcommerceSkillDetails skill={skill} /> },
                     columns: [
                         {
                             title: "技能与用途",
@@ -186,7 +216,8 @@ export default function EcommerceSkillsPage() {
                                     <br />
                                     <Space wrap size={4}>
                                         <AdminFieldTag>{skill.origin === "user-installed" ? "电商自装技能" : skill.group}</AdminFieldTag>
-                                        {skill.types.map((type) => (
+                                        {skill.scriptManifest && <AdminFieldTag>已声明 {skill.scriptManifest.scripts.length} 个脚本</AdminFieldTag>}
+                                        {skill.types?.map((type) => (
                                             <AdminFieldTag key={type}>{type}</AdminFieldTag>
                                         ))}
                                     </Space>
@@ -199,23 +230,25 @@ export default function EcommerceSkillsPage() {
                             width: 230,
                             render: (_, skill) => (
                                 <div>
-                                    {skill.autoUpdate ? (
+                                    {!skill.currentVersionId ? null : skill.autoUpdate ? (
                                         <>
                                             <Typography.Text>GitHub · 跟踪 {skill.sourceRef}</Typography.Text>
                                             <br />
                                             <GitHubSkillSource skill={skill} />
                                             <Typography.Text type="secondary">{skill.lastCheckedAt ? ` 最近检查：${skill.lastCheckedAt}` : ""}</Typography.Text>
-                                            {skill.syncError ? <Alert type="warning" title="更新失败，继续使用上次版本" description={skill.syncError} /> : null}
                                         </>
+                                    ) : skill.origin === "github-curated" ? (
+                                        <Typography.Text>内置方法 · 随版本更新</Typography.Text>
                                     ) : (
                                         <Typography.Text>本地文件 · 重新上传更新</Typography.Text>
                                     )}
-                                    <br />
-                                    <Typography.Text type="secondary">
-                                        {skill.license ? `${skill.license} · ` : ""}v{skill.version}
-                                    </Typography.Text>
-                                    <br />
-                                    <Typography.Text code>{skill.sourceCommit.slice(0, 12)}</Typography.Text>
+                                    {skill.currentVersionId && (
+                                        <Typography.Text className="block" type="secondary">
+                                            {skill.license ? `${skill.license} · ` : ""}v{skill.version}
+                                            {skill.sourceCommit && <Typography.Text code>{skill.sourceCommit.slice(0, 12)}</Typography.Text>}
+                                        </Typography.Text>
+                                    )}
+                                    {skill.syncError ? <Alert type="warning" title={skill.currentVersionId ? "检查更新失败，继续使用当前版本" : "暂无可用版本"} description={skill.syncError} /> : null}
                                 </div>
                             ),
                         },
@@ -229,9 +262,28 @@ export default function EcommerceSkillsPage() {
                                     checkedChildren="启用"
                                     unCheckedChildren="关闭"
                                     loading={saving === skill.id}
-                                    disabled={loading || Boolean(saving && saving !== skill.id)}
+                                    disabled={loading || !skill.currentVersionId || Boolean(saving && saving !== skill.id)}
+                                    aria-label={`启用${skill.name}`}
                                     onChange={(enabled) => void toggle(skill, enabled)}
                                 />
+                            ),
+                        },
+                        {
+                            title: "管理",
+                            key: "actions",
+                            width: 114,
+                            render: (_, skill) => (
+                                <div className="flex flex-col items-start gap-1">
+                                    {skill.currentVersionId ? (
+                                        <Link className="admin-table-primary-link" to={`/admin/skill-updates?catalog=ecommerce&skillId=${encodeURIComponent(skill.id)}`} aria-label={`${skill.name}的版本管理`}>
+                                            版本管理
+                                        </Link>
+                                    ) : (
+                                        <Link className="admin-table-primary-link" to="/admin/skill-updates?status=pending&source=ecommerce_curated">
+                                            查看待审核版本
+                                        </Link>
+                                    )}
+                                </div>
                             ),
                         },
                     ],
@@ -239,12 +291,7 @@ export default function EcommerceSkillsPage() {
             />
             <AppModal title="安装电商 Skills" open={installOpen} onCancel={() => !installing && setInstallOpen(false)} closable={!installing} maskClosable={!installing} footer={null}>
                 <Space orientation="vertical" size={16} style={{ width: "100%" }}>
-                    <Alert
-                        type="info"
-                        showIcon
-                        title="支持 Markdown 和 ZIP，技能包最大 1 GiB"
-                        description="SKILL.md 与引用的策划文本合计最多 64 个文件、8 MiB。素材附件可放入 ZIP。安装后默认对本站电商 Agent 启用。策划时优先读取全文，超出模型可用容量时选读相关章节。本地文件需重新上传更新。"
-                    />
+                    <Alert type="info" showIcon title="支持 Markdown 和 ZIP，技能包最大 1 GiB" description="SKILL.md 与引用的策划文本合计最多 64 个文件、8 MiB。超出模型容量时按章节选读。ZIP 内的脚本不会执行。本地文件需重新上传更新。" />
                     {installError ? <Alert type="error" showIcon title={installError} /> : null}
                     <Upload
                         accept=".zip,.md,.markdown"
@@ -262,9 +309,11 @@ export default function EcommerceSkillsPage() {
                     <Input id="ecommerce-skill-url" value={url} onChange={(event) => setUrl(event.target.value)} disabled={installing} placeholder="https://github.com/owner/repo" />
                     <label htmlFor="ecommerce-skill-subdir">技能子目录（合集仓库必填）</label>
                     <Input id="ecommerce-skill-subdir" value={subdir} onChange={(event) => setSubdir(event.target.value)} disabled={installing} placeholder="skills/product-photography" />
-                    <Typography.Text type="secondary">GitHub 来源每 6 小时检查更新，跟随安装地址的分支。请使用分支地址，固定提交或标签不会持续产生新版本。更新保留自定义名称和启用状态。</Typography.Text>
+                    <Typography.Text type="secondary">
+                        GitHub 来源每 6 小时检查一次更新，跟随安装地址的分支；发现新版本时先提醒管理员审核，审核通过后才切换在线版本。请使用分支地址，固定提交或标签不会持续产生新版本。更新保留自定义名称和启用状态。
+                    </Typography.Text>
                     <Button type="primary" loading={installing} disabled={!url.trim()} onClick={() => void install()}>
-                        从 GitHub 安装并自动更新
+                        从 GitHub 安装
                     </Button>
                 </Space>
             </AppModal>

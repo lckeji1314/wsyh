@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -188,6 +189,87 @@ func TestBridgePairingTokenLifecycleAndReuseRevocation(t *testing.T) {
 	dev, err := svc.GetBridgeDevice(userID, tok.DeviceID)
 	if err != nil || dev.Status != bridge.DeviceStatusRevoked {
 		t.Fatalf("expected device revoked after refresh reuse, got %#v %v", dev, err)
+	}
+}
+
+func TestBridgeAgentWriteRequiresLiveRunner(t *testing.T) {
+	s, userID := newBridgeTestService(t, true)
+	dev := pairTestBridgeDevice(t, s, userID)
+	session, err := s.OpenBridgeSession(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.CloseBridgeSession(session)
+	const runID = "bridge-agent-owner"
+	if err := s.repo.EnsureCloudAgent(&model.CloudAgentExecution{ID: runID, UserID: userID, Status: "running", Revision: 1, StateJSON: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.repo.ClaimCloudAgentRunner(userID, runID, "owner", time.Minute); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	stale := repository.WithCloudAgentRunner(t.Context(), runID, "former")
+	live := repository.WithCloudAgentRunner(t.Context(), runID, "owner")
+	state := cloudAgentRuntime{RuntimeRunID: runID, Request: CloudAgentRequest{PermissionMode: "auto", BridgeEnabled: true}}
+	approve := func(name string, args any) cloudAgentCall {
+		t.Helper()
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := cloudAgentCall{ID: name + "-call"}
+		call.Function.Name, call.Function.Arguments = name, string(raw)
+		state.Approval = &cloudAgentApproval{ID: name, Decision: "approve", Call: call, CallHash: cloudAgentApprovalCallHash(call)}
+		return call
+	}
+	for _, command := range []string{bridge.CmdShellExec, bridge.CmdShellPreset} {
+		if !blockedAgentShellJob(command, "", "agent:old-job") || !blockedAgentShellJob(command, runID, "") || blockedAgentShellJob(command, "", "manual") {
+			t.Fatalf("incorrect shell job ownership check: %s", command)
+		}
+		old := approve(agenttool.BridgeSubmitJob, BridgeJobCreateRequest{DeviceID: dev.ID, Command: command, Arguments: json.RawMessage(`{}`)})
+		state.runnerCtx = live
+		if _, err := cloudAgentPreviewBridgeSubmitJob(s.repo, userID, "", old); err == nil {
+			t.Fatalf("shell offered: %s", command)
+		}
+		if _, err := cloudAgentHandleBridgeSubmitJob(s.repo, userID, &state, old, s); err == nil {
+			t.Fatalf("shell restored: %s", command)
+		}
+	}
+	submit := approve(agenttool.BridgeSubmitJob, BridgeJobCreateRequest{DeviceID: dev.ID, Command: bridge.CmdProbeSystem, Arguments: json.RawMessage(`{}`)})
+	state.runnerCtx = stale
+	if _, err := cloudAgentHandleBridgeSubmitJob(s.repo, userID, &state, submit, s); !errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+		t.Fatalf("stale device dispatch: %v", err)
+	}
+	opID := "agent:" + runID + ":" + submit.ID
+	if _, err := s.repo.BridgeJobByOperation(userID, opID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("stale owner created a job: %v", err)
+	}
+	state.runnerCtx = live
+	for range 2 {
+		if _, err := cloudAgentHandleBridgeSubmitJob(s.repo, userID, &state, submit, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job, err := s.repo.BridgeJobByOperation(userID, opID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel := approve(agenttool.BridgeCancelJob, map[string]string{"jobId": job.ID})
+	state.runnerCtx = nil
+	if _, err := cloudAgentHandleBridgeCancelJob(s.repo.WithContext(stale), userID, &state, cancel, s); !errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+		t.Fatalf("stale gateway cancellation: %v", err)
+	}
+	if out, err := s.repo.PendingBridgeOutbox(dev.ID, 10); err != nil || len(out) != 1 || out[0].JobID != job.ID || out[0].MessageType != bridge.MsgJobOffer {
+		t.Fatalf("expected only one offer after replay and rejected cancellation: %+v %v", out, err)
+	}
+	state.runnerCtx = live
+	if _, err := cloudAgentHandleBridgeCancelJob(s.repo, userID, &state, cancel, s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CancelBridgeJob(userID, job.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.repo.PendingBridgeOutbox(dev.ID, 10); err != nil || len(out) != 2 || out[1].MessageType != bridge.MsgJobCancel {
+		t.Fatalf("expected exactly one cancellation: %+v %v", out, err)
 	}
 }
 

@@ -1,5 +1,6 @@
 import type { PrevisScene, PrevisShot } from "../../../types/previs";
 import { getActiveUserScope } from "../../user-scope";
+import { sha256Hex } from "../../sha256";
 
 // 只缓存本机预览，不创建画布节点或替换用户回写的构图。相同画面版本可跨挂载复用。
 const cardPreviews = new Map<string, { sceneId: string; image: Blob }>();
@@ -92,10 +93,18 @@ export type PrevisPreviewRequest = {
     previewRequestId?: string;
     duration?: number;
     fps?: number;
+    runId?: string;
+    callId?: string;
+    snapshotHash?: string;
+    candidateKey?: string;
+    output?: "clay_video" | "beauty_video" | "review";
+    subjectId?: string;
+    partnerId?: string;
 };
 
 /** 用后端 request id 去重；旧事件没有 request id 时退回到稳定的请求参数组合。 */
 export function previsPreviewRequestKey(request: PrevisPreviewRequest) {
+    if (request.runId && request.callId) return JSON.stringify([request.runId, request.callId, request.snapshotHash]);
     const requestId = request.previewRequestId?.trim();
     if (requestId) return `id:${requestId}`;
     return ["fallback", request.canvasId?.trim() || "", request.sceneId?.trim() || "", request.shotId?.trim() || "", Number.isFinite(request.duration) ? String(request.duration) : "", Number.isFinite(request.fps) ? String(request.fps) : ""].join(":");
@@ -110,4 +119,173 @@ export function isPrevisPreviewRequestForWorkbench(input: { request: PrevisPrevi
     const requestShotId = input.request.shotId?.trim();
     if (requestShotId && requestShotId !== input.activeShotId) return false;
     return true;
+}
+
+export type AgentPrevisEvidence = {
+    endFrame?: { time: number; camera: { position: number[]; target: number[]; focalLength: number }; actors: Array<{ id: string; position: number[]; rotation: number[]; visible: boolean }> };
+    sourceNodeId?: string;
+    imageNodeId?: string;
+    videoNodeId?: string;
+    imageResourceId?: string;
+    videoResourceId?: string;
+    risks?: Array<{ start: number; end: number; message: string }>;
+    suggestions?: Array<{ name: string; position: number[]; target: number[]; focalLength: number; reason: string; shotSize: string }>;
+    assetCount?: number;
+};
+
+export type AgentPrevisReceipt = AgentPrevisEvidence & {
+    phase: "claim" | "complete" | "failed";
+    claimId: string;
+    snapshotHash: string;
+};
+
+type AgentPrevisDispatch = {
+    runId: string;
+    callId: string;
+    result: Record<string, unknown>;
+    isCurrent: () => boolean;
+    send: (runId: string, input: { callId: string; action: "previs"; message: string; previs: AgentPrevisReceipt }) => Promise<{ accepted: boolean }>;
+};
+
+type PendingCapture = {
+    retryAt: number;
+    request: PrevisPreviewRequest;
+    current: () => boolean;
+    controller: AbortController;
+    executing: boolean;
+    send: (phase: AgentPrevisReceipt["phase"], message: string, evidence?: AgentPrevisEvidence) => Promise<void>;
+};
+
+const pendingCaptures = new Map<string, PendingCapture>();
+const authorizedCaptures = new WeakMap<AbortSignal, PendingCapture>();
+
+// Delivery is driven by the run's persisted pending observation. Keep only a
+// small in-page dispatch window so opening a matching workbench later works.
+export function dispatchAgentPrevis({ runId, callId, result, isCurrent, send }: AgentPrevisDispatch) {
+    if (!runId || !callId || result.status !== "requested" || result.execution !== "browser_previs_viewport" || !isCurrent()) return;
+    const { canvasId, sceneId, shotId, output, snapshotHash, candidateKey, duration, fps } = result;
+    if (typeof candidateKey !== "string" || !/^[a-f0-9]{32}$/.test(candidateKey)) return;
+    if (typeof canvasId !== "string" || !canvasId || typeof sceneId !== "string" || !sceneId || typeof shotId !== "string" || !shotId) return;
+    if (typeof snapshotHash !== "string" || !/^[a-f0-9]{64}$/.test(snapshotHash) || typeof duration !== "number" || typeof fps !== "number") return;
+    if (output !== "clay_video" && output !== "beauty_video" && output !== "review") return;
+    const scope = getActiveUserScope();
+    const request: PrevisPreviewRequest = Object.freeze({
+        runId,
+        callId,
+        canvasId,
+        sceneId,
+        shotId,
+        output,
+        snapshotHash,
+        candidateKey,
+        duration,
+        fps,
+        previewRequestId: callId,
+        subjectId: typeof result.subjectId === "string" ? result.subjectId : undefined,
+        partnerId: typeof result.partnerId === "string" ? result.partnerId : undefined,
+    });
+    const key = previsPreviewRequestKey(request);
+    if (pendingCaptures.has(key) || pendingCaptures.size >= 16) return;
+    const claimId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    const current = () => scope === getActiveUserScope() && isCurrent();
+    const entry: PendingCapture = {
+        retryAt: 0,
+        request,
+        current,
+        executing: false,
+        controller: new AbortController(),
+        async send(phase, message, evidence) {
+            if (!current()) throw new Error("账号或会话已切换，已停止世界引擎回写");
+            const ack = await send(runId, { callId, action: "previs", message, previs: { ...evidence, phase, claimId, snapshotHash } });
+            if (!ack.accepted || !current()) throw new Error("预演请求已失效，请重新核对");
+        },
+    };
+    pendingCaptures.set(key, entry);
+    const end = Date.now() + 10 * 60_000;
+    const tick = () => {
+        if (pendingCaptures.get(key) !== entry || !current() || Date.now() >= end) {
+            window.clearInterval(timer);
+            entry.controller.abort();
+            if (pendingCaptures.get(key) === entry) pendingCaptures.delete(key);
+            return;
+        }
+        if (!entry.executing && Date.now() >= entry.retryAt) window.dispatchEvent(new CustomEvent("previs:preview-requested", { detail: request }));
+    };
+    const timer = window.setInterval(tick, 2500);
+    tick();
+}
+
+// A claim covers a single browser tab. Recheck before capturing and before
+// publishing the candidates so a reclaimed request cannot be applied twice.
+export async function revalidateAgentPrevis(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const entry = authorizedCaptures.get(signal);
+    if (!entry?.current()) throw new Error("预演请求已失效");
+    await entry.send("claim", "正在核对镜头并准备视口");
+    signal.throwIfAborted();
+}
+
+export async function executeAgentPrevis(request: PrevisPreviewRequest, scene: PrevisScene, operation: (signal: AbortSignal) => Promise<AgentPrevisEvidence>) {
+    const key = previsPreviewRequestKey(request);
+    const entry = pendingCaptures.get(key);
+    if (!entry || entry.executing || entry.request !== request || !entry.current()) return;
+    const { signal } = entry.controller;
+    entry.executing = true;
+    authorizedCaptures.set(signal, entry);
+    let claimed = false;
+    let waitForClaim = false;
+    let timer: number | undefined;
+    try {
+        await revalidateAgentPrevis(signal);
+        claimed = true;
+        const shot = scene.shots.find((item) => item.id === request.shotId);
+        if (scene.id !== request.sceneId || !shot || request.duration !== shot.duration || request.fps !== shot.fps) throw new Error("镜头时长或帧率与预演请求不同，请重新读取场景");
+        // Match Go's map serialization, including escaping HTML characters.
+        const json = JSON.stringify(scene, (_, value) =>
+            value && typeof value === "object" && !Array.isArray(value)
+                ? Object.fromEntries(
+                      Object.keys(value)
+                          .sort()
+                          .map((k) => [k, value[k]]),
+                  )
+                : value,
+        ).replace(/[<>&\u2028\u2029]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+        if ((await sha256Hex(json)) !== request.snapshotHash) throw new Error("镜头存在本地修改，先完成同步再重新预演");
+        timer = window.setInterval(() => {
+            void revalidateAgentPrevis(signal).catch(() => entry.controller.abort());
+        }, 20_000);
+        const evidence = await operation(signal);
+        // Upload and canvas synchronization are separate operations. Retry
+        // only the evidence, never capture or write another pair of nodes.
+        for (let attempt = 0; ; attempt++) {
+            signal.throwIfAborted();
+            try {
+                await entry.send("complete", "世界引擎请求已处理，等待核对", evidence);
+                break;
+            } catch (error) {
+                if (attempt >= 10 || !entry.current() || (error as { reason?: string })?.reason !== "previs_sync_pending") throw error;
+                await new Promise((resolve) => window.setTimeout(resolve, 3000));
+            }
+        }
+    } catch (error) {
+        if (!claimed && entry.current() && (error as { reason?: string })?.reason === "previs_claim_held") {
+            // The owning tab may disconnect before acknowledging its work.
+            // Wait out the lease, then check the server before doing anything.
+            entry.retryAt = Date.now() + 71_000;
+            waitForClaim = true;
+            return;
+        }
+        if (claimed && entry.current()) {
+            await entry.send("failed", "本次预演未获可靠回执，请核对镜头与云端同步状态").catch(() => undefined);
+        }
+        throw error;
+    } finally {
+        if (timer !== undefined) window.clearInterval(timer);
+        authorizedCaptures.delete(signal);
+        if (waitForClaim) entry.executing = false;
+        else {
+            if (pendingCaptures.get(key) === entry) pendingCaptures.delete(key);
+            entry.controller.abort();
+        }
+    }
 }

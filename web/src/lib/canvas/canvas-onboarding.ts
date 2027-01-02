@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { assertCurrentUserSession, captureUserSession } from "@/lib/user-scope";
 import { ApiError } from "@/services/api/request";
@@ -27,7 +28,7 @@ const PROGRESS_KEY = "canvas-onboarding-v2";
 const openingBySession = new Map<string, Promise<CanvasProject>>();
 
 function requireScope(scope: string) {
-    if (!scope.trim() || scope === "guest" || scope.startsWith("guest:team:")) throw new Error("请先登录后打开新手引导");
+    if (!scope.trim() || scope === "guest" || scope.startsWith("guest:team:")) throw new Error(translate("create.entryErrors.tutorialLogin"));
     return scope;
 }
 
@@ -64,7 +65,7 @@ export async function loadCanvasOnboardingProgress(scope: string, canvasId: stri
 export async function saveCanvasOnboardingProgress(scope: string, progress: CanvasOnboardingProgress) {
     requireScope(scope);
     const session = captureUserSession();
-    if (session.scope !== scope) throw new DOMException("账号已切换", "AbortError");
+    if (session.scope !== scope) throw new DOMException(translate("create.flow.accountChanged"), "AbortError");
     await localForageStorageForScope(scope).setItem(PROGRESS_KEY, JSON.stringify(progress));
     assertCurrentUserSession(session);
 }
@@ -88,9 +89,9 @@ export function canvasOnboardingStepDone(step: CanvasOnboardingStepId, nodes: Ca
 /** Called only after the entry confirmation; never reseeds an existing document. */
 export function ensureCanvasOnboardingProject(): Promise<CanvasProject> {
     const user = useUserStore.getState();
-    if (!user.hydrated || !user.user?.id || user.user.status !== "active") return Promise.reject(new Error("请先登录后打开新手引导"));
+    if (!user.hydrated || !user.user?.id || user.user.status !== "active") return Promise.reject(new Error(translate("create.entryErrors.tutorialLogin")));
     const session = captureUserSession();
-    if (session.userId !== user.user.id) return Promise.reject(new DOMException("账号正在切换，请稍后重试", "AbortError"));
+    if (session.userId !== user.user.id) return Promise.reject(new DOMException(translate("create.entryErrors.accountSwitching"), "AbortError"));
     const key = `${session.scope}:${session.version}`;
     const pending = openingBySession.get(key);
     if (pending) return pending;
@@ -99,7 +100,7 @@ export function ensureCanvasOnboardingProject(): Promise<CanvasProject> {
         assertCurrentUserSession(session);
         try {
             const { project } = await getRemoteCanvasProject(id);
-            if (project.purpose !== "tutorial") throw new Error("教学画布标识不匹配，已保留现有内容");
+            if (project.purpose !== "tutorial") throw new Error(translate("create.entryErrors.tutorialMismatch"));
         } catch (error) {
             assertCurrentUserSession(session);
             if (!(error instanceof ApiError) || error.status !== 404) throw error;
@@ -114,7 +115,7 @@ export function ensureCanvasOnboardingProject(): Promise<CanvasProject> {
                 // Another device may have created the same ID. Read it, never overwrite its work.
                 if (!(createError instanceof ApiError) || createError.status !== 409) throw createError;
                 const { project } = await getRemoteCanvasProject(id);
-                if (project.purpose !== "tutorial") throw new Error("教学画布标识不匹配，已保留现有内容");
+                if (project.purpose !== "tutorial") throw new Error(translate("create.entryErrors.tutorialMismatch"));
             }
         }
         assertCurrentUserSession(session);
@@ -122,7 +123,7 @@ export function ensureCanvasOnboardingProject(): Promise<CanvasProject> {
         assertCurrentUserSession(session);
         const project = await loadCanvasProjectForEditing(id);
         assertCurrentUserSession(session);
-        if (!project || project.purpose !== "tutorial") throw new Error("教学画布读取失败，请重试");
+        if (!project || project.purpose !== "tutorial") throw new Error(translate("create.entryErrors.tutorialLoadFailed"));
         return project;
     })();
     openingBySession.set(key, request);

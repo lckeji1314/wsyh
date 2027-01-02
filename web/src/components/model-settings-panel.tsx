@@ -1,12 +1,16 @@
 import { useEffect, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Input, InputNumber, Select } from "antd";
+import { Alert, Button, Input, InputNumber } from "antd";
+import { SegmentedControl } from "@/components/ui/base/segmented-control";
+import { Select } from "@/components/ui/base/select";
+import { Switch } from "@/components/ui/base/switch";
 import { translate } from "@/i18n";
 import { modelOptionName, resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { fetchPluginProviderCatalog, USER_CUSTOM_CHANNEL_SCOPE } from "@/services/api/plugin-catalog";
 import { MODEL_GENERATION_OPERATIONS, MODEL_REFERENCE_VIEWS, modelParameterLabel, modelParameterValueLabel, modelParameterValues, type ModelReferenceView } from "@/lib/model-generation";
+import "./image-size-picker.css";
 
 const INPUT_PARAMETERS = new Set(["model", "prompt", "operation", "image", "images", "referenceImages"]);
 
@@ -67,55 +71,80 @@ export function ModelSettingsPanel({
         if (operations.length && !operations.some((item) => item.value === operation)) onChange({ modelOperation: operations[0].value });
     }, [operation, operationValues]);
     const updateParameter = (name: string, value: unknown) => onChange({ modelParameters: JSON.stringify({ ...parameters, [name]: value }) });
+    const methodLabel = t("create.modelSettings.method");
+    const changeOperation = (modelOperation: typeof operation) => onChange({ modelOperation });
     return (
-        <div className="space-y-3" data-canvas-no-zoom>
-            <label className="grid min-w-0 grid-cols-1 gap-1">
-                <span className="text-sm">{t("create.modelSettings.method")}</span>
-                <Select className="w-full" aria-label={t("create.modelSettings.method")} value={operation} options={operations} disabled={disabled} onChange={(modelOperation) => onChange({ modelOperation })} />
-            </label>
+        <div className="flex min-w-0 flex-col gap-2" data-canvas-no-zoom>
+            <div className="image-param-section">
+                <div className="image-param-header">
+                    <span className="image-param-title">{methodLabel}</span>
+                </div>
+                {operations.length > 0 && operations.length <= 4 ? (
+                    <SegmentedControl
+                        className="model-settings-operations"
+                        ariaLabel={methodLabel}
+                        size="sm"
+                        block
+                        value={operation}
+                        options={operations.map(({ value, label }) => ({ value, title: label, label: <span className="truncate">{label}</span> }))}
+                        disabled={disabled}
+                        onChange={changeOperation}
+                    />
+                ) : (
+                    <Select className="w-full" ariaLabel={methodLabel} value={operation} options={operations} disabled={disabled || !operations.length} onChange={changeOperation} />
+                )}
+            </div>
             {operation === "multiview_to_model" && onReferenceRoleChange
                 ? references.map((reference, index) => (
-                      <label className="block space-y-1" key={reference.id}>
-                          <span className="block truncate text-sm" title={reference.name}>
-                              {reference.name}
-                          </span>
+                      <div className="image-param-section" key={reference.id}>
+                          <div className="image-param-header">
+                              <span className="image-param-title truncate" title={reference.name}>
+                                  {reference.name}
+                              </span>
+                          </div>
                           <Select
                               className="w-full"
-                              aria-label={t("create.modelSettings.viewFor", { name: reference.name })}
+                              ariaLabel={t("create.modelSettings.viewFor", { name: reference.name })}
                               value={MODEL_REFERENCE_VIEWS.find((view) => view.value === reference.role)?.value || MODEL_REFERENCE_VIEWS[index]?.value}
                               options={[...MODEL_REFERENCE_VIEWS]}
                               disabled={disabled}
                               onChange={(role) => onReferenceRoleChange(reference.id, role)}
                           />
-                      </label>
+                      </div>
                   ))
                 : null}
             {fields.map(({ name, type, values, description, required }) => {
                 const label = modelParameterLabel(name);
                 const hint = t(`create.modelSettings.hints.${name}`, { defaultValue: "" }) || description;
                 const inputId = `${id}-${name}`;
-                const control = { id: inputId, disabled, "aria-describedby": hint ? `${inputId}-hint` : undefined, placeholder: required ? undefined : t("create.modelSettings.defaultValue") };
-                const choices = type === "boolean" ? ["true", "false"] : values;
+                const control = { id: inputId, disabled, "aria-describedby": hint ? `${inputId}-hint` : undefined };
+                const placeholder = required ? undefined : t("create.modelSettings.defaultValue");
+                const isSwitch = type === "boolean";
                 const numeric = type === "number" || type === "integer";
                 const value = parameters[name];
                 return (
-                    <div key={name} className="grid min-w-0 grid-cols-1 gap-1">
-                        <label htmlFor={inputId} className="text-sm break-words">
-                            {label}
-                            {required ? <span className="ml-1 text-xs">{t("create.modelSettings.required")}</span> : null}
-                        </label>
-                        {choices?.length ? (
+                    <div key={name} className="image-param-section">
+                        <div className={isSwitch ? "image-param-header media-switch-row" : "image-param-header"}>
+                            <label htmlFor={inputId} className={isSwitch ? "media-switch-row-label break-words" : "image-param-title break-words"}>
+                                {label}
+                                {required ? <span className="ml-1 text-xs">{t("create.modelSettings.required")}</span> : null}
+                            </label>
+                            {isSwitch ? <Switch {...control} size="sm" checked={value === true || value === "true"} onChange={(checked) => updateParameter(name, checked)} /> : null}
+                        </div>
+                        {isSwitch ? null : values?.length ? (
                             <Select
                                 {...control}
+                                placeholder={placeholder}
                                 className="w-full"
                                 allowClear
                                 value={value === undefined ? undefined : String(value)}
-                                options={choices.map((choice) => ({ label: modelParameterValueLabel(name, choice), value: choice }))}
-                                onChange={(next) => updateParameter(name, next === undefined ? undefined : type === "boolean" ? next === "true" : numeric ? Number(next) : next)}
+                                options={values.map((choice) => ({ label: modelParameterValueLabel(name, choice), value: choice }))}
+                                onChange={(next) => updateParameter(name, numeric && next !== undefined ? Number(next) : next)}
                             />
                         ) : numeric ? (
                             <InputNumber
                                 {...control}
+                                placeholder={placeholder}
                                 style={{ width: "100%" }}
                                 precision={type === "integer" ? 0 : undefined}
                                 step={name === "mesh_simplify" ? 0.01 : 1}
@@ -123,7 +152,7 @@ export function ModelSettingsPanel({
                                 onChange={(next) => updateParameter(name, next ?? undefined)}
                             />
                         ) : (
-                            <Input {...control} value={String(value ?? "")} onChange={(event) => updateParameter(name, event.target.value || undefined)} />
+                            <Input {...control} placeholder={placeholder} value={String(value ?? "")} onChange={(event) => updateParameter(name, event.target.value || undefined)} />
                         )}
                         {hint ? (
                             <span id={`${inputId}-hint`} className="text-xs leading-5 text-muted-foreground break-words">

@@ -1,6 +1,6 @@
 import type { DramaCast, DramaEpisodeDetail } from "@/services/api/drama";
 import type { ArrangementDraft } from "./shot-arrange";
-import { cutDubTrack, cutLayout, clipOffsetAt, initialCutOutMs, sourceAt, type CutAsset, type CutClip } from "./episode-cut";
+import { cutDubTrack, cutLayout, clipOffsetAt, initialCutOutMs, sourceAt, type CutAsset, type CutClip, type CutDub } from "./episode-cut";
 
 export type VoiceSettings = { audioModel?: string; audioVoice?: string; audioSpeed?: string; audioInstructions?: string; audioParameters?: string; useSample?: boolean };
 export type VoiceOrder = { text: string; signature: string; model: string; operationId: string; taskId?: string };
@@ -15,6 +15,12 @@ export type VoiceState = {
     error?: string;
 };
 export type VoiceDraft = { model?: string; people: Record<string, VoiceSettings>; lines: Record<string, VoiceState> };
+
+// 同一句的其他候选可能已更新。剪辑采用的任务、资源与当前合成参数必须同时匹配。
+export function adoptedVoiceChanged(dub: CutDub, versions: readonly VoiceVersion[], signature: string) {
+    return !versions.some((version) => version.taskId === dub.versionId && version.asset.id === dub.asset.id && version.asset.origin === dub.asset.origin && version.signature === signature);
+}
+
 export type VoiceLine = {
     id: string;
     actor: string;

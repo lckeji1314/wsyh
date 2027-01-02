@@ -1,6 +1,9 @@
 import { Button, Input } from "antd";
 import { PenLine } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { TextThinkingControl } from "@/components/text-thinking-control";
+import { dramaChoiceToModel } from "@/lib/drama/model-choice";
+import type { ThinkingRequest } from "@/lib/text-thinking";
 import type { DramaModelChoice, DramaSegment } from "@/services/api/drama";
 import { rewriteDramaVideoPrompt } from "@/services/drama-prompt-rewrite";
 import { useEffectiveConfig } from "@/stores/use-config-store";
@@ -29,6 +32,8 @@ export function SegmentPromptRewrite({
     onRegenerate?: () => void;
 }) {
     const config = useEffectiveConfig();
+    const textModel = useMemo(() => dramaChoiceToModel(config, "text", model), [config, model]);
+    const [thinkingLevel, setThinkingLevel] = useState<ThinkingRequest>();
     const [instruction, setInstruction] = useState("");
     const [candidate, setCandidate] = useState("");
     const [source, setSource] = useState("");
@@ -42,6 +47,7 @@ export function SegmentPromptRewrite({
     const latestSource = useRef(currentSource);
     latestSource.current = currentSource;
     const stale = Boolean(source && source !== currentSource);
+    useEffect(() => setThinkingLevel(undefined), [textModel]);
     useEffect(() => () => abortRef.current?.abort(), []);
 
     const rewrite = async (quick = false, rerun = false) => {
@@ -61,6 +67,7 @@ export function SegmentPromptRewrite({
                 instruction: quick ? (rerun ? "将受拦截内容改写成适合公开呈现的非暴力或含蓄表达，保留镜号、台词与随图引用。" : "精简并润色镜头表达，保持时长、台词、分镜和所有随图引用。") : instruction,
                 model,
                 config,
+                thinkingLevel,
                 signal: controller.signal,
                 onTextDelta: setStreamed,
                 preserveMentions: Boolean(inlineReferences),
@@ -94,9 +101,11 @@ export function SegmentPromptRewrite({
             setApplying(false);
         }
     };
+    const thinkingControl = textModel ? <TextThinkingControl config={config} model={textModel} value={thinkingLevel} onChange={setThinkingLevel} compact={Boolean(inlineReferences)} disabled={disabled || busy || applying} /> : null;
     if (inlineReferences)
         return (
             <div className="drama-sheet-rewrite" data-working={busy || !!candidate || !!error}>
+                {thinkingControl}
                 <button type="button" className="drama-sheet-link" title="用作品的提示词模型逐字润色并保存" disabled={disabled || busy || applying || !prompt.trim()} onMouseDown={(e) => e.preventDefault()} onClick={() => void rewrite(true)}>
                     <PenLine size={12} />
                     {busy ? "润色中…" : "润色"}
@@ -133,7 +142,7 @@ export function SegmentPromptRewrite({
                     onChange={(event) => setInstruction(event.target.value)}
                     placeholder="例如，把打斗改为对峙，用人物反应和镜头切换表现冲突，保留原台词。"
                 />
-                {candidate ? <Input.TextArea aria-label="AI 修改候选" value={candidate} readOnly rows={8} /> : null}
+                {candidate || (busy && streamed) ? <Input.TextArea aria-label="AI 修改候选" value={busy && streamed ? streamed : candidate} readOnly rows={8} /> : null}
                 {stale ? (
                     <p role="status" className="text-sm text-muted-foreground">
                         本段内容已变化，请基于最新提示词、镜头脚本和参考素材重新修改。
@@ -144,7 +153,8 @@ export function SegmentPromptRewrite({
                         {error}
                     </p>
                 ) : null}
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    {thinkingControl}
                     <Button loading={busy} disabled={disabled || applying || !prompt.trim() || !instruction.trim()} onClick={() => void rewrite()}>
                         {candidate && !stale ? "按新要求继续修改" : "生成修改候选"}
                     </Button>

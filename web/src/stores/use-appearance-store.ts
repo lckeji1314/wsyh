@@ -1,33 +1,30 @@
 import { create } from "zustand";
-import { DEFAULT_CANVAS_APPEARANCE } from "@/lib/canvas/agent-appearance";
+import { DEFAULT_CANVAS_APPEARANCE, normalizeCanvasAppearance } from "@/lib/canvas/agent-appearance";
 import { DEFAULT_UPDATE_ANNOUNCEMENT, normalizeUpdateAnnouncement } from "@/lib/update-announcement";
 
 import type { PublicAppearance } from "@/services/api/appearance";
 import { composeDocumentTitle } from "@/lib/document-title";
 import { isGuestWorkspacePath } from "@/lib/guest-workspace";
-import { applySkinTheme, DEFAULT_CLASSIC_SKIN, normalizeSkinDefinition } from "@/lib/skin-themes";
-import { applyThemeBrandVariables, applyThemePackCanvas } from "@/themes/apply";
 import { useDocumentTitleStore } from "@/stores/use-document-title-store";
 
 const DEFAULT_BRAND_NAME = "万世映画";
 const DEFAULT_LOGO_URL = "/logo.webp";
+const DEFAULT_DARK_LOGO_URL = "/logo-dark.webp";
 
 export const DEFAULT_PUBLIC_APPEARANCE: PublicAppearance = {
     updates: DEFAULT_UPDATE_ANNOUNCEMENT,
     canvas: DEFAULT_CANVAS_APPEARANCE,
-    schemaVersion: 10,
+    schemaVersion: 13,
     brandName: DEFAULT_BRAND_NAME,
-    brandSlug: "open-ai-canvas",
+    brandSlug: "wsyh",
     authHeroTitle: "让一个故事，\n从文字走向银幕。",
     authHeroDescription: "",
     logoUrl: DEFAULT_LOGO_URL,
-    darkLogoUrl: DEFAULT_LOGO_URL,
+    darkLogoUrl: DEFAULT_DARK_LOGO_URL,
     logoFrameEnabled: true,
     authVideoUrl: "https://boss-shjd.biliapi.net/updream/aniforge/video/video_bbcb00bd-650d-4249-9346-5cd21fd2484c_m1hc-u0-1pu13x-3v1s.mp4",
     authVideoPosterUrl: "https://i0.hdslb.com/bfs/aitool/aniforge/image/02933f26-5f1b-49ff-a811-b7f95ee5e5b8_m1hc-u0-sau.jpg",
     authVideoAutoplay: true,
-    skinId: "classic",
-    activeSkin: DEFAULT_CLASSIC_SKIN,
     seoTitle: DEFAULT_BRAND_NAME,
     seoDescription: `${DEFAULT_BRAND_NAME}，面向 AI 影视与短剧创作的工作台。`,
     seoKeywords: "",
@@ -62,7 +59,7 @@ function initialAppearance(): PublicAppearance {
         ...DEFAULT_PUBLIC_APPEARANCE,
         brandName,
         logoUrl: icon?.[0] ?? DEFAULT_LOGO_URL,
-        darkLogoUrl: icon?.[0] ?? DEFAULT_LOGO_URL,
+        darkLogoUrl: icon?.[0] ?? DEFAULT_DARK_LOGO_URL,
         logoConfigured: Boolean(icon),
         revision: icon?.[1] ?? DEFAULT_PUBLIC_APPEARANCE.revision,
         seoTitle: document.title || brandName,
@@ -95,8 +92,10 @@ export function normalizePublicAppearance(value?: Partial<PublicAppearance> | nu
     const authHeroTitle = normalizeAppearanceCopy(value?.authHeroTitle, DEFAULT_PUBLIC_APPEARANCE.authHeroTitle);
     const authHeroDescription = normalizeAppearanceCopy(value?.authHeroDescription, DEFAULT_PUBLIC_APPEARANCE.authHeroDescription, true);
     const customVideo = Boolean(value?.authVideoConfigured);
-    const logoUrl = safeAppearanceURL(value?.logoUrl, DEFAULT_PUBLIC_APPEARANCE.logoUrl);
-    const darkLogoUrl = safeAppearanceURL(value?.darkLogoUrl, logoUrl);
+    const explicitLogoUrl = safeAppearanceURL(value?.logoUrl, "");
+    const explicitDarkLogoUrl = safeAppearanceURL(value?.darkLogoUrl, "");
+    const logoUrl = explicitLogoUrl || explicitDarkLogoUrl || DEFAULT_PUBLIC_APPEARANCE.logoUrl;
+    const darkLogoUrl = explicitDarkLogoUrl || explicitLogoUrl || DEFAULT_PUBLIC_APPEARANCE.darkLogoUrl;
     const resolvedBrandName = brandName || DEFAULT_PUBLIC_APPEARANCE.brandName;
     const seoTitle = normalizeAppearanceCopy(value?.seoTitle, resolvedBrandName);
     const seoDescription = normalizeAppearanceCopy(value?.seoDescription, `${resolvedBrandName}，面向 AI 影视与短剧创作的工作台。`, true);
@@ -105,11 +104,9 @@ export function normalizePublicAppearance(value?: Partial<PublicAppearance> | nu
     const icpFilingNumber = normalizeAppearanceCopy(value?.icpFilingNumber, "", true);
     const redeemPurchaseUrl = typeof value?.redeemPurchaseUrl === "string" ? safeAppearanceURL(value.redeemPurchaseUrl, "") : "";
     return {
-        ...DEFAULT_PUBLIC_APPEARANCE,
-        ...value,
-        schemaVersion: 10,
+        schemaVersion: DEFAULT_PUBLIC_APPEARANCE.schemaVersion,
         updates: normalizeUpdateAnnouncement(value?.updates),
-        canvas: { ...DEFAULT_CANVAS_APPEARANCE, ...value?.canvas },
+        canvas: normalizeCanvasAppearance(value?.canvas),
         brandName: resolvedBrandName,
         brandSlug,
         authHeroTitle,
@@ -120,8 +117,6 @@ export function normalizePublicAppearance(value?: Partial<PublicAppearance> | nu
         authVideoUrl: safeAppearanceURL(value?.authVideoUrl, DEFAULT_PUBLIC_APPEARANCE.authVideoUrl),
         authVideoPosterUrl: safeAppearanceURL(value?.authVideoPosterUrl, customVideo ? "" : DEFAULT_PUBLIC_APPEARANCE.authVideoPosterUrl),
         authVideoAutoplay: value?.authVideoAutoplay !== false,
-        skinId: normalizeSkinDefinition(value?.activeSkin).id,
-        activeSkin: normalizeSkinDefinition(value?.activeSkin),
         seoTitle,
         seoDescription,
         seoKeywords,
@@ -135,6 +130,7 @@ export function normalizePublicAppearance(value?: Partial<PublicAppearance> | nu
         authVideoPosterConfigured: Boolean(value?.authVideoPosterConfigured),
         configured: Boolean(value?.configured),
         revision: String(value?.revision || DEFAULT_PUBLIC_APPEARANCE.revision),
+        updatedAt: value?.updatedAt,
     };
 }
 
@@ -146,10 +142,7 @@ function normalizeAppearanceCopy(value: unknown, fallback: string, allowEmpty = 
 
 export function commitPublicAppearance(value?: Partial<PublicAppearance> | null) {
     const appearance = normalizePublicAppearance(value);
-    applyThemePackCanvas(appearance.activeSkin.id);
-    applyThemeBrandVariables(appearance.brandName);
     useAppearanceStore.getState().setAppearance(appearance);
-    applySkinTheme(appearance.activeSkin, typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light");
     applyAppearanceMetadata(appearance);
     return appearance;
 }
@@ -171,7 +164,8 @@ export function applyAppearanceMetadata(appearance: PublicAppearance, targetDocu
     setMeta(targetDocument, "name", "twitter:title", appearance.seoTitle || appearance.brandName);
     setMeta(targetDocument, "name", "twitter:description", appearance.seoDescription);
     const mode = targetDocument.documentElement.classList.contains("dark") ? "dark" : "light";
-    setMeta(targetDocument, "name", "theme-color", appearance.activeSkin.tokens[mode].canvas);
+    setMeta(targetDocument, "name", "theme-color", mode === "dark" ? "#0a0a0a" : "#ffffff");
+    const iconMode = browserIconTheme(targetDocument);
     for (const rel of ["icon", "apple-touch-icon"]) {
         const icons = Array.from(targetDocument.querySelectorAll<HTMLLinkElement>(`link[rel~="${rel}"]`));
         if (!icons.length) {
@@ -179,9 +173,10 @@ export function applyAppearanceMetadata(appearance: PublicAppearance, targetDocu
             link.rel = rel;
             icons.push(targetDocument.head.appendChild(link));
         }
-        // 所有候选图标都要切换，防止浏览器仍按旧的类型或尺寸选用内置图标。
+        // 所有候选图标都要切换，防止浏览器仍按旧的媒体查询、类型或尺寸选用内置图标。
         for (const favicon of icons) {
-            favicon.href = appearanceLogoURL(appearance, mode);
+            favicon.href = appearanceLogoURL(appearance, iconMode);
+            favicon.removeAttribute("media");
             favicon.removeAttribute("type");
             favicon.removeAttribute("sizes");
         }
@@ -215,6 +210,14 @@ function setMeta(targetDocument: Document, attribute: "name" | "property", key: 
         targetDocument.head.appendChild(element);
     }
     element.content = content;
+}
+
+export function browserIconTheme(targetDocument: Document | undefined = typeof document === "undefined" ? undefined : document): "light" | "dark" {
+    const view = targetDocument?.defaultView ?? (typeof window === "undefined" ? undefined : window);
+    if (typeof view?.matchMedia === "function") {
+        return view.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    return targetDocument?.documentElement.classList.contains("dark") ? "dark" : "light";
 }
 
 export function appearanceLogoURL(appearance: PublicAppearance, theme: "light" | "dark") {

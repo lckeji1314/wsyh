@@ -15,8 +15,44 @@ function processAlive(pid) {
   }
 }
 
+// This runs once in the Windows service parent, before it accepts any request.
+// Node's mode bits cannot express an NTFS DACL. Create atomically with a private
+// inherited ACL, or validate the existing root without changing its permissions.
+async function ensureWindowsRoot(root) {
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const systemRoot = process.env.SystemRoot;
+  if (!systemRoot || !isAbsolute(systemRoot)) throw new Error("SystemRoot is required for Windows directory checks");
+  const powershell = join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  // The command is constant. No request data, paths or credentials are interpolated.
+  const check = `
+    $ErrorActionPreference = 'Stop'
+    $root = [IO.Path]::GetFullPath($env:AGENT_PRIVATE_ROOT)
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $dir = [IO.DirectoryInfo]::new($root)
+    for ($p = $dir; $null -ne $p; $p = $p.Parent) {
+      if ($p.Exists -and ($p.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe directory alias' }
+    }
+    $private = [Security.AccessControl.DirectorySecurity]::new()
+    $private.SetSecurityDescriptorSddlForm('O:' + $sid.Value + 'D:P(A;OICI;FA;;;' + $sid.Value + ')')
+    $dir = [IO.Directory]::CreateDirectory($root, $private)
+    $acl = $dir.GetAccessControl()
+    if (($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        !$acl.GetOwner([Security.Principal.SecurityIdentifier]).Equals($sid)) { throw 'Unexpected directory owner' }
+    $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    if ($rules.Count -ne 1 -or !$rules[0].IdentityReference.Equals($sid) -or
+        $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl' -or
+        [int]$rules[0].InheritanceFlags -ne 3 -or [int]$rules[0].PropagationFlags -ne 0) {
+      throw 'Agent temporary root must grant inheritable access only to its owner'
+    }
+  `;
+  await promisify(execFile)(powershell, ["-NoProfile", "-NonInteractive", "-Command", check], {
+    windowsHide: true, timeout: 30000, env: { SystemRoot: systemRoot, AGENT_PRIVATE_ROOT: root },
+  });
+}
+
 export class RunDirectories {
-  constructor({ root = process.env.YINGCE_AGENT_TEMP_DIR || join(tmpdir(), "yingce-agent-runs"), orphanTTL = 24 * 60 * 60 * 1000, onError = console.error } = {}) {
+  constructor({ root = process.env.YINGCE_AGENT_TEMP_DIR || join(tmpdir(), process.platform === "win32" ? "yingce-service-runs-private" : "yingce-agent-runs"), orphanTTL = 24 * 60 * 60 * 1000, onError = console.error } = {}) {
     this.root = root;
     this.orphanTTL = orphanTTL;
     this.onError = onError;
@@ -26,9 +62,10 @@ export class RunDirectories {
 
   async initialize() {
     if (!isAbsolute(this.root)) throw new Error("YINGCE_AGENT_TEMP_DIR must be absolute");
-    await mkdir(this.root, { recursive: true, mode: 0o700 });
+    if (process.platform === "win32") await ensureWindowsRoot(this.root);
+    else await mkdir(this.root, { recursive: true, mode: 0o700 });
     const info = await lstat(this.root);
-    if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) || (process.getuid && info.uid !== process.getuid())) {
+    if (!info.isDirectory() || info.isSymbolicLink() || (process.platform !== "win32" && (info.mode & 0o077)) || (process.getuid && info.uid !== process.getuid())) {
       throw new Error("Agent temporary root must be a private directory owned by the service");
     }
     this.root = await realpath(this.root);
@@ -40,8 +77,10 @@ export class RunDirectories {
     return this;
   }
 
-  async create() {
-    const path = await mkdtemp(join(this.root, "run-"));
+  // Compilation products are service-private and short-lived. A new
+  // service, including a rolling update, never opens another build's cache.
+  async create({ codeCache = false } = {}) {
+    const path = await mkdtemp(join(this.root, codeCache ? "sdk-cache-" : "run-"));
     this.active.add(path);
     const marker = { version: 1, parentPID: process.pid, childPID: 0, createdAt: Date.now() };
     try {
@@ -73,16 +112,18 @@ export class RunDirectories {
 
   async sweepOnce(now) {
     for (const entry of await readdir(this.root, { withFileTypes: true })) {
-      if (!/^run-[A-Za-z0-9]+$/.test(entry.name) || !entry.isDirectory() || entry.isSymbolicLink()) continue;
+      if (!/^(?:run|sdk-cache)-[A-Za-z0-9]+$/.test(entry.name) || !entry.isDirectory() || entry.isSymbolicLink()) continue;
       const path = join(this.root, entry.name);
       if (this.active.has(path)) continue;
       let handle;
       try {
         const info = await lstat(path);
         if (!info.isDirectory() || info.isSymbolicLink() || (process.getuid && info.uid !== process.getuid())) continue;
-        handle = await open(join(path, markerName), constants.O_RDONLY | constants.O_NOFOLLOW);
+        const markerPath = join(path, markerName);
+        if (process.platform === "win32" && !(await lstat(markerPath)).isFile()) continue;
+        handle = await open(markerPath, constants.O_RDONLY | constants.O_NOFOLLOW);
         const markerInfo = await handle.stat();
-        if (!markerInfo.isFile() || markerInfo.size > 1024 || (markerInfo.mode & 0o077)) continue;
+        if (!markerInfo.isFile() || markerInfo.size > 1024 || (process.platform !== "win32" && (markerInfo.mode & 0o077))) continue;
         const marker = JSON.parse(await handle.readFile("utf8"));
         if (marker.version !== 1 || !Number.isSafeInteger(marker.createdAt) || now - marker.createdAt < this.orphanTTL) continue;
         if (marker.parentPID !== process.pid && processAlive(marker.parentPID)) continue;

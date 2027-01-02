@@ -1,9 +1,10 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { Sky } from "@react-three/drei";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { BufferAttribute, BufferGeometry, Color, FogExp2, MeshStandardMaterial, Object3D, RingGeometry, Vector3, type DirectionalLight, type LineSegments, type Points } from "three";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, FogExp2, MeshStandardMaterial, Object3D, RingGeometry, Sphere, Vector3, type DirectionalLight, type Group } from "three";
 
 import { previsRandom } from "@/lib/canvas/previs/previs-prop-kit";
+import { PREVIS_RENDER_PROFILES, registerPrevisCaptureEnvironment, type PrevisRenderQuality } from "@/lib/canvas/previs/previs-render-quality";
 import { resolvePrevisGroundColors, resolvePrevisWorldLighting } from "@/lib/canvas/previs/previs-world";
 import type { PrevisRenderMode, PrevisWorld } from "@/types/previs";
 
@@ -17,13 +18,13 @@ export function previsFogAltitudeFactor(height: number) {
 /** 天空、降水只进成片，不进深度/法线/骨骼控制图（会被 overrideMaterial 画成实体）。 */
 const DATA_PASS_EXCLUDE = { previsDataPassExclude: true } as const;
 
-export function PrevisWorldView({ world, renderMode }: { world: PrevisWorld; renderMode: PrevisRenderMode }) {
+export function PrevisWorldView({ world, renderMode, renderQuality, playhead }: { world: PrevisWorld; renderMode: PrevisRenderMode; renderQuality: PrevisRenderQuality; playhead: number }) {
     const lighting = useMemo(() => resolvePrevisWorldLighting(world), [world]);
     const ground = useMemo(() => resolvePrevisGroundColors(world), [world]);
     const { scene, invalidate } = useThree();
     const dataMode = renderMode === "depth" || renderMode === "normal" || renderMode === "pose";
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         scene.fog = new FogExp2(lighting.fogColor.clone(), lighting.fogDensity);
         invalidate();
         return () => {
@@ -31,61 +32,111 @@ export function PrevisWorldView({ world, renderMode }: { world: PrevisWorld; ren
         };
     }, [invalidate, lighting.fogColor, lighting.fogDensity, scene]);
 
-    // 雾浓度按机位高度衰减：雾是为平视远山调的，拉远俯瞰时若不减淡，整座城会被雾刷成一片白。
-    // 捕捉按镜头摄影机求值（previsEvaluate），机位一般贴近地面，用基准浓度。
-    const fogGroupRef = useRef<Object3D>(null);
-    useFrame((state) => {
-        const fog = scene.fog;
-        if (!(fog instanceof FogExp2)) return;
-        fog.density = lighting.fogDensity * previsFogAltitudeFactor(state.camera.position.y);
+    const weatherRef = useRef<Group>(null);
+    const precipitation = useMemo(() => createPrevisPrecipitation(world.weather), [world.weather]);
+    useEffect(() => () => precipitation?.geometry.dispose(), [precipitation]);
+    useLayoutEffect(() => {
+        if (!precipitation) weatherRef.current?.position.set(0, 0, 0);
+    }, [precipitation]);
+    useLayoutEffect(() => {
+        if (precipitation && !dataMode) invalidate();
+    }, [dataMode, invalidate, playhead, precipitation]);
+
+    useFrame(({ camera }) => {
+        if (scene.fog instanceof FogExp2) scene.fog.density = lighting.fogDensity * previsFogAltitudeFactor(camera.position.y);
+        if (precipitation && !dataMode && weatherRef.current) {
+            weatherRef.current.position.set(camera.position.x, 0, camera.position.z);
+            precipitation.sample(playhead);
+        }
     });
-    useEffect(() => {
-        const group = fogGroupRef.current;
-        if (!group) return;
-        group.userData.previsEvaluate = () => {
-            if (scene.fog instanceof FogExp2) scene.fog.density = lighting.fogDensity;
-        };
-        return () => {
-            delete group.userData.previsEvaluate;
-        };
-    }, [lighting.fogDensity, scene]);
 
     const shadowExtent = Math.min(world.groundSize / 2, 170);
+    const shadowSize = PREVIS_RENDER_PROFILES[renderQuality].sunShadowSize;
     const sunRef = useRef<DirectionalLight>(null);
     const [sunTarget] = useState(() => new Object3D());
-    useEffect(() => {
+    useLayoutEffect(() => {
         scene.add(sunTarget);
-        if (sunRef.current) sunRef.current.target = sunTarget;
         return () => {
             scene.remove(sunTarget);
         };
     }, [scene, sunTarget]);
+
+    useLayoutEffect(() => {
+        const sun = sunRef.current;
+        const weather = weatherRef.current;
+        if (!sun || !weather) return;
+        sun.shadow.camera.updateProjectionMatrix();
+        // 小尺寸预览不改变成片阴影。录制期间复用高清贴图，停止捕捉后及时释放。
+        let captureShadow: DirectionalLight["shadow"] | undefined;
+        let releaseTimer: number | undefined;
+        const releaseShadow = () => {
+            captureShadow?.dispose();
+            captureShadow = undefined;
+        };
+        const unregister = registerPrevisCaptureEnvironment(scene, (renderer, camera, time) => {
+            const previewShadow = sun.shadow;
+            const size = Math.min(PREVIS_RENDER_PROFILES.full.sunShadowSize, renderer.capabilities.maxTextureSize);
+            if (previewShadow.mapSize.x < size && renderer.shadowMap.enabled) {
+                window.clearTimeout(releaseTimer);
+                captureShadow ??= previewShadow.clone();
+                captureShadow.mapSize.set(size, size);
+                sun.shadow = captureShadow;
+            }
+            const fog = scene.fog instanceof FogExp2 ? scene.fog : null;
+            const density = fog?.density ?? 0;
+            if (fog) fog.density = lighting.fogDensity * previsFogAltitudeFactor(camera.position.y);
+            const visible = weather.visible;
+            const { x, z } = weather.position;
+            weather.visible = true;
+            if (precipitation) {
+                weather.position.set(camera.position.x, 0, camera.position.z);
+                precipitation.sample(time);
+            }
+            return () => {
+                if (sun.shadow !== previewShadow) {
+                    sun.shadow = previewShadow;
+                    releaseTimer = window.setTimeout(releaseShadow, 2000);
+                }
+                if (fog) fog.density = density;
+                weather.visible = visible;
+                // 预览下一帧会按其当前播放头重新采样，捕捉期间不必每帧往返计算两次。
+                weather.position.set(x, 0, z);
+            };
+        });
+        return () => {
+            unregister();
+            window.clearTimeout(releaseTimer);
+            releaseShadow();
+        };
+    }, [lighting.fogDensity, precipitation, scene, shadowExtent, shadowSize]);
     const sunPosition = lighting.sunDirection.clone().multiplyScalar(700);
 
     return (
         <>
-            <object3D ref={fogGroupRef} />
-            {lighting.physicalSky && !dataMode ? (
-                <Sky
-                    ref={(sky: Object3D | null) => {
-                        if (sky) Object.assign(sky.userData, DATA_PASS_EXCLUDE);
-                    }}
-                    distance={SKY_DISTANCE}
-                    sunPosition={lighting.sunDirection.toArray()}
-                    turbidity={lighting.turbidity}
-                    rayleigh={lighting.rayleigh}
-                    mieCoefficient={0.004}
-                    mieDirectionalG={0.82}
-                />
-            ) : null}
+            <group ref={weatherRef} visible={!dataMode} userData={DATA_PASS_EXCLUDE}>
+                {lighting.physicalSky ? <Sky distance={SKY_DISTANCE} sunPosition={lighting.sunDirection.toArray()} turbidity={lighting.turbidity} rayleigh={lighting.rayleigh} mieCoefficient={0.004} mieDirectionalG={0.82} /> : null}
+                {precipitation ? (
+                    precipitation.snow ? (
+                        <points geometry={precipitation.geometry}>
+                            <pointsMaterial color="#ffffff" size={0.16} sizeAttenuation transparent opacity={0.92} depthWrite={false} fog />
+                        </points>
+                    ) : (
+                        <lineSegments geometry={precipitation.geometry}>
+                            <lineBasicMaterial color="#c4ced8" transparent opacity={precipitation.heavy ? 0.55 : 0.42} depthWrite={false} fog />
+                        </lineSegments>
+                    )
+                ) : null}
+            </group>
             <hemisphereLight args={[lighting.skyColor, lighting.groundColor, lighting.hemisphereIntensity]} />
             <directionalLight
+                key={shadowSize}
                 ref={sunRef}
+                target={sunTarget}
                 position={sunPosition.toArray()}
                 color={lighting.sunColor}
                 intensity={lighting.sunIntensity}
                 castShadow
-                shadow-mapSize={[4096, 4096]}
+                shadow-mapSize={[shadowSize, shadowSize]}
                 shadow-bias={-0.0004}
                 shadow-normalBias={0.04}
                 shadow-camera-near={1}
@@ -101,7 +152,6 @@ export function PrevisWorldView({ world, renderMode }: { world: PrevisWorld; ren
                 <meshStandardMaterial color={ground.near} roughness={0.96} polygonOffset polygonOffsetFactor={2} polygonOffsetUnits={4} />
             </mesh>
             {world.horizon ? <PrevisHorizon size={world.groundSize} color={ground.far} water={ground.water} /> : null}
-            {!dataMode && (world.weather === "snow" || world.weather === "rain" || world.weather === "storm") ? <PrevisPrecipitation kind={world.weather === "snow" ? "snow" : "rain"} heavy={world.weather === "storm"} /> : null}
         </>
     );
 }
@@ -139,76 +189,41 @@ function PrevisHorizon({ size, color, water }: { size: number; color: Color; wat
 const PRECIP_BOX = { width: 180, height: 70 };
 
 /**
- * 雨雪粒子：在相机周围 180m 的体积里循环下落。视口用真实时钟，捕捉时按镜头时间求值，
- * 同一帧导出两次结果一致。降水期间视口持续重绘。
+ * 粒子坐标相对相机水平位置。拖动相机只平移整组，时间变化时才重写顶点。
+ * 播放头停止时不额外唤醒视口，录制、拖动时间轴与第二屏从同一初始种子采样。
  */
-function PrevisPrecipitation({ kind, heavy }: { kind: "snow" | "rain"; heavy: boolean }) {
-    const count = kind === "snow" ? 9000 : heavy ? 9000 : 6000;
-    const { camera, invalidate } = useThree();
-    const seeds = useMemo(() => {
-        const random = previsRandom(kind === "snow" ? 7 : 11);
-        return Float32Array.from({ length: count * 4 }, () => random());
-    }, [count, kind]);
-    const geometry = useMemo(() => {
-        const result = new BufferGeometry();
-        result.setAttribute("position", new BufferAttribute(new Float32Array(count * (kind === "snow" ? 3 : 6)), 3));
-        return result;
-    }, [count, kind]);
-    useEffect(() => () => geometry.dispose(), [geometry]);
-    const objectRef = useRef<Points | LineSegments>(null);
-
-    const update = (time: number, center: Vector3) => {
-        const attribute = geometry.getAttribute("position") as BufferAttribute;
-        const array = attribute.array as Float32Array;
-        const speed = kind === "snow" ? 1.6 : heavy ? 26 : 18;
+function createPrevisPrecipitation(weather: PrevisWorld["weather"]) {
+    if (weather !== "rain" && weather !== "snow" && weather !== "storm") return null;
+    const snow = weather === "snow";
+    const heavy = weather === "storm";
+    const count = snow || heavy ? 9000 : 6000;
+    const speed = snow ? 1.6 : heavy ? 26 : 18;
+    const random = previsRandom(snow ? 7 : 11);
+    const seeds = Float32Array.from({ length: count * 4 }, () => random());
+    const geometry = new BufferGeometry();
+    const attribute = new BufferAttribute(new Float32Array(count * (snow ? 3 : 6)), 3).setUsage(DynamicDrawUsage);
+    geometry.setAttribute("position", attribute);
+    // 水平半径包含雪花漂移和雨线端点，垂直留出雨线长度。
+    geometry.boundingSphere = new Sphere(new Vector3(0, PRECIP_BOX.height / 2, 0), Math.hypot(PRECIP_BOX.width / 2 + 1, PRECIP_BOX.width / 2 + 1, PRECIP_BOX.height / 2 + 2));
+    let sampledTime = NaN;
+    function sample(time: number) {
+        if (time === sampledTime) return;
         for (let index = 0; index < count; index++) {
             const base = index * 4;
-            const x = center.x + (seeds[base] - 0.5) * PRECIP_BOX.width;
-            const z = center.z + (seeds[base + 1] - 0.5) * PRECIP_BOX.width;
+            const x = (seeds[base] - 0.5) * PRECIP_BOX.width;
+            const z = (seeds[base + 1] - 0.5) * PRECIP_BOX.width;
             const fall = (seeds[base + 2] * PRECIP_BOX.height + time * speed * (0.7 + seeds[base + 3] * 0.6)) % PRECIP_BOX.height;
             const y = PRECIP_BOX.height - fall;
-            if (kind === "snow") {
+            if (snow) {
                 const drift = Math.sin(time * 0.8 + seeds[base] * 40) * 0.6;
-                array.set([x + drift, y, z + Math.cos(time * 0.6 + seeds[base + 1] * 40) * 0.6], index * 3);
+                attribute.setXYZ(index, x + drift, y, z + Math.cos(time * 0.6 + seeds[base + 1] * 40) * 0.6);
             } else {
-                array.set([x, y, z, x + 0.12, y - (heavy ? 1.1 : 0.8), z + 0.05], index * 6);
+                attribute.setXYZ(index * 2, x, y, z);
+                attribute.setXYZ(index * 2 + 1, x + 0.12, y - (heavy ? 1.1 : 0.8), z + 0.05);
             }
         }
         attribute.needsUpdate = true;
-        geometry.computeBoundingSphere();
-    };
-
-    useEffect(() => {
-        const object = objectRef.current;
-        if (!object) return;
-        object.userData.previsEvaluate = (time: number) => update(time, camera.position);
-        return () => {
-            delete object.userData.previsEvaluate;
-        };
-    });
-
-    useEffect(() => {
-        let frame = 0;
-        const loop = () => {
-            if (document.visibilityState === "visible") invalidate();
-            frame = requestAnimationFrame(loop);
-        };
-        frame = requestAnimationFrame(loop);
-        return () => cancelAnimationFrame(frame);
-    }, [invalidate]);
-
-    useFrame((state) => update(state.clock.elapsedTime, state.camera.position));
-
-    if (kind === "snow") {
-        return (
-            <points ref={objectRef as React.RefObject<Points>} geometry={geometry} frustumCulled={false} userData={DATA_PASS_EXCLUDE}>
-                <pointsMaterial color="#ffffff" size={0.16} sizeAttenuation transparent opacity={0.92} depthWrite={false} fog />
-            </points>
-        );
+        sampledTime = time;
     }
-    return (
-        <lineSegments ref={objectRef as React.RefObject<LineSegments>} geometry={geometry} frustumCulled={false} userData={DATA_PASS_EXCLUDE}>
-            <lineBasicMaterial color="#c4ced8" transparent opacity={heavy ? 0.55 : 0.42} depthWrite={false} fog />
-        </lineSegments>
-    );
+    return { geometry, sample, snow, heavy };
 }

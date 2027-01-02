@@ -35,12 +35,13 @@ var validToolTypes = map[string]struct{}{
 
 // ToolListRequest 工具列表查询参数。
 type ToolListRequest struct {
-	Page     int    `json:"page"`
-	PageSize int    `json:"pageSize"`
-	Scope    string `json:"scope"` // public | favorites | custom
-	Type     string `json:"type"`  // style | motion | nine_grid | effect
-	Tag      string `json:"tag"`
-	Search   string `json:"search"`
+	Page         int      `json:"page"`
+	PageSize     int      `json:"pageSize"`
+	Scope        string   `json:"scope"` // public | favorites | custom
+	Type         string   `json:"type"`  // style | motion | nine_grid | effect
+	Tag          string   `json:"tag"`
+	Search       string   `json:"search"`
+	MatchingTags []string `json:"-"`
 }
 
 // ToolItem 工具列表项；ExtraInfo 为样本图路径数组。
@@ -152,11 +153,11 @@ func (s *Service) Detail(userID string, toolID int64) (*ToolItem, error) {
 	if toolID <= 0 {
 		return nil, kernel.BadAuthRequest("工具 ID 无效")
 	}
-	tool, err := s.repo.ToolForUser(userID, toolID)
+	tool, favoritedAt, err := s.repo.ToolFavorited(userID, toolID)
 	if err != nil {
 		return nil, err
 	}
-	return buildToolItemPtr(tool, false, nil), nil
+	return buildToolItemPtr(tool, favoritedAt != nil, favoritedAt), nil
 }
 
 // SetFavorite 添加/取消收藏；同一用户对同一工具仅一条记录。
@@ -179,11 +180,7 @@ func (s *Service) SetFavorite(userID string, toolID int64, favorite bool) (*Tool
 			return nil, err
 		}
 	}
-	updated, favoritedAt, err := s.repo.ToolFavorited(userID, toolID)
-	if err != nil {
-		return nil, err
-	}
-	return buildToolItemPtr(updated, true, favoritedAt), nil
+	return s.Detail(userID, toolID)
 }
 
 // Create 创建用户自定义工具。
@@ -259,6 +256,7 @@ func normalizeToolListRequest(req *ToolListRequest) error {
 	}
 	req.Search = strings.TrimSpace(req.Search)
 	req.Tag = strings.TrimSpace(req.Tag)
+	req.MatchingTags = matchingBuiltinTags(req.Type, req.Search)
 	return nil
 }
 

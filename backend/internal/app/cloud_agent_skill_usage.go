@@ -2,9 +2,15 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/model"
 )
 
 // Skill usage telemetry. Every Agent tool call already lands in the durable
@@ -22,7 +28,9 @@ const (
 
 // CloudAgentSkillUsage aggregates skill adoption for one user.
 type CloudAgentSkillUsage struct {
-	ScannedRuns int `json:"scannedRuns"`
+	Evaluations      []AgentSkillEvaluation `json:"evaluations"`
+	UnattributedRuns int                    `json:"unattributedRuns"`
+	ScannedRuns      int                    `json:"scannedRuns"`
 	// SearchCalls counts retrieval rounds, which are not attributable to a single
 	// skill: one call ranks every enabled skill at once.
 	SearchCalls int                         `json:"searchCalls"`
@@ -56,35 +64,114 @@ type CloudAgentSkillCardUsage struct {
 }
 
 // CloudAgentSkillUsage reports how the caller's skills were actually used.
-func (s *Service) CloudAgentSkillUsage(userID string) (*CloudAgentSkillUsage, error) {
-	if err := s.RequireSkillAccess(userID); err != nil {
-		return nil, err
-	}
-	records, err := s.repo.RecentCloudAgentEventsForUser(userID, cloudAgentSkillUsageRunWindow)
+func (s *Service) CloudAgentSkillUsage(userID string, inRunScope ...string) (*CloudAgentSkillUsage, error) {
+	admin, err := s.skillDomain().IsAdministrator(userID)
 	if err != nil {
 		return nil, err
 	}
-	events := make([]CloudAgentEvent, 0, len(records))
-	for _, record := range records {
+	if len(inRunScope) > 1 {
+		return nil, BadAuthRequest("请指定一个对话轮次")
+	}
+	if len(inRunScope) == 1 {
+		if err := validateCloudAgentID(inRunScope[0], "对话轮次", 80); err != nil {
+			return nil, err
+		}
+	}
+	counter := newSkillUsageCounter()
+	samples := map[string]*skillEvaluationRun{}
+	err = s.repo.VisitRecentCloudAgentEvents(userID, cloudAgentSkillUsageRunWindow, func(record model.CloudAgentEventRecord) error {
 		var event CloudAgentEvent
 		if err := json.Unmarshal([]byte(record.EventJSON), &event); err != nil {
 			// A corrupt receipt makes the aggregate incomplete; do not report it as valid usage.
-			return nil, fmt.Errorf("decode Agent skill usage receipt: %w", err)
+			return fmt.Errorf("decode Agent skill usage receipt: %w", err)
 		}
-		events = append(events, event)
+		if event.RunID != "" && event.RunID != record.RunID {
+			return fmt.Errorf("Agent 技能回执与执行轮次不匹配")
+		}
+		if event.Type != "tool_completed" && event.Type != "tool_failed" && event.Type != "delivery_updated" {
+			return nil
+		}
+		event.RunID, event.Seq, event.CreatedAt = record.RunID, record.Sequence, record.CreatedAt
+		counter.consume(event)
+		recordSkillSamples(samples, event)
+		return nil
+	}, inRunScope...)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, kernel.NotFound("对话轮次不存在")
 	}
-	return cloudAgentSkillUsageFromEvents(events), nil
+	if err != nil {
+		return nil, err
+	}
+	usage := counter.result()
+	if !admin {
+		for i := range usage.Skills {
+			usage.Skills[i].TopCards = nil
+		}
+		usage.Evaluations, usage.UnattributedRuns = aggregateAgentSkillSamples(samples, nil, false)
+		return usage, nil
+	}
+	var billed []string
+	for id, sample := range samples {
+		if sample.singleVersion() {
+			billed = append(billed, id)
+		}
+	}
+	var totals map[string]CloudAgentBudgetTotals
+	if len(billed) > 0 {
+		totals, err = s.cloudAgentBudgetUsage(userID, billed)
+		if err != nil {
+			return nil, err
+		}
+	}
+	usage.Evaluations, usage.UnattributedRuns = aggregateAgentSkillSamples(samples, totals, true)
+	return usage, nil
 }
 
 // cloudAgentSkillUsageFromEvents aggregates one user's journal into per-skill
 // adoption. It is pure so the attribution rules can be tested without a database.
 func cloudAgentSkillUsageFromEvents(events []CloudAgentEvent) *CloudAgentSkillUsage {
-	usage := &CloudAgentSkillUsage{Skills: []CloudAgentSkillUsageEntry{}}
-	entries := map[string]*CloudAgentSkillUsageEntry{}
-	cardCounts := map[string]map[string]int{}
-	scannedRuns := map[string]bool{}
-	enabled := map[[2]string]bool{}
+	counter := newSkillUsageCounter()
+	counter.consume(events...)
+	return counter.result()
+}
 
+type skillUsageCounter struct {
+	usage       *CloudAgentSkillUsage
+	entries     map[string]*CloudAgentSkillUsageEntry
+	cardCounts  map[string]map[string]int
+	scannedRuns map[string]bool
+	enabled     map[[2]string]bool
+	lastLabel   map[string]skillLabelPosition
+}
+
+// Hot and archived runs use separate cursors. Match the chronological
+// journal's tie break even when two labels share the same timestamp.
+type skillLabelPosition struct {
+	at  time.Time
+	run string
+	seq int
+}
+
+func (p skillLabelPosition) accepts(event CloudAgentEvent) bool {
+	if !event.CreatedAt.Equal(p.at) {
+		return event.CreatedAt.After(p.at)
+	}
+	return event.RunID > p.run || event.RunID == p.run && event.Seq >= p.seq
+}
+
+func newSkillUsageCounter() *skillUsageCounter {
+	return &skillUsageCounter{
+		usage:       &CloudAgentSkillUsage{Skills: []CloudAgentSkillUsageEntry{}, Evaluations: []AgentSkillEvaluation{}},
+		entries:     map[string]*CloudAgentSkillUsageEntry{},
+		cardCounts:  map[string]map[string]int{},
+		scannedRuns: map[string]bool{},
+		enabled:     map[[2]string]bool{},
+		lastLabel:   map[string]skillLabelPosition{},
+	}
+}
+
+func (c *skillUsageCounter) consume(events ...CloudAgentEvent) {
+	usage, entries, cardCounts, scannedRuns, enabled := c.usage, c.entries, c.cardCounts, c.scannedRuns, c.enabled
 	entry := func(skillID string) *CloudAgentSkillUsageEntry {
 		if existing, ok := entries[skillID]; ok {
 			return existing
@@ -144,6 +231,12 @@ func cloudAgentSkillUsageFromEvents(events []CloudAgentEvent) *CloudAgentSkillUs
 			}
 		case "skill_read_file":
 			scannedRuns[event.RunID] = true
+			if result, _ := payload["result"].(map[string]any); result["cacheReplay"] == true {
+				continue
+			}
+			if evidence, _ := payload["skillEvidence"].(map[string]any); evidence["stage"] == "restored" {
+				continue
+			}
 			id, _ := payload["skillId"].(string)
 			if strings.TrimSpace(id) == "" {
 				continue
@@ -154,8 +247,9 @@ func cloudAgentSkillUsageFromEvents(events []CloudAgentEvent) *CloudAgentSkillUs
 				continue
 			}
 			target.ReadCalls++
-			if label := cloudAgentEventString(payload["skillName"]); label != "" {
+			if label := cloudAgentEventString(payload["skillName"]); label != "" && c.lastLabel[id].accepts(event) {
 				target.SkillName = label
+				c.lastLabel[id] = skillLabelPosition{event.CreatedAt, event.RunID, event.Seq}
 			}
 			path := cloudAgentEventString(payload["path"])
 			if path == "" || path == cloudAgentSkillEntryPath {
@@ -169,7 +263,11 @@ func cloudAgentSkillUsageFromEvents(events []CloudAgentEvent) *CloudAgentSkillUs
 			cardCounts[id][path]++
 		}
 	}
-	usage.ScannedRuns = len(scannedRuns)
+}
+
+func (c *skillUsageCounter) result() *CloudAgentSkillUsage {
+	usage, entries, cardCounts := c.usage, c.entries, c.cardCounts
+	usage.ScannedRuns = len(c.scannedRuns)
 
 	for id, target := range entries {
 		counts := cardCounts[id]
@@ -215,6 +313,9 @@ func cloudAgentEventString(value any) string {
 }
 
 func cloudAgentEventStringSlice(value any) []string {
+	if stringsList, ok := value.([]string); ok {
+		return stringsList
+	}
 	raw, ok := value.([]any)
 	if !ok {
 		return nil

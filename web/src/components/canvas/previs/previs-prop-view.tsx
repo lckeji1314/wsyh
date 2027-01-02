@@ -1,20 +1,32 @@
-import type { ThreeEvent } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
-import { BoxGeometry, Color, EdgesGeometry, Euler, Group, InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, Quaternion, Vector3 } from "three";
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { BoxGeometry, Color, EdgesGeometry, Euler, Group, InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, Quaternion, Ray, Vector3 } from "three";
 
 import { generatePrevisLayout } from "@/lib/canvas/previs/previs-layout";
 import type { PrevisLayoutPerson, PrevisLayoutResult, PrevisLayoutSurfaceKind } from "@/lib/canvas/previs/previs-layout-core";
-import { buildPrevisPropParts, defaultPrevisPropColor, previsPropMaterial } from "@/lib/canvas/previs/previs-prop-geometry";
+import { buildPrevisPropParts, defaultPrevisPropColor, previsPropMaterial, retainPrevisPropResources } from "@/lib/canvas/previs/previs-prop-geometry";
 import { previsRandom, PrevisPropKit } from "@/lib/canvas/previs/previs-prop-kit";
-import type { PrevisLayout, PrevisObject } from "@/types/previs";
+import { createPrevisInstanceBatches, splitPrevisInstances } from "@/lib/canvas/previs/previs-instance-batches";
+import { createPrevisLod } from "@/lib/canvas/previs/previs-lod";
+import { measurePrevis, previsOptimizationEnabled } from "@/lib/canvas/previs/previs-performance";
+import type { PrevisRenderQuality } from "@/lib/canvas/previs/previs-render-quality";
+import type { PrevisLayout, PrevisObject, PrevisRenderMode } from "@/types/previs";
 
 /** 单个目录道具：几何体与材质都来自共享缓存，卸载时不释放。 */
 export function PrevisPropVisual({ object, selected }: { object: PrevisObject; selected: boolean }) {
-    const parts = useMemo(() => buildPrevisPropParts(object.propId || "", object.variant ?? 0, object.params), [object.params, object.propId, object.variant]);
+    const parts = useMemo(
+        () =>
+            buildPrevisPropParts(object.propId || "", object.variant ?? 0, object.params).map((part) => ({
+                ...part,
+                material: previsPropMaterial(part.key, object.color, selected),
+            })),
+        [object.params, object.propId, object.variant, object.color, selected],
+    );
+    useLayoutEffect(() => retainPrevisPropResources(parts), [parts]);
     return (
         <>
             {parts.map((part) => (
-                <mesh key={part.key} geometry={part.geometry} material={previsPropMaterial(part.key, object.color, selected)} castShadow={object.castShadow} receiveShadow={object.receiveShadow} />
+                <mesh key={part.key} geometry={part.geometry} material={part.material} castShadow={object.castShadow} receiveShadow={object.receiveShadow} />
             ))}
         </>
     );
@@ -30,6 +42,70 @@ const SURFACE_STYLE: Record<PrevisLayoutSurfaceKind, { color: string[]; height: 
     lawn: { color: ["#8faa5c"], height: 0.04 },
     sidewalk: { color: ["#c9cbcd"], height: 0.12 },
 };
+
+type BatchProps = { objects: readonly PrevisObject[]; selectedId: string | null; renderMode: PrevisRenderMode; renderQuality: PrevisRenderQuality };
+
+/** 每个视口一个调度器。模型就绪、选择及编辑会触发合批，播放头与摄影机变化只更新距离级别。 */
+export function PrevisInstanceBatches({ objects, selectedId, renderMode, renderQuality }: BatchProps) {
+    const scene = useThree((state) => state.scene);
+    const gl = useThree((state) => state.gl);
+    const invalidate = useThree((state) => state.invalidate);
+    const latest = useRef({ objects, selectedId });
+    const levels = useRef<ReturnType<typeof createPrevisLod> | null>(null);
+    useEffect(() => {
+        // 白膜视口会临时替换原始材质；不要将临时材质写入彩色镜头的替身。
+        if (renderMode === "clay" || !previsOptimizationEnabled("instances")) return;
+        let active = true;
+        let queued = false;
+        let batches: ReturnType<typeof createPrevisInstanceBatches> | undefined;
+        const lod = renderQuality !== "full" && renderMode === "beauty" && previsOptimizationEnabled("lod") ? createPrevisLod(renderQuality, invalidate) : null;
+        levels.current = lod;
+        const rebuild = () => {
+            if (!active || queued) return;
+            queued = true;
+            queueMicrotask(() => {
+                queued = false;
+                if (!active) return;
+                batches?.dispose();
+                batches = measurePrevis("batchBuild", () => createPrevisInstanceBatches(scene, latest.current.objects, latest.current.selectedId, !!lod));
+                if (lod) {
+                    const visuals = batches.visuals.slice();
+                    for (const root of scene.children) {
+                        if (!root.userData.previsObjectId || root.userData.previsObjectId === latest.current.selectedId) continue;
+                        root.traverseVisible((mesh) => {
+                            if (mesh instanceof InstancedMesh && mesh.userData.previsLayoutPickable) visuals.push(mesh);
+                        });
+                    }
+                    lod.setMeshes(visuals);
+                }
+                gl.shadowMap.needsUpdate = true;
+                invalidate();
+            });
+        };
+        scene.userData.previsBatchesDirty = rebuild;
+        scene.userData.previsIndividualMeshes = () => batches?.individual() ?? (() => {});
+        if (lod) scene.userData.previsFullDetail = lod.fullDetail;
+        rebuild();
+        return () => {
+            active = false;
+            delete scene.userData.previsBatchesDirty;
+            delete scene.userData.previsIndividualMeshes;
+            delete scene.userData.previsFullDetail;
+            levels.current = null;
+            lod?.dispose();
+            batches?.dispose();
+            gl.shadowMap.needsUpdate = true;
+        };
+    }, [gl, invalidate, scene, renderMode, renderQuality]);
+    useEffect(() => {
+        latest.current = { objects, selectedId };
+        scene.userData.previsBatchesDirty?.();
+    }, [scene, objects, selectedId]);
+    useFrame(({ camera, size }) => {
+        if (levels.current?.update(camera, size.height)) gl.shadowMap.needsUpdate = true;
+    });
+    return null;
+}
 
 const CLOTHES = ["#5a6b7d", "#8b5e4a", "#c9b9a0", "#3f4a57", "#9e3a30", "#6e7f5e"].map((value) => new Color(value));
 
@@ -50,8 +126,12 @@ const BOX = new BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
 /** indices：实例序号 → 布景展开结果里的序号；只有建筑、植物等可拆出的道具实例才有。 */
 type InstanceRecord = { mesh: InstancedMesh; walkers?: PrevisLayoutPerson[]; indices?: number[] };
 
+const position = new Vector3(),
+    rotation = new Quaternion(),
+    angles = new Euler(),
+    scale = new Vector3();
 function composeMatrix(target: Matrix4, x: number, y: number, z: number, rotationY: number, sx: number, sy = sx, sz = sx) {
-    return target.compose(new Vector3(x, y, z), new Quaternion().setFromEuler(new Euler(0, rotationY, 0)), new Vector3(sx, sy, sz));
+    return target.compose(position.set(x, y, z), rotation.setFromEuler(angles.set(0, rotationY, 0)), scale.set(sx, sy, sz));
 }
 
 /** 路人来回走 8m：三角波位移，掉头时朝向翻转。 */
@@ -65,32 +145,48 @@ function personMatrix(target: Matrix4, person: PrevisLayoutPerson, time: number)
     return composeMatrix(target, person.x + Math.sin(person.rotationY) * offset, bob, person.z + Math.cos(person.rotationY) * offset, forward ? person.rotationY : person.rotationY + Math.PI, person.scale);
 }
 
-function buildLayoutMeshes(plan: PrevisLayoutResult, removed: ReadonlySet<number>): InstanceRecord[] {
+export function buildLayoutMeshes(plan: PrevisLayoutResult, removed: ReadonlySet<number>): InstanceRecord[] {
     const records: InstanceRecord[] = [];
     const matrix = new Matrix4();
-    const groups = new Map<string, Array<{ instance: PrevisLayoutResult["instances"][number]; index: number }>>();
+    const groups = new Map<string, Array<PrevisLayoutResult["instances"][number] & { index: number }>>();
     plan.instances.forEach((instance, index) => {
         if (removed.has(index)) return;
         const key = `${instance.propId}:${instance.variant}`;
         const list = groups.get(key);
-        if (list) list.push({ instance, index });
-        else groups.set(key, [{ instance, index }]);
+        if (list) list.push({ ...instance, index });
+        else groups.set(key, [{ ...instance, index }]);
     });
     groups.forEach((entries, key) => {
         const [propId, variant] = key.split(":");
-        const instances = entries.map((entry) => entry.instance);
-        const indices = entries.map((entry) => entry.index);
-        for (const part of buildPrevisPropParts(propId, Number(variant))) {
-            const accent = part.key === "accent";
-            const mesh = new InstancedMesh(part.geometry, previsPropMaterial(part.key, accent ? "#ffffff" : undefined), instances.length);
-            instances.forEach((instance, index) => {
-                mesh.setMatrixAt(index, composeMatrix(matrix, instance.x, 0, instance.z, instance.rotationY, instance.scale));
-                if (accent) mesh.setColorAt(index, new Color(instance.color || defaultPrevisPropColor(propId)));
-            });
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
-            mesh.userData.previsLayoutPickable = true;
-            records.push({ mesh, indices });
+        const cells = previsOptimizationEnabled("instances") ? splitPrevisInstances(entries) : [entries];
+        for (const instances of cells) {
+            const indices = instances.map((entry) => entry.index);
+            for (const part of buildPrevisPropParts(propId, Number(variant))) {
+                const accent = part.key === "accent";
+                const mesh = new InstancedMesh(part.geometry, previsPropMaterial(part.key, accent ? "#ffffff" : undefined), instances.length);
+                instances.forEach((instance, index) => {
+                    mesh.setMatrixAt(index, composeMatrix(matrix, instance.x, 0, instance.z, instance.rotationY, instance.scale));
+                    if (accent) mesh.setColorAt(index, new Color(instance.color || defaultPrevisPropColor(propId)));
+                });
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                mesh.userData.previsLayoutPickable = true;
+                mesh.userData.previsFullGeometry = part.geometry;
+                // R3F 在调用事件过滤前已完成射线拾取。先在布景局部空间排除整块，剩下的使用原几何及原实例序号。
+                const ray = new Ray();
+                const inverse = new Matrix4();
+                mesh.raycast = (raycaster, hits) => {
+                    if (mesh.boundingBox && !ray.copy(raycaster.ray).applyMatrix4(inverse.copy(mesh.matrixWorld).invert()).intersectsBox(mesh.boundingBox)) return;
+                    const display = mesh.geometry;
+                    try {
+                        mesh.geometry = part.geometry;
+                        InstancedMesh.prototype.raycast.call(mesh, raycaster, hits);
+                    } finally {
+                        mesh.geometry = display;
+                    }
+                };
+                records.push({ mesh, indices });
+            }
         }
     });
     const surfaces = new Map<PrevisLayoutSurfaceKind, PrevisLayoutResult["surfaces"]>();
@@ -111,22 +207,30 @@ function buildLayoutMeshes(plan: PrevisLayoutResult, removed: ReadonlySet<number
         records.push({ mesh });
     });
     if (plan.people.length) {
-        for (const part of PERSON_PARTS) {
-            const accent = part.key === "accent";
-            const mesh = new InstancedMesh(part.geometry, previsPropMaterial(part.key, accent ? "#ffffff" : undefined), plan.people.length);
-            plan.people.forEach((person, index) => {
-                mesh.setMatrixAt(index, personMatrix(matrix, person, 0));
-                if (accent) mesh.setColorAt(index, CLOTHES[person.tone % CLOTHES.length]);
-            });
-            mesh.castShadow = true;
-            records.push({ mesh, walkers: plan.people });
+        const cells = previsOptimizationEnabled("instances") ? splitPrevisInstances(plan.people, 256) : [plan.people];
+        for (const people of cells) {
+            for (const part of PERSON_PARTS) {
+                const accent = part.key === "accent";
+                const mesh = new InstancedMesh(part.geometry, previsPropMaterial(part.key, accent ? "#ffffff" : undefined), people.length);
+                people.forEach((person, index) => {
+                    mesh.setMatrixAt(index, personMatrix(matrix, person, 0));
+                    if (accent) mesh.setColorAt(index, CLOTHES[person.tone % CLOTHES.length]);
+                });
+                mesh.castShadow = true;
+                records.push({ mesh, walkers: people.some((person) => person.walk) ? people : undefined });
+            }
         }
     }
-    records.forEach(({ mesh }) => {
+    records.forEach(({ mesh, walkers }) => {
         mesh.instanceMatrix.needsUpdate = true;
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         mesh.computeBoundingSphere();
         mesh.computeBoundingBox();
+        // 起点可能已经在路径一端。覆盖完整往返及步态起伏，避免路人出界后被错误剔除。
+        if (walkers) {
+            mesh.boundingSphere!.radius += 8.05;
+            mesh.boundingBox!.expandByScalar(8.05);
+        }
     });
     return records;
 }
@@ -162,7 +266,13 @@ export function PrevisLayoutVisual({ object, selected, playhead, onPickInstance 
     const removedKey = layout?.removed?.join(",") ?? "";
     const records = useMemo(() => (plan ? buildLayoutMeshes(plan, new Set(removedKey ? removedKey.split(",").map(Number) : [])) : []), [plan, removedKey]);
     const groupRef = useRef<Group>(null);
-    useEffect(() => () => records.forEach(({ mesh }) => mesh.dispose()), [records]);
+    useLayoutEffect(() => {
+        const release = retainPrevisPropResources(records.map(({ mesh }) => mesh));
+        return () => {
+            records.forEach(({ mesh }) => mesh.dispose());
+            release();
+        };
+    }, [records]);
 
     const walkers = useMemo(() => records.filter((record) => record.walkers), [records]);
     const updateWalkers = useMemo(() => {

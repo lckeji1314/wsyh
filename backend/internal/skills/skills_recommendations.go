@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/repository"
 )
 
 //go:embed seed/recommendations.json
@@ -38,12 +39,15 @@ type skillRecommendationsFile struct {
 }
 
 type SkillRecommendationItem struct {
-	SkillID     string `json:"skillId"`
-	SkillName   string `json:"skillName"`
-	Description string `json:"description"`
-	Tag         string `json:"tag"`
-	Reason      string `json:"reason"`
-	IsAdded     bool   `json:"isAdded"`
+	SkillID           string `json:"skillId"`
+	SkillName         string `json:"skillName"`
+	Description       string `json:"description"`
+	Tag               string `json:"tag"`
+	Reason            string `json:"reason"`
+	IsAdded           bool   `json:"isAdded"`
+	IsPaid            bool   `json:"isPaid"`
+	PriceMicrocredits int64  `json:"priceMicrocredits"`
+	IsUnlocked        bool   `json:"isUnlocked"`
 }
 
 type SkillRecommendationIndustry struct {
@@ -66,9 +70,10 @@ type SkillRecommendationInstallRequest struct {
 }
 
 type SkillRecommendationInstallResult struct {
-	IndustryID string   `json:"industryId"`
-	Installed  []string `json:"installed"`
-	Skipped    []string `json:"skipped"`
+	IndustryID  string   `json:"industryId"`
+	Installed   []string `json:"installed"`
+	Skipped     []string `json:"skipped"`
+	SkippedPaid []string `json:"skippedPaid"`
 }
 
 const skillRecommendationMaxPerIndustry = 12
@@ -148,6 +153,21 @@ func ValidateSkillRecommendations() error {
 	return nil
 }
 
+// 推荐展示与批量安装使用同一份目录权限，不需要为判断能否安装而加载技能正文。
+func (s *Service) recommendationCatalog(userID string, ids []string) (map[string]repository.AgentSkillCatalogRow, error) {
+	rows, err := s.repo.AgentSkillCatalogRowsByIDs(userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]repository.AgentSkillCatalogRow, len(rows))
+	for _, row := range rows {
+		if row.Status == skillStatusEnabled {
+			byID[row.ID] = row
+		}
+	}
+	return byID, nil
+}
+
 // SkillRecommendations 返回按行业分组的推荐技能及当前用户的安装状态；已删除或停用的技能不出现。
 func (s *Service) SkillRecommendations(userID string) (*SkillRecommendationList, error) {
 	if err := s.RequireSkillAccess(userID); err != nil {
@@ -163,23 +183,9 @@ func (s *Service) SkillRecommendations(userID string) (*SkillRecommendationList,
 			ids = append(ids, skill.SkillID)
 		}
 	}
-	rows, err := s.repo.AgentSkillCatalogRowsByIDs(userID, ids)
+	byID, err := s.recommendationCatalog(userID, ids)
 	if err != nil {
 		return nil, err
-	}
-	byID := make(map[string]int, len(rows))
-	for index, row := range rows {
-		if row.Status == skillStatusEnabled {
-			byID[row.ID] = index
-		}
-	}
-	states, err := s.repo.UserSkillStatesBySkillIDs(userID, ids)
-	if err != nil {
-		return nil, err
-	}
-	added := make(map[string]bool, len(states))
-	for _, state := range states {
-		added[state.SkillID] = state.Added
 	}
 	installed, err := s.repo.AgentSkillCatalogRows(userID)
 	if err != nil {
@@ -189,17 +195,17 @@ func (s *Service) SkillRecommendations(userID string) (*SkillRecommendationList,
 	for _, industry := range file.Industries {
 		group := SkillRecommendationIndustry{IndustryID: industry.IndustryID, Name: industry.Name, Description: industry.Description, Icon: industry.Icon, Skills: []SkillRecommendationItem{}}
 		for _, seed := range industry.Skills {
-			index, ok := byID[seed.SkillID]
+			row, ok := byID[seed.SkillID]
 			if !ok {
 				continue
 			}
-			row := rows[index]
-			isAdded := added[row.ID] || row.OwnerID == userID
+			isAdded := !row.PurchaseRequired && (row.Added || row.OwnerID == userID)
 			if isAdded {
 				group.InstalledCount++
 			}
 			group.Skills = append(group.Skills, SkillRecommendationItem{
 				SkillID: row.ID, SkillName: row.Name, Description: row.Description, Tag: row.Tag, Reason: seed.Reason, IsAdded: isAdded,
+				IsPaid: row.IsPaid, PriceMicrocredits: row.PriceMicrocredits, IsUnlocked: !row.PurchaseRequired,
 			})
 		}
 		if len(group.Skills) > 0 {
@@ -210,7 +216,7 @@ func (s *Service) SkillRecommendations(userID string) (*SkillRecommendationList,
 }
 
 // InstallSkillRecommendations 安装某个行业的推荐技能；skillIds 为空时安装该行业全部推荐。
-// 已安装、已删除或不在该行业推荐里的技能计入 skipped，不报错。
+// 未解锁的付费技能单独计入 skippedPaid，批量安装不触发购买。
 func (s *Service) InstallSkillRecommendations(userID, industryID string, req SkillRecommendationInstallRequest) (*SkillRecommendationInstallResult, error) {
 	if err := s.RequireSkillAccess(userID); err != nil {
 		return nil, err
@@ -253,30 +259,38 @@ func (s *Service) InstallSkillRecommendations(userID, industryID string, req Ski
 			wanted = append(wanted, id)
 		}
 	}
-	result := &SkillRecommendationInstallResult{IndustryID: industryID, Installed: []string{}, Skipped: []string{}}
+	byID, err := s.recommendationCatalog(userID, wanted)
+	if err != nil {
+		return nil, err
+	}
+	result := &SkillRecommendationInstallResult{IndustryID: industryID, Installed: []string{}, Skipped: []string{}, SkippedPaid: []string{}}
 	for _, id := range wanted {
-		if _, ok := allowed[id]; !ok {
+		row, visible := byID[id]
+		if _, ok := allowed[id]; !ok || !visible {
 			result.Skipped = append(result.Skipped, id)
 			continue
 		}
-		item, err := s.SkillDetail(userID, id)
-		if err != nil {
-			var appErr *kernel.AppError
-			if errors.As(err, &appErr) && (appErr.Status == http.StatusBadRequest || appErr.Status == http.StatusNotFound) {
-				result.Skipped = append(result.Skipped, id)
-				continue
-			}
-			return nil, err
-		}
-		if item.Status != skillStatusEnabled {
-			result.Skipped = append(result.Skipped, id)
+		if row.PurchaseRequired {
+			result.SkippedPaid = append(result.SkippedPaid, id)
 			continue
 		}
-		if item.IsAdded {
+		if row.Added || row.OwnerID == userID {
 			result.Skipped = append(result.Skipped, id)
 			continue
 		}
 		if _, err := s.SetSkillAdded(userID, id, true); err != nil {
+			// 目录读取后定价或上架状态仍可能变化，以实际加入时的校验为准。
+			var appErr *kernel.AppError
+			if errors.As(err, &appErr) {
+				switch {
+				case appErr.Reason == kernel.ReasonSkillPurchaseRequired:
+					result.SkippedPaid = append(result.SkippedPaid, id)
+					continue
+				case appErr.Status == http.StatusBadRequest || appErr.Status == http.StatusNotFound:
+					result.Skipped = append(result.Skipped, id)
+					continue
+				}
+			}
 			return nil, err
 		}
 		result.Installed = append(result.Installed, id)

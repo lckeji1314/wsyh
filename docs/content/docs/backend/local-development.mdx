@@ -1,9 +1,15 @@
 ---
 title: 本地开发
-description: 在宿主机启动影策前后端开发服务
+description: 在宿主机启动万世映画前后端开发服务
 ---
 
 # 本地开发
+
+## Agent 本机运行
+
+在 `backend/agent-runtime/pi` 目录用 Node.js 22.19.0 及以上版本执行 `npm ci --omit=dev --ignore-scripts`。未配置 `YINGCE_AGENT_URL` 时，Go 为每次运行启动独立 Node 子进程。配置独立服务后只使用该服务，连接失败时不会切换到本机执行。
+
+Windows 嵌入模式默认在系统临时目录的 `yingce-agent-runs-private` 下建立服务账号独占的运行目录。显式指定 `YINGCE_AGENT_TEMP_DIR` 时使用绝对路径，目录不能经过联接点，所有者和继承权限须限定为服务账号。不要手动设置运行目录标记或父进程变量。Unix 系统保留所有者及私有权限检查。
 
 ## SMTP 邮件故障日志
 
@@ -82,7 +88,7 @@ bun run dev
 
 用户发起视频分析后，`backend` 进程用 `ffprobe` 读取媒体信息，用 FFmpeg 解码，再用 Python 3 识别镜头边界并选取首帧、中间帧和尾帧。镜头检测脚本随 Go 程序编译打包，只使用 Python 标准库。运行后端的账号需要能写入系统临时目录，用于暂存原片、缩略图和可选音轨。
 
-**宿主机运行**时，在后端进程使用的环境中安装 Python 3 和包含 `ffmpeg`、`ffprobe` 的 FFmpeg 工具。启用抽帧前，检查这三个命令。Windows 使用 `python --version`，Linux 和 macOS 使用 `python3 --version`，各平台均可用 `ffmpeg -version` 和 `ffprobe -version` 检查媒体工具。`CANVAS_FFMPEG_PATH` 可指定 `ffmpeg` 可执行文件的绝对路径，`ffprobe` 和 Python 仍需在后端的 `PATH` 中。修改环境变量后重新启动后端。
+**宿主机运行**时，在 Windows 或 Linux 后端安装 Python 3、`ffmpeg` 和 `ffprobe`。将 `CANVAS_REMAKE_PYTHON` 设为管理员核准的 Python 可执行文件绝对路径。标准拆镜和专业分析都使用该路径。仅把 Python 加入 `PATH` 无法启用拆镜。`CANVAS_FFMPEG_PATH` 可指定 `ffmpeg` 的绝对路径。确保 `ffprobe` 在后端的 `PATH` 中。修改环境变量后重启后端。
 
 **Docker 运行**时，`backend/Dockerfile` 与热更新用的 `backend/Dockerfile.dev` 均在镜像内安装 `ffmpeg` 和 `python3`。本地源码构建需要重建镜像并重新创建容器。使用预构建镜像时，选择包含这些依赖的后端版本。可在实际运行的容器中核对工具，以下为本地构建示例。
 
@@ -92,42 +98,64 @@ docker compose -f docker-compose.local.yml exec backend ffmpeg -version
 docker compose -f docker-compose.local.yml exec backend ffprobe -version
 ```
 
-仅修改 `backend/internal/app/remake_media.py` 时，需重新编译后端。热更新开发可重启 `docker-compose.dev.yml` 中的 `backend` 服务，让 Air 重新构建。
+标准模式沿用 `shots-v2`。专业模式和商品图文共用 `backend/remake-runtime/` 的内嵌运行子集。修改该目录的 Python 源码或标准模式的 `backend/internal/app/remake_media.py` 后需重新编译后端。保留运行子集的来源摘要、许可和 NOTICE，整体外部分发需另行核准。
 
-验证时用一段尚未分析过、有明显切换的短视频，确认能查看各镜头的时间范围和关键帧。后端健康检查不执行抽帧。若任务显示“后台需安装 FFmpeg 和 ffprobe”或“后台视频分析需要安装 Python 3”，请在执行任务的后端环境中补齐工具，再重新分析。
+专业模式还需要匹配的扩展包。使用隔离的 CPython 3.11 至 3.14、NumPy 1.x 或 2.x、OpenCV 4.x 和同一安装的 FFmpeg 与 ffprobe 6 至 8。后端镜像使用 `/usr/bin/python3` 和 Alpine 的 `py3-numpy`、`py3-opencv`，构建参数 `CANVAS_REMAKE_DEPS=0` 可省去这两个扩展包。启动服务不会下载依赖或模型。可选的 `WSYH_F51_OCR_CONFIG` 仅从宿主环境传给商品图文作业，默认关闭，模型、字典和字体需单独核准。
 
-## 可选的技能脚本隔离服务
+专业计算使用私有作业目录，共用一个媒体执行槽，最多 8 分钟，保留整项分析 12 分钟的上限。Windows 使用作业对象，Linux 使用进程组和资源限额。启动前检查至少 1 GiB 可用物理内存、2 GiB 可提交内存和 1 GiB 可用临时空间，长视频还需为共享像素和凭据预留空间。环境预检失败可使用标准拆镜，来源、帧序、采样或强制复核失败时停止处理。
 
-默认关闭。技能安装、文档读取、联合提示与顺序任务均不执行 Python。原复刻服务的内嵌抽帧程序不走这条通道。只有显式的 `POST /api/skills/scripts/run` 可请求运行一个已审批的单文件脚本。脚本通过标准输入读取一个 JSON 对象，只能向标准输出返回一个 JSON 对象。输入上限 128 KiB，输出上限 1 MiB。不传目录、依赖包、其他技能、凭据或媒体文件，不支持联网、安装依赖和访问业务目录。需要外部服务或 FFmpeg 的脚本应另行评估。
+验证时用一段尚未分析过、有明显切换的短视频，确认能查看各镜头的时间范围和关键帧。后端健康检查不执行抽帧。若任务显示“后台需安装 FFmpeg 和 ffprobe”或“后台视频分析需要安装 Python 3”，先核对执行任务的后端环境中工具的安装位置、`CANVAS_REMAKE_PYTHON` 和服务账号的执行权限。
 
-### 隔离与审批
+## 商品图片的离线识字与改字
 
-1. 仅在专用 Linux 环境部署，使用独立的非 root 账号 `yingce-sandbox` 和同名 IPC 组。该账号没有业务目录和业务密钥的权限。配置 [Rootless Docker 与 cgroup v2 资源委派](https://docs.docker.com/engine/security/rootless/tips/#limiting-resources)，包括 CPU、内存、交换空间和进程数。Docker CLI 为 `/usr/bin/docker`，守护进程套接字为该账号的 `/run/user/<UID>/docker.sock`。在该无根引擎注册 [gVisor runsc](https://gvisor.dev/docs/user_guide/systemd/) 为名为 `runsc` 的运行时，使用 root 所有的 `/usr/bin/runsc` 或 `/usr/local/bin/runsc` 绝对路径。先确认[无根运行时的设备访问控制](https://gvisor.dev/docs/user_guide/rootless/)可以正常启用。执行器会核对运行时、容器配置和实际生效的 cgroup 限额，不接受普通运行时替代。
-2. 从 `backend` 目录构建 `go build -trimpath -o yingce-skill-sandbox ./cmd/skill-sandbox`，由管理员将二进制置于 `/usr/local/bin`。使用 `backend/skill-sandbox/yingce-skill-sandbox.service` 作为独立 systemd 单元。安装前将 `__SANDBOX_UID__` 替换成专用执行器在宿主机上的数字 UID。先启动该账号的无根 Docker 引擎。单元使用 [ProtectHome 与定向挂载](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#ProtectHome=) 隐藏用户目录，仅让独立执行器连接该账号的引擎套接字。引擎重建套接字时须重启此单元。检查服务账户、目录权限和资源上限，仅将业务后端接入 IPC 组。不要把 Docker 套接字交给业务容器、前端或 Agent。
-3. 以执行器专用账号从已审核、已固定镜像摘要的本地 Python 3.13 slim 基础镜像构建 `backend/skill-sandbox/Dockerfile`。构建上下文限于 `backend/skill-sandbox/`，通过构建参数 `PYTHON_BASE` 传入已审核的镜像名及摘要，禁用构建网络。确认镜像包含 `/usr/bin/timeout` 和 `/usr/local/bin/python3`，没有额外卷、代理或密钥。审批文件使用构建后本地镜像的完整 ID（`sha256:` 加 64 位小写十六进制），运行时禁止拉取。
-4. 管理员逐项离线审查脚本源文件和输入输出用途。在 root 所有且不可由组或其他用户写入的 `/etc/yingce/skill-sandbox.json` 保存审批。仅 root 可写，执行器可读。下面的占位值不能直接启用。每次运行重新读取，脚本或版本变更需重新审核。撤销时移除对应条目，空列表、无效策略、未知版本均拒绝。
+这部分只运行平台内置的商品图文程序。技能包程序和助手命令执行保持停用。模型、字典与字体由管理员在主机上准备，站点不从请求中接收路径，也不会自动下载这些资源。未配置时保留原图和版式候选。
 
-```json
-{
-  "image": "sha256:<已审核镜像 ID>",
-  "allow": [
-    {
-      "skillId": "<已启用技能的 ID>",
-      "versionId": "<当前版本 ID>",
-      "path": "scripts/transform.py",
-      "sha256": "<该文件原始字节的 SHA256 小写十六进制>"
-    }
-  ]
-}
+| 环境 | 受控解释器与依赖 | 改字字体 |
+| --- | --- | --- |
+| Linux x86_64，glibc | CPython 3.12、NumPy 2.2.6、OpenCV headless 4.11.0.86、ONNX Runtime CPU 1.28.0 | 在识字资源根目录放置 `fonts/NotoSansSC-VF.ttf`，使用 Pillow 11.3.0 和 fonttools 4.60.1 |
+| Windows x64 | CPython 3.13.7、NumPy 2.3.5、OpenCV headless 4.14.0.94、ONNX Runtime CPU 1.28.0 | 系统 Fonts 目录中的 Noto Sans SC，使用 Windows GDI |
+
+### 准备识字资源
+
+1. 在管理员控制、应用账号只读的目录中放入 `ocr.json`。从 `backend/remake-runtime/product_ocr/ocr.example.json` 复制，核对资源后将 `enabled` 改为 `true`，保留策略摘要。`root` 相对该配置文件解析，示例中是 `./approved-ocr`。如果配置文件与 `models`、`licenses` 同级，请设为 `.`。
+2. 按 `backend/remake-runtime/runtime/peers/f09/r42/text42/assets.json` 准备该根目录下的全部 11 个文件，包括 PP-OCRv4 的 `models/det.onnx`、`models/rec.onnx` 与 `licenses/` 中的码表、许可和来源文件。使用原始字节和普通文件，不要使用符号链接或硬链接。模型、字典和运行库代码均需通过摘要核验。
+3. 如需改字，按上表准备 Noto Sans SC 的 OFL 版本。字体 SHA-256 为 `763146584cf0710223441356b4395e279021b0806c196614377a7a0174ae074a`。字体不匹配时仍可识字，不能生成改字预览。
+
+### 宿主机运行
+
+为 OCR 新建专用虚拟环境。在项目根目录使用该环境的 Python 运行对应的一条命令。锁定文件仅用于上述平台和解释器。运行服务时避免使用可由上传账号修改的解释器目录。
+
+```bash
+# Linux x86_64
+python -I -m pip install --only-binary=:all: --require-hashes --no-deps -r backend/remake-runtime/product_ocr/requirements-linux.txt
+# Windows x64
+python -I -m pip install --only-binary=:all: --require-hashes --no-deps -r backend/remake-runtime/product_ocr/requirements-windows.txt
 ```
 
-### 启用与验收
+将 `CANVAS_OCR_PYTHON` 设为该环境的 Python 可执行文件绝对路径，将 `WSYH_F51_OCR_CONFIG` 设为 `ocr.json` 的绝对路径，重启后端。仅在未指定 OCR 解释器时才使用 `CANVAS_REMAKE_PYTHON`。独立配置无需更换视频拆镜的 Python。识字作业由后端在单独的进程组或 Windows 作业对象中启动，不运行用户的 Python 初始化脚本。
 
-- 在 root 管理的 `/etc/yingce/skill-sandbox.env` 指定 `CANVAS_SKILL_PYTHON_CLIENT_UID`，值为宿主机上可见的业务进程非零 UID。后端设置 `CANVAS_SKILL_PYTHON_WORKER_UID`，值为后端可见的专用执行器非零 UID。双方使用不同 UID，按内核提供的对端身份相互验证。用户命名空间映射不匹配时保持关闭。
-- 仓库根目录的 `docker-compose.skill-sandbox.yml` 是可选叠加配置，仅为后端加入 IPC 组并只读挂载 `/run/yingce-skill-sandbox`。将 `CANVAS_SKILL_PYTHON_WORKER_GID` 指定为该专用组的 GID。先启动独立服务并检查套接字。若 systemd 重建运行目录，需重新挂载后端目录。
-- 双方的 `CANVAS_SKILL_PYTHON_ENABLED` 均须显式设置为 `true`。先在独立验收环境用已审核的无害 JSON 转换程序验证授权和正常返回，核对未审批、版本变化、未加入、超时、超量输入输出、超并发、停服和取消请求时的失败与清理。监测容器资源限制及回收。未通过验收时保持生产开关关闭。
-- 网站单用户并发 1、每分钟 6 次，全局并发 2、每分钟 30 次。每次限 15 秒、0.5 CPU、256 MiB 内存、64 个进程、64 MiB 临时空间。容器以非 root 运行，无网络，只读根文件系统，无业务挂载。脚本无权请求更多资源。
-- 停用时先关闭后端开关，再停独立服务或撤销批准。不得改为宿主机调用 Python 来绕开隔离检查。
+### Linux 容器运行
+
+常规 Alpine 镜像不包含这组识字依赖。可选的 `docker-compose.ocr.yml` 适用于 Linux amd64 源码构建，选择兼容 glibc 的后端镜像。将 `CANVAS_OCR_ASSET_DIR` 设为项目及数据卷外、包含 `ocr.json` 的目录绝对路径，确保容器内应用账号可读取，并将资源放在该目录内。挂载点是只读的 `/opt/yingce/ocr`，配置中的相对路径以此为基准。
+
+```bash
+docker compose -f docker-compose.local.yml -f docker-compose.ocr.yml config --quiet
+docker compose -f docker-compose.local.yml -f docker-compose.ocr.yml build backend
+```
+
+服务器采用源码构建时，按 `docker-compose.deploy.yml`、`docker-compose.build.yml`、`docker-compose.ocr.yml` 的顺序叠加。此选项不用于直接修改受管 Release 镜像。权重和字体不会打入镜像。
+
+### 验收
+
+在图片文字编辑中使用一张本人已保存、纯色背景的图片。识别后选中一行横排文字，改成长度相近的新内容。预览须经过 PNG 重新解码和独立识字，原区域只允许一行识别结果且逐字相同。旧版本、复杂背景、缺字或回读不一致时不提供预览。用户确认另存前，原图和素材版本保持不变。视频帧仅供核对。
+
+后端联调时另设 `WSYH_TEST_OCR_IMAGE`（测试 PNG 绝对路径）、`WSYH_TEST_OCR_BEFORE`（原文字行）和 `WSYH_TEST_OCR_AFTER`（新文字行），在隔离工作区的 `backend/` 运行 `go test -count=1 -v ./internal/app -run '^TestRemakeProductOfflineOCR$'`。用例会把预览重新作为独立素材识字，检查跨账号访问、过期版本及原图保护。未指定测试图时该用例跳过。
+
+## 技能包脚本已暂停
+
+各平台均不运行技能包内的程序。智能助手、电商、短剧和复刻仍可按业务规则选读技能手册。旧的站内开关、环境变量、脚本批准记录和会话自动执行权限均无法恢复运行。Agent 也不能通过命令行执行生成的代码。
+
+本地开发无需部署技能脚本执行器。此前单独部署过执行器的环境，升级时请停用旧服务。平台内置的复刻拆镜、商品图文复核、数字人和 FFmpeg 处理仍按各自的依赖配置运行。例如，`CANVAS_REMAKE_PYTHON` 只用于复刻业务，不能开启技能包脚本。
 
 ## 时间线字幕转写（whisper.cpp）
 

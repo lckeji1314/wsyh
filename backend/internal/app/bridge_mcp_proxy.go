@@ -50,21 +50,26 @@ func (s *Service) BridgeMCPListCanvases(device *model.BridgeDevice, limit int) (
 	if err != nil {
 		return nil, err
 	}
-	out := make([]BridgeMCPCanvasSummary, 0, len(page.Projects))
-	for _, item := range page.Projects {
+	return bridgeCanvasSummaries(page.Projects), nil
+}
+
+func bridgeCanvasSummaries(projects []CanvasLibrarySummary) []BridgeMCPCanvasSummary {
+	out := make([]BridgeMCPCanvasSummary, 0, len(projects))
+	for _, item := range projects {
 		title := item.Title
 		if title == "" {
 			title = item.ID
 		}
 		out = append(out, BridgeMCPCanvasSummary{
-			ID:        item.ID,
-			Title:     title,
-			Revision:  item.Revision,
-			NodeCount: item.NodeCount,
-			UpdatedAt: item.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z"),
+			ID:              item.ID,
+			Title:           title,
+			Revision:        item.Revision,
+			NodeCount:       item.NodeCount,
+			ConnectionCount: item.ConnectionCount,
+			UpdatedAt:       item.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z"),
 		})
 	}
-	return out, nil
+	return out
 }
 
 func (s *Service) BridgeMCPGetCanvas(device *model.BridgeDevice, canvasID string) (map[string]any, error) {
@@ -107,22 +112,30 @@ func (s *Service) BridgeMCPApplyCanvasOps(device *model.BridgeDevice, canvasID s
 		nodes: creationMaps(doc["nodes"]), edges: creationMaps(doc["connections"]),
 		media: make(map[string]*model.Resource),
 	}
+	applied := 0
 	for _, op := range req.Ops {
+		edgeCount := len(batch.edges)
 		if err := batch.apply(s.repo, device.UserID, op); err != nil {
 			return nil, err
+		}
+		if op["type"] != "connect_nodes" || len(batch.edges) != edgeCount {
+			applied++
 		}
 	}
 	// 即使调用方省略 expectedRevision，也只能提交基于本次读取版本的改动。
 	doc["id"], doc["revision"] = row.ID, row.Revision
 	doc["title"], doc["projectId"] = row.Title, row.ProjectID
 	doc["nodes"], doc["connections"] = batch.nodes, batch.edges
-	summary, err := s.saveBridgeCanvas(row, doc, batch)
-	if err != nil {
-		return nil, err
+	summary := UserDataSummary{ID: row.ID, Title: row.Title, Revision: row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
+	if applied > 0 {
+		summary, err = s.saveBridgeCanvas(row, doc, batch)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return map[string]any{
 		"canvasId": row.ID,
-		"applied":  len(req.Ops),
+		"applied":  applied,
 		"revision": summary.Revision,
 		"summary":  summary,
 	}, nil
@@ -155,6 +168,17 @@ func (b *bridgeCanvasBatch) apply(repo *repository.Repository, userID string, op
 			return kernel.BadAuthRequest("新增节点 ID 重复")
 		}
 		nodeType := strings.ToLower(stringValue(op["nodeType"]))
+		var resource *model.Resource
+		if raw, exists := op["resourceId"]; exists {
+			var err error
+			resource, err = bridgeNodeResource(repo, userID, stringValue(raw))
+			if err != nil {
+				return err
+			}
+			if nodeType == "" {
+				nodeType = bridgeResourceKind(resource)
+			}
+		}
 		if nodeType == "" || nodeType == "note" {
 			nodeType = "text"
 		}
@@ -189,22 +213,11 @@ func (b *bridgeCanvasBatch) apply(repo *repository.Repository, userID string, op
 			}
 		}
 		node := creationAddedNode(CreationCanvasOp{ID: id, NodeType: nodeType, Title: sanitizeBridgeText(stringValue(op["title"]), 120, "新节点"), Metadata: metadata})
-		if raw, exists := op["resourceId"]; exists {
-			resID := validCanvasResourceID(stringValue(raw))
-			if resID == "" {
-				return kernel.BadAuthRequest("资源标识无效")
-			}
-			res, err := repo.ResourceForUser(userID, resID)
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return kernel.NotFound("绑定的资源不存在或无权访问")
-			}
-			if err != nil {
+		if resource != nil {
+			if err := bridgeBindNodeResource(node, resource); err != nil {
 				return err
 			}
-			if err := bridgeBindNodeResource(node, res); err != nil {
-				return err
-			}
-			b.media[id] = res
+			b.media[id] = resource
 		}
 		fromID := stringValue(op["connectFrom"])
 		if raw, exists := op["position"]; exists {
@@ -331,11 +344,22 @@ func bridgePatchNode(node, patch map[string]any) error {
 }
 
 func (b *bridgeCanvasBatch) connect(from, to string) error {
+	duplicate := false
 	if err := validateCloudAgentConnection(b.nodes, from, to, b.edges); err != nil {
-		return err
+		// 普通连线重试不重写画布。分镜行的专用端点仍单独处理。
+		duplicate = slices.ContainsFunc(b.edges, func(edge map[string]any) bool {
+			return edge["fromNodeId"] == from && edge["toNodeId"] == to &&
+				stringValue(edge["fromHandleId"]) == "" && stringValue(edge["toHandleId"]) == ""
+		})
+		if !duplicate || validateCloudAgentConnection(b.nodes, from, to) != nil {
+			return err
+		}
 	}
 	if bridgeNodeProtected(cloudAgentNodeByID(b.nodes, from)) || bridgeNodeProtected(cloudAgentNodeByID(b.nodes, to)) {
 		return kernel.BadAuthRequest("不能修改锁定节点的连线")
+	}
+	if duplicate {
+		return nil
 	}
 	// 从新边的目标沿已有边遍历，若能回到来源节点则会成环。
 	next := make(map[string][]string)
@@ -356,7 +380,10 @@ func (b *bridgeCanvasBatch) connect(from, to string) error {
 			queue = append(queue, next[id]...)
 		}
 	}
-	b.edges = append(b.edges, map[string]any{"id": "conn_" + newID(), "fromNodeId": from, "toNodeId": to})
+	b.edges = append(b.edges, map[string]any{
+		"id": "conn_" + newID(), "fromNodeId": from, "toNodeId": to,
+		"fromAnchorRatio": 0.5, "toAnchorRatio": 0.5,
+	})
 	return nil
 }
 
@@ -381,6 +408,24 @@ func (b *bridgeCanvasBatch) remove(id string) error {
 	return nil
 }
 
+func bridgeNodeResource(repo *repository.Repository, userID, id string) (*model.Resource, error) {
+	id = validCanvasResourceID(id)
+	if id == "" {
+		return nil, kernel.BadAuthRequest("资源标识无效")
+	}
+	res, err := repo.ResourceForUser(userID, id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, kernel.NotFound("绑定的资源不存在或无权访问")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if res.Status != model.ResourceStatusReady {
+		return nil, kernel.BadAuthRequest("绑定的资源尚未就绪")
+	}
+	return res, nil
+}
+
 func bridgeResourceKind(res *model.Resource) string {
 	kind := normalizeResourceKind(res.Kind, res.MimeType)
 	if kind == "file" && (res.MimeType == "model/gltf-binary" || res.MimeType == "model/gltf+json") {
@@ -390,9 +435,6 @@ func bridgeResourceKind(res *model.Resource) string {
 }
 
 func bridgeBindNodeResource(node map[string]any, res *model.Resource) error {
-	if res.Status != model.ResourceStatusReady {
-		return kernel.BadAuthRequest("绑定的资源尚未就绪")
-	}
 	kind := bridgeResourceKind(res)
 	if kind != node["type"] || kind == "file" || !strings.HasPrefix(res.MimeType, kind+"/") {
 		return kernel.BadAuthRequest("资源类型与节点不匹配")
@@ -476,7 +518,17 @@ func (s *Service) saveBridgeCanvas(row *model.CanvasProject, doc map[string]any,
 				continue
 			}
 			if byResource[res.ID] == "" {
-				id, err := bridgeMediaAssetID(tx, res, stringValue(node["title"]), &usage, policy)
+				// 自动排版使用事务外读取的尺寸，写入前在事务内核对实际绑定的版本。
+				current, err := bridgeNodeResource(tx, row.UserID, res.ID)
+				if err != nil {
+					return err
+				}
+				if current.ObjectID != res.ObjectID || current.ContentSHA256 != res.ContentSHA256 ||
+					current.Kind != res.Kind || current.MimeType != res.MimeType || current.Size != res.Size ||
+					current.Width != res.Width || current.Height != res.Height || current.DurationMs != res.DurationMs {
+					return creationConflict("绑定资源已变化，请重新读取后再提交")
+				}
+				id, err := bridgeMediaAssetID(tx, current, stringValue(node["title"]), &usage, policy)
 				if err != nil {
 					return err
 				}

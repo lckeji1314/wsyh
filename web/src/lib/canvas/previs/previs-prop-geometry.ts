@@ -1,4 +1,4 @@
-import { Box3, Color, DoubleSide, MeshStandardMaterial, type Material } from "three";
+import { Box3, Color, DoubleSide, MeshStandardMaterial, type BufferGeometry, type Material } from "three";
 
 import { previsHashString, previsRandom, PrevisPropKit, type PrevisPropMaterialKey, type PrevisPropParams, type PrevisPropPart } from "@/lib/canvas/previs/previs-prop-kit";
 import { PREVIS_BASE_PROP_BUILDERS } from "@/lib/canvas/previs/previs-props-base";
@@ -24,6 +24,37 @@ export const PREVIS_LAYOUT_VARIANTS = 4;
 
 const partsCache = new Map<string, PrevisPropPart[]>();
 
+// 缓存与正在显示的场景分别拥有引用。更改颜色或尺寸挤出缓存时，仍在其他道具上使用的资源留到最后一次卸载。
+type PropResource = BufferGeometry | Material;
+const owners = new WeakMap<PropResource, number>();
+const retired = new WeakSet<PropResource>();
+
+function retire(resource: PropResource) {
+    retired.add(resource);
+    if (!owners.has(resource)) resource.dispose();
+}
+
+export function retainPrevisPropResources(parts: { geometry: BufferGeometry; material: Material | Material[] }[]) {
+    const resources = new Set<PropResource>();
+    for (const part of parts) {
+        resources.add(part.geometry);
+        if (Array.isArray(part.material)) part.material.forEach((item) => resources.add(item));
+        else resources.add(part.material);
+    }
+    for (const resource of resources) owners.set(resource, (owners.get(resource) ?? 0) + 1);
+    return () => {
+        for (const resource of resources) {
+            const remaining = (owners.get(resource) ?? 1) - 1;
+            if (remaining) owners.set(resource, remaining);
+            else {
+                owners.delete(resource);
+                if (retired.has(resource)) resource.dispose();
+            }
+        }
+        resources.clear();
+    };
+}
+
 /** 参数的稳定序列化：键排序，数值保留两位，作为缓存键的一部分。 */
 export function previsPropParamsKey(params?: PrevisPropParams) {
     if (!params) return "";
@@ -45,9 +76,9 @@ export function buildPrevisPropParts(propId: string, variant = 0, params?: Previ
         partsCache.set(key, cached);
         return cached;
     }
-    if (partsCache.size > 400) {
+    if (partsCache.size >= 400) {
         const oldest = partsCache.keys().next().value as string;
-        partsCache.get(oldest)?.forEach((part) => part.geometry.dispose());
+        partsCache.get(oldest)?.forEach((part) => retire(part.geometry));
         partsCache.delete(oldest);
     }
     const kit = new PrevisPropKit(previsRandom(previsHashString(propId) ^ Math.imul(variant + 1, 0x9e3779b1)), params);
@@ -112,13 +143,22 @@ const materialCache = new Map<string, MeshStandardMaterial>();
 
 /**
  * 共享材质。accent 按颜色区分缓存；instanced=true 时 accent 为白色底，由 instanceColor 着色。
- * 材质随会话常驻（种类有限），不随单个对象卸载释放。
+ * 允许用户任意调色，限制未使用的颜色和选择高亮变体数量。
  */
 export function previsPropMaterial(key: PrevisPropMaterialKey, accentColor?: string, selected = false): Material {
     const color = key === "accent" ? accentColor || PALETTE.accent.color : PALETTE[key].color;
     const cacheKey = `${key}:${color}:${selected ? 1 : 0}`;
     const cached = materialCache.get(cacheKey);
-    if (cached) return cached;
+    if (cached) {
+        materialCache.delete(cacheKey);
+        materialCache.set(cacheKey, cached);
+        return cached;
+    }
+    if (materialCache.size >= 256) {
+        const oldest = materialCache.keys().next().value as string;
+        retire(materialCache.get(oldest)!);
+        materialCache.delete(oldest);
+    }
     const spec = PALETTE[key];
     const material = new MeshStandardMaterial({
         color: new Color(color),
@@ -130,6 +170,7 @@ export function previsPropMaterial(key: PrevisPropMaterialKey, accentColor?: str
         opacity: spec.opacity ?? 1,
         side: spec.doubleSide ? DoubleSide : undefined,
     });
+    if (selected) material.userData.previsBaseEmissive = [spec.emissive || "#000000", spec.emissiveIntensity ?? 0];
     materialCache.set(cacheKey, material);
     return material;
 }

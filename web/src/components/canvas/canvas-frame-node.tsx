@@ -72,14 +72,21 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
         if (!titleEditable || (folder && collapsed)) setEditing(false);
     }, [titleEditable, folder, collapsed]);
 
+    const canResize = !readOnly && !collapsed && isSelected && !data.metadata?.locked;
     const childBounds = useMemo(() => {
-        if (!childNodes.length) return null;
-        const left = Math.min(...childNodes.map((node) => node.position.x));
-        const top = Math.min(...childNodes.map((node) => node.position.y));
-        const right = Math.max(...childNodes.map((node) => node.position.x + node.width));
-        const bottom = Math.max(...childNodes.map((node) => node.position.y + node.height));
+        if (!canResize || !childNodes.length) return null;
+        let left = Infinity;
+        let top = Infinity;
+        let right = -Infinity;
+        let bottom = -Infinity;
+        for (const node of childNodes) {
+            left = Math.min(left, node.position.x);
+            top = Math.min(top, node.position.y);
+            right = Math.max(right, node.position.x + node.width);
+            bottom = Math.max(bottom, node.position.y + node.height);
+        }
         return { left, top, right, bottom };
-    }, [childNodes]);
+    }, [canResize, childNodes]);
 
     const startResize = useCanvasNodeResize(data, scale, null, onResize, readOnly || collapsed, childBounds);
 
@@ -136,12 +143,11 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                 onHoverEnd?.(data.id);
             }}
         >
-            {/* 帧节点同样禁用指针跟随 3D 位移，hover 使用 CSS 静态抬升 */}
-            <CometCard
-                containerClassName="h-full w-full"
+            <FrameSurface
+                simple={!folder && !collapsed}
+                preview={!fullDetail}
                 className={folder && collapsed ? "canvas-folder-shell overflow-visible" : `canvas-frame-shell overflow-hidden rounded-[var(--dock-radius)] border${folder ? " canvas-folder-expanded" : ""}`}
-                disabled
-                data-canvas-frame-hover-locked={!collapsed || editing || Boolean(dragOffset) || scale < 0.32 ? "true" : "false"}
+                hoverLocked={!collapsed || editing || Boolean(dragOffset) || scale < 0.32}
                 style={{
                     background: folder && collapsed ? "transparent" : active ? theme.frame.activeFill : theme.frame.fill,
                     borderColor: folder && collapsed ? "transparent" : active ? theme.frame.activeStroke : theme.frame.stroke,
@@ -150,7 +156,7 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                 }}
             >
                 {!fullDetail ? (
-                    <div className="flex h-full items-center justify-center rounded-[var(--node-radius)]" style={{ background: theme.frame.fill, color: theme.node.text }}>
+                    <div className="relative z-10 flex h-full w-full items-center justify-center rounded-[var(--node-radius)]" style={{ background: theme.frame.fill, color: theme.node.text }}>
                         {data.title} · {childNodes.length}
                     </div>
                 ) : folder && collapsed ? (
@@ -222,8 +228,8 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                         {collapsed ? <FramePreview nodes={childNodes} frame={data} theme={theme} /> : null}
                     </>
                 )}
-            </CometCard>
-            {!readOnly && !collapsed && isSelected && !data.metadata?.locked ? (
+            </FrameSurface>
+            {canResize ? (
                 <>
                     <ResizeHandle corner="top-left" scale={scale} theme={theme} onPointerDown={startResize} />
                     <ResizeHandle corner="top-right" scale={scale} theme={theme} onPointerDown={startResize} />
@@ -234,6 +240,36 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
         </div>
     );
 });
+
+// 展开的普通背板始终禁用 3D 跟随。保留原渐变与内容层级，省去逐块创建的弹簧、透视容器和失焦订阅。
+function FrameSurface({
+    simple,
+    preview,
+    hoverLocked,
+    className,
+    style,
+    children,
+}: {
+    simple: boolean;
+    preview: boolean;
+    hoverLocked: boolean;
+    className: string;
+    style: { background: string; borderColor: string; borderWidth: number; boxShadow: string };
+    children: React.ReactNode;
+}) {
+    if (!simple) {
+        return (
+            <CometCard containerClassName="h-full w-full" className={className} disabled data-canvas-frame-hover-locked={hoverLocked ? "true" : "false"} style={style}>
+                {children}
+            </CometCard>
+        );
+    }
+    return (
+        <div className={`aceternity-comet-card relative h-full w-full ${className}`} data-comet-active="false" data-canvas-frame-hover-locked="true" style={style}>
+            {preview ? children : <div className="relative z-10 h-full w-full rounded-[inherit]">{children}</div>}
+        </div>
+    );
+}
 
 function FramePreview({ nodes, frame, theme }: { nodes: CanvasNodeData[]; frame: CanvasNodeData; theme: CanvasTheme }) {
     const { t } = useTranslation();

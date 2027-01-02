@@ -15,7 +15,10 @@ describe("buildRecordingTranscodeArgs", () => {
 
     test("给了镜头帧率与时长时按固定帧率重采样并裁到镜头时长", () => {
         const args = buildRecordingTranscodeArgs("in.webm", "out.mp4", { fps: 24, duration: 6 });
-        expect(args[args.indexOf("-vf") + 1]).toBe("fps=24,scale=trunc(iw/2)*2:trunc(ih/2)*2");
+        expect(args[args.indexOf("-vf") + 1]).toBe("fps=24,scale=trunc(iw/2)*2:trunc(ih/2)*2,tpad=stop_mode=clone:stop=144");
+        const exact = buildRecordingTranscodeArgs("in.ivf", "out.mp4", { fps: 24, duration: 5 });
+        expect(exact[exact.indexOf("-vf") + 1]).toBe("fps=24,scale=trunc(iw/2)*2:trunc(ih/2)*2");
+        expect(exact[exact.indexOf("-t") + 1]).toBe("5");
         expect(args[args.indexOf("-t") + 1]).toBe("6");
         expect(args.indexOf("-t")).toBeLessThan(args.indexOf("-c:v"));
         expect(args.at(-1)).toBe("out.mp4");

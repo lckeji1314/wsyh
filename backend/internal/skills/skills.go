@@ -48,29 +48,30 @@ type SkillItem struct {
 	SkillID           string               `json:"skillId"`
 	SkillName         string               `json:"skillName"`
 	Description       string               `json:"description"`
-	Instruction       string               `json:"instruction,omitempty"`
-	VersionID         string               `json:"versionId"`
-	Version           string               `json:"version"`
-	ContentHash       string               `json:"contentHash"`
-	FileCount         int                  `json:"fileCount"`
-	TotalBytes        int64                `json:"totalBytes"`
-	SourceType        string               `json:"sourceType"`
-	SourceURL         string               `json:"sourceUrl"`
-	SourceRef         string               `json:"sourceRef"`
-	SourceSubdir      string               `json:"sourceSubdir"`
-	SourceCommit      string               `json:"sourceCommit"`
-	SyncStatus        string               `json:"syncStatus"`
+	Instruction       string               `json:"instruction"`
+	ReadRef           string               `json:"readRef,omitempty"`
+	VersionID         string               `json:"versionId,omitempty"`
+	Version           string               `json:"version,omitempty"`
+	ContentHash       string               `json:"contentHash,omitempty"`
+	FileCount         int                  `json:"fileCount,omitempty"`
+	TotalBytes        int64                `json:"totalBytes,omitempty"`
+	SourceType        string               `json:"sourceType,omitempty"`
+	SourceURL         string               `json:"sourceUrl,omitempty"`
+	SourceRef         string               `json:"sourceRef,omitempty"`
+	SourceSubdir      string               `json:"sourceSubdir,omitempty"`
+	SourceCommit      string               `json:"sourceCommit,omitempty"`
+	SyncStatus        string               `json:"syncStatus,omitempty"`
 	SyncError         string               `json:"syncError,omitempty"`
-	AutoUpdate        bool                 `json:"autoUpdate"`
+	AutoUpdate        bool                 `json:"autoUpdate,omitempty"`
 	LastCheckedAt     *time.Time           `json:"lastCheckedAt,omitempty"`
 	LastSyncedAt      *time.Time           `json:"lastSyncedAt,omitempty"`
 	Status            int                  `json:"status"`
-	MarkdownURL       string               `json:"markdownUrl"`
+	MarkdownURL       string               `json:"markdownUrl,omitempty"`
 	CreatedAt         time.Time            `json:"createdAt"`
 	UpdatedAt         time.Time            `json:"updatedAt"`
-	Source            int                  `json:"source"`
+	Source            int                  `json:"source,omitempty"`
 	Tag               string               `json:"tag"`
-	SortWeight        int                  `json:"sortWeight"`
+	SortWeight        int                  `json:"sortWeight,omitempty"`
 	IsPrivate         bool                 `json:"isPrivate"`
 	LikeCount         int64                `json:"likeCount"`
 	IsLike            bool                 `json:"isLike"`
@@ -83,25 +84,37 @@ type SkillItem struct {
 	ExtraInfo         string               `json:"extraInfo"`
 	IsAdded           bool                 `json:"isAdded"`
 	IsOwner           bool                 `json:"isOwner"`
+	IsPaid            bool                 `json:"isPaid"`
+	PriceMicrocredits int64                `json:"priceMicrocredits"`
+	IsUnlocked        bool                 `json:"isUnlocked"`
+	UnlockSource      string               `json:"unlockSource,omitempty"`
+	UnlockedAt        *time.Time           `json:"unlockedAt,omitempty"`
+	PurchaseCount     int64                `json:"purchaseCount"`
 	LibraryCategoryID string               `json:"libraryCategoryId,omitempty"`
 	// AgentMode 只对已安装或自建的技能有意义：auto 允许 Agent 自动发现，manual 只在点名或固定时使用。
 	AgentMode string `json:"agentMode,omitempty"`
+	// 后台列表复用同一次聚合，用户端仅公开购买人数。
+	sales repository.SkillSales
 }
 
 // AddedSkillReference is the small contract used by the runtime catalog.
 // It includes preview media without editor, sync or author payloads.
 type AddedSkillReference struct {
-	SkillID       string                    `json:"skillId"`
-	SkillName     string                    `json:"skillName"`
-	Description   string                    `json:"description"`
-	VersionID     string                    `json:"versionId"`
-	Version       string                    `json:"version"`
-	Tag           string                    `json:"tag"`
-	IsLike        bool                      `json:"isLike"`
-	IsAdded       bool                      `json:"isAdded"`
-	IsOwner       bool                      `json:"isOwner"`
-	AgentMode     string                    `json:"agentMode,omitempty"`
-	ShowcaseMedia []AddedSkillShowcaseMedia `json:"showcaseMedia"`
+	SkillID           string                    `json:"skillId"`
+	SkillName         string                    `json:"skillName"`
+	Description       string                    `json:"description"`
+	ReadRef           string                    `json:"readRef,omitempty"`
+	VersionID         string                    `json:"versionId,omitempty"`
+	Version           string                    `json:"version,omitempty"`
+	Tag               string                    `json:"tag"`
+	IsLike            bool                      `json:"isLike"`
+	IsAdded           bool                      `json:"isAdded"`
+	IsOwner           bool                      `json:"isOwner"`
+	IsPaid            bool                      `json:"isPaid"`
+	PriceMicrocredits int64                     `json:"priceMicrocredits"`
+	IsUnlocked        bool                      `json:"isUnlocked"`
+	AgentMode         string                    `json:"agentMode,omitempty"`
+	ShowcaseMedia     []AddedSkillShowcaseMedia `json:"showcaseMedia"`
 }
 
 type AddedSkillShowcaseMedia struct {
@@ -121,6 +134,7 @@ type SkillListRequest struct {
 	Page                  int
 	PageSize              int
 	Scope                 string
+	PricingFilter         string
 	Search                string
 	Tag                   string
 	LibraryCategoryID     string
@@ -139,14 +153,16 @@ type SkillList struct {
 }
 
 type SkillMutationRequest struct {
-	SkillName     string               `json:"skillName"`
-	Description   string               `json:"description"`
-	Instruction   string               `json:"instruction"`
-	Tag           string               `json:"tag"`
-	IsPrivate     bool                 `json:"isPrivate"`
-	MarkdownURL   string               `json:"markdownUrl"`
-	ShowcaseMedia []SkillShowcaseMedia `json:"showcaseMedia"`
-	ExtraInfo     string               `json:"extraInfo"`
+	IsPaid            *bool                `json:"isPaid"`
+	PriceMicrocredits *int64               `json:"priceMicrocredits"`
+	SkillName         string               `json:"skillName"`
+	Description       string               `json:"description"`
+	Instruction       string               `json:"instruction"`
+	Tag               string               `json:"tag"`
+	IsPrivate         bool                 `json:"isPrivate"`
+	MarkdownURL       string               `json:"markdownUrl"`
+	ShowcaseMedia     []SkillShowcaseMedia `json:"showcaseMedia"`
+	ExtraInfo         string               `json:"extraInfo"`
 }
 
 func (s *Service) Skills(userID string, req SkillListRequest) (*SkillList, error) {
@@ -154,6 +170,11 @@ func (s *Service) Skills(userID string, req SkillListRequest) (*SkillList, error
 		return nil, err
 	}
 	req = normalizeSkillListRequest(req)
+	switch req.PricingFilter {
+	case "", "all", "free", "paid", "unlocked":
+	default:
+		return nil, kernel.BadAuthRequest("技能收费筛选无效")
+	}
 	categoryID, uncategorized, err := s.curationFilter(req)
 	if err != nil {
 		return nil, err
@@ -175,6 +196,7 @@ func (s *Service) Skills(userID string, req SkillListRequest) (*SkillList, error
 		PlatformCategoryID: categoryID, PlatformUncategorized: uncategorized,
 		UserID:               userID,
 		Scope:                req.Scope,
+		PricingFilter:        req.PricingFilter,
 		Search:               req.Search,
 		Tag:                  req.Tag,
 		LibraryCategoryID:    req.LibraryCategoryID,
@@ -219,14 +241,18 @@ func (s *Service) AddedSkills(userID string) ([]AddedSkillReference, error) {
 	}
 	references := make([]AddedSkillReference, 0, len(items))
 	for _, item := range items {
+		if !item.IsAdded || !item.IsUnlocked {
+			continue
+		}
 		media := make([]AddedSkillShowcaseMedia, 0, len(item.ShowcaseMedia))
 		for _, preview := range item.ShowcaseMedia {
 			media = append(media, AddedSkillShowcaseMedia{Type: preview.Type, ShowcaseURL: preview.ShowcaseURL})
 		}
 		references = append(references, AddedSkillReference{
 			SkillID: item.SkillID, SkillName: item.SkillName, Description: item.Description,
-			VersionID: item.VersionID, Version: item.Version, Tag: item.Tag,
+			ReadRef: item.ReadRef, VersionID: item.VersionID, Version: item.Version, Tag: item.Tag,
 			IsLike: item.IsLike, IsAdded: item.IsAdded, IsOwner: item.IsOwner, AgentMode: item.AgentMode,
+			IsPaid: item.IsPaid, PriceMicrocredits: item.PriceMicrocredits, IsUnlocked: item.IsUnlocked,
 			ShowcaseMedia: media,
 		})
 	}
@@ -234,6 +260,15 @@ func (s *Service) AddedSkills(userID string) ([]AddedSkillReference, error) {
 }
 
 func (s *Service) SkillDetail(userID string, id string) (*SkillItem, error) {
+	return s.skillDetail(userID, id, false)
+}
+
+// SkillDetailForAgent 仅供服务端检查本轮冻结版本，不能作为用户端响应。
+func (s *Service) SkillDetailForAgent(userID, id string) (*SkillItem, error) {
+	return s.skillDetail(userID, id, true)
+}
+
+func (s *Service) skillDetail(userID, id string, forAgent bool) (*SkillItem, error) {
 	skill, err := s.visibleSkill(userID, id)
 	if err != nil {
 		return nil, err
@@ -241,6 +276,9 @@ func (s *Service) SkillDetail(userID string, id string) (*SkillItem, error) {
 	items, err := s.skillItems(userID, []model.Skill{*skill}, true)
 	if err != nil {
 		return nil, err
+	}
+	if forAgent && items[0].IsUnlocked {
+		items[0].VersionID, items[0].ContentHash = skill.CurrentVersionID, skill.ContentHash
 	}
 	return &items[0], nil
 }
@@ -280,9 +318,13 @@ func (s *Service) UpdateSkill(userID string, id string, req SkillMutationRequest
 	if err != nil {
 		return nil, err
 	}
+	price, err := normalizeSkillPrice(skill, normalized.IsPaid, normalized.PriceMicrocredits)
+	if err != nil {
+		return nil, err
+	}
 	info := repository.SkillInfoUpdate{
 		Name: normalized.SkillName, Description: normalized.Description, Tag: normalized.Tag, IsPrivate: normalized.IsPrivate,
-		MarkdownURL: normalized.MarkdownURL, ShowcaseMediaJSON: mediaJSON, ExtraInfo: normalized.ExtraInfo,
+		MarkdownURL: normalized.MarkdownURL, ShowcaseMediaJSON: mediaJSON, ExtraInfo: normalized.ExtraInfo, PriceMicrocredits: price,
 	}
 	if skill.SourceType == "markdown" || skill.SourceType == "builtin" || skill.SourceType == "" {
 		if err := s.updateSingleMarkdownSkill(skill, normalized, info); err != nil {
@@ -344,6 +386,12 @@ func (s *Service) SetSkillAdded(userID string, id string, added bool) (*SkillIte
 	if err != nil {
 		return nil, err
 	}
+	id = skill.ID
+	if added {
+		if err := s.requireSkillUnlocked(userID, skill); err != nil {
+			return nil, err
+		}
+	}
 	if skill.OwnerID == userID {
 		if !added {
 			return nil, kernel.BadAuthRequest("自己创建的技能始终保留在我的技能中")
@@ -378,12 +426,49 @@ func (s *Service) SetSkillLiked(userID string, id string, liked bool) (*SkillIte
 	return s.SkillDetail(userID, id)
 }
 
+// 安装记录只表示用户的选择，不能替代付费权益（例如免费技能后来改为收费）。
+func skillUnlockSource(skill model.Skill, userID string, admin bool, entitlement model.SkillEntitlement) string {
+	switch {
+	case !skill.Paid():
+		return "free"
+	case skill.OwnerID == userID:
+		return "owner"
+	case admin:
+		return "admin"
+	case entitlement.UserID == userID && entitlement.SkillID == skill.ID:
+		switch entitlement.Source {
+		case model.SkillEntitlementPurchase, model.SkillEntitlementAdminGrant:
+			return entitlement.Source
+		}
+	}
+	return ""
+}
+
 func (s *Service) skillItems(userID string, skills []model.Skill, includeInstruction bool) ([]SkillItem, error) {
 	ids := make([]string, 0, len(skills))
 	ownerIDs := make([]string, 0, len(skills))
+	var paidIDs []string
 	for _, skill := range skills {
 		ids = append(ids, skill.ID)
 		ownerIDs = append(ownerIDs, skill.OwnerID)
+		if skill.Paid() && skill.OwnerID != userID {
+			paidIDs = append(paidIDs, skill.ID)
+		}
+	}
+	sales, err := s.repo.SkillSalesByIDs(ids)
+	if err != nil {
+		return nil, err
+	}
+	admin, err := s.IsAdministrator(userID)
+	if err != nil {
+		return nil, err
+	}
+	var entitlements map[string]model.SkillEntitlement
+	if len(paidIDs) > 0 && !admin {
+		entitlements, err = s.repo.SkillEntitlementsByIDs(userID, paidIDs)
+		if err != nil {
+			return nil, err
+		}
 	}
 	states, err := s.repo.UserSkillStatesBySkillIDs(userID, ids)
 	if err != nil {
@@ -414,7 +499,9 @@ func (s *Service) skillItems(userID string, skills []model.Skill, includeInstruc
 		owner := owners[skill.OwnerID]
 		ownerName := strings.TrimSpace(skill.AuthorName)
 		ownerAvatarURL := strings.TrimSpace(skill.AuthorAvatarURL)
-		if strings.TrimSpace(owner.DisplayName) != "" {
+		if custom := strings.TrimSpace(skill.CustomAuthorName); custom != "" {
+			ownerName = custom
+		} else if strings.TrimSpace(owner.DisplayName) != "" {
 			ownerName = strings.TrimSpace(owner.DisplayName)
 		} else if strings.TrimSpace(owner.Username) != "" {
 			ownerName = strings.TrimSpace(owner.Username)
@@ -426,26 +513,45 @@ func (s *Service) skillItems(userID string, skills []model.Skill, includeInstruc
 		metric := metrics[skill.ID]
 		metric.LikeCount += skill.InitialLikeCount
 		metric.AddedCount += skill.InitialAddedCount
-		instruction := ""
-		if includeInstruction {
-			instruction = skill.Instruction
+		entitlement := entitlements[skill.ID]
+		source := skillUnlockSource(skill, userID, admin, entitlement)
+		unlocked := source != ""
+		var unlockedAt *time.Time
+		if source == model.SkillEntitlementPurchase || source == model.SkillEntitlementAdminGrant {
+			unlockedAt = &entitlement.CreatedAt
 		}
+		if !includeInstruction || !unlocked {
+			skill.Instruction = ""
+		}
+		isAdded := unlocked && (state.Added || skill.OwnerID == userID)
 		agentMode := ""
-		if state.Added || skill.OwnerID == userID {
+		if isAdded {
 			agentMode = NormalizeSkillAgentMode(state.AgentMode)
 		}
-		items = append(items, SkillItem{
-			SkillID: skill.ID, SkillName: skill.Name, Description: skill.Description, Instruction: instruction,
-			VersionID: skill.CurrentVersionID, Version: skill.VersionLabel, ContentHash: skill.ContentHash, FileCount: skill.FileCount, TotalBytes: skill.TotalBytes,
-			SourceType: skill.SourceType, SourceURL: skill.SourceURL, SourceRef: skill.SourceRef, SourceSubdir: skill.SourceSubdir, SourceCommit: skill.SourceCommit,
-			SyncStatus: skill.SyncStatus, SyncError: skill.SyncError, AutoUpdate: skill.AutoUpdate, LastCheckedAt: skill.LastCheckedAt, LastSyncedAt: skill.LastSyncedAt,
-			Status: skill.Status, MarkdownURL: skill.MarkdownURL, CreatedAt: skill.CreatedAt, UpdatedAt: skill.UpdatedAt,
-			Source: skill.Source, Tag: skill.Tag, SortWeight: skill.SortWeight, IsPrivate: skill.IsPrivate,
+		item := SkillItem{
+			SkillID: skill.ID, SkillName: skill.Name, Description: skill.Description, Instruction: skill.Instruction,
+			Status: skill.Status, CreatedAt: skill.CreatedAt, UpdatedAt: skill.UpdatedAt,
+			Tag: skill.Tag, IsPrivate: skill.IsPrivate,
 			LikeCount: metric.LikeCount, IsLike: state.Liked, OwnerUID: skill.OwnerID,
 			EffectiveUser: SkillEffectiveUser{Name: ownerName, AvatarURL: ownerAvatarURL, UID: skill.OwnerID}, ShowcaseMedia: showcaseMedia,
-			AddedCount: metric.AddedCount, ExtraInfo: skill.ExtraInfo, IsAdded: state.Added || skill.OwnerID == userID, IsOwner: skill.OwnerID == userID,
+			AddedCount: metric.AddedCount, ExtraInfo: skill.ExtraInfo, IsAdded: isAdded, IsOwner: skill.OwnerID == userID,
+			IsPaid: skill.Paid(), PriceMicrocredits: skill.PriceMicrocredits, IsUnlocked: unlocked, UnlockSource: source, UnlockedAt: unlockedAt,
+			PurchaseCount: sales[skill.ID].PurchaseCount, sales: sales[skill.ID],
 			LibraryCategoryID: state.LibraryCategoryID, AgentMode: agentMode,
-		})
+		}
+		if unlocked {
+			item.ReadRef = SkillReadRef(userID, skill.ID, skill.CurrentVersionID)
+		}
+		if admin {
+			item.VersionID, item.Version, item.ContentHash = skill.CurrentVersionID, skill.VersionLabel, skill.ContentHash
+			item.FileCount, item.TotalBytes = skill.FileCount, skill.TotalBytes
+			item.Source, item.SourceType, item.SourceURL = skill.Source, skill.SourceType, skill.SourceURL
+			item.SourceRef, item.SourceSubdir, item.SourceCommit = skill.SourceRef, skill.SourceSubdir, skill.SourceCommit
+			item.SyncStatus, item.SyncError, item.AutoUpdate = skill.SyncStatus, skill.SyncError, skill.AutoUpdate
+			item.LastCheckedAt, item.LastSyncedAt = skill.LastCheckedAt, skill.LastSyncedAt
+			item.MarkdownURL, item.SortWeight = skill.MarkdownURL, skill.SortWeight
+		}
+		items = append(items, item)
 	}
 	return items, nil
 }
@@ -522,6 +628,30 @@ func normalizeSkillListRequest(req SkillListRequest) SkillListRequest {
 		}
 	}
 	return req
+}
+
+// nil 表示未提交定价，不覆盖管理员可能同时做出的调整。明确改免费时一并清零价格。
+func normalizeSkillPrice(current *model.Skill, paid *bool, price *int64) (*int64, error) {
+	if paid == nil && price == nil {
+		return nil, nil
+	}
+	enabled := current != nil && current.IsPaid
+	if paid != nil {
+		enabled = *paid
+	}
+	var amount int64
+	if !enabled {
+		return &amount, nil
+	}
+	if price != nil {
+		amount = *price
+	} else if current != nil {
+		amount = current.PriceMicrocredits
+	}
+	if amount <= 0 {
+		return nil, kernel.BadAuthRequest("付费技能的解锁价格必须大于 0")
+	}
+	return &amount, nil
 }
 
 func normalizeSkillMutationRequest(req SkillMutationRequest, requireInstruction bool) (SkillMutationRequest, string, error) {

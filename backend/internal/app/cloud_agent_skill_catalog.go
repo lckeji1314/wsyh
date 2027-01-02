@@ -5,9 +5,12 @@ package app
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
+	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/skills"
 )
 
@@ -19,6 +22,61 @@ const (
 )
 
 var cloudAgentSkillMentionPattern = regexp.MustCompile(`@\[skill:([^\]\s]{1,80})\]`)
+
+// Only reuse typed constraints from successful, same-run reads of the
+// frozen, pinned skill. A catalog entry, recommendation or directory listing
+// does not prove a read. Never pass skill paths, IDs, names or content.
+func cloudAgentChildSkillHints(state *cloudAgentRuntime, item cloudAgentPlanItem) map[string]string {
+	if state.Request.Production == nil || len(state.Skills) == 0 ||
+		!cloudAgentToolAllowed(state.Request, agenttool.SkillReadFile) ||
+		!slices.ContainsFunc(state.Canonical.Tools, func(t map[string]any) bool {
+			fn, _ := t["function"].(map[string]any)
+			return fn["name"] == agenttool.SkillReadFile
+		}) {
+		return nil
+	}
+	// Reuse the parent search vocabulary, not the full request history.
+	tokens := cloudAgentSkillRecallTokens(item.Title, state.Skills)
+	matches := make(map[string]string)
+	for _, skill := range state.Skills {
+		if skill.ID == "" || skill.Version == "" || state.SkillVersions[skill.ID] != skill.Version {
+			continue
+		}
+		meta := cloudAgentSkill{Name: skill.Name, Description: skill.Description}
+		if score, _ := cloudAgentSkillMatch(meta, tokens); score > 0 {
+			matches[skill.ID] = skill.Version
+		}
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	hints := make(map[string]string)
+	for _, event := range state.Events {
+		if event.RunID != state.RuntimeRunID || event.Type != "tool_completed" || stringField(event.Payload, "toolName") != agenttool.SkillReadFile {
+			continue
+		}
+		version, _, _, stage, rules := skillEvaluationData(event)
+		if stage != "read" || version.versionID == "" || matches[version.skillID] != version.versionID {
+			continue
+		}
+		for _, rule := range rules {
+			switch rule {
+			case "+text", "-text", "+dialogue", "-dialogue", "+music", "-music":
+			default:
+				continue
+			}
+			name, value := rule[1:], "禁止"
+			if rule[0] == '+' {
+				value = "要求"
+			}
+			if previous := hints[name]; previous != "" && previous != value {
+				value = "冲突待确认"
+			}
+			hints[name] = value
+		}
+	}
+	return hints
+}
 
 // cloudAgentSkillPool 是建 run 时冻结的技能范围。Versions 记录每个可用技能的版本，
 // 读取时以它校验，保证一轮里不会混读同一技能的两个版本。
@@ -165,6 +223,9 @@ func (s *Service) cloudAgentBuildSkillPool(userID, prompt string, pinnedIDs []st
 	pinnedEntries := make([]skills.AgentSkillCatalogEntry, 0, len(pinnedIDs))
 	for _, id := range pinnedIDs {
 		entry, ok := byID[id]
+		if entry.PurchaseRequired {
+			return cloudAgentSkillPool{}, kernel.SkillPurchaseRequired()
+		}
 		if !ok || !entry.Installed || strings.TrimSpace(entry.VersionID) == "" {
 			return cloudAgentSkillPool{}, BadAuthRequest("只能固定用户技能库中已安装且启用的技能")
 		}

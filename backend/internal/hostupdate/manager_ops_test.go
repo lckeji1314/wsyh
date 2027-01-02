@@ -29,7 +29,7 @@ func githubTestResponse(request *http.Request, status int, body string) *http.Re
 }
 
 func TestPrivateGitHubDownloadsKeepCredentialsOnAPI(t *testing.T) {
-	const repository = "example/open-ai-canvas-private"
+	const repository = "example/wsyh"
 	const version = "v1.8.3.2"
 	var requests []string
 	manager := &Manager{config: Config{Repository: repository, GitHubToken: "fixture-token", ComposeFile: "docker-compose.deploy.yml", StateDir: t.TempDir()}}
@@ -181,7 +181,7 @@ func TestRepositoryAndPrivateImageNames(t *testing.T) {
 			t.Fatalf("accepted invalid repository %q", repository)
 		}
 	}
-	for _, repository := range []string{"ddcat-ai/open-ai-canvas", "example/open-ai-canvas-private"} {
+	for _, repository := range []string{"ddcat-ai/open-ai-canvas", "example/wsyh"} {
 		images := immutableImageRefs(repository, "v1.8.3.2")
 		prefix := "ghcr.io/" + repository
 		if images.backend != prefix+"-backend:1.8.3.2" || images.web != prefix+"-web:1.8.3.2" || images.agent != prefix+"-yingce-agent:1.8.3.2" {
@@ -537,7 +537,7 @@ type imageCleanupTestEntry struct {
 }
 
 func TestCleanupOldImagesKeepsCurrentReferencedAndOtherRepositories(t *testing.T) {
-	for _, repository := range []string{"ddcat-ai/open-ai-canvas", "example/open-ai-canvas-private"} {
+	for _, repository := range []string{"ddcat-ai/open-ai-canvas", "example/wsyh"} {
 		t.Run(repository, func(t *testing.T) {
 			current, currentIDs := imageCleanupTestCurrent(repository)
 			prefix := "ghcr.io/" + repository

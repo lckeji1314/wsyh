@@ -95,7 +95,7 @@ export function CaptchaSettingsSection({ setting, refreshing, onSaved, onDirtyCh
             <SettingsSectionCard
                 className="admin-access-section"
                 icon={<ShieldCheck className="size-4" aria-hidden="true" />}
-                title="6. 人机验证"
+                title="5. 人机验证"
                 description="保护登录、注册、微信注册补全，以及登录、注册和找回密码的验证码发送。"
                 status={<AdminStatusBadge label={dirty ? "待保存" : providerLabels[setting.provider]} tone={dirty ? "warning" : setting.provider === "none" ? "neutral" : "success"} />}
                 footer={

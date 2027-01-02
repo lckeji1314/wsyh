@@ -14,6 +14,10 @@ import (
 )
 
 func (s *Service) LogAPICall(log model.ApiCallLog) error {
+	return s.logAPICallContext(context.Background(), log)
+}
+
+func (s *Service) logAPICallContext(ctx context.Context, log model.ApiCallLog) error {
 	if log.ID == "" {
 		log.ID = newID()
 	}
@@ -25,7 +29,8 @@ func (s *Service) LogAPICall(log model.ApiCallLog) error {
 	}
 	s.captureAPILogGeneration(&log)
 	s.estimateCallCost(&log)
-	if log.RequestKind == "create" && log.Status == model.ApiCallStatusSucceeded && log.BillingOrderID != "" && log.ProviderRequestID != "" {
+	dispatch, _ := ctx.Value(providerDispatchKey{}).(*providerDispatch)
+	if dispatch == nil && log.RequestKind == "create" && log.Status == model.ApiCallStatusSucceeded && log.BillingOrderID != "" && log.ProviderRequestID != "" {
 		if err := s.repo.UpdateBillingProviderRequestID(log.BillingOrderID, log.ProviderRequestID); err != nil {
 			// 账单关联是请求日志的辅助状态，不能因为关联更新失败而丢失
 			// 已经发生的上游调用记录。后续由任务/账单对账流程补偿关联。
@@ -53,7 +58,16 @@ func (s *Service) LogAPICall(log model.ApiCallLog) error {
 			next := time.Now().Add(delay)
 			nextPollAt = &next
 		}
-		if err := s.repo.UpdateTaskProviderState(log.TaskID, acceptedID, stage, nextPollAt); err != nil {
+		var err error
+		switch {
+		case dispatch == nil:
+			err = s.repo.UpdateTaskProviderState(log.TaskID, acceptedID, stage, nextPollAt)
+		case log.TaskID != dispatch.task.ID || log.UserID != dispatch.task.UserID || log.BillingOrderID != dispatch.task.BillingOrderID:
+			err = errors.New("上游调用归属已变化")
+		default:
+			err = s.repo.RecordTaskProviderReceipt(&dispatch.task, dispatch.attemptID, acceptedID, stage, nextPollAt)
+		}
+		if err != nil {
 			// 请求日志本身仍需保留；任务状态可由后续任务收尾或恢复流程
 			// 重建，不能让一次状态写失败掩盖真实的上游调用。
 			stdlog.Printf("provider task state update failed: task_id=%s provider_request_id=%s error=%v", log.TaskID, log.ProviderRequestID, err)
@@ -98,6 +112,11 @@ func (s *Service) mergeAsyncMediaAPICallLog(log model.ApiCallLog) (bool, error) 
 	if err != nil {
 		return false, err
 	}
+	// A late poll on a task with a new order belongs in its own audit record.
+	if root.UserID != log.UserID || root.BillingOrderID != log.BillingOrderID ||
+		(root.ProviderRequestID != "" && log.ProviderRequestID != "" && root.ProviderRequestID != log.ProviderRequestID) {
+		return false, nil
+	}
 	root.PollCount++
 	if log.ProviderStatus != "" {
 		root.ProviderStatus = log.ProviderStatus
@@ -133,6 +152,13 @@ func (s *Service) mergeAsyncMediaAPICallLog(log model.ApiCallLog) (bool, error) 
 // 异步媒体的轮询日志会合并进根日志；计费只看根日志，所以统一改根日志。
 // 写回失败只记进程日志：根日志保持 succeeded 时账单会进入待核对，不会误退款。
 func recordProviderTaskTerminalFailure(ctx context.Context, failure providerTaskTerminalError) {
+	// 内部选技有独立日志，失败时不能按共享任务 ID 改写先前的正式生成记录。
+	if selection, _ := ctx.Value(ecommerceSkillSelectionKey{}).(bool); selection {
+		return
+	}
+	if revision, _ := ctx.Value(businessRevisionKey{}).(bool); revision {
+		return
+	}
 	metadata, ok := ctx.Value(providerAnalyticsKey{}).(providerAnalyticsContext)
 	if !ok || metadata.Service == nil || metadata.Service.repo == nil {
 		return

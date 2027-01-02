@@ -154,6 +154,7 @@ function Harness() {
         <QueryClientProvider client={client}>
             <Routes>
                 <Route path="/ecommerce" element={<EcommercePage />} />
+                <Route path="/canvas" element={null} />
                 <Route path="/other" element={<div>其他页面</div>} />
             </Routes>
         </QueryClientProvider>
@@ -331,6 +332,7 @@ beforeEach(async () => {
             };
         }
         if (path.endsWith("/mcp-script")) return scriptSnapshots.get(path) ?? { sharedAt: "", shots: [] };
+        if (path.endsWith("/deliverables")) return [];
         if (path.startsWith("/ecommerce/projects/")) {
             const id = path.split("/").at(-1)!;
             fetched.push(id);
@@ -341,6 +343,7 @@ beforeEach(async () => {
         throw new Error(`unexpected GET ${path}`);
     }) as typeof http.get);
     spyOn(http, "post").mockImplementation((async (path: string, body?: { revision?: number }) => {
+        if (path.endsWith("/deliverables/verify")) return { valid: true };
         if (path === "/ecommerce/projects") {
             const value = project(emptyEcommerceDraft());
             projects.set(value.id, value);
@@ -3388,6 +3391,75 @@ describe("真实电商页面生命周期", () => {
         expect(paidSubmissions).toHaveLength(0);
     });
 
+    test("成品检查失败后可重试，重复回执不重查，转到画布只带已采用成品", async () => {
+        const saved = project(draft);
+        const image = planImage("detail", "photo");
+        saved.planJson = JSON.stringify({ productSummary: "耳机", confirmedFacts: [], uncertainFacts: [], qualityChecks: [], visualStrategy: "详情", inputSignature: commerceInputSignature(draft), images: [image] });
+        projects.set(saved.id, saved);
+        const task: GenerationTask = {
+            ...runningTask("photo"),
+            projectId: saved.id,
+            status: "succeeded",
+            outputs: [{ outputIndex: 0, materializedAssetId: "original" }],
+            resultJson: JSON.stringify({ images: [{ storageKey: "resource:base", dataUrl: "/photo.png" }] }),
+        };
+        tasks.set(task.id, task);
+        spyOn(await import("../../src/services/api/ecommerce-delivery"), "listEcommerceDeliverables").mockResolvedValue([
+            {
+                id: "layout-1",
+                imageId: image.id,
+                roundId: saved.activeRoundId ?? "",
+                outputIndex: 0,
+                selectionRevision: 1,
+                projectId: saved.id,
+                taskId: task.id,
+                sourceResourceId: "base",
+                resourceId: "rendered",
+                assetId: "approved",
+                version: 1,
+                adopted: true,
+                createdAt: saved.createdAt,
+                layout: { copy: "耳机", position: "top", font: "sans", size: 40 },
+            },
+        ]);
+        const reads = spyOn(await import("../../src/services/api/user-data"), "getRemoteAsset")
+            .mockRejectedValueOnce(new Error("offline"))
+            .mockResolvedValue({
+                asset: {
+                    id: "approved",
+                    kind: "image",
+                    title: "成品",
+                    coverUrl: "",
+                    tags: [],
+                    createdAt: saved.createdAt,
+                    updatedAt: saved.updatedAt,
+                    data: { dataUrl: "", storageKey: "resource:rendered", width: 900, height: 1600, bytes: 420000, mimeType: "image/png" },
+                },
+            });
+        const publish = () => act(async () => observers.get(task.id)?.forEach((listener) => listener({ ...task })));
+        const waitForCheck = async (text: string) => {
+            for (let n = 0; n < 40 && !host.textContent?.includes(text); n++)
+                await act(async () => {
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                });
+            expect(host.textContent).toContain(text);
+        };
+        await render(`/ecommerce?project=${saved.id}`);
+        await publish();
+        await waitForCheck("重试检查");
+        expect(reads.mock.calls).toEqual([["approved"]]);
+        await press("重试检查");
+        await waitForCheck("比例与设定 1:1 不符");
+        await publish();
+        await act(async () => host.querySelector<HTMLInputElement>(".commerce-output-card-check input")!.click());
+        const verify = spyOn(await import("../../src/services/api/ecommerce-delivery"), "verifyEcommerceDeliverySelection").mockResolvedValue(undefined);
+        await press("转到画布");
+        expect(verify.mock.calls[0]).toEqual([saved.id, [{ roundId: saved.activeRoundId ?? "", imageId: image.id, taskId: task.id, outputIndex: 0, sourceResourceId: "base", deliverableId: "layout-1", expectedSelectionRevision: 1 }]]);
+        expect(route).toBe("/canvas?mode=handoff&asset=approved");
+        expect(reads.mock.calls).toEqual([["approved"], ["approved"]]);
+        expect(paidSubmissions).toHaveLength(0);
+    });
+
     test("作品预览保留完整长提示词，商品文案、规格和下载操作独立于滚动区", async () => {
         const image = { ...planImage("product", "photo"), copy: "日常聆听\n蓝色款", prompt: "① 保持商品真实外观。\n② 使用柔和侧光。\n".repeat(60) };
         const saved = project(draft);
@@ -3411,7 +3483,7 @@ describe("真实电商页面生命周期", () => {
         expect(prompt.tabIndex).toBe(0);
         expect(preview.querySelector("p")?.textContent).toBe(image.copy);
         expect(preview.querySelector("dl")?.textContent).toContain(image.imageModel);
-        expect(preview.querySelector("button")?.textContent).toContain("下载原图");
+        expect(preview.querySelector("button.ant-btn-primary")?.textContent).toContain("下载原图");
         expect(prompt.querySelector("p, dl, button")).toBeNull();
         expect(paidSubmissions).toHaveLength(0);
     });

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type VideoHTMLAttributes } from "react";
+import { useTranslation } from "react-i18next";
 import { FileText, Image as ImageIcon, Maximize2, Music2, X } from "lucide-react";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { CanvasImagePreview } from "@/components/canvas/canvas-image-preview";
@@ -37,7 +38,8 @@ export function CreationSignedVideo({ storageKey, src = "", ...props }: Omit<Vid
 }
 
 export function CreationMediaPreviewModal({ url, storageKey, type, onClose }: { url: string; storageKey?: string; type: "image" | "video"; onClose: () => void }) {
-    if (type === "image") return <CanvasImagePreview storageKey={storageKey} src={url} alt="媒体预览" onClose={onClose} />;
+    const { t } = useTranslation();
+    if (type === "image") return <CanvasImagePreview storageKey={storageKey} src={url} alt={t("create.composer.mediaPreview")} onClose={onClose} />;
 
     return (
         <AppModal flush open={Boolean(url)} title={null} footer={null} centered destroyOnHidden width="min(1160px, calc(100vw - 32px))" onCancel={onClose} className="creation-media-preview-modal">
@@ -47,6 +49,7 @@ export function CreationMediaPreviewModal({ url, storageKey, type, onClose }: { 
 }
 
 export function CreationAttachmentThumbnail({ item, onPreview, onRemove }: { item: CreationAttachment; onPreview: (type: "image" | "video", url: string, storageKey?: string) => void; onRemove: (id: string) => void }) {
+    const { t } = useTranslation();
     const kind = creationAttachmentKind(item);
     const previewable = kind === "image" || kind === "video";
     const url = (kind === "video" ? item.url : item.previewUrl) || "";
@@ -77,7 +80,14 @@ export function CreationAttachmentThumbnail({ item, onPreview, onRemove }: { ite
     return (
         <div className="creation-reference-card-content">
             {previewable ? (
-                <button type="button" className="creation-reference-card-preview" title={item.name} onClick={() => onPreview(kind === "video" ? "video" : "image", previewUrl, item.storageKey)} aria-label={`放大预览 ${item.name}`} disabled={!previewUrl}>
+                <button
+                    type="button"
+                    className="creation-reference-card-preview"
+                    title={item.name}
+                    onClick={() => onPreview(kind === "video" ? "video" : "image", previewUrl, item.storageKey)}
+                    aria-label={t("create.composer.zoomPreview", { name: item.name })}
+                    disabled={!previewUrl}
+                >
                     {content}
                     <span aria-hidden="true">
                         <Maximize2 />
@@ -97,7 +107,7 @@ export function CreationAttachmentThumbnail({ item, onPreview, onRemove }: { ite
                     event.stopPropagation();
                     onRemove(item.id);
                 }}
-                aria-label={`移除 ${item.name}`}
+                aria-label={t("library.assets.batch.removeItem", { name: item.name })}
             >
                 <X />
             </button>

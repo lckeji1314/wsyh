@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -10,11 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -61,103 +58,54 @@ type BridgeServer struct {
 }
 
 func Run(ctx context.Context, request ProcessRequest, bridge Bridge) error {
-	release, err := acquireAgentProcess(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
+	metrics := &RunMetrics{}
+	defer FinishMetrics(ctx, request.RunID, time.Now(), metrics)
 	if bridge.Model == nil || bridge.Tool == nil || bridge.Event == nil {
 		return errors.New("agent bridge handlers are incomplete")
 	}
-	runtimeDir, err := RuntimeDir()
+	dir, err := RuntimeDir()
 	if err != nil {
 		return err
 	}
+	queued := time.Now()
+	permit, err := processGate.acquire(ctx, request.UserID, dir)
+	metrics.Queue = time.Since(queued)
+	if err != nil {
+		return err
+	}
+	defer permit.release()
+	child := permit.child
+	if child != nil {
+		defer child.abort()
+	}
+	started := time.Now()
 	server, err := StartBridge("127.0.0.1:0", "127.0.0.1", bridge)
+	metrics.Bridge = time.Since(started)
 	if err != nil {
 		return err
 	}
 	defer server.Close()
-	request.BridgeURL = server.URL
-	request.BridgeToken = server.Token
+	request.BridgeURL, request.BridgeToken = server.URL, server.Token
+	started = time.Now()
 	payload, err := json.Marshal(request)
+	metrics.Marshal = time.Since(started)
+	metrics.RequestBytes = len(payload)
 	if err != nil {
 		return fmt.Errorf("encode Agent runtime request: %w", err)
 	}
 	if len(payload) > requestLimit {
 		return errors.New("agent runtime request exceeds 32 MiB")
 	}
-	directory, err := createRunDirectory()
-	if err != nil {
-		return fmt.Errorf("create Agent runtime directory: %w", err)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	defer directory.cleanup()
-	cmd := exec.CommandContext(ctx, "node", "--max-old-space-size="+nodeMemoryMB(), filepath.Join(runtimeDir, "agent-runtime.mjs"))
-	cmd.Dir = runtimeDir
-	cmd.WaitDelay = 5 * time.Second
-	// 环境变量白名单。父进程创建并回收本轮目录，不使用服务端数据目录。
-	cmd.Env = []string{
-		"PATH=" + os.Getenv("PATH"),
-		"NODE_ENV=production",
-		"PI_OFFLINE=1",
-		"YINGCE_AGENT_RUN_DIR=" + directory.path,
-		"HOME=" + directory.path,
-		"TMPDIR=" + directory.path,
-	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return fmt.Errorf("open Agent runtime input: %w", err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("open Agent runtime output: %w", err)
-	}
-	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start Agent runtime: %w", err)
-	}
-	if err := directory.childStarted(cmd.Process.Pid); err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return fmt.Errorf("record Agent runtime owner: %w", err)
-	}
-	inputDone := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(stdin, bytes.NewReader(payload))
-		inputDone <- errors.Join(err, stdin.Close())
-	}()
-	exitErr := waitForOutput(ctx, cmd, stdout)
-	inputErr := <-inputDone
-	if exitErr != nil {
-		return exitErr
-	}
-	if inputErr != nil {
-		return fmt.Errorf("write Agent runtime input: %w", inputErr)
-	}
-	return nil
-}
-
-func waitForOutput(ctx context.Context, cmd *exec.Cmd, stdout io.Reader) error {
-	// StdoutPipe 的读取必须在 Wait 之前结束。Wait 会关闭管道，提前调用会把
-	// 正常退出误报为 "file already closed"。
-	lineErr := ReadOutput(stdout)
-	if lineErr != nil {
-		_ = cmd.Process.Kill()
-	}
-	waitErr := cmd.Wait()
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if lineErr != nil {
-		if errors.Is(lineErr, io.ErrUnexpectedEOF) && waitErr != nil {
-			return errors.Join(lineErr, waitErr)
+	if child == nil {
+		child, err = startRuntimeChild(dir, false)
+		if err != nil {
+			return err
 		}
-		return lineErr
 	}
-	if waitErr != nil {
-		return fmt.Errorf("agent runtime exited: %w", waitErr)
-	}
-	return nil
+	return child.execute(ctx, payload, metrics)
 }
 
 func StartBridge(listenAddr, advertiseHost string, bridge Bridge) (*BridgeServer, error) {
@@ -202,17 +150,40 @@ func StartBridge(listenAddr, advertiseHost string, bridge Bridge) (*BridgeServer
 }
 
 func ReadOutput(stdout io.Reader) error {
+	return ReadOutputMetrics(stdout, nil)
+}
+
+// ReadOutputMetrics drains every line before Wait. A settled event must not
+// hide a preceding callback error, nor can progress alone signal success.
+func ReadOutputMetrics(stdout io.Reader, metrics *RunMetrics) error {
+	return readOutput(stdout, metrics, nil)
+}
+
+// Only embedded children can supply observations about the local install.
+// A remote run shares the output decoder but reports its own health.
+func readOutput(stdout io.Reader, metrics *RunMetrics, bundleReport func(string)) error {
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 64*1024), lineLimit)
 	var lastError error
 	var settled bool
+	var interrupted bool
 	for scanner.Scan() {
 		var event struct {
-			Event   string `json:"event"`
-			Message string `json:"message"`
+			Event          string          `json:"event"`
+			Message        string          `json:"message"`
+			Reason         string          `json:"reason"`
+			Metrics        json.RawMessage `json:"metrics"`
+			SDKBundleState string          `json:"sdkBundleState"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
 			lastError = fmt.Errorf("decode Agent runtime event: %w", err)
+			continue
+		}
+		if bundleReport != nil && (event.Event == "settled" || event.Event == "runtime_error") {
+			bundleReport(event.SDKBundleState)
+		}
+		if event.Event == "runtime_error" && event.Reason == "runtime_interrupted" {
+			interrupted = true
 			continue
 		}
 		if event.Event == "runtime_error" || event.Event == "bridge_error" {
@@ -220,6 +191,9 @@ func ReadOutput(stdout io.Reader) error {
 		}
 		if event.Event == "settled" {
 			settled = true
+			if metrics != nil && len(event.Metrics) <= 8192 {
+				metrics.Node = event.Metrics
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -227,6 +201,9 @@ func ReadOutput(stdout io.Reader) error {
 	}
 	if lastError != nil {
 		return lastError
+	}
+	if interrupted {
+		return fmt.Errorf("agent process interrupted: %w", io.ErrUnexpectedEOF)
 	}
 	if !settled {
 		return fmt.Errorf("agent runtime closed before settled: %w", io.ErrUnexpectedEOF)
@@ -259,6 +236,87 @@ func BridgeCall(w http.ResponseWriter, r *http.Request, expectedToken string, ha
 	_ = json.NewEncoder(w).Encode(result)
 }
 
+type RuntimeOptimization struct {
+	SDKBundleState    string
+	WarmTarget        int
+	AdaptiveAdmission bool
+}
+
+// The digest check belongs to the Node child. An administrator only sees a
+// positive result after a child has loaded this installation. Changes to the
+// artifacts or their build inputs invalidate the last observation. No SDK
+// bytes are loaded, and no process is launched, on a status request.
+var lastBundleProbe struct {
+	sync.Mutex
+	files runtimeFiles
+	state string
+}
+
+func inspectSDKFiles(dir string) (runtimeFiles, string) {
+	files := runtimeFiles{dir: dir, bundle: true}
+	names := [...]string{"agent-sdk.bundle.json", "agent-sdk.bundle.mjs", "agent-sdk.NOTICE.txt",
+		"package.json", "package-lock.json", "agent-runtime.mjs", "agent-bootstrap.mjs"}
+	missing := 0
+	for i, name := range names {
+		// The first three files are optional artifacts. A partial set
+		// uses the source entry. A full set requires all four inputs.
+		if i == 3 && missing > 0 {
+			if missing == 3 {
+				return files, "missing"
+			}
+			return files, "incomplete"
+		}
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if os.IsNotExist(err) && i < 3 {
+			missing++
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return files, "invalid"
+		}
+		files.size[i], files.mtime[i] = info.Size(), info.ModTime().UnixNano()
+	}
+	return files, "unknown"
+}
+
+func (c *runtimeChild) observeBundle(state string) {
+	if !c.sdkFiles.bundle {
+		return
+	}
+	switch state {
+	case "ready", "invalid", "missing", "incomplete", "unknown":
+		lastBundleProbe.Lock()
+		lastBundleProbe.files, lastBundleProbe.state = c.sdkFiles, state
+		lastBundleProbe.Unlock()
+	}
+}
+
+func OptimizationStatus() RuntimeOptimization {
+	dir, err := RuntimeDir()
+	status := RuntimeOptimization{
+		SDKBundleState:    "disabled",
+		WarmTarget:        configuredWarmTarget(dir),
+		AdaptiveAdmission: runtimeFlag("YINGCE_AGENT_ADAPTIVE_ADMISSION"),
+	}
+	if !runtimeFlag("YINGCE_AGENT_SDK_BUNDLE") {
+		return status
+	}
+	if err != nil {
+		status.SDKBundleState = "missing"
+		return status
+	}
+	files, state := inspectSDKFiles(dir)
+	if state == "unknown" {
+		lastBundleProbe.Lock()
+		if files == lastBundleProbe.files {
+			state = lastBundleProbe.state
+		}
+		lastBundleProbe.Unlock()
+	}
+	status.SDKBundleState = state
+	return status
+}
+
 func RuntimeDir() (string, error) {
 	candidates := []string{os.Getenv("CANVAS_PI_RUNTIME_DIR"), "/app/backend/agent-runtime/pi"}
 	if _, source, _, ok := runtime.Caller(0); ok {
@@ -280,124 +338,12 @@ const (
 	maxAgentProcessLimit     = 64
 )
 
-type agentProcessGate struct {
-	mu      sync.Mutex
-	limit   int
-	hardCap int
-	active  int
-	waiting int
-	wake    chan struct{}
-}
-
-var processGate = newAgentProcessGate()
-
-func newAgentProcessGate() *agentProcessGate {
-	hardCap := maxAgentProcessLimit
-	if raw := strings.TrimSpace(os.Getenv("YINGCE_AGENT_SESSION_CAP")); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1 || parsed > maxAgentProcessLimit {
-			slog.Warn("invalid Agent session cap; using conservative default", "cap", defaultAgentProcessLimit)
-			hardCap = defaultAgentProcessLimit
-		} else {
-			hardCap = parsed
-		}
-	}
-	limit := defaultAgentProcessLimit
-	if raw := strings.TrimSpace(os.Getenv("CANVAS_AGENT_MAX_PROCESSES")); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil {
-			limit = clampAgentProcessLimit(parsed)
-		}
-	}
-	return &agentProcessGate{limit: min(limit, hardCap), hardCap: hardCap, wake: make(chan struct{})}
-}
-
-func clampAgentProcessLimit(value int) int {
-	if value < 1 {
-		return defaultAgentProcessLimit
-	}
-	if value > maxAgentProcessLimit {
-		return maxAgentProcessLimit
-	}
-	return value
-}
-
-// SetProcessLimit changes how many embedded Agent processes may run at once.
-// Lowering the limit does not stop a process that has already started.
-func SetProcessLimit(value int) (active int, limit int) {
-	processGate.mu.Lock()
-	defer processGate.mu.Unlock()
-	processGate.limit = min(clampAgentProcessLimit(value), processGate.hardCap)
-	close(processGate.wake)
-	processGate.wake = make(chan struct{})
-	return processGate.active, processGate.limit
-}
-
-func ProcessUsage() (active int, limit int) {
-	processGate.mu.Lock()
-	defer processGate.mu.Unlock()
-	return processGate.active, processGate.limit
-}
-
-func ProcessHardCap() int {
-	return processGate.hardCap
-}
-
-func acquireAgentProcess(ctx context.Context) (func(), error) {
-	waitSeconds := boundedRuntimeEnvInt("YINGCE_AGENT_QUEUE_TIMEOUT_SECONDS", 60, 600)
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(waitSeconds)*time.Second)
-	defer cancel()
-	waiting := false
-	defer func() {
-		if waiting {
-			processGate.mu.Lock()
-			processGate.waiting--
-			processGate.mu.Unlock()
-		}
-	}()
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		processGate.mu.Lock()
-		if processGate.active < processGate.limit {
-			processGate.active++
-			processGate.mu.Unlock()
-			return releaseAgentProcess, nil
-		}
-		if !waiting {
-			if processGate.waiting >= boundedRuntimeEnvInt("YINGCE_AGENT_MAX_QUEUE", 64, 1024) {
-				processGate.mu.Unlock()
-				return nil, errors.New("agent process queue is full")
-			}
-			processGate.waiting++
-			waiting = true
-		}
-		wake := processGate.wake
-		processGate.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-wake:
-		}
-	}
-}
-
 func boundedRuntimeEnvInt(name string, fallback, maximum int) int {
 	parsed, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name)))
 	if err != nil || parsed < 1 {
 		return fallback
 	}
 	return min(parsed, maximum)
-}
-
-func releaseAgentProcess() {
-	processGate.mu.Lock()
-	if processGate.active > 0 {
-		processGate.active--
-	}
-	close(processGate.wake)
-	processGate.wake = make(chan struct{})
-	processGate.mu.Unlock()
 }
 
 func nodeMemoryMB() string {

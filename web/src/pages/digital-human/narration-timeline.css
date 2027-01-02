@@ -1,0 +1,270 @@
+.dh-nt {
+    --nt-ruler: 24px;
+    --nt-height: 100px;
+    --nt-highlight: color-mix(in srgb, var(--dh-ink) 8%, transparent);
+    display: grid;
+    gap: 6px;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    color: var(--dh-ink);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+}
+
+.dh-nt-tools,
+.dh-nt-zoom {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px;
+}
+
+.dh-nt-zoom {
+    margin-inline-start: auto;
+}
+
+.dh-nt-clock,
+.dh-nt-zoom > button:not(.ant-btn) {
+    font-size: 12px;
+    font-weight: 550;
+    white-space: nowrap;
+}
+
+.dh-nt-clock span {
+    color: var(--dh-muted);
+    font-weight: 400;
+}
+
+.dh-nt-zoom > button:not(.ant-btn) {
+    min-width: 40px;
+    background: transparent;
+    cursor: pointer;
+    color: var(--dh-muted);
+}
+
+.dh-nt-tools .ant-btn[aria-pressed="true"]:not(:disabled),
+.dh-nt-zoom > button:not(.ant-btn):hover {
+    background: var(--nt-highlight);
+    color: var(--dh-ink);
+}
+
+.dh-nt .cut-track-scroll {
+    width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--dh-soft) transparent;
+    border-block: 1px solid var(--dh-border);
+    background: var(--dh-well);
+    padding: 0;
+}
+
+.dh-nt-rail {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+}
+
+.dh-nt-wave {
+    position: relative;
+    height: var(--nt-height);
+    cursor: crosshair;
+    color: var(--dh-muted);
+}
+
+.dh-nt-wave svg,
+.dh-nt-wave::after,
+.dh-nt-silence,
+.dh-nt-selection {
+    position: absolute;
+    top: var(--nt-ruler);
+    bottom: 0;
+    pointer-events: none;
+}
+
+.dh-nt-wave svg {
+    left: 0;
+    width: 100%;
+    height: calc(100% - var(--nt-ruler));
+}
+
+.dh-nt-wave::after {
+    content: "";
+    inset-inline: 0;
+    top: calc((var(--nt-height) + var(--nt-ruler)) / 2);
+    height: 1px;
+    background: var(--dh-border);
+}
+
+.dh-nt-tick {
+    position: absolute;
+    inset-block: 0;
+    padding: 3px 5px;
+    border-left: 1px solid var(--dh-border);
+    font-size: 11px;
+    color: var(--dh-muted);
+}
+
+.dh-nt-selection {
+    background: var(--nt-highlight);
+}
+
+.dh-nt-silence {
+    background: color-mix(in srgb, var(--dh-sheet) 72%, transparent);
+}
+
+.dh-nt-head {
+    position: absolute;
+    inset-block: 0;
+    width: 2px;
+    background: var(--dh-accent);
+    pointer-events: none;
+    transform: translateX(-1px);
+}
+
+.dh-nt-head::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto auto -4px;
+    width: 10px;
+    height: 8px;
+    background: inherit;
+    clip-path: polygon(0 0, 100% 0, 100% 48%, 50% 100%, 0 48%);
+}
+
+.dh-nt-cut {
+    position: absolute;
+    top: var(--nt-ruler);
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 26px;
+    transform: translateX(-50%);
+    touch-action: none;
+    color: var(--dh-muted);
+    cursor: ew-resize;
+}
+
+.dh-nt-cut[aria-disabled="true"] {
+    cursor: default;
+}
+
+.dh-nt-cut::before {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    height: calc(var(--nt-height) - var(--nt-ruler));
+    border-left: 1px dashed currentColor;
+    content: "";
+    pointer-events: none;
+}
+
+.dh-nt-cut span,
+.dh-nt-cut svg {
+    position: relative;
+    display: block;
+    background: var(--dh-sheet);
+    border: 1px solid currentColor;
+    border-radius: var(--radius-sm);
+}
+
+.dh-nt-cut span {
+    height: 18px;
+    width: 9px;
+}
+
+.dh-nt-cut svg {
+    box-sizing: content-box;
+    padding: 3px;
+}
+
+.dh-nt-cut[data-active="true"],
+.dh-nt-cut:is(:focus-visible, :hover) {
+    color: var(--dh-ink);
+    z-index: 1;
+}
+
+.dh-nt-cut[data-active="true"] span {
+    background: var(--dh-ink);
+}
+
+.dh-nt-cut[data-active="true"]::before {
+    border-left-style: solid;
+}
+
+.dh-nt-track {
+    position: relative;
+    height: 27px;
+    background: var(--dh-sheet);
+    border-top: 1px solid var(--dh-border);
+}
+
+.dh-nt-track button {
+    position: absolute;
+    inset-block: 0;
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+    color: var(--dh-muted);
+    background: var(--dh-sheet);
+    border-left: 1px solid var(--dh-border);
+    min-width: 0;
+    padding: 0;
+    cursor: pointer;
+}
+
+.dh-nt-track button[aria-pressed="true"] {
+    color: var(--dh-ink);
+    background: var(--dh-well);
+    font-weight: 600;
+    box-shadow: inset 0 -2px var(--dh-ink);
+}
+
+.dh-nt-track button:hover {
+    color: var(--dh-ink);
+    background: var(--dh-well);
+}
+
+.dh-nt-track i {
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    margin: 0 4px 2px 0;
+    border-radius: 50%;
+    background: var(--status-warning, var(--dh-gold-ink));
+}
+
+.dh-nt-marks button {
+    font-size: 11px;
+    max-width: 160px;
+    text-align: left;
+    padding-inline: 2px 6px;
+}
+
+.dh-nt :is([role="slider"], button):focus-visible {
+    outline: 2px solid var(--dh-ink);
+    outline-offset: -2px;
+    z-index: 2;
+}
+
+.dh-nt-caption {
+    min-height: 20px;
+    font-size: 13px;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+    .dh-nt-tools button,
+    .dh-nt-track {
+        min-height: 36px;
+    }
+
+    .dh-nt-cut {
+        height: 36px;
+        width: 30px;
+    }
+}

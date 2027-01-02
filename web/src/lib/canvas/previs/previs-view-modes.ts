@@ -1,7 +1,9 @@
 import { Euler, Vector3 } from "three";
 
 import { evaluatePrevisCamera, rollPrevisUp } from "@/lib/canvas/previs/previs-camera-moves";
-import { resolvePrevisShotFov } from "@/lib/canvas/previs/previs-optics";
+import { previsAspectValue, previsGateWidth, resolvePrevisShotFov } from "@/lib/canvas/previs/previs-optics";
+import { PREVIS_VIEW_COLLINEAR_EPSILON, resolvePrevisViewUp, type PrevisComposition } from "@/lib/canvas/previs/previs-composition";
+export { resolvePrevisViewUp } from "@/lib/canvas/previs/previs-composition";
 import type { PrevisCamera, PrevisScene, PrevisShot, PrevisVec3 } from "@/types/previs";
 
 /**
@@ -84,34 +86,8 @@ export type PrevisViewFraming = {
     fov: number;
     near: number;
     far: number;
+    lens?: { focalLength: number; focusDistance: number; aperture: number; gateWidth: number; depthOfField: boolean; projection?: PrevisComposition; tracking?: boolean };
 };
-
-// 叉积长度低于此值即视为共线：lookAt 会解出非法基向量（NaN 矩阵），视口直接黑屏。
-const PREVIS_VIEW_COLLINEAR_EPSILON = 1e-6;
-
-// 退化时的备选 up：世界 up 优先，其次两个水平轴 —— 正俯视/正仰视镜头落在这里。
-const PREVIS_VIEW_UP_FALLBACKS: PrevisVec3[] = [
-    [0, 1, 0],
-    [0, 0, -1],
-    [1, 0, 0],
-];
-
-/**
- * 解出带 roll 的 up 向量。
- *
- * 摄影机 rotation 的 z 分量就是荷兰角。裸 lookAt 会丢掉它 —— three 用固定的 camera.up
- * 重算基向量，画面永远水平。这里把世界 up 按摄影机自身欧拉角旋转，roll 才留得住。
- *
- * 再处理退化：正俯视/正仰视时旋转后的 up 与视线共线，叉积为 0，lookAt 解出 NaN 矩阵。
- * 此时按 世界up -> -Z -> +X 取第一个不共线的备选，绝不返回让相机失效的值。
- */
-export function resolvePrevisViewUp(rotation: PrevisVec3, viewDirection: PrevisVec3): PrevisVec3 {
-    const view = new Vector3(...viewDirection);
-    if (view.lengthSq() <= PREVIS_VIEW_COLLINEAR_EPSILON) return [0, 1, 0];
-    const rolled = new Vector3(0, 1, 0).applyEuler(new Euler(...rotation));
-    const candidates = rolled.lengthSq() > PREVIS_VIEW_COLLINEAR_EPSILON ? [rolled.toArray() as PrevisVec3, ...PREVIS_VIEW_UP_FALLBACKS] : PREVIS_VIEW_UP_FALLBACKS;
-    return candidates.find((candidate) => new Vector3(...candidate).cross(view).length() > PREVIS_VIEW_COLLINEAR_EPSILON) ?? [0, 1, 0];
-}
 
 /**
  * Three 透视投影是否可写进 PerspectiveCamera。
@@ -161,7 +137,7 @@ export function resolvePrevisViewFraming(input: { scene: PrevisScene; mode: Prev
     const camera = (input.cameraId ? input.scene.cameras.find((item) => item.id === input.cameraId) : null) || resolvePrevisActiveCamera(input.scene);
     if (!camera) return null;
     const time = Number.isFinite(input.playhead) ? input.playhead : 0;
-    const state = evaluatePrevisCamera(input.scene, camera, time);
+    const state = evaluatePrevisCamera(input.scene, camera, time, input.viewportAspect);
     if (![...state.position, ...state.rotation, ...state.target, state.roll].every(Number.isFinite)) return null;
     if (!previsUsablePerspectiveProjection({ fov: camera.fov, near: camera.near, far: camera.far })) return null;
     const position = state.position;
@@ -172,10 +148,13 @@ export function resolvePrevisViewFraming(input: { scene: PrevisScene; mode: Prev
     const target: PrevisVec3 = degenerate ? [position[0] + view.x, position[1] + view.y, position[2] + view.z] : state.target;
     // 焦段是光学真源：fov 按镜头画幅从焦段换算（变焦运镜改的是焦段），避免 Agent 只改焦段时画面不变。
     // 自适应画幅没有固定比例，按调用方给出的视口宽高比换算。
-    const fov = resolvePrevisShotFov({ focalLength: state.focalLength, fov: camera.fov }, resolvePrevisActiveShot(input.scene), input.viewportAspect);
+    const shot = resolvePrevisActiveShot(input.scene);
+    const fov = resolvePrevisShotFov({ focalLength: state.focalLength, fov: camera.fov, sensor: camera.sensor }, shot, input.viewportAspect);
+    const gateWidth = previsGateWidth(previsAspectValue(shot?.aspectRatio, input.viewportAspect), camera.sensor);
+    const lens = { focalLength: state.focalLength, aperture: state.aperture, focusDistance: state.focusDistance, projection: state.projection, tracking: state.tracking, gateWidth, depthOfField: camera.depthOfField === true };
     const viewDirection = view.toArray() as PrevisVec3;
     const up = rollPrevisUp(resolvePrevisViewUp(state.rotation, viewDirection), viewDirection, state.roll);
-    return { cameraId: camera.id, position, target, up, fov, near: camera.near, far: camera.far };
+    return { cameraId: camera.id, position, target, up, fov, near: camera.near, far: camera.far, lens };
 }
 
 /**

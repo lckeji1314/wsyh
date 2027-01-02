@@ -273,3 +273,296 @@ func TestCloudAgentCharacterCardIsRegisteredCapability(t *testing.T) {
 		t.Fatalf("canvas read does not expose character kind: %#v", item)
 	}
 }
+
+func TestCloudAgentProjectCreativePersona(t *testing.T) {
+	s, db, _, _ := creationTestService(t)
+	for _, id := range []string{"look", "angle", "candidate"} {
+		if err := db.Create(&model.Resource{ID: id, UserID: "user", Kind: "image", Status: model.ResourceStatusReady, MimeType: "image/png"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	record, err := s.SaveCreativeRecord("user", "", CreativeRecordInput{Kind: "persona", Name: "阿云", Data: json.RawMessage(`{
+		"source":"authorized","consent":true,"identityLocked":true,"voiceInstructions":"语调轻柔",
+		"appearance":"左眉尾有痣","imageResourceId":"look","outfits":[
+			{"id":"one","name":"常服","imageResourceId":"look","clothing":"蓝衫","hairstyle":"盘发","useAngles":true,"sideResourceId":"angle"},
+			{"id":"two","name":"夜行","imageResourceId":"candidate","clothing":"黑衣"}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := model.AgentProjectMemoryScope{UserID: "user", OwnerKey: "user", ProjectKind: "project", ProjectID: "film"}
+	src := AgentMemorySource{Type: "persona", ID: record.ID}
+	resolve := func(facet string, input AgentMemorySource) (agentMemoryResolution, error) {
+		return s.resolveCreativeMemory(scope, "character", "hero", facet, input)
+	}
+	first, err := resolve("hair", src)
+	if err != nil || !first.Adopted || first.Value != "盘发" || first.ResourceID != "look" {
+		t.Fatalf("primary outfit %+v %v", first, err)
+	}
+	memory := &model.AgentProjectMemory{AgentProjectMemoryScope: scope, SubjectKind: "character", SubjectID: "hero", Facet: "hair"}
+	evidence, text, err := s.resolveProjectMemory(memory, src)
+	if err != nil || evidence.Signature == "" || text != first.Value || evidence.Source.Version != first.Version {
+		t.Fatalf("missing binding to owned image %+v %q %v", evidence, text, err)
+	}
+	voice, err := resolve("voice", src)
+	if err != nil || voice.ResourceID != "" || !strings.Contains(voice.Value, "语调轻柔") || voice.Adopted {
+		t.Fatalf("voice metadata %+v %v", voice, err)
+	}
+	src.SubID, src.VariantID = "one", "side"
+	if angle, err := resolve("reference", src); err != nil || angle.ResourceID != "angle" {
+		t.Fatalf("bound side angle %+v %v", angle, err)
+	}
+	src.SubID, src.VariantID = "two", ""
+	if alt, err := resolve("clothing", src); err != nil || alt.Value != "黑衣" || alt.Adopted {
+		t.Fatalf("candidate outfit %+v %v", alt, err)
+	}
+	src.ResourceID = "look"
+	if _, err := resolve("clothing", src); err == nil {
+		t.Fatal("accepted another outfit's image")
+	}
+	src.SubID, src.ResourceID = "", ""
+	for _, forbidden := range []model.AgentProjectMemoryScope{
+		{UserID: "user", OwnerKey: "t:team", ProjectID: "film"},
+		{UserID: "other", OwnerKey: "other", ProjectID: "film"},
+	} {
+		if _, err := s.resolveCreativeMemory(forbidden, "character", "hero", "appearance", src); err == nil {
+			t.Fatal("private record exposed outside its owner")
+		}
+	}
+	record.Data = json.RawMessage(strings.Replace(string(record.Data), "盘发", "短发", 1))
+	if _, err := s.SaveCreativeRecord("user", record.ID, record.CreativeRecordInput); err != nil {
+		t.Fatal(err)
+	}
+	current, err := resolve("hair", src)
+	if err != nil || first.Version == current.Version || current.Value != "短发" {
+		t.Fatalf("profile update did not invalidate previous data %+v %v", current, err)
+	}
+	if _, _, err := s.resolveProjectMemory(memory, evidence.Source); err == nil {
+		t.Fatal("accepted a retained historical profile as current")
+	}
+	if err := db.Model(&model.Resource{}).Where("id = ?", "look").Update("status", model.ResourceStatusFailed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolve("hair", src); err == nil {
+		t.Fatal("accepted unavailable primary image")
+	}
+}
+
+func TestCloudAgentProjectCreativeEcommerce(t *testing.T) {
+	s, db, project, _ := qualityServiceFixture(t)
+	if err := db.AutoMigrate(&model.EcommerceRound{}, &model.EcommerceDeliverable{}, &model.EcommerceDeliverySelection{}); err != nil {
+		t.Fatal(err)
+	}
+	scope := model.AgentProjectMemoryScope{UserID: "user", OwnerKey: "user", ProjectKind: "project", ProjectID: "film"}
+	src := AgentMemorySource{Type: "ecommerce", ID: project.ID, SubID: "blue"}
+	resolve := func() (agentMemoryResolution, error) {
+		return s.resolveCreativeMemory(scope, "product", "hero-product", "appearance", src)
+	}
+	info, err := resolve()
+	if err != nil || info.ResourceID != "variant" || !strings.Contains(info.Value, "蓝色") || !strings.Contains(info.Value, "1L") {
+		t.Fatalf("SKU details %+v %v", info, err)
+	}
+	src.ResourceID = "borrowed"
+	if _, err := resolve(); err == nil {
+		t.Fatal("accepted style photo as SKU identity")
+	}
+	src.ResourceID, src.VariantID = "", "slot"
+	image, err := resolve()
+	if err != nil || image.ResourceID != "finished" || image.Adopted {
+		t.Fatalf("unreviewed output %+v %v", image, err)
+	}
+	src.SubID = "wrong"
+	if _, err := resolve(); err == nil {
+		t.Fatal("accepted a different SKU's output")
+	}
+	src.SubID = "blue"
+	task, err := s.repo.TaskForUser("user", "source-task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := model.EcommerceDeliverySelection{
+		ID:     ecommerceDeliveryKey("user", project.ID, project.ActiveRoundID, "slot", task.ID, 0, "finished", task.RouteRun),
+		UserID: "user", ProjectID: project.ID, RoundID: project.ActiveRoundID, ImageID: "slot", TaskID: task.ID,
+		RouteRun: task.RouteRun, SourceResourceID: "finished", Revision: 1, SelectedID: "chosen",
+	}
+	for _, item := range []any{
+		&head,
+		&model.Resource{ID: "composed", UserID: "user", Kind: "image", Status: model.ResourceStatusReady, MimeType: "image/png"},
+		&model.EcommerceDeliverable{
+			ID: "chosen", SelectionID: head.ID, Adopted: true, UserID: "user", ProjectID: project.ID, TaskID: task.ID,
+			SourceResourceID: "finished", ResourceID: "composed", AssetID: "asset", Version: 1,
+			LayoutJSON: `{"copy":"水壶","position":"top","font":"sans","size":48}`,
+		},
+	} {
+		if err := db.Create(item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	adopted, err := resolve()
+	if err != nil || !adopted.Adopted || adopted.ResourceID != "composed" || adopted.Version == image.Version {
+		t.Fatalf("adopted layout %+v %v", adopted, err)
+	}
+	src.ResourceID = "finished"
+	if _, err := resolve(); err == nil {
+		t.Fatal("superseded image replaced selected layout")
+	}
+	original, version := "", int64(1)
+	_, err = s.AdoptEcommerceDeliverable("user", project.ID, AdoptEcommerceDeliverableRequest{
+		SourceResourceID: "finished", DeliverableID: &original,
+		EcommerceDeliverySelection: EcommerceDeliverySelection{
+			RoundID: head.RoundID, ImageID: head.ImageID, TaskID: task.ID,
+			ExpectedSelectionRevision: &head.Revision, ExpectedVersion: &version, PreviousDeliverableID: &head.SelectedID,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back, err := resolve(); err != nil || !back.Adopted || back.ResourceID != "finished" || back.Version == image.Version {
+		t.Fatalf("explicitly reselected original %+v %v", back, err)
+	}
+	src.ResourceID = ""
+	if err := db.Model(project).Update("draft_json", strings.Replace(project.DraftJSON, "水壶", "https://example.invalid/temporary", 1)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.resolveCreativeMemory(scope, "product", "hero-product", "description", src); err == nil {
+		t.Fatal("included external link from merchant-provided metadata")
+	}
+}
+
+func TestCloudAgentProjectEcommerceOutputIdentity(t *testing.T) {
+	s, db, project, _ := qualityServiceFixture(t)
+	if err := db.AutoMigrate(&model.EcommerceRound{}, &model.EcommerceDeliverable{}, &model.EcommerceDeliverySelection{}); err != nil {
+		t.Fatal(err)
+	}
+	m := &model.AgentProjectMemory{AgentProjectMemoryScope: model.AgentProjectMemoryScope{UserID: "user", OwnerKey: "user", ProjectKind: "project", ProjectID: "film"}, SubjectKind: "product", SubjectID: "hero-product", Facet: "reference"}
+	src := AgentMemorySource{Type: "ecommerce", ID: project.ID, SubID: "blue", VariantID: "slot"}
+	task, err := s.repo.TaskForUser("user", "source-task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := src
+	legacy.ResourceID = "finished"
+	legacy.Version = creationHash([]any{project.Revision, project.ActiveRoundID, "slot", task.ID, task.RouteRun, "finished", "", int64(0)})
+	if got, _, err := s.resolveProjectMemory(m, legacy); err != nil || got.Source.Version != legacy.Version {
+		t.Fatalf("legacy single output: %+v %v", got, err)
+	}
+	if err := db.Model(task).Update("result_json", `{"images":[{"resourceId":"finished"},{"resourceId":"second"}]}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"second", "second-layout"} {
+		if err := db.Create(&model.Resource{ID: id, UserID: "user", Kind: "image", Status: model.ResourceStatusReady, MimeType: "image/png"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	head := model.EcommerceDeliverySelection{ID: ecommerceDeliveryKey("user", project.ID, project.ActiveRoundID, "slot", task.ID, 1, "second", task.RouteRun), UserID: "user", ProjectID: project.ID, RoundID: project.ActiveRoundID, ImageID: "slot", TaskID: task.ID, OutputIndex: 1, RouteRun: task.RouteRun, SourceResourceID: "second", SelectedID: "delivery", Revision: 2}
+	if err := db.Create(&head).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.EcommerceDeliverable{ID: "delivery", SelectionID: head.ID, Adopted: true, UserID: "user", ProjectID: project.ID, TaskID: task.ID, OutputIndex: 1, SourceResourceID: "second", ResourceID: "second-layout", AssetID: "second-asset", Version: 3, LayoutJSON: `{"copy":"水壶","position":"top","font":"sans","size":48}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []AgentMemorySource{src, legacy} {
+		if _, _, err := s.resolveProjectMemory(m, bad); err == nil {
+			t.Fatal("ambiguous output accepted")
+		}
+	}
+	first, second := 0, 1
+	src.OutputIndex = &first
+	original, _, err := s.resolveProjectMemory(m, src)
+	if err != nil || original.Source.ResourceID != "finished" {
+		t.Fatalf("first output: %+v %v", original, err)
+	}
+	src.OutputIndex = &second
+	got, _, err := s.resolveProjectMemory(m, src)
+	if err != nil || got.Source.ResourceID != "second-layout" || got.Source.SourceResourceID != "second" || got.Source.DeliverableID != "delivery" || got.Source.DeliverableVersion != 3 || !got.Adopted || got.Source.SelectionRevision == nil || *got.Source.SelectionRevision != 2 || got.Source.OutputIndex == nil || *got.Source.OutputIndex != 1 || got.Source.Version == original.Source.Version {
+		t.Fatalf("second layout identity lost: %+v %v", got, err)
+	}
+	raw, _ := json.Marshal(got)
+	row := model.AgentProjectMemoryRevision{Action: "propose", SourceType: "ecommerce", EvidenceKind: "metadata", EvidenceJSON: string(raw), Value: "第二张图"}
+	if !s.projectMemoryView(m, row, nil).Valid {
+		t.Fatal("deserialized output selection invalidated despite identical values")
+	}
+	for _, change := range []func(*AgentMemorySource){
+		func(v *AgentMemorySource) { v.SubID = "red" }, func(v *AgentMemorySource) { v.RoundID = "round-other" }, func(v *AgentMemorySource) { v.TaskID = "task-other" },
+		func(v *AgentMemorySource) { v.OutputIndex = &first }, func(v *AgentMemorySource) { v.SourceResourceID = "finished" }, func(v *AgentMemorySource) { v.RouteRun++ },
+		func(v *AgentMemorySource) { v.DeliverableVersion++ }, func(v *AgentMemorySource) { v.DeliverableID = "" }, func(v *AgentMemorySource) { v.ResourceID = "finished" },
+	} {
+		bad := got.Source
+		change(&bad)
+		if _, _, err := s.resolveProjectMemory(m, bad); err == nil {
+			t.Fatalf("stale identity accepted: %+v", bad)
+		}
+	}
+	if err := db.Model(&head).Update("revision", 3).Error; err != nil {
+		t.Fatal(err)
+	}
+	if s.projectMemoryView(m, row, nil).Valid {
+		t.Fatal("revised selection reused old evidence")
+	}
+}
+
+func TestCloudAgentProjectCreativeRemake(t *testing.T) {
+	s, db, _, _ := creationTestService(t)
+	for _, id := range []string{"movie", "start", "middle", "end"} {
+		r := &model.Resource{ID: id, UserID: "user", Kind: "image", Status: model.ResourceStatusReady, MimeType: "image/png", Size: 128}
+		if id == "movie" {
+			r.Kind, r.MimeType = "video", "video/mp4"
+		}
+		if err := db.Create(r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := &model.RemakeMediaJob{
+		ID: "split", UserID: "user", ResourceID: "movie", Variant: remakeVariant, Status: "completed",
+		ResultJSON: `{"resourceId":"movie","durationMs":1000,"shots":[{"index":1,"startMs":0,"endMs":1000,
+			"first":{"resourceId":"start","timeMs":20},"middle":{"resourceId":"middle","timeMs":500},"last":{"resourceId":"end","timeMs":970}}]}`,
+	}
+	if err := db.Create(manifest).Error; err != nil {
+		t.Fatal(err)
+	}
+	record, err := s.SaveCreativeRecord("user", "", CreativeRecordInput{Kind: "remake", Name: "开场", Data: json.RawMessage(`{
+		"type":"draft","draft":{"source":{"kind":"video","resourceId":"movie"},"plan":{"kind":"video","continuity":"保持雨势",
+			"shots":[{"id":"a","startMs":0,"endMs":1000,"firstResourceId":"start","middleResourceId":"middle","lastResourceId":"end"}]}}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := model.AgentProjectMemoryScope{UserID: "user", OwnerKey: "user", ProjectKind: "project", ProjectID: "film"}
+	src := AgentMemorySource{Type: "remake", ID: record.ID, SubID: "a", VariantID: "middle"}
+	resolve := func() (agentMemoryResolution, error) {
+		return s.resolveCreativeMemory(scope, "shot", "opening", "reference", src)
+	}
+	ref, err := resolve()
+	if err != nil || ref.ResourceID != "middle" || ref.TimeMS != 500 || ref.Adopted {
+		t.Fatalf("frame reference %+v %v", ref, err)
+	}
+	src.TimeMS = 970
+	if _, err := resolve(); err == nil {
+		t.Fatal("accepted the wrong timestamp")
+	}
+	src.TimeMS = 0
+	if err := db.Model(manifest).Update("result_json", strings.Replace(manifest.ResultJSON, `"resourceId":"middle"`, `"resourceId":"end"`, 1)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolve(); err == nil {
+		t.Fatal("trusted stale editable frame despite source change")
+	}
+	task := &model.Task{UserID: "user", ID: "still", Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":[{"resourceId":"end"}]}`}
+	if err := db.Create(task).Error; err != nil {
+		t.Fatal(err)
+	}
+	production, err := s.SaveCreativeRecord("user", "", CreativeRecordInput{Kind: "remake", Name: "制作", Data: json.RawMessage(`{
+		"type":"production","draft":{"source":{"kind":"image","resourceId":"start"},"plan":{"kind":"image","shots":[]}},
+		"rows":[{"id":"1","title":"试做","state":"done","taskId":"still","resourceId":"end"}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.ID, src.SubID, src.VariantID = production.ID, "", "1"
+	if result, err := resolve(); err != nil || result.ResourceID != "end" || result.Adopted {
+		t.Fatalf("completed remake does not imply adoption %+v %v", result, err)
+	}
+	if err := db.Model(task).Update("result_json", `{"images":[{"resourceId":"start"}]}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolve(); err == nil {
+		t.Fatal("remake row no longer matches its task output")
+	}
+}

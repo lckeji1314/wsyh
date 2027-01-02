@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { App, Button, Input, Popover, Tag, Typography } from "antd";
 import { CanvasAnchoredDropdown as Dropdown } from "./canvas-anchored-dropdown";
 import { Callout } from "@/components/ui/product/callout";
 import type { BubbleItemType } from "@ant-design/x";
 import { lazySurface } from "@/components/ui/lazy-surface";
-import { ArrowUp, Check, ChevronDown, FileText, Image as ImageIcon, LoaderCircle, Music2, UserRound, Video, X, PenLine } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Copy, FileText, Image as ImageIcon, LoaderCircle, Music2, Undo2, UserRound, Video, X, PenLine } from "lucide-react";
 
 import "./canvas-prompt-optimizer.css";
 import { ModelPicker } from "@/components/model-picker";
-import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import { TextThinkingControl } from "@/components/text-thinking-control";
+import { normalizeCanvasNodeMentionTokens, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { promptOptimizationContext } from "@/lib/plugins/builtin/prompt-optimizer";
-import type { PromptOptimizationMode, PromptOptimizationResult, PromptOptimizerProvider } from "@/lib/plugins/plugin-types";
+import type { PromptOptimizationGenerationMode, PromptOptimizationMode, PromptOptimizationResult, PromptOptimizerProvider } from "@/lib/plugins/plugin-types";
+import { imageParameterAccepts, type ImageParameter } from "@/lib/image-parameters";
+import type { ThinkingRequest } from "@/lib/text-thinking";
+import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
+import { bindOptimizerResult, formatOptimizerPreviewText, optimizerImageIssue, optimizerModelPrompt, optimizerReferenceContext, type VideoFrameSlotBinding } from "@/lib/canvas/prompt-optimizer-context";
 import type { AiConfig } from "@/stores/use-config-store";
 
 const CanvasPromptOptimizerChat = lazySurface(async () => (await import("./canvas-prompt-optimizer-chat")).CanvasPromptOptimizerChat);
@@ -19,35 +25,32 @@ type CanvasPromptOptimizerDrawerProps = {
     open: boolean;
     children: ReactNode;
     prompt: string;
-    generationMode: "image" | "video";
+    generationMode: PromptOptimizationGenerationMode;
     targetModel: string;
     targetProtocol?: string;
     generationOptions?: Record<string, unknown>;
     videoOperation?: string;
-    frames?: { start?: string; end?: string };
+    targetSpec?: string;
+    frameSlots?: VideoFrameSlotBinding;
+    negativeField?: ImageParameter;
+    currentNegativePrompt?: string;
     config: AiConfig;
     optimizerModel: string;
     references: CanvasResourceReference[];
     provider: PromptOptimizerProvider | null;
     onClose: () => void;
-    onApply: (prompt: string) => void;
+    onApply: (prompt: string, negativePrompt?: string) => boolean;
 };
 
-const modeOptions: Array<{ label: string; value: PromptOptimizationMode }> = [
-    { label: "扩展想法", value: "expand" },
-    { label: "精修已有", value: "refine" },
-    { label: "强化风格", value: "style" },
-    { label: "适配模型", value: "model-adapt" },
-    { label: "结合参考", value: "reference" },
-];
-
-const modeDescriptions: Record<PromptOptimizationMode, string> = {
-    expand: "从一句模糊想法补齐主体、场景、构图、光线和镜头等可执行细节。",
-    refine: "尽量保留原意，只修正表达并补充必要细节，适合已经有初稿的提示词。",
-    style: "保留主体和动作，重点强化电影感、材质、色彩、光影或指定艺术风格。",
-    "model-adapt": "根据当前生成模型的习惯调整提示词结构和描述重点，减少模型不易理解的表达。",
-    reference: "结合已连接的参考图或文本，补充一致性、外观、构图和关联关系。",
+type UndoRecord = {
+    original: string;
+    applied: string;
+    model: string;
+    originalNegative?: string;
+    appliedNegative?: string;
 };
+
+const modeOptions: PromptOptimizationMode[] = ["expand", "refine", "style", "model-adapt", "reference"];
 
 type PanelSize = { width: number; height: number };
 type PanelOffset = { x: number; y: number };
@@ -116,7 +119,10 @@ export function CanvasPromptOptimizerDrawer({
     targetProtocol,
     generationOptions,
     videoOperation,
-    frames,
+    targetSpec,
+    frameSlots,
+    negativeField,
+    currentNegativePrompt,
     config,
     optimizerModel,
     references,
@@ -124,46 +130,66 @@ export function CanvasPromptOptimizerDrawer({
     onClose,
     onApply,
 }: CanvasPromptOptimizerDrawerProps) {
+    const { t } = useTranslation();
     const { message } = App.useApp();
     const abortRef = useRef<AbortController | null>(null);
     const contentRef = useRef<HTMLDivElement | null>(null);
     const [mode, setMode] = useState<PromptOptimizationMode>("expand");
     const [activeOptimizerModel, setActiveOptimizerModel] = useState("");
+    const [thinkingLevel, setThinkingLevel] = useState<ThinkingRequest>();
     const [draftPrompt, setDraftPrompt] = useState(prompt);
     const [submittedPrompt, setSubmittedPrompt] = useState("");
     const [selectedReferenceIds, setSelectedReferenceIds] = useState<string[]>([]);
     const [result, setResult] = useState<PromptOptimizationResult | null>(null);
     const [selectedPrompt, setSelectedPrompt] = useState("");
+    const [undoRecord, setUndoRecord] = useState<UndoRecord | null>(null);
     const [working, setWorking] = useState(false);
     const [error, setError] = useState("");
-    const [streaming, setStreaming] = useState(false);
+    const [preview, setPreview] = useState<string | null>(null);
     const [panelSize, setPanelSize] = useState<PanelSize>(getInitialPanelSize);
     const [panelOffset, setPanelOffset] = useState<PanelOffset>({ x: 0, y: 0 });
     const [panelInteracting, setPanelInteracting] = useState(false);
     const panelOffsetRef = useRef(panelOffset);
     const panelPositionRef = useRef<PanelPosition | null>(null);
     const wasOpenRef = useRef(false);
+    const prevOpenForResetRef = useRef(false);
     const interactionCleanupRef = useRef<(() => void) | null>(null);
     panelOffsetRef.current = panelOffset;
 
-    const activeReferences = useMemo(() => references.filter((reference) => reference.active), [references]);
+    const activeReferences = useMemo(() => (open ? references.filter((reference) => reference.active) : []), [open, references]);
     const selectedReferences = useMemo(() => activeReferences.filter((reference) => selectedReferenceIds.includes(reference.id)), [activeReferences, selectedReferenceIds]);
     const optimizationReferences = mode === "reference" ? selectedReferences : activeReferences;
     const referenceCount = mode === "reference" ? selectedReferences.length : activeReferences.length;
+    const { texts: textContext, images: visualContext, imageSpec } = useMemo(() => optimizerReferenceContext(optimizationReferences, frameSlots), [optimizationReferences, frameSlots]);
+    const currentVisualContext = useMemo(() => optimizerReferenceContext(activeReferences, frameSlots).images, [activeReferences, frameSlots]);
+    const effectiveTargetSpec = useMemo(() => [targetSpec?.trim(), imageSpec].filter(Boolean).join("；"), [targetSpec, imageSpec]);
+    const canApplyNegativePrompt = Boolean(negativeField && result?.negativePrompt.trim() && imageParameterAccepts(negativeField, result.negativePrompt.trim()) && !(negativeField.name === "no" && /(?:^|\s)--no\s/i.test(selectedPrompt)));
+    const canUndoApply = Boolean(
+        undoRecord &&
+        !working &&
+        undoRecord.model === targetModel &&
+        (prompt === undoRecord.applied || prompt === normalizeCanvasNodeMentionTokens(undoRecord.applied, activeReferences)) &&
+        (undoRecord.appliedNegative === undefined || undoRecord.appliedNegative === currentNegativePrompt),
+    );
 
     useEffect(() => {
-        if (!open) return;
+        if (prevOpenForResetRef.current === open) return;
+        prevOpenForResetRef.current = open;
         abortRef.current?.abort();
+        abortRef.current = null;
+        if (!open) return;
         setDraftPrompt(prompt);
         setSubmittedPrompt(prompt.trim());
         setActiveOptimizerModel(optimizerModel);
+        setThinkingLevel(undefined);
         setSelectedReferenceIds(references.filter((reference) => reference.active).map((reference) => reference.id));
         setResult(null);
         setSelectedPrompt("");
+        setUndoRecord(null);
         setError("");
         setWorking(false);
-        setStreaming(false);
-    }, [open, optimizerModel, prompt]);
+        setPreview(null);
+    }, [open, optimizerModel, prompt, references]);
 
     useLayoutEffect(() => {
         if (open && !wasOpenRef.current) {
@@ -428,57 +454,99 @@ export function CanvasPromptOptimizerDrawer({
         abortRef.current?.abort();
         abortRef.current = controller;
         setWorking(true);
-        setStreaming(false);
+        setPreview(null);
         setError("");
-        setSubmittedPrompt(promptValue);
+        setSubmittedPrompt(formatOptimizerPreviewText(promptValue, activeReferences));
         setDraftPrompt("");
         setResult(null);
         setSelectedPrompt("");
         try {
+            const promptForModel = optimizerModelPrompt(promptValue, visualContext, optimizationReferences);
             const optimized = await provider.optimize(
                 {
-                    prompt: promptValue,
+                    prompt: promptForModel,
                     mode,
                     generationMode,
                     targetModel,
                     targetProtocol,
+                    targetSpec: effectiveTargetSpec || undefined,
                     optimizerModel: activeOptimizerModel || undefined,
-                    context: promptOptimizationContext(generationMode, optimizationReferences, generationOptions, videoOperation, frames),
+                    thinkingLevel,
+                    context: {
+                        generation: promptOptimizationContext(generationMode, [], generationOptions, videoOperation).generation,
+                        texts: textContext,
+                        images: visualContext.map(({ title, url }) => ({ title, url })),
+                    },
                 },
                 {
                     signal: controller.signal,
-                    onDelta: () => setStreaming(true),
+                    onDelta: (text) => {
+                        if (abortRef.current === controller && !controller.signal.aborted) setPreview(text);
+                    },
                 },
             );
             if (controller.signal.aborted) return;
-            setResult(optimized);
-            setSelectedPrompt(optimized.optimizedPrompt);
+            const bound = visualContext.length ? bindOptimizerResult(optimized, visualContext, optimizationReferences) : optimized;
+            setResult(bound);
+            setSelectedPrompt(bound.optimizedPrompt);
         } catch (reason) {
             if (controller.signal.aborted) return;
             setDraftPrompt(promptValue);
-            setError(reason instanceof Error ? reason.message : "提示词优化失败，请稍后重试");
+            setError(reason instanceof Error ? reason.message : t("create.optimize.tryAgain"));
         } finally {
-            if (!controller.signal.aborted) {
+            if (abortRef.current === controller && !controller.signal.aborted) {
+                abortRef.current = null;
                 setWorking(false);
-                setStreaming(false);
+                setPreview(null);
             }
         }
     };
 
     const applyPrompt = () => {
         const value = selectedPrompt.trim();
-        if (!value) return;
-        onApply(value);
-        onClose();
-        message.success("提示词已采用并回填到当前输入框");
+        if (!value || working) return;
+        const issue = optimizerImageIssue(value, result?.imageBindings, currentVisualContext);
+        if (issue) {
+            setError(issue);
+            return;
+        }
+        const original = prompt;
+        const appliedNegative = canApplyNegativePrompt ? result?.negativePrompt?.trim() || undefined : undefined;
+        if (!onApply(value, appliedNegative)) return;
+        setUndoRecord({
+            original,
+            applied: value,
+            model: targetModel,
+            ...(appliedNegative ? { originalNegative: currentNegativePrompt ?? "", appliedNegative } : {}),
+        });
+        setError("");
+        message.success(t("create.optimize.applied"));
     };
 
+    const undoAppliedPrompt = () => {
+        if (!undoRecord || !canUndoApply || !onApply(undoRecord.original, undoRecord.originalNegative)) return;
+        setUndoRecord(null);
+        message.success("已恢复采用前的原稿");
+    };
+
+    const copyText = async (rawValue: string, label: string) => {
+        const text = formatOptimizerPreviewText(rawValue, activeReferences).trim();
+        if (!text) return;
+        try {
+            await navigator.clipboard.writeText(text);
+            message.success(`已复制${label}`);
+        } catch {
+            message.error("复制失败，请手动选中复制");
+        }
+    };
+
+    const selectedModeLabel = t(`create.optimize.modes.${mode}`);
     const modeMenuItems = modeOptions.map((option) => ({
-        key: option.value,
+        key: option,
         label: (
             <span className="canvas-prompt-optimizer-mode-option">
-                <span>{option.label}</span>
-                <small>{modeDescriptions[option.value]}</small>
+                <span>{t(`create.optimize.modes.${option}`)}</span>
+                <small>{t(`create.optimize.descriptions.${option}`)}</small>
             </span>
         ),
     }));
@@ -490,10 +558,16 @@ export function CanvasPromptOptimizerDrawer({
             content: (
                 <div className="canvas-prompt-optimizer-bubble is-assistant-bubble">
                     <div className="canvas-prompt-optimizer-message-meta">
-                        <span>提示词助手</span>
-                        <span>当前模式：{modeOptions.find((option) => option.value === mode)?.label}</span>
+                        <span>{t("create.optimize.assistant")}</span>
+                        <span>{t("create.optimize.currentMode", { mode: selectedModeLabel })}</span>
                     </div>
-                    <p>{modeDescriptions[mode]}</p>
+                    <p>{t(`create.optimize.descriptions.${mode}`)}</p>
+                    {effectiveTargetSpec ? (
+                        <div className="canvas-prompt-optimizer-chat-detail">
+                            <span>当前节点规格</span>
+                            <p>{effectiveTargetSpec}</p>
+                        </div>
+                    ) : null}
                     {mode === "reference" ? (
                         <ReferenceSelection
                             references={activeReferences}
@@ -502,11 +576,13 @@ export function CanvasPromptOptimizerDrawer({
                         />
                     ) : activeReferences.length ? (
                         <div className="canvas-prompt-optimizer-chat-reference">
-                            <span>将结合参考</span>
+                            <span>{t("create.optimize.withReferences")}</span>
                             <div className="flex min-w-0 flex-wrap gap-2">
-                                {activeReferences.map((reference) => (
-                                    <Tag key={reference.id}>{reference.title || reference.label}</Tag>
-                                ))}
+                                {activeReferences.map((reference) => {
+                                    const visualIndex = visualContext.findIndex((item) => (reference.assetId ? item.assetId === reference.assetId : item.nodeId === reference.nodeId));
+                                    const label = visualIndex >= 0 ? `附图${visualIndex + 1} · ${visualContext[visualIndex].title}` : reference.title || reference.label;
+                                    return <Tag key={reference.id}>{label}</Tag>;
+                                })}
                             </div>
                         </div>
                     ) : null}
@@ -522,8 +598,8 @@ export function CanvasPromptOptimizerDrawer({
             content: (
                 <div className="canvas-prompt-optimizer-user-content">
                     <div className="canvas-prompt-optimizer-message-meta">
-                        <span>你</span>
-                        <span>{submittedPrompt.length} 字</span>
+                        <span>{t("create.message.you")}</span>
+                        <span>{t("canvasA.assetView.charCount", { count: submittedPrompt.length })}</span>
                     </div>
                     <div className="canvas-prompt-optimizer-bubble is-user-bubble">{submittedPrompt}</div>
                 </div>
@@ -536,9 +612,14 @@ export function CanvasPromptOptimizerDrawer({
             key: "working",
             role: "ai",
             content: (
-                <div className="canvas-prompt-optimizer-bubble is-assistant-bubble is-working" role="status">
-                    <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
-                    <span>{streaming ? "正在接收优化结果…" : "正在整理你的想法…"}</span>
+                <div className="canvas-prompt-optimizer-bubble is-assistant-bubble is-working">
+                    <div className="grid min-w-0 gap-2">
+                        <div className="flex items-center gap-2" role="status">
+                            <LoaderCircle className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
+                            <span>{t(preview === null ? "create.optimize.organizing" : "create.optimize.receiving")}</span>
+                        </div>
+                        {preview && <p className="text-foreground whitespace-pre-wrap wrap-anywhere">{preview}</p>}
+                    </div>
                 </div>
             ),
         });
@@ -549,7 +630,7 @@ export function CanvasPromptOptimizerDrawer({
             key: "error",
             role: "system",
             content: (
-                <Callout className="canvas-prompt-optimizer-alert" tone="error" title="优化失败">
+                <Callout className="canvas-prompt-optimizer-alert" tone="error" title={t("create.optimize.failed")}>
                     {error}
                 </Callout>
             ),
@@ -563,44 +644,73 @@ export function CanvasPromptOptimizerDrawer({
             content: (
                 <div className="canvas-prompt-optimizer-bubble is-assistant-bubble is-result-bubble">
                     <div className="canvas-prompt-optimizer-message-meta">
-                        <span>提示词助手</span>
+                        <span>{t("create.optimize.assistant")}</span>
                         {result.modelProfile ? (
                             <Tag color="blue" bordered={false}>
-                                已按 {result.modelProfile.label} 适配
+                                {t("create.optimize.adapted", { model: result.modelProfile.label })}
                             </Tag>
                         ) : null}
                     </div>
                     <div className="canvas-prompt-optimizer-result-heading">
-                        <span>我建议这样写</span>
-                        <Button type="primary" size="small" icon={<Check className="size-3.5" />} onClick={applyPrompt} disabled={!selectedPrompt.trim()} aria-label="采用优化后的提示词">
-                            采用
-                        </Button>
+                        <span>{t("create.optimize.suggestion")}</span>
+                        <div className="flex items-center gap-1.5">
+                            <Button size="small" icon={<Copy className="size-3.5" />} onClick={() => void copyText(selectedPrompt, "优化后的提示词")} disabled={!selectedPrompt.trim()} aria-label="复制优化后的提示词">
+                                复制
+                            </Button>
+                            {canUndoApply ? (
+                                <Button size="small" icon={<Undo2 className="size-3.5" />} onClick={undoAppliedPrompt} aria-label="撤销采用">
+                                    撤销
+                                </Button>
+                            ) : null}
+                            <Button type="primary" size="small" icon={<Check className="size-3.5" />} onClick={applyPrompt} disabled={!selectedPrompt.trim()} aria-label={t("create.optimize.apply")}>
+                                {t("canvasA.dramaAdopt.ok")}
+                            </Button>
+                        </div>
                     </div>
-                    <Input.TextArea
-                        className="canvas-prompt-optimizer-textarea canvas-prompt-optimizer-result-textarea"
-                        value={selectedPrompt}
-                        onChange={(event) => setSelectedPrompt(event.target.value)}
-                        autoSize={{ minRows: 4, maxRows: 10 }}
-                        aria-label="优化后的提示词"
-                    />
+                    {activeReferences.length ? (
+                        <div className="rounded-[var(--r-md)] border border-border/70 bg-background/80 px-2.5 py-2">
+                            <CanvasResourceMentionTextarea
+                                value={selectedPrompt}
+                                references={activeReferences}
+                                sendOnEnter={false}
+                                onChange={(nextValue) => setSelectedPrompt(nextValue)}
+                                className="thin-scrollbar max-h-56 min-h-24 w-full resize-none overflow-y-auto border-none bg-transparent text-[var(--fs-body)] leading-5 outline-none"
+                                aria-label={t("create.optimize.optimizedPrompt")}
+                            />
+                        </div>
+                    ) : (
+                        <Input.TextArea
+                            className="canvas-prompt-optimizer-textarea canvas-prompt-optimizer-result-textarea"
+                            value={selectedPrompt}
+                            onChange={(event) => setSelectedPrompt(event.target.value)}
+                            autoSize={{ minRows: 4, maxRows: 10 }}
+                            aria-label={t("create.optimize.optimizedPrompt")}
+                        />
+                    )}
 
                     {result.negativePrompt ? (
                         <div className="canvas-prompt-optimizer-chat-detail">
-                            <span>建议规避</span>
+                            <div className="flex items-center justify-between gap-2">
+                                <span>{canApplyNegativePrompt ? "建议规避（采用时同步写入参数）" : t("create.optimize.avoid")}</span>
+                                <Button size="small" type="text" icon={<Copy className="size-3" />} onClick={() => void copyText(result.negativePrompt, "建议规避")} aria-label="复制建议规避">
+                                    复制
+                                </Button>
+                            </div>
                             <p>{result.negativePrompt}</p>
                         </div>
                     ) : null}
-                    {result.changes.length ? <ResultList title="我做了什么" items={result.changes} /> : null}
-                    {result.assumptions.length ? <ResultList title="需要你确认" items={result.assumptions} warning /> : null}
+                    {result.changes.length ? <ResultList title={t("create.optimize.changes")} items={result.changes} /> : null}
+                    {result.assumptions.length ? <ResultList title={t("create.optimize.confirm")} items={result.assumptions} warning /> : null}
 
                     {result.variants.length ? (
                         <div className="canvas-prompt-optimizer-subsection">
                             <div className="canvas-prompt-optimizer-field-label">
-                                <span>备选版本</span>
+                                <span>{t("create.optimize.alternatives")}</span>
                             </div>
                             <div className="space-y-2">
                                 {result.variants.map((variant) => {
                                     const selected = selectedPrompt === variant.prompt;
+                                    const previewText = formatOptimizerPreviewText(variant.prompt, activeReferences);
                                     return (
                                         <button
                                             key={`${variant.label}-${variant.prompt}`}
@@ -613,7 +723,7 @@ export function CanvasPromptOptimizerDrawer({
                                                 {selected ? <Check className="size-3.5 text-primary" /> : null}
                                                 {variant.label}
                                             </span>
-                                            <span className="line-clamp-3 text-[var(--fs-body)] leading-5 text-foreground/70">{variant.prompt}</span>
+                                            <span className="line-clamp-3 text-[var(--fs-body)] leading-5 text-foreground/70">{previewText}</span>
                                         </button>
                                     );
                                 })}
@@ -636,26 +746,27 @@ export function CanvasPromptOptimizerDrawer({
             <div
                 className="canvas-prompt-optimizer-header"
                 onPointerDown={(event) => {
-                    if ((event.target as Element | null)?.closest("button")) return;
+                    if (event.target !== event.currentTarget && !(event.target as Element).closest(".canvas-prompt-optimizer-drag-region")) return;
                     beginPanelInteraction(event, "drag");
                 }}
             >
-                <div className="canvas-prompt-optimizer-header-main canvas-prompt-optimizer-drag-region" role="button" tabIndex={0} aria-label="移动提示词优化面板" title="拖动移动面板，方向键也可以移动" onKeyDown={handlePanelMoveKeyDown}>
+                <div className="canvas-prompt-optimizer-header-main canvas-prompt-optimizer-drag-region" role="button" tabIndex={0} aria-label={t("create.optimize.move")} title={t("create.optimize.moveHint")} onKeyDown={handlePanelMoveKeyDown}>
                     <span className="canvas-prompt-optimizer-icon">
                         <PenLine className="size-4" aria-hidden="true" />
                     </span>
                     <div className="canvas-prompt-optimizer-header-title">
                         <div className="canvas-prompt-optimizer-header-title-row">
-                            <Typography.Text strong>AI 提示词优化</Typography.Text>
-                            <span className="canvas-prompt-optimizer-mode-badge">{generationMode === "image" ? "图片" : "视频"}</span>
-                            <span className="canvas-prompt-optimizer-context" title={targetModel || "未配置模型"}>
-                                · {targetModel || "未配置模型"}
-                                {referenceCount ? ` · 参考 ${referenceCount}` : ""}
+                            <Typography.Text strong>{t("create.optimize.title")}</Typography.Text>
+                            <span className="canvas-prompt-optimizer-mode-badge">{t(`create.mode.${generationMode}`)}</span>
+                            <span className="canvas-prompt-optimizer-context" title={targetModel || t("create.optimize.noModel")}>
+                                · {targetModel || t("create.optimize.noModel")}
+                                {referenceCount ? ` · ${t("create.optimize.referenceCount", { count: referenceCount })}` : ""}
                             </span>
                         </div>
                     </div>
                 </div>
-                <button type="button" className="canvas-prompt-optimizer-close" onPointerDown={(event) => event.stopPropagation()} onClick={onClose} aria-label="关闭提示词优化">
+                <TextThinkingControl config={config} model={activeOptimizerModel || config.textModel} value={thinkingLevel} onChange={setThinkingLevel} compact disabled={working} />
+                <button type="button" className="canvas-prompt-optimizer-close" onPointerDown={(event) => event.stopPropagation()} onClick={onClose} aria-label={t("create.optimize.close")}>
                     <X className="size-4" aria-hidden="true" />
                 </button>
             </div>
@@ -683,8 +794,8 @@ export function CanvasPromptOptimizerDrawer({
                                     onClick: ({ key }) => setMode(key as PromptOptimizationMode),
                                 }}
                             >
-                                <button type="button" className="canvas-prompt-optimizer-mode-trigger" aria-label="选择优化方式" aria-haspopup="menu">
-                                    <span>{modeOptions.find((option) => option.value === mode)?.label}</span>
+                                <button type="button" className="canvas-prompt-optimizer-mode-trigger" aria-label={t("create.optimize.chooseMode")} aria-haspopup="menu">
+                                    <span>{selectedModeLabel}</span>
                                     <ChevronDown className="size-3" aria-hidden="true" />
                                 </button>
                             </Dropdown>
@@ -693,9 +804,13 @@ export function CanvasPromptOptimizerDrawer({
                             <ModelPicker
                                 config={config}
                                 value={activeOptimizerModel}
-                                onChange={setActiveOptimizerModel}
+                                onChange={(model) => {
+                                    if (model !== activeOptimizerModel) setThinkingLevel(undefined);
+                                    setActiveOptimizerModel(model);
+                                }}
+                                disabled={working}
                                 capability="text"
-                                placeholder="选择优化模型"
+                                placeholder={t("create.optimize.chooseModel")}
                                 showSelectedPrice={false}
                                 variant="creation"
                                 className="canvas-prompt-optimizer-model-picker"
@@ -706,7 +821,7 @@ export function CanvasPromptOptimizerDrawer({
                                 className="canvas-prompt-optimizer-send"
                                 onClick={() => void runOptimization()}
                                 disabled={!provider || working || !draftPrompt.trim() || (mode === "reference" && !selectedReferences.length)}
-                                aria-label={working ? "正在优化" : "发送优化请求"}
+                                aria-label={t(working ? "create.optimize.working" : "create.optimize.send")}
                             >
                                 {working ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : <ArrowUp className="size-4" strokeWidth={2.35} aria-hidden="true" />}
                             </button>
@@ -765,14 +880,15 @@ function ResultList({ title, items, warning = false }: { title: string; items: s
 }
 
 function ReferenceSelection({ references, selectedReferences, onToggle }: { references: CanvasResourceReference[]; selectedReferences: CanvasResourceReference[]; onToggle: (referenceId: string) => void }) {
+    const { t } = useTranslation();
     return (
         <div className="canvas-prompt-optimizer-reference-selection">
             <div className="canvas-prompt-optimizer-reference-heading">
-                <span>参考内容</span>
-                <span>{references.length ? `已选 ${selectedReferences.length}/${references.length}` : "当前上下文未连接参考"}</span>
+                <span>{t("library.picker.eyebrow")}</span>
+                <span>{references.length ? t("create.optimize.selected", { selected: selectedReferences.length, total: references.length }) : t("create.optimize.noReferences")}</span>
             </div>
             {references.length ? (
-                <div className="canvas-prompt-optimizer-reference-list" role="group" aria-label="本次优化使用的参考内容">
+                <div className="canvas-prompt-optimizer-reference-list" role="group" aria-label={t("create.optimize.referencesLabel")}>
                     {references.map((reference) => {
                         const selected = selectedReferences.some((item) => item.id === reference.id);
                         return (
@@ -782,7 +898,7 @@ function ReferenceSelection({ references, selectedReferences, onToggle }: { refe
                                 className={`canvas-prompt-optimizer-reference-chip ${selected ? "is-selected" : ""}`}
                                 aria-pressed={selected}
                                 onClick={() => onToggle(reference.id)}
-                                title={`${selected ? "取消使用" : "使用"} ${reference.title || reference.label}`}
+                                title={t(selected ? "create.optimize.deselectReference" : "create.optimize.selectReference", { name: reference.title || reference.label })}
                             >
                                 <ReferencePreview reference={reference} />
                                 <span className="canvas-prompt-optimizer-reference-chip-label">{reference.title || reference.label}</span>
@@ -792,7 +908,7 @@ function ReferenceSelection({ references, selectedReferences, onToggle }: { refe
                     })}
                 </div>
             ) : (
-                <p className="canvas-prompt-optimizer-reference-empty">请先添加参考图、角色或文本，再使用此模式。</p>
+                <p className="canvas-prompt-optimizer-reference-empty">{t("create.optimize.addReferences")}</p>
             )}
         </div>
     );

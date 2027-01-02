@@ -1,11 +1,13 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
 	"yingce/backend/internal/repository"
 )
@@ -196,4 +198,88 @@ func applyCloudAgentDramaProjectCreate(repo *repository.Repository, userID strin
 		},
 		"preview": preview,
 	}, nil
+}
+
+// A director run must reserve a production budget before a native pipeline
+// starts or an existing adoption cascades into new paid work.
+func validateDirectorDramaLegacyCall(call cloudAgentCall) error {
+	switch call.Function.Name {
+	case "drama_project_create":
+		args, err := parseCloudAgentDramaProjectCreate(call)
+		if err != nil {
+			return err
+		}
+		if args.Start {
+			return BadAuthRequest("请先建立短剧草稿，再按制作集数和费用上限单独申请开工")
+		}
+	case "drama_adopt_canvas_media":
+		var args cloudAgentDramaAdoptArgs
+		if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+			return cloudAgentJSONArgumentError(err)
+		}
+		if args.Cascade {
+			return BadAuthRequest("采用视频与重做后续剧情段须分开确认，请先只采用本段")
+		}
+	}
+	return nil
+}
+
+func directorDramaDraftKey(userID, productionID string) string {
+	return "director-draft-" + creationHash([]string{userID, productionID})
+}
+
+// Only the native create handler may issue this capability, in the same
+// transaction as the draft, approval receipt and Agent checkpoint.
+func (s *Service) bindDirectorDramaDraft(tx *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, result any) error {
+	if state == nil || state.Request.Production == nil || state.Approval == nil || state.Approval.Decision != "approve" || state.Decisions[state.Approval.ID] != "approve" || call.Function.Name != "drama_project_create" || !cloudAgentToolCallsEquivalent(state.Approval.Call, call) {
+		return Forbidden("请先批准本次短剧草稿创建")
+	}
+	p := state.Request.Production
+	if p.ID == "" || p.ProjectID != "" || state.RuntimeRunID == "" || userID == "" {
+		return Forbidden("本轮已有绑定作品或缺少导演任务")
+	}
+	native, ok := result.(map[string]any)
+	projectID := stringField(native, "projectId")
+	if !ok || stringField(native, "status") != "applied" || projectID == "" || stringField(native, "productionStatus") != model.DramaStatusDraft {
+		return creationConflict("尚未取得已保存的短剧草稿")
+	}
+	head, err := activeProduction(tx, userID, state)
+	if err != nil {
+		return err
+	}
+	project, err := tx.ProjectForUser(userID, projectID)
+	if err != nil {
+		return err
+	}
+	row, err := tx.DramaProduction(projectID)
+	if err != nil {
+		return err
+	}
+	if project.Type != "short-drama" || project.Status != model.ProjectStatusActive || row.UserID != userID || row.Status != model.DramaStatusDraft {
+		return creationConflict("短剧草稿状态已变化")
+	}
+	action := productionAction{Domain: "drama", Action: "draft_created", ProjectID: projectID, ObjectID: projectID, StepID: "native-draft"}
+	evidence := productionResult{Version: creationHash([]any{state.RuntimeRunID, state.Approval.ID, call, projectID, row.Revision}), ReceiptRef: projectID}
+	payload := productionPayload{Action: action, Prepared: evidence, Result: evidence, AuthorizationRevision: head.AuthorizationRevision}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	return tx.CreateAgentProductionBinding(&model.AgentProductionBinding{ID: newID(), UserID: userID, ProductionID: p.ID, RunID: state.RuntimeRunID, StepID: action.StepID, OperationKey: directorDramaDraftKey(userID, p.ID), Domain: action.Domain, Action: action.Action, ProjectID: projectID, ObjectID: projectID, ObjectVersion: evidence.Version, ReceiptRef: projectID, InputDigest: productionInputDigest(payload), ApprovalID: state.Approval.ID, PayloadJSON: string(data), Generation: 1, PlanRevision: state.PlanRevision})
+}
+
+func (s *Service) directorDramaProjectAllowed(userID, productionID, projectID string) bool {
+	if s == nil || s.repo == nil || userID == "" || productionID == "" || projectID == "" {
+		return false
+	}
+	b, err := s.repo.AgentProductionBinding(userID, directorDramaDraftKey(userID, productionID))
+	if err != nil || b.ProductionID != productionID || b.Domain != "drama" || b.Action != "draft_created" || b.ApprovalID == "" || b.ProjectID != projectID || b.ObjectID != projectID || b.ReceiptRef != projectID {
+		return false
+	}
+	payload, err := decodeProductionPayload(b)
+	if err != nil || payload.Result.ReceiptRef != projectID || payload.Failure != "" {
+		return false
+	}
+	project, err := s.repo.ProjectForUser(userID, projectID)
+	return err == nil && project.Type == "short-drama" && project.Status == model.ProjectStatusActive
 }

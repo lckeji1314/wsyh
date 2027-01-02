@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -125,7 +126,7 @@ func (s *Service) reconcileSeriesRetry(row *model.VideoSeries, state *VideoSerie
 			if task.MediaRecoveryJSON != "" {
 				return BadAuthRequest("已有生成结果等待恢复保存，请先恢复该任务，避免重复生成")
 			}
-			retryable, err := mcpWorkRetryable(s.repo, task)
+			retryable, err := s.seriesPartRetryable(row, task)
 			if err != nil {
 				return err
 			}
@@ -154,9 +155,105 @@ func (s *Service) reconcileSeriesRetry(row *model.VideoSeries, state *VideoSerie
 	return nil
 }
 
+func checkNarrationBudget(plan VideoSeriesPlan, state *VideoSeriesState) error {
+	total, err := narrationTotalBudget(state.Parts)
+	if err != nil {
+		return err
+	}
+	if len(plan.Parts) != len(state.Parts) || state.BudgetMicrocredits != total ||
+		!slices.Equal(state.BatchEnds, narrationBatchEnds(plan.Parts)) {
+		return BadAuthRequest("配音分批或总授权金额与报价不一致，请重新核价")
+	}
+	return nil
+}
+
+// 用户主动取消只撤销尚可取消的任务。对已经到达上游的请求持续核对原回执，
+// 后续重新核价仍由 reconcileSeriesRetry 校验可恢复结果与退款状态。
+func (s *Service) cancelNarrationReceipt(row *model.VideoSeries, id string, merge bool) (string, bool, error) {
+	task, output, err := s.videoSeriesResult(row, id, merge)
+	if err != nil {
+		return "", false, err
+	}
+	switch task.Status {
+	case model.TaskStatusSucceeded, model.TaskStatusFailed, model.TaskStatusCancelled:
+		return output, true, nil
+	}
+	s.hydrateTaskProviderRequestID(task)
+	if taskUpstreamSubmitted(task) {
+		return "", false, nil
+	}
+	if _, err = s.CancelTask(context.Background(), row.UserID, id); err == nil {
+		return "", true, nil
+	}
+	// 读取与撤销间任务可能已进入下一阶段，下一轮只按实际状态对账。
+	latest, readErr := s.repo.TaskForUser(row.UserID, id)
+	if readErr == nil && (latest.Status != task.Status || latest.Stage != task.Stage || latest.ProviderRequestID != "") {
+		return "", false, nil
+	}
+	return "", false, err
+}
+
+func (s *Service) finishNarrationCancellation(row *model.VideoSeries, state *VideoSeriesState) error {
+	changed, pending := false, false
+	for i := range state.Parts {
+		part := &state.Parts[i]
+		if part.Status != "running" {
+			continue
+		}
+		id, ended, err := s.cancelNarrationReceipt(row, part.TaskID, false)
+		if err != nil {
+			return s.stopVideoSeries(row, state, videoSeriesStageError(err, "取消期间无法核实片段状态，请先核对任务"))
+		}
+		if !ended {
+			pending = true
+			continue
+		}
+		part.Status = "failed"
+		if id != "" {
+			part.ResourceID, part.Status = id, "done"
+		}
+		changed = true
+	}
+	if state.MergeTaskID != "" {
+		id, ended, err := s.cancelNarrationReceipt(row, state.MergeTaskID, true)
+		if err != nil {
+			return s.stopVideoSeries(row, state, videoSeriesStageError(err, "取消期间无法核实合成任务，请先核对任务"))
+		}
+		if id != "" {
+			state.OutputResourceID, state.Stage, row.Status = id, "合成已完成", "done"
+			return writeVideoSeries(s.repo, row, *state)
+		}
+		pending = pending || !ended
+	}
+	if !pending {
+		row.Status, state.Stage = "cancelled", "已取消后续制作，已提交片段按实际结果结算"
+		changed = true
+	}
+	if changed {
+		return writeVideoSeries(s.repo, row, *state)
+	}
+	return nil
+}
+
 // 每次推进只提交一个新任务。独立分镜可在前段执行时开始；续接必须等上一段成功落库。
 func (s *Service) advanceVideoSeries(row *model.VideoSeries, p VideoSeriesPlan, state *VideoSeriesState) error {
-	changed, active := false, false
+	if row.Status == "running" && p.Narration != nil && (state.ConsentWithdrawn || checkNarrationConsent(p.Narration) != nil) {
+		row.Status = "cancelling"
+		state.Stage, state.Error = "使用授权已失效，正在核对在途任务", "请核对授权后创建新计划"
+		return writeVideoSeries(s.repo, row, *state)
+	}
+	if row.Status == "cancelling" {
+		if p.Narration == nil || p.Source != "digital-human" {
+			return s.stopVideoSeries(row, state, "无法识别配音计划，已停止后续提交")
+		}
+		return s.finishNarrationCancellation(row, state)
+	}
+	if p.Narration != nil {
+		if err := checkNarrationBudget(p, state); err != nil {
+			return s.stopVideoSeries(row, state, "配音分批或授权金额发生变化，请重新核价")
+		}
+	}
+	changed, active := false, 0
 	for i := range state.Parts {
 		part := &state.Parts[i]
 		if part.Status != "running" {
@@ -174,7 +271,7 @@ func (s *Service) advanceVideoSeries(row *model.VideoSeries, p VideoSeriesPlan, 
 			part.Status = "failed"
 			return s.stopVideoSeries(row, state, fmt.Sprintf("第 %d 段生成失败或已取消，已保留完成的片段", i+1))
 		default:
-			active = true
+			active++
 		}
 	}
 	if changed {
@@ -203,6 +300,10 @@ func (s *Service) advanceVideoSeries(row *model.VideoSeries, p VideoSeriesPlan, 
 		}
 		if part.Status != "waiting" || part.TaskID != "" {
 			return s.stopVideoSeries(row, state, "分段状态待核对")
+		}
+		// 只有本批的回执全部就绪，才能启动下一批。各批共用同一份连续镜头依赖。
+		if p.Narration != nil && active > 0 && (active >= 2 || p.Mode == "continuous" || slices.Contains(state.BatchEnds, i)) {
+			return nil
 		}
 		if p.Parts[i].Link && i > 0 && state.Parts[i-1].Status != "done" {
 			return nil
@@ -247,7 +348,7 @@ func (s *Service) advanceVideoSeries(row *model.VideoSeries, p VideoSeriesPlan, 
 		pending.Stage = fmt.Sprintf("正在生成第 %d/%d 段", i+1, len(state.Parts))
 		return s.enqueueVideoSeries(row, state, pending, task, order)
 	}
-	if active {
+	if active > 0 {
 		return nil
 	}
 	if !p.Merge {
@@ -276,6 +377,10 @@ func (s *Service) enqueueVideoSeries(row *model.VideoSeries, before *VideoSeries
 		return err
 	}
 	signature := ""
+	// 归属由服务端随任务、订单和分段回执一并落库，不能从客户端 metadata 采信。
+	if row.Source == "digital-human" && len(next.BatchEnds) > 0 {
+		task.ApprovalID = narrationTaskPrefix + row.ID
+	}
 	if task.Type == "canvas_video" {
 		var input map[string]any
 		if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
@@ -298,6 +403,9 @@ func (s *Service) enqueueVideoSeries(row *model.VideoSeries, before *VideoSeries
 				return err
 			}
 		}
+		if err := s.authorizeProductionSeriesPart(tx, row, task, order); err != nil {
+			return err
+		}
 		if err := createTaskWithStorageQuotaRepository(tx, task, order, policy); err != nil {
 			return err
 		}
@@ -305,7 +413,7 @@ func (s *Service) enqueueVideoSeries(row *model.VideoSeries, before *VideoSeries
 	})
 	s.storageMu.Unlock()
 	if err != nil {
-		if errors.Is(err, repository.ErrActiveTaskLimit) {
+		if errors.Is(err, repository.ErrActiveTaskLimit) || errors.Is(err, errProductionSeriesPaused) {
 			return nil
 		}
 		if errors.Is(err, repository.ErrInsufficientCredits) {

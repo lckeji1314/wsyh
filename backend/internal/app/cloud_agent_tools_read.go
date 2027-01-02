@@ -124,17 +124,23 @@ func cloudAgentReadCacheKeyForState(repo *repository.Repository, userID string, 
 	}
 	switch agenttool.Of(call.Function.Name).CacheScope {
 	case agenttool.CacheCanvasRevision:
+		if scope := state.Request.TargetScope; scope != nil {
+			key += ":target:" + scope.Digest
+		}
 		if repo != nil {
-			if canvas, err := repo.CanvasProjectForUser(userID, state.Request.CanvasID); err == nil && canvas != nil {
+			if canvas, err := repo.CanvasProjectMetadataForUser(userID, state.Request.CanvasID); err == nil && canvas != nil {
 				return fmt.Sprintf("%s:canvas-revision:%d", key, canvas.Revision)
 			}
+			return ""
 		}
 	case agenttool.CacheSkillVersion:
-		var args struct {
-			SkillID string `json:"skillId"`
-		}
+		var args agenttool.SkillReadArgs
 		if json.Unmarshal([]byte(call.Function.Arguments), &args) == nil {
 			if version := state.SkillVersions[args.SkillID]; version != "" {
+				// 先列过目录再阅读入口时，先前的目录没有脚本候选，不能复用。
+				if args.Path == "" && skillScriptSelected(state, args.SkillID) {
+					key += ":entry-read"
+				}
 				return fmt.Sprintf("%s:skill-version:%s", key, version)
 			}
 		}
@@ -160,6 +166,18 @@ func cloudAgentReadToolCached(repo *repository.Repository, userID string, state 
 		return cloudAgentReadTool(repo, userID, state, call, services...)
 	}
 	key := cloudAgentReadCacheKeyForState(repo, userID, state, call)
+	if key == "" {
+		return nil, creationConflict("无法确认当前画布版本，请重新读取")
+	}
+	// A task may finish without a canvas revision change. A cached draft or
+	// dispatch receipt is never authoritative for a fresh status query.
+	if call.Function.Name == agenttool.CanvasGetState {
+		old := state.ToolReadResults[key].Result
+		if bytes.Contains(old, []byte(`"taskStatus"`)) || bytes.Contains(old, []byte(`"generationDraft"`)) {
+			delete(state.ToolReadResults, key)
+			delete(state.ToolReadReplays, key)
+		}
+	}
 	if call.Function.Name == agenttool.ModelList && cloudAgentUsesProjectWorkflow(state) {
 		service := cloudAgentToolService(services)
 		version, err := service.cloudAgentCurrentProjectWorkflow(userID, state)
@@ -167,6 +185,15 @@ func cloudAgentReadToolCached(repo *repository.Repository, userID string, state 
 			return nil, err
 		}
 		key += ":project-workflow:" + version
+	}
+	// A bound read needs an actual result, not the cacheReplay placeholder.
+	// Force only that key through the usual authorization and read budget.
+	for _, item := range state.Plan {
+		if item.ToolName == call.Function.Name && item.Status == "doing" {
+			delete(state.ToolReadResults, key)
+			delete(state.ToolReadReplays, key)
+			break
+		}
 	}
 	if state.ToolReadResults != nil {
 		if cached, ok := state.ToolReadResults[key]; ok {
@@ -305,9 +332,11 @@ func cloudAgentRenderImageAnnotations(repo *repository.Repository, userID string
 	var args struct {
 		NodeID      string `json:"nodeId"`
 		Annotations []struct {
-			Label string  `json:"label"`
-			X     float64 `json:"x"`
-			Y     float64 `json:"y"`
+			Label  string   `json:"label"`
+			Width  *float64 `json:"width,omitempty"`
+			Height *float64 `json:"height,omitempty"`
+			X      float64  `json:"x"`
+			Y      float64  `json:"y"`
 		} `json:"annotations"`
 	}
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
@@ -319,12 +348,18 @@ func cloudAgentRenderImageAnnotations(repo *repository.Repository, userID string
 	if len(args.Annotations) == 0 || len(args.Annotations) > 30 {
 		return nil, BadAuthRequest("标注数量必须在1到30之间")
 	}
+	if err := validateAgentTargetRead(state, []string{args.NodeID}); err != nil {
+		return nil, err
+	}
 	canvas, err := repo.CanvasProjectForUser(userID, state.Request.CanvasID)
 	if err != nil {
 		return nil, err
 	}
 	doc, err := creationDocument(canvas.PayloadJSON)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkAgentTarget(state.Request.TargetScope, canvas, doc); err != nil {
 		return nil, err
 	}
 	nodes, err := creationObjects(doc["nodes"])
@@ -335,12 +370,44 @@ func cloudAgentRenderImageAnnotations(repo *repository.Repository, userID string
 	if node == nil || stringValue(node["type"]) != "image" {
 		return nil, BadAuthRequest("目标节点不是图片节点")
 	}
+	regions := false
+	for _, item := range args.Annotations {
+		if item.X < 0 || item.X > 1 || item.Y < 0 || item.Y > 1 || strings.TrimSpace(item.Label) == "" || len(item.Label) > 512 {
+			return nil, BadAuthRequest("请核对标注位置和区域说明")
+		}
+		if item.Width != nil || item.Height != nil {
+			if item.Width == nil || item.Height == nil || *item.Width <= 0 || *item.Height <= 0 || item.X+*item.Width > 1 || item.Y+*item.Height > 1 {
+				return nil, BadAuthRequest("标注框必须完整落在原图内")
+			}
+			regions = true
+		}
+	}
+	var source string
+	if regions {
+		ref, _, err := cloudAgentReference(repo, userID, node)
+		if err != nil {
+			return nil, err
+		}
+		source = stringField(ref, "storageKey")
+	}
+	if state.Request.PermissionMode == "read_only" {
+		return map[string]any{"nodeId": args.NodeID, "annotationCount": len(args.Annotations), "persisted": false, "status": "validated_only"}, nil
+	}
 	width, height := 1024.0, 1024.0
 	if v, ok := node["width"].(float64); ok && v > 0 {
 		width = v
 	}
 	if v, ok := node["height"].(float64); ok && v > 0 {
 		height = v
+	}
+	if regions {
+		r, err := repo.ResourceForUser(userID, canvasResourceID(source))
+		if err != nil {
+			return nil, projectMemoryLookup(err)
+		}
+		if r.Width > 0 && r.Height > 0 {
+			width, height = float64(r.Width), float64(r.Height)
+		}
 	}
 	if width < 1 || height < 1 || width > 8192 || height > 8192 || width*height > 16_777_216 {
 		return nil, BadAuthRequest("标注图片尺寸超过 1600 万像素预算，请先缩小图片节点")
@@ -352,10 +419,18 @@ func cloudAgentRenderImageAnnotations(repo *repository.Repository, userID string
 	red := color.RGBA{R: 239, G: 68, B: 68, A: 255}
 	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
 	for _, item := range args.Annotations {
-		if item.X < 0 || item.X > 1 || item.Y < 0 || item.Y > 1 || strings.TrimSpace(item.Label) == "" {
-			return nil, BadAuthRequest("标注坐标必须在0到1之间且文字不能为空")
+		x, y := min(int(item.X*width), int(width)-1), min(int(item.Y*height), int(height)-1)
+		if item.Width != nil {
+			right, bottom := int((item.X+*item.Width)*width), int((item.Y+*item.Height)*height)
+			if right-x < 3 || bottom-y < 3 {
+				return nil, BadAuthRequest("标注框宽高至少为三个像素")
+			}
+			border := max(1, min(4, (right-x)/4, (bottom-y)/4))
+			for _, edge := range []image.Rectangle{image.Rect(x, y, right, y+border), image.Rect(x, bottom-border, right, bottom), image.Rect(x, y, x+border, bottom), image.Rect(right-border, y, right, bottom)} {
+				draw.Draw(canvasImage, edge, image.NewUniform(red), image.Point{}, draw.Src)
+			}
+			continue
 		}
-		x, y := int(item.X*width), int(item.Y*height)
 		drawFilledCircle(canvasImage, x, y, 18, red)
 		// A white center keeps markers visually distinct on dark and light images.
 		drawFilledCircle(canvasImage, x, y, 8, white)
@@ -369,16 +444,24 @@ func cloudAgentRenderImageAnnotations(repo *repository.Repository, userID string
 	}
 	refID := "annotation-" + call.ID
 	identity := "agent-annotation:" + state.RuntimeRunID + ":" + call.ID + ":" + creationHash(call.Function.Arguments)
+	// Rendering can outlive a lease. Recheck before the idempotent upload
+	// and protect the resource association with the same transaction fence.
+	repo = service.cloudAgentToolWriteRepo(repo, state)
+	if err := repo.CheckCloudAgentRunner(userID, state.RuntimeRunID); err != nil {
+		return nil, err
+	}
 	resource, err := service.UploadGeneratedResourceFile(userID, "annotation-overlay.png", int64(encoded.Len()), "image", int(width), int(height), 0, bytes.NewReader(encoded.Bytes()), identity)
 	if err != nil {
 		return nil, err
 	}
 	expiresAt := time.Now().Add(24 * time.Hour)
-	if err := repo.UpsertCloudAgentResourceLeases(userID, state.RuntimeRunID, "annotation:"+call.ID, []string{resource.ID}, expiresAt); err != nil {
+	if err := withCloudAgentToolWrite(repo, userID, state.RuntimeRunID, func(tx *repository.Repository) error {
+		return tx.UpsertCloudAgentResourceLeases(userID, state.RuntimeRunID, "annotation:"+call.ID, []string{resource.ID}, expiresAt)
+	}); err != nil {
 		return nil, err
 	}
-	state.TransientReferences[refID] = cloudAgentTransientReference{ID: refID, Name: "annotation-overlay.png", MIMEType: "image/png", ResourceID: resource.ID, ExpiresAt: expiresAt}
-	return map[string]any{"nodeId": args.NodeID, "width": width, "height": height, "annotationCount": len(args.Annotations), "referenceTransientId": refID, "mimeType": "image/png", "referenceOrder": []string{args.NodeID, refID}, "expiresAt": expiresAt, "persisted": true}, nil
+	state.TransientReferences[refID] = cloudAgentTransientReference{SourceKey: source, SourceNodeID: args.NodeID, ID: refID, Name: "annotation-overlay.png", MIMEType: "image/png", ResourceID: resource.ID, ExpiresAt: expiresAt}
+	return map[string]any{"nodeId": args.NodeID, "width": width, "height": height, "annotationCount": len(args.Annotations), "regions": args.Annotations, "referenceTransientId": refID, "mimeType": "image/png", "referenceOrder": []string{args.NodeID, refID}, "expiresAt": expiresAt, "persisted": true}, nil
 }
 
 func drawFilledCircle(dst draw.Image, cx, cy, radius int, fill color.Color) {

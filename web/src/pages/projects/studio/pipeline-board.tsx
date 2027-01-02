@@ -1,7 +1,8 @@
+import { productionLabel } from "@/lib/drama/production-labels";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { App, Button, Dropdown, Input, InputNumber, Select } from "antd";
-import { AlertCircle, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, Expand, Film, Library, ListFilter, Loader2, Pencil, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, Expand, Film, Library, ListChecks, ListFilter, Loader2, Pencil, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { dramaKeys } from "@/lib/drama/drama-query-keys";
@@ -22,6 +23,7 @@ import {
 } from "@/services/api/drama";
 import { aspectRatioValue, mediaBusy } from "../drama-shared";
 import { PipelineReferenceModal, ReferencePool } from "./pipeline-references";
+import { ProductionPreflight } from "./production-preflight";
 import { SegmentPrompt, SegmentToolbar } from "./segment-dialog";
 import { useStudioSegmentFocus } from "./segment-focus";
 import { promptReady, secondsLabel, segmentState, SegmentVideo } from "./segment-parts";
@@ -39,6 +41,7 @@ type Actions = {
     onInsert: (shot: DramaShot, position: "after" | "segment_after") => void;
     onDelete: (shot: DramaShot) => void;
     onOpen: (index: number, shotId?: string, target?: "prompt") => void;
+    onResolveTimeline?: (factIds: string[]) => void;
     onGenerate: (indexes: number[], model?: DramaModelChoice) => void;
     onWrite: (indexes: number[]) => void;
     onRecover: (index: number) => void;
@@ -139,7 +142,9 @@ function TakePreview({ segment, episodeId, projectId, aspectRatio }: { segment: 
     );
 }
 
-function ShotFields({ shot, onSave, busy, onDone }: { shot: DramaShot; onSave: Actions["onPatch"]; busy: boolean; onDone: () => void }) {
+function ShotFields({ shot: current, onSave, busy, onDone }: { shot: DramaShot; onSave: Actions["onPatch"]; busy: boolean; onDone: () => void }) {
+    // 轮询期间保留打开表单时的版本，不能用刚拉到的新版本提交旧草稿。
+    const [shot] = useState(current);
     const [draft, edit] = useState({
         action: shot.action,
         speaker: shot.speaker,
@@ -408,6 +413,7 @@ export function PipelineBoard({
     const { focused, setFocused } = useStudioSegmentFocus();
     const { episode, segments, shots } = detail;
     const [filter, setFilter] = useState<keyof typeof states>("all");
+    const [checking, setChecking] = useState(false);
     const [refSegmentIndex, setRefSegmentIndex] = useState<number | null>(null);
     const [editingShotId, setEditingShotId] = useState<string | null>(null);
     const [pending, setPending] = useState(false);
@@ -476,6 +482,10 @@ export function PipelineBoard({
                     {episode.passthrough && <Check size={13} />} {episode.passthrough ? "保真导入" : "导入策略"}
                 </button>
                 <span className="drama-sheet-tools-space" />
+                <button type="button" className="drama-sheet-tool" aria-haspopup="dialog" disabled={!segments.length} title="检查本集各段的生成条件和实际依赖" onClick={() => setChecking(true)}>
+                    <ListChecks size={14} />
+                    {productionLabel("preflight")}
+                </button>
                 {!!failed.length && (
                     <button type="button" className="drama-sheet-tool is-alert" disabled={busy || !!blocked} onClick={() => actions.onGenerate(failed.map((s) => s.index))}>
                         <RotateCcw size={13} />
@@ -541,6 +551,21 @@ export function PipelineBoard({
                     </nav>
                 )}
             </div>
+            {checking && (
+                <ProductionPreflight
+                    detail={detail}
+                    initialSegmentId={target?.id}
+                    busy={busy || pending}
+                    onClose={() => setChecking(false)}
+                    onResolveTimeline={actions.onResolveTimeline}
+                    onLocate={(index, shotId) => {
+                        setChecking(false);
+                        if (!filtered.some((segment) => segment.index === index)) setFilter("all");
+                        setFocused(index);
+                        actions.onOpen(index, shotId);
+                    }}
+                />
+            )}
             <PipelineReferenceModal
                 open={refSegmentIndex !== null}
                 segment={refSegment}

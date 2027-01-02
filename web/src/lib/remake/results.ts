@@ -2,9 +2,12 @@ import { downloadName } from "@/lib/media-package";
 import { probeMediaUrlDurationMs } from "@/lib/media-metadata";
 import { getResourceBlob, refreshResource, resourceFileUrl, resourceStorageKey } from "@/services/api/resources";
 import type { RemakeKind } from "./types";
+import { formatVideoFrameTime } from "@/lib/canvas/canvas-video-frame";
 
 export type RemakeResultItem = {
     id: string;
+    taskId?: string;
+    versions?: { taskId: string }[];
     title: string;
     kind: RemakeKind;
     resourceId?: string;
@@ -16,6 +19,55 @@ export type RemakeResultItem = {
     sourceResourceId?: string;
     prompt: string;
 };
+
+export type ReviewBox = { x: number; y: number; width: number; height: number };
+export type ReviewAnnotation = {
+    id: string;
+    timeMs: number;
+    sourceMs?: number;
+    sync?: "real" | "scaled";
+    box?: ReviewBox;
+    concern: string;
+    note: string;
+    resolved: boolean;
+};
+export type RemakeReview = { concerns: string[]; note: string; reviewed: boolean; annotations?: ReviewAnnotation[] };
+export type RemakeReviewMap = Record<string, RemakeReview>;
+
+// 同一任务的本地合成成品和模型原图也需独立复核。
+export function reviewVersionKey(item: Pick<RemakeResultItem, "id" | "taskId" | "resourceId">) {
+    return JSON.stringify([item.id, item.taskId, item.resourceId]);
+}
+
+export function reviewForVersion(value?: RemakeReview): RemakeReview {
+    const annotations = Array.isArray(value?.annotations)
+        ? value.annotations.filter((a) => {
+              if (!a || typeof a.id !== "string" || !Number.isSafeInteger(a.timeMs) || a.timeMs < 0 || typeof a.note !== "string" || typeof a.concern !== "string" || typeof a.resolved !== "boolean") return false;
+              if (a.sourceMs != null && (!Number.isSafeInteger(a.sourceMs) || a.sourceMs < 0)) return false;
+              const b = a.box;
+              return !b || ([b.x, b.y, b.width, b.height].every(Number.isFinite) && b.x >= 0 && b.y >= 0 && b.width > 0 && b.height > 0 && b.x + b.width <= 1 && b.y + b.height <= 1);
+          })
+        : [];
+    const concerns = Array.isArray(value?.concerns) ? value.concerns.filter((v) => typeof v === "string") : [];
+    const note = typeof value?.note === "string" ? value.note : "";
+    const reviewed = value?.reviewed === true && !concerns.length && !note.trim() && !annotations.some((a) => !a.resolved);
+    return { concerns, note, reviewed, annotations };
+}
+
+export function reviewFeedback(review: RemakeReview, selected?: ReadonlySet<string>) {
+    const marks = review.annotations?.filter((a) => !a.resolved && (!selected || selected.has(a.id))) ?? [];
+    return [
+        ...review.concerns,
+        review.note.trim(),
+        ...marks.map((a) => {
+            const box = a.box;
+            const region = box && [box.x, box.y, box.x + box.width, box.y + box.height].map((n) => Math.round(n * 100) + "%");
+            return ["成片 " + formatVideoFrameTime(a.timeMs), a.sourceMs != null && "原片 " + formatVideoFrameTime(a.sourceMs), region && `画面左上 (${region[0]}, ${region[1]}) 至右下 (${region[2]}, ${region[3]})`, a.concern, a.note.trim()]
+                .filter(Boolean)
+                .join(" · ");
+        }),
+    ].filter(Boolean);
+}
 
 export type ResultInspection = {
     error?: string;
@@ -30,6 +82,7 @@ export type DeliveryRow = {
     targetMs?: number;
     inspection?: ResultInspection;
     notes: string[];
+    annotations?: ReviewAnnotation[];
     reviewed: boolean;
 };
 
@@ -81,6 +134,10 @@ export function reviewReport(rows: DeliveryRow[]) {
             JSON.stringify(
                 rows.map((row, index) => ({
                     order: index + 1,
+                    rowId: row.item.id,
+                    taskId: row.item.taskId,
+                    resourceId: row.item.resourceId,
+                    shotId: row.item.shotId,
                     title: row.item.title,
                     kind: row.item.kind,
                     state: row.item.state,
@@ -91,6 +148,7 @@ export function reviewReport(rows: DeliveryRow[]) {
                     technicalNotes: technicalNotes(row),
                     review: row.reviewed ? "已人工确认" : row.notes.length ? "需修改" : "待人工核对",
                     notes: row.notes,
+                    annotations: row.annotations,
                     prompt: row.item.prompt,
                 })),
                 null,

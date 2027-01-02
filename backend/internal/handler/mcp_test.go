@@ -834,7 +834,7 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fails(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "versionId": skill.VersionID, "path": "SKILL.md"}, true)
+	fails(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "readRef": skill.ReadRef, "path": "SKILL.md"}, true)
 	if _, err := svc.SetSkillAdded("mcp-external-user", skill.SkillID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -849,20 +849,29 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 		t.Fatalf("installed skill search failed: %v", search)
 	}
 	entry, _ := matches[0].(map[string]any)
-	if entry["versionId"] != skill.VersionID {
-		t.Fatal("skill search did not return the version required for safe reading")
+	listedSkill, _ := items[0].(map[string]any)
+	ref, _ := entry["readRef"].(string)
+	if ref == "" || ref == skill.VersionID || ref != listedSkill["readRef"] || ref == skill.ReadRef {
+		t.Fatalf("skill read references must agree in the same account only: %v, %v", listedSkill, entry)
 	}
-	content := call(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "versionId": skill.VersionID, "path": "SKILL.md"})
+	content := call(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "readRef": ref, "path": "SKILL.md"})
+	for _, view := range []map[string]any{listedSkill, entry, content} {
+		for _, key := range []string{"version", "versionId", "contentHash", "scriptCandidates"} {
+			if _, ok := view[key]; ok {
+				t.Fatalf("MCP returned internal skill field %q", key)
+			}
+		}
+	}
 	skillText, _ := content["content"].(string)
 	if !strings.Contains(skillText, "preserve continuity") {
 		t.Fatalf("skill body is missing: %v", content)
 	}
-	fails(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "versionId": "stale-version", "path": "SKILL.md"}, true)
-	fails(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "versionId": skill.VersionID, "path": "../private.txt"}, true)
+	fails(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "readRef": "stale-ref", "path": "SKILL.md"}, true)
+	fails(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "readRef": ref, "path": "../private.txt"}, true)
 	if _, err := svc.SetSkillAdded("mcp-external-user", skill.SkillID, false); err != nil {
 		t.Fatal(err)
 	}
-	fails(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "versionId": skill.VersionID, "path": "SKILL.md"}, true)
+	fails(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "readRef": ref, "path": "SKILL.md"}, true)
 	principal, err := svc.AuthenticateMCPAccessToken(created.Data.Token)
 	if err != nil {
 		t.Fatal(err)

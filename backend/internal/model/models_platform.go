@@ -163,6 +163,7 @@ type Skill struct {
 	ID                string     `json:"id" gorm:"primaryKey;size:36"`
 	OwnerID           string     `json:"ownerId" gorm:"index;size:36"`
 	AuthorName        string     `json:"authorName" gorm:"size:120;index"`
+	CustomAuthorName  string     `json:"customAuthorName" gorm:"size:120;not null;default:''"`
 	AuthorAvatarURL   string     `json:"authorAvatarUrl" gorm:"size:1000"`
 	Name              string     `json:"name" gorm:"size:80;index"`
 	Description       string     `json:"description" gorm:"size:500"`
@@ -187,17 +188,43 @@ type Skill struct {
 	Tag               string     `json:"tag" gorm:"size:32;index"`
 	SortWeight        int        `json:"sortWeight" gorm:"index"`
 	IsPrivate         bool       `json:"isPrivate" gorm:"index"`
+	IsPaid            bool       `json:"isPaid" gorm:"not null;default:false"`
+	PriceMicrocredits int64      `json:"priceMicrocredits" gorm:"not null;default:0"`
 	MarkdownURL       string     `json:"markdownUrl" gorm:"size:500"`
 	ShowcaseMediaJSON string     `json:"-" gorm:"type:text"`
 	ExtraInfo         string     `json:"extraInfo" gorm:"type:text"`
 	InitialLikeCount  int64      `json:"initialLikeCount"`
 	InitialAddedCount int64      `json:"initialAddedCount"`
+	// 仅用于展示合计，实付人数和收入按购买权益统计。
+	InitialPurchaseCount int64 `json:"initialPurchaseCount" gorm:"not null;default:0"`
 	// AdminInfoEditedAt / AdminContentEditedAt 记录管理员最近一次修改基本信息 / 文件内容的时间（Schema 83）。
 	// 内置技能启动同步不再覆盖管理员改过的部分；GitHub 同步在 AdminInfoEditedAt 非空时保留名称和简介。
 	AdminInfoEditedAt    *time.Time `json:"adminInfoEditedAt"`
 	AdminContentEditedAt *time.Time `json:"adminContentEditedAt"`
 	CreatedAt            time.Time  `json:"createdAt" gorm:"index"`
 	UpdatedAt            time.Time  `json:"updatedAt" gorm:"index"`
+}
+
+func (s Skill) Paid() bool {
+	return s.IsPaid && s.PriceMicrocredits > 0
+}
+
+const (
+	SkillEntitlementPurchase   = "purchase"
+	SkillEntitlementAdminGrant = "admin_grant"
+)
+
+// SkillEntitlement 按用户和技能永久保留购买或赠送记录，卸载与版本更新均不改变权益。
+type SkillEntitlement struct {
+	ID               string    `json:"id" gorm:"primaryKey;size:36"`
+	UserID           string    `json:"userId" gorm:"size:36;not null;uniqueIndex:idx_skill_entitlement_user_skill,priority:1"`
+	SkillID          string    `json:"skillId" gorm:"size:36;not null;uniqueIndex:idx_skill_entitlement_user_skill,priority:2;index:idx_skill_entitlement_skill_created,priority:1"`
+	Source           string    `json:"source" gorm:"size:16;not null"`
+	PaidMicrocredits int64     `json:"paidMicrocredits" gorm:"not null"`
+	LedgerEntryID    string    `json:"ledgerEntryId,omitempty" gorm:"size:36;uniqueIndex:idx_skill_entitlement_ledger,where:ledger_entry_id <> ''"`
+	GrantedByUserID  string    `json:"-" gorm:"size:36"`
+	Note             string    `json:"-" gorm:"size:500"`
+	CreatedAt        time.Time `json:"createdAt" gorm:"not null;index:idx_skill_entitlement_skill_created,priority:2"`
 }
 
 type SkillVersion struct {

@@ -55,13 +55,44 @@ func (r *Repository) EcommerceProject(userID, id string) (*model.EcommerceProjec
 	return &project, nil
 }
 
-func (r *Repository) EcommerceProjectPage(userID string, page, pageSize int) ([]model.EcommerceProject, int64, error) {
+// Search only the current product and its variants. A broken historical draft
+// may still match the project name and must not prevent searching other rows.
+func (r *Repository) ecommerceProjectFilter(userID, keyword string) *gorm.DB {
+	query := r.db.Model(&model.EcommerceProject{}).Where("user_id = ?", userID)
+	if keyword == "" {
+		return query
+	}
+	if r.Dialect() == "postgres" {
+		return query.Where(`(strpos(lower(name), lower(?)) > 0 OR EXISTS (
+			SELECT 1 FROM (SELECT CASE WHEN pg_input_is_valid(draft_json, 'jsonb') THEN draft_json::jsonb END AS doc) AS draft
+			WHERE strpos(lower(doc->>'productName'), lower(?)) > 0
+				OR strpos(lower(doc->>'productCode'), lower(?)) > 0
+				OR EXISTS (
+					SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(doc->'skus') = 'array' THEN doc->'skus' ELSE '[]'::jsonb END) AS sku
+					WHERE strpos(lower(sku->>'name'), lower(?)) > 0 OR strpos(lower(sku->>'skuCode'), lower(?)) > 0
+				)
+		))`, keyword, keyword, keyword, keyword, keyword)
+	}
+	return query.Where(`(instr(lower(name), lower(?)) > 0 OR CASE WHEN json_valid(draft_json) THEN
+		instr(lower(json_extract(draft_json, '$.productName')), lower(?)) > 0
+		OR instr(lower(json_extract(draft_json, '$.productCode')), lower(?)) > 0
+		OR EXISTS (
+			SELECT 1 FROM json_each(draft_json, '$.skus') AS sku WHERE CASE WHEN sku.type = 'object' THEN
+				instr(lower(json_extract(sku.value, '$.name')), lower(?)) > 0
+				OR instr(lower(json_extract(sku.value, '$.skuCode')), lower(?)) > 0
+			END
+		)
+	END)`, keyword, keyword, keyword, keyword, keyword)
+}
+
+func (r *Repository) EcommerceProjectPage(userID string, page, pageSize int, keyword string) ([]model.EcommerceProject, int64, error) {
 	projects := make([]model.EcommerceProject, 0)
 	var total int64
-	if err := r.db.Model(&model.EcommerceProject{}).Where("user_id = ?", userID).Count(&total).Error; err != nil {
+	query := r.ecommerceProjectFilter(userID, keyword).Session(&gorm.Session{})
+	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	err := r.db.Omit("MCPScriptJSON").Where("user_id = ?", userID).Order("updated_at desc, id desc").Limit(pageSize).Offset((page - 1) * pageSize).Find(&projects).Error
+	err := query.Omit("MCPScriptJSON").Order("updated_at desc, id desc").Limit(pageSize).Offset((page - 1) * pageSize).Find(&projects).Error
 	return projects, total, err
 }
 
@@ -153,11 +184,22 @@ func (r *Repository) DeleteEcommerceProjects(userID string, ids []string, all bo
 			query = query.Where("id IN ?", ids)
 		}
 		var matchedIDs []string
-		if err := query.Pluck("id", &matchedIDs).Error; err != nil {
+		if err := query.Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Pluck("id", &matchedIDs).Error; err != nil {
 			return err
 		}
 		if int64(len(matchedIDs)) != expectedTotal {
 			return ErrEcommerceProjectSelectionChanged
+		}
+		owner := New(tx)
+		inUse, err := owner.EcommerceQueueProjectsInUse(userID, matchedIDs, all)
+		if err != nil {
+			return err
+		}
+		if inUse {
+			return ErrEcommerceProjectInBatch
+		}
+		if err := owner.releaseEcommerceProjectLinks(userID, matchedIDs); err != nil {
+			return err
 		}
 		result := tx.Where("user_id = ? AND id IN ?", userID, matchedIDs).Delete(&model.EcommerceProject{})
 		if result.Error != nil {
@@ -258,7 +300,7 @@ func (r *Repository) SaveEcommerceProjectRounds(project *model.EcommerceProject,
 			}
 			if opts.AdvanceRound {
 				if hasEcommercePlanImages(stored.PlanJSON) {
-					archived, err := archiveEcommerceRound(tx, stored.UserID, stored.ID, stored.DraftJSON, stored.PlanJSON)
+					archived, err := archiveEcommerceRound(tx, stored.UserID, stored.ID, activeID, stored.DraftJSON, stored.PlanJSON)
 					if err != nil {
 						return err
 					}
@@ -478,7 +520,7 @@ func convertEcommerceLegacyRounds(tx *gorm.DB, project *model.EcommerceProject) 
 // archiveEcommerceRound snapshots the stored active plan as one round. The
 // dedup key makes retries idempotent even if the caller's revision handling
 // failed and the same round is archived twice.
-func archiveEcommerceRound(tx *gorm.DB, userID, projectID, draftJSON, planJSON string) (bool, error) {
+func archiveEcommerceRound(tx *gorm.DB, userID, projectID, activeID, draftJSON, planJSON string) (bool, error) {
 	var plan model.EcommercePlan
 	if json.Unmarshal([]byte(planJSON), &plan) != nil {
 		return false, nil
@@ -501,7 +543,13 @@ func archiveEcommerceRound(tx *gorm.DB, userID, projectID, draftJSON, planJSON s
 	if json.Valid([]byte(draftJSON)) {
 		draft = draftJSON
 	}
-	dedup := ecommerceRoundKey(draft, plan.Images)
+	// Reuse the lifetime ID that batch items and approvals already reference.
+	// The same adopted image may intentionally appear in two different rounds.
+	if activeID == "" {
+		return false, ErrEcommerceRoundConflict
+	}
+	fingerprint := sha256.Sum256([]byte(activeID + "\x00" + ecommerceRoundKey(draft, plan.Images)))
+	dedup := hex.EncodeToString(fingerprint[:])
 	var existing int64
 	if err := tx.Model(&model.EcommerceRound{}).Where("project_id = ? AND dedup_key = ?", projectID, dedup).Count(&existing).Error; err != nil {
 		return false, err
@@ -519,7 +567,7 @@ func archiveEcommerceRound(tx *gorm.DB, userID, projectID, draftJSON, planJSON s
 		return false, err
 	}
 	round := model.EcommerceRound{
-		ID:         kernel.NewID(),
+		ID:         activeID,
 		UserID:     userID,
 		ProjectID:  projectID,
 		Ordinal:    maxOrdinal + 1,
@@ -567,6 +615,122 @@ func (r *Repository) EcommerceRound(userID, projectID, roundID string) (*model.E
 		return nil, err
 	}
 	return &round, nil
+}
+
+// ResolveEcommerceRoundID requires the exact image/attempt binding. A v8
+// active ID that disappeared at archive time can only be resolved from a
+// persisted receipt belonging to this user, slot and task in the same lifetime.
+func (r *Repository) ResolveEcommerceRoundID(userID, projectID, roundID, imageID, taskID string) (string, error) {
+	if userID == "" || projectID == "" || imageID == "" || taskID == "" {
+		return "", gorm.ErrRecordNotFound
+	}
+	matches := func(raw string) bool {
+		var plan model.EcommercePlan
+		if json.Unmarshal([]byte(raw), &plan) != nil {
+			return false
+		}
+		hits := 0
+		for _, image := range plan.Images {
+			if image.ID == imageID && (image.TaskID == taskID || slices.ContainsFunc(image.Versions, func(v model.EcommerceImageVersion) bool { return v.ID == taskID && v.TaskID == taskID })) {
+				hits++
+			}
+		}
+		return hits == 1
+	}
+	var project model.EcommerceProject
+	if err := r.db.Select("active_round_id", "plan_json").Where("user_id = ? AND id = ?", userID, projectID).Take(&project).Error; err != nil {
+		return "", err
+	}
+	if roundID == "" || roundID == project.ActiveRoundID {
+		if matches(project.PlanJSON) {
+			return project.ActiveRoundID, nil
+		}
+		return "", gorm.ErrRecordNotFound
+	}
+	var exact model.EcommerceRound
+	rounds := func() *gorm.DB {
+		return r.db.Model(&model.EcommerceRound{}).Where("user_id = ? AND project_id = ?", userID, projectID)
+	}
+	if err := rounds().Select("id", "plan_json").Where("id = ?", roundID).Limit(1).Find(&exact).Error; err != nil {
+		return "", err
+	}
+	if exact.ID != "" {
+		if !matches(exact.PlanJSON) {
+			return "", gorm.ErrRecordNotFound
+		}
+		return exact.ID, nil
+	}
+
+	// Bound the search by the archived timeline, rather than accepting an
+	// arbitrary obsolete ID or guessing from the currently adopted task.
+	var batch model.EcommerceBatchItem
+	identity := "user_id = ? AND project_id = ? AND round_id = ? AND image_id = ?"
+	if err := r.db.Select("created_at").Where(identity, userID, projectID, roundID, imageID).Where("task_id = ?", taskID).Order("created_at").Limit(1).Find(&batch).Error; err != nil {
+		return "", err
+	}
+	when := batch.CreatedAt
+	if when.IsZero() {
+		var review model.EcommerceQualityReview
+		if err := r.db.Select("created_at").Where(identity, userID, projectID, roundID, imageID).Where("source_task_id = ? AND was_active = ?", taskID, true).Order("created_at").Limit(1).Find(&review).Error; err != nil {
+			return "", err
+		}
+		when = review.CreatedAt
+	}
+	if when.IsZero() {
+		return "", gorm.ErrRecordNotFound
+	}
+	var candidate model.EcommerceRound
+	if err := rounds().Select("id", "ordinal", "created_at", "plan_json").Where("created_at >= ?", when).Order("ordinal").Take(&candidate).Error; err != nil {
+		return "", err
+	}
+	if !candidate.CreatedAt.After(when) || !matches(candidate.PlanJSON) {
+		return "", gorm.ErrRecordNotFound
+	}
+	if candidate.Ordinal > 1 {
+		var previous model.EcommerceRound
+		if err := rounds().Select("created_at").Where("ordinal = ?", candidate.Ordinal-1).Take(&previous).Error; err != nil {
+			return "", err
+		}
+		if previous.CreatedAt.IsZero() || !previous.CreatedAt.Before(when) {
+			return "", gorm.ErrRecordNotFound
+		}
+	}
+	return candidate.ID, nil
+}
+
+// Legacy untagged image tasks may still be attached on receipt recovery.
+// If any already belongs to history, only the explicit reuse flow may bind it
+// again. Read one bounded page at a time and never load binary task outputs.
+func (r *Repository) EcommerceArchivedTasksUsed(userID, projectID, exceptRound string, ids map[string]bool) (bool, error) {
+	if len(ids) == 0 {
+		return false, nil
+	}
+	before := 0
+	for {
+		var list []model.EcommerceRound
+		q := r.db.Select("ordinal", "plan_json").Where("user_id = ? AND project_id = ? AND id <> ?", userID, projectID, exceptRound)
+		if before != 0 {
+			q = q.Where("ordinal < ?", before)
+		}
+		if err := q.Order("ordinal DESC").Limit(20).Find(&list).Error; err != nil {
+			return false, err
+		}
+		for _, row := range list {
+			var plan model.EcommercePlan
+			if err := json.Unmarshal([]byte(row.PlanJSON), &plan); err != nil {
+				return false, err
+			}
+			for _, image := range plan.Images {
+				if ids[image.TaskID] || slices.ContainsFunc(image.Versions, func(v model.EcommerceImageVersion) bool { return ids[v.TaskID] }) {
+					return true, nil
+				}
+			}
+			before = row.Ordinal
+		}
+		if len(list) < 20 {
+			return false, nil
+		}
+	}
 }
 
 func (r *Repository) EcommerceRoundCount(userID, projectID string) (int64, error) {

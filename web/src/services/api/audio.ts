@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { audioMimeType, normalizeAudioFormatForConfig, normalizeAudioFormatValue, normalizeAudioSpeedValue, normalizeAudioVoiceForConfig, normalizeAudioVoiceValue } from "@/lib/audio-generation";
 import { createChannelTransport } from "@/services/api/channel-transport";
 import { localizedApiErrorMessage } from "@/services/api/error-codes";
@@ -309,17 +310,17 @@ export async function fetchVoiceTranscriptionStatus(options?: RequestOptions): P
 }
 
 function transcriptionFallbackMessage(status?: number) {
-    if (status === undefined) return "语音转文字请求失败，请检查网络连接后重试";
-    if (status === 401) return "请先登录后使用语音输入";
-    if (status === 402) return "积分不足，请先充值";
-    if (status === 429) return "语音输入过于频繁，请稍后再试";
-    return `语音转文字失败（HTTP ${status}）`;
+    if (status === undefined) return translate("create.sound.requestError");
+    if (status === 401) return translate("create.sound.loginRequired");
+    if (status === 402) return translate("create.sound.topUpRequired");
+    if (status === 429) return translate("create.sound.rateLimit");
+    return translate("create.sound.httpError", { status });
 }
 
 /** 调用后端语音输入转文字接口（POST /api/audio/transcriptions）。 */
 export async function transcribeVoiceAudio(blob: Blob, options?: { language?: string; prompt?: string; signal?: AbortSignal }): Promise<VoiceTranscriptionResult> {
     if (!blob || blob.size === 0) {
-        throw new Error("未录到有效语音，请重试");
+        throw new Error(translate("create.sound.invalidRecording"));
     }
     const form = new FormData();
     form.append("file", blob, voiceFilenameForBlob(blob));
@@ -337,7 +338,7 @@ export async function transcribeVoiceAudio(blob: Blob, options?: { language?: st
         const detail = typeof body?.message === "string" && body.message.trim() ? body.message : transcriptionFallbackMessage(error.status);
         throw new ApiError(localizedApiErrorMessage(error.reason, detail), error);
     }
-    if (typeof result?.text !== "string") throw new Error("语音转文字响应格式无效");
+    if (typeof result?.text !== "string") throw new Error(translate("create.sound.invalidResponse"));
     return { ...result, text: result.text.trim() };
 }
 

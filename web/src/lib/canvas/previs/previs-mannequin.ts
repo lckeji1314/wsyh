@@ -1,5 +1,6 @@
 import { Bone, Color, ConeGeometry, CylinderGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, TorusGeometry, Vector3, type BufferGeometry, type SkinnedMesh } from "three";
 import { GLTFLoader, SkeletonUtils } from "three-stdlib";
+import { disposePrevisInstanceData } from "./previs-resources";
 
 import { previsActorProfileForArchetype } from "@/lib/canvas/previs/previs-scene";
 import { PREVIS_MANNEQUIN_BONES, type PrevisEvaluatedPose, type PrevisMannequinBone } from "@/lib/canvas/previs/previs-motion";
@@ -38,7 +39,7 @@ export type PrevisMannequin = {
 type Profile = PrevisActorProfile;
 
 /** 规范骨骼 → UAL 骨骼（three 会去掉节点名里的「.」）。 */
-const UAL_BONE: Record<PrevisMannequinBone, string> = {
+export const UAL_BONE: Record<PrevisMannequinBone, string> = {
     hips: "DEF-hips",
     spine: "DEF-spine001",
     chest: "DEF-spine003",
@@ -367,6 +368,8 @@ export function buildPrevisMannequin(input: { template: Object3D; archetype?: Pr
         },
         setColor(color, selected) {
             const base = new Color(color);
+            body.userData.previsBaseColor = selected ? color : undefined;
+            joint.userData.previsBaseColor = selected ? base.clone().multiplyScalar(0.7) : undefined;
             if (selected) base.lerp(new Color("#8fb8ff"), 0.16);
             body.color.copy(base);
             joint.color.copy(base).multiplyScalar(0.7);
@@ -374,7 +377,8 @@ export function buildPrevisMannequin(input: { template: Object3D; archetype?: Pr
             body.emissiveIntensity = selected ? 0.3 : 0;
         },
         dispose() {
-            // 网格几何体由模板共享，只释放本演员自己的材质与配件几何。
+            // 模板持有共享几何体。每位演员持有自己的骨架、材质和配件几何。
+            disposePrevisInstanceData(model);
             ownGeometries.forEach((item) => item.dispose());
             materials.forEach((item) => item.dispose());
         },

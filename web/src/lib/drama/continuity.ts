@@ -11,6 +11,9 @@ export type ContinuityShot = DramaShotAssetUsage & {
 
 export type ContinuityFlag = { key: string; title: string; note: string; first: ContinuityShot; second?: ContinuityShot; split: boolean };
 
+// 规则变更时递增。这里只标记用户看过的镜头证据，不能代替项目审批。
+const continuityRuleVersion = 2;
+
 function sameScene(a: DramaShot, b: DramaShot) {
     if (a.episodeId !== b.episodeId || a.position + 1 !== b.position || (b.transition && b.transition !== "cut")) return false;
     if (a.sceneCastId && b.sceneCastId && a.sceneCastId !== b.sceneCastId) return false;
@@ -28,14 +31,25 @@ export function checkDramaContinuity(detail: Pick<DramaEpisodeDetail, "episode" 
     const add = (tag: string, title: string, note: string, first: ContinuityShot, second?: ContinuityShot, split = false) => {
         const evidence = [first, ...(second ? [second] : [])].map(({ shot, assets, segment, requestedLooks }) => [
             shot.id,
+            shot.episodeId,
+            shot.position,
             shot.scene,
             shot.transition,
+            shot.speaker,
+            shot.dialogue,
+            shot.action,
+            shot.shotSize,
+            shot.camera,
+            shot.durationMs,
             segment?.id,
+            segment?.revision,
             segment?.videoResourceId,
             segment?.videoStatus,
-            assets.map((a) => [a.key, a.resourceId, a.issue, requestedLooks[a.key]?.map((r) => [r.castId, r.resourceId])]),
+            segment?.request.firstFrameResourceId,
+            segment?.request.audioReferences?.filter((r) => r.sent).map((r) => [r.castId, r.resourceId]),
+            assets.map((a) => [a.key, a.resourceId, a.issue, a.castId ? lookup.get(a.castId)?.imageVersion : undefined, requestedLooks[a.key]?.map((r) => [r.castId, r.resourceId])]),
         ]);
-        flags.push({ key: JSON.stringify([tag, evidence]), title, note, first, second, split });
+        flags.push({ key: JSON.stringify([continuityRuleVersion, tag, evidence]), title, note, first, second, split });
     };
     const appearances = new Map<string, ContinuityShot[]>();
     const addGroup = (items: DramaShotAssetUsage[], segment?: DramaSegment) => {

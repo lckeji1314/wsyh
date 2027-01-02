@@ -77,6 +77,29 @@ func (r *Repository) ActiveTaskCountForProjectIDs(userID string, projectIDs []st
 
 // 任务领取以数据库租约为真相；PostgreSQL 锁行跳过竞争任务，SQLite 继续依赖条件更新保证单实例原子性。
 func (r *Repository) ClaimNextTask(owner string, leaseDuration time.Duration) (*model.Task, error) {
+	// A WAL reader may lose its snapshot to another writer between SELECT
+	// and UPDATE. Retry only that rolled-back claim, never a dispatch, a
+	// completed claim hook, or an ambiguous commit.
+	ctx := r.RequestContext()
+	for attempt := 0; ; attempt++ {
+		startedHook := false
+		task, err := r.claimNextTaskOnce(owner, leaseDuration, &startedHook)
+		if err == nil || attempt >= 3 || startedHook || r.Dialect() != "sqlite" {
+			return task, err
+		}
+		msg := strings.ToLower(err.Error())
+		if !strings.Contains(msg, "database is locked") && !strings.Contains(msg, "sqlite_busy") {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After((10 * time.Millisecond) << attempt):
+		}
+	}
+}
+
+func (r *Repository) claimNextTaskOnce(owner string, leaseDuration time.Duration, startedHook *bool) (*model.Task, error) {
 	const available = "(status = ? OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?))) AND (next_poll_at IS NULL OR next_poll_at <= ?)"
 	now := time.Now()
 	task := &model.Task{}
@@ -98,6 +121,7 @@ func (r *Repository) ClaimNextTask(owner string, leaseDuration time.Duration) (*
 			}
 		},
 		func(tx *gorm.DB, before, claimed *model.Task) error {
+			*startedHook = true
 			// 首次领取与尚未派发的凭证必须同时提交，回查和接管不能补造凭证。
 			if before.Status == model.TaskStatusQueued && before.Attempts == 0 && before.PollStage != "accepted" && before.PollStage != "poll" {
 				return New(tx).prepareUnsentDirectTaskAttempt(claimed)
@@ -110,6 +134,9 @@ func (r *Repository) ClaimNextTask(owner string, leaseDuration time.Duration) (*
 	return claimed, nil
 }
 
+// ErrTaskLeaseLost distinguishes a revoked or expired lease from a storage error.
+var ErrTaskLeaseLost = errors.New("任务租约已失效")
+
 func (r *Repository) RenewTaskLease(id string, owner string, leaseDuration time.Duration) error {
 	result := r.db.Model(&model.Task{}).
 		Where("id = ? AND status = ? AND lease_owner = ? AND lease_expires_at > ?", id, model.TaskStatusRunning, owner, time.Now()).
@@ -118,17 +145,164 @@ func (r *Repository) RenewTaskLease(id string, owner string, leaseDuration time.
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
-		return errors.New("任务租约已失效")
+		return ErrTaskLeaseLost
+	}
+	return nil
+}
+
+// Cancellation is a control-plane action, not a worker. It can recover an
+// absent upstream ID from the original order, but cannot rewind polling.
+func (r *Repository) BindTaskCancellationReceipt(task *model.Task) error {
+	if task == nil || task.UserID == "" || task.ID == "" || strings.TrimSpace(task.ProviderRequestID) == "" {
+		return gorm.ErrInvalidData
+	}
+	q := r.db.Model(&model.Task{}).
+		Where("id = ? AND user_id = ? AND route_run = ? AND COALESCE(route_id, '') = ? AND COALESCE(billing_order_id, '') = ?", task.ID, task.UserID, task.RouteRun, task.RouteID, task.BillingOrderID).
+		Where("COALESCE(provider_request_id, '') IN ?", []string{"", task.ProviderRequestID}).
+		UpdateColumn("provider_request_id", task.ProviderRequestID)
+	if q.Error != nil {
+		return q.Error
+	}
+	if q.RowsAffected != 1 {
+		return ErrTaskStateConflict
 	}
 	return nil
 }
 
 func (r *Repository) UpdateTaskProviderState(id string, providerRequestID string, pollStage string, nextPollAt *time.Time) error {
+	return updateTaskProviderState(r.db.Model(&model.Task{}).Where("id = ?", id), providerRequestID, pollStage, nextPollAt)
+}
+
+func updateTaskProviderState(q *gorm.DB, providerRequestID, pollStage string, nextPollAt *time.Time) error {
 	updates := map[string]any{"poll_stage": pollStage, "next_poll_at": nextPollAt, "updated_at": time.Now()}
 	if strings.TrimSpace(providerRequestID) != "" {
 		updates["provider_request_id"] = strings.TrimSpace(providerRequestID)
+		q = q.Where("COALESCE(provider_request_id, '') IN ?", []string{"", strings.TrimSpace(providerRequestID)})
 	}
-	return r.db.Model(&model.Task{}).Where("id = ?", id).Updates(updates).Error
+	result := q.Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrTaskStateConflict
+	}
+	return nil
+}
+
+// The task ID is reusable on an explicitly approved retry. A callback also
+// needs the exact route generation and order it was sent on.
+func taskRouteWriter(db *gorm.DB, task *model.Task) *gorm.DB {
+	q := db.Model(&model.Task{}).Where("id = ? AND user_id = ? AND route_run = ? AND COALESCE(route_id, '') = ? AND COALESCE(billing_order_id, '') = ?",
+		task.ID, task.UserID, task.RouteRun, task.RouteID, task.BillingOrderID)
+	if task.Attempts > 0 {
+		q = q.Where("attempts = ?", task.Attempts)
+	}
+	return taskLeaseWriter(q.Where("status = ?", model.TaskStatusRunning), task.LeaseOwner)
+}
+
+// A provider HTTP slot can take longer to acquire than the task lease. Check
+// the same dispatch again immediately before the request leaves the worker.
+func (r *Repository) CheckProviderDispatch(task *model.Task, attemptID string) error {
+	if task == nil || task.ID == "" || task.UserID == "" || task.LeaseOwner == "" || attemptID == "" {
+		return ErrTaskLeaseLost
+	}
+	var count int64
+	err := taskRouteWriter(r.db, task).
+		Where("EXISTS (SELECT 1 FROM route_attempts a WHERE a.id = ? AND a.task_id = ? AND a.route_run = ? AND COALESCE(a.route_id, '') = ? AND a.dispatch_state IN ('submission_unknown', 'accepted'))",
+			attemptID, task.ID, task.RouteRun, task.RouteID).
+		Count(&count).Error
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return ErrTaskLeaseLost
+	}
+	return nil
+}
+
+// An explicit retry reuses the task ID. Prefer the current attempt's receipt.
+// Unbilled logs have no generation ID, so only the initial run can use them.
+func (r *Repository) CurrentTaskProviderReceipt(task *model.Task) (string, error) {
+	if task == nil || task.ID == "" || task.UserID == "" {
+		return "", gorm.ErrInvalidData
+	}
+	receipt := r.db.Model(&model.RouteAttempt{}).Select("NULLIF(provider_request_id, '')").
+		Where("task_id = ? AND route_run = ? AND COALESCE(route_id, '') = ? AND dispatch_state IN ('accepted', 'submission_unknown')", task.ID, task.RouteRun, task.RouteID).
+		Order("attempt_number DESC").Limit(1)
+	logs := r.db.Model(&model.ApiCallLog{}).Select("provider_request_id").
+		Where("task_id = ? AND user_id = ? AND COALESCE(billing_order_id, '') = ?", task.ID, task.UserID, task.BillingOrderID).
+		Where("request_kind = 'create' AND provider_request_id <> '' AND COALESCE(method, '') <> 'INTERNAL' AND COALESCE(status, '') <> ?", model.ApiCallStatusFailed).
+		Order("created_at DESC").Limit(1)
+	if task.RouteRun > 0 && task.BillingOrderID == "" {
+		logs = logs.Where("1 = 0")
+	}
+	var id string
+	err := r.db.Model(&model.Task{}).
+		Where("id = ? AND user_id = ? AND route_run = ? AND COALESCE(route_id, '') = ? AND COALESCE(billing_order_id, '') = ?",
+			task.ID, task.UserID, task.RouteRun, task.RouteID, task.BillingOrderID).
+		Select("COALESCE((?), (?), '')", receipt, logs).Scan(&id).Error
+	return strings.TrimSpace(id), err
+}
+
+// RecordTaskProviderReceipt persists an accepted ID on the original attempt
+// even if the worker lease has since been reclaimed. A stale owner may never
+// change the active task, order, polling cursor or another attempt.
+func (r *Repository) RecordTaskProviderReceipt(task *model.Task, attemptID, providerID, stage string, nextPollAt *time.Time) error {
+	if task == nil || task.ID == "" || task.UserID == "" || attemptID == "" {
+		return gorm.ErrInvalidData
+	}
+	providerID = strings.TrimSpace(providerID)
+	stale := false
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		q := taskRouteWriter(tx, task)
+		if stage == "create" {
+			q = q.Where("COALESCE(provider_request_id, '') = '' AND COALESCE(poll_stage, '') NOT IN ('accepted', 'poll')")
+		}
+		// A repeated creation receipt cannot rewind the current poll cursor.
+		if stage == "accepted" || stage == "submitted" {
+			q = q.Where("COALESCE(poll_stage, '') <> 'poll'")
+		}
+		err := updateTaskProviderState(q, providerID, stage, nextPollAt)
+		if err != nil && !errors.Is(err, ErrTaskStateConflict) {
+			return err
+		}
+		stale = err != nil
+		receipt := tx.Model(&model.RouteAttempt{}).
+			Where("id = ? AND task_id = ? AND route_run = ? AND COALESCE(route_id, '') = ?", attemptID, task.ID, task.RouteRun, task.RouteID).
+			Where("dispatch_state IN ?", []string{"submission_unknown", "accepted"}).
+			Where("EXISTS (SELECT 1 FROM tasks WHERE id = ? AND user_id = ? AND (route_run > ? OR (route_run = ? AND COALESCE(billing_order_id, '') = ?)))",
+				task.ID, task.UserID, task.RouteRun, task.RouteRun, task.BillingOrderID)
+		if providerID != "" {
+			receipt = receipt.Where("COALESCE(provider_request_id, '') IN ?", []string{"", providerID})
+		}
+		accepted := providerID != "" && (stage == "accepted" || stage == "submitted")
+		if accepted {
+			result := receipt.Updates(map[string]any{"provider_request_id": providerID, "dispatch_state": "accepted"})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return ErrTaskStateConflict
+			}
+		} else if !stale {
+			var count int64
+			if err := receipt.Count(&count).Error; err != nil {
+				return err
+			}
+			if count != 1 {
+				return ErrTaskStateConflict
+			}
+		}
+		if !stale && task.BillingOrderID != "" && accepted {
+			return tx.Model(&model.BillingOrder{}).Where("id = ? AND task_id = ? AND COALESCE(provider_request_id, '') = ''", task.BillingOrderID, task.ID).
+				Updates(map[string]any{"provider_request_id": providerID, "updated_at": time.Now()}).Error
+		}
+		return nil
+	})
+	if err == nil && stale {
+		return ErrTaskLeaseLost
+	}
+	return err
 }
 
 func (r *Repository) DeferRunningTaskForProviderPoll(id string, owner string, stage string, delay time.Duration) error {
@@ -208,8 +382,19 @@ func taskLeaseWriter(db *gorm.DB, owner string) *gorm.DB {
 // UpdateTaskProviderProgress records upstream-reported progress without allowing
 // a delayed or out-of-order poll response to move the public percentage backwards.
 func (r *Repository) UpdateTaskProviderProgress(id string, progress int) error {
+	return updateProviderProgress(r.db.Model(&model.Task{}).Where("id = ? AND status = ?", id, model.TaskStatusRunning), progress)
+}
+
+func (r *Repository) UpdateClaimedProviderProgress(task *model.Task, progress int) error {
+	if task == nil || task.ID == "" || task.LeaseOwner == "" {
+		return ErrTaskLeaseLost
+	}
+	return updateProviderProgress(taskRouteWriter(r.db, task), progress)
+}
+
+func updateProviderProgress(q *gorm.DB, progress int) error {
 	progress = max(0, min(100, progress))
-	return r.db.Model(&model.Task{}).Where("id = ? AND status = ?", id, model.TaskStatusRunning).Updates(map[string]any{
+	return q.Updates(map[string]any{
 		"stage":      "上游生成中",
 		"progress":   gorm.Expr("CASE WHEN progress < ? THEN ? ELSE progress END", progress, progress),
 		"updated_at": time.Now(),

@@ -176,3 +176,92 @@ func TestRepairRuntimeUnansweredCallsPreservesDeliveredResult(t *testing.T) {
 		t.Fatal("older server placeholder replaced a delivered result")
 	}
 }
+
+// Pi 1.6+ 对同批后续工具合成错误。只有带同批暂停证据的跳过项才能提示重新调用。
+func TestCloudAgentPiAbortedToolHistory(t *testing.T) {
+	const paid = `{"taskSubmitted":true,"taskId":"paid"}`
+	const late = `{"taskSubmitted":true,"taskId":"late"}`
+	const aborted = "Operation aborted"
+	for _, tc := range []struct {
+		name, first, skippedBy, receipt, want string
+	}{
+		{"approval", cloudAgentPiApprovalPauseText, "a", "", cloudAgentPiUnansweredCallText},
+		{"batch", cloudAgentPiMediaBatchPauseText, "a", "", cloudAgentPiUnansweredCallText},
+		{"media", cloudAgentPiMediaPauseText, "a", "", cloudAgentPiUnansweredCallText},
+		{"browser", "等待浏览器页面回执", "a", "", cloudAgentPiUnansweredCallText},
+		{"cancelled", aborted, "", "", aborted},
+		{"executed error", paid, "", "", aborted},
+		{"no marker", cloudAgentPiApprovalPauseText, "", "", aborted},
+		{"wrong pause", cloudAgentPiApprovalPauseText, "other", "", aborted},
+		{"no pause", paid, "a", "", aborted},
+		{"late receipt", cloudAgentPiApprovalPauseText, "a", late, late},
+		{"committed before response lost", paid, "", late, late},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			paused := tc.first != paid && tc.first != aborted
+			messages := []map[string]any{
+				{"role": "user", "content": "开始"},
+				{"role": "assistant", "content": []any{runtimeToolCallPart("a", "generate_media"), runtimeToolCallPart("b", "generate_media")}},
+				{"role": "toolResult", "toolCallId": "a", "toolName": "generate_media", "content": tc.first, "isError": tc.first != paid, "details": map[string]any{"paused": paused}},
+				{"role": "toolResult", "toolCallId": "b", "toolName": "generate_media", "content": []any{map[string]any{"type": "text", "text": aborted}}, "isError": true},
+				{"role": "user", "content": "继续"},
+			}
+			if tc.skippedBy != "" {
+				messages[3]["details"] = map[string]any{"deferredByCallId": tc.skippedBy}
+			}
+			history := []map[string]any{canonicalCallMessage("a", "b")}
+			if tc.first != aborted {
+				history = append(history, map[string]any{"role": "tool", "tool_call_id": "a", "content": paid})
+			}
+			if tc.receipt != "" {
+				history = append(history, map[string]any{"role": "tool", "tool_call_id": "b", "content": tc.receipt})
+			}
+			canonical, err := cloudAgentPiCanonicalForModelRequest(messages, canonicalAgentRequest{Messages: history})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := validateCanonicalAgentHistory(&canonical, false); err != nil {
+				t.Fatal(err)
+			}
+			if len(canonical.Messages) != 5 || canonical.Messages[3]["content"] != tc.want || (paused && canonical.Messages[2]["content"] != paid) {
+				t.Fatalf("recovered wrong tool results: %#v", canonical.Messages)
+			}
+			if runtimeContentText(messages[3]["content"]) != aborted || messages[2]["content"] != tc.first {
+				t.Fatal("mutated Pi history")
+			}
+		})
+	}
+}
+
+func TestCloudAgentPiDeferredNeedsMatchingServerBatch(t *testing.T) {
+	messages := []map[string]any{
+		{"role": "assistant", "content": []any{runtimeToolCallPart("a", "generate_media"), runtimeToolCallPart("b", "generate_media")}},
+		{"role": "toolResult", "toolCallId": "a", "content": cloudAgentPiApprovalPauseText, "isError": true, "details": map[string]any{"paused": true}},
+		{"role": "toolResult", "toolCallId": "b", "content": "Operation aborted", "isError": true, "details": map[string]any{"deferredByCallId": "a"}},
+	}
+	for _, history := range [][]map[string]any{
+		nil,
+		{canonicalCallMessage("b", "a")},
+		{canonicalCallMessage("a"), canonicalCallMessage("b")},
+	} {
+		result := repairRuntimeUnansweredCalls(messages, history)
+		if runtimeContentText(result[2]["content"]) != "Operation aborted" {
+			t.Fatalf("unverified pause caused resend: %#v", result)
+		}
+	}
+}
+
+func TestCloudAgentPiUnconfirmedExecutionDoesNotSuggestResend(t *testing.T) {
+	const old = `{"taskSubmitted":true,"taskId":"previous"}`
+	call := runtimeToolCallPart("media", "generate_media")
+	call["arguments"] = map[string]any{"nodeId": "next"}
+	messages := []map[string]any{{"role": "assistant", "content": []any{call}}}
+	server := []map[string]any{canonicalCallMessage("media"), {"role": "tool", "tool_call_id": "media", "content": old}}
+	for _, history := range [][]map[string]any{nil, server} {
+		repaired := repairRuntimeUnansweredCalls(messages, history)
+		result := runtimeContentText(repaired[1]["content"])
+		if result == old || strings.Contains(result, "resend") || !strings.Contains(result, "verify_external_state") {
+			t.Fatalf("unknown commit status or reused id suggested resubmission: %s", result)
+		}
+	}
+}

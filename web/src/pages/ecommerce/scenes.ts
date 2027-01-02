@@ -1,4 +1,5 @@
 import type { EcommerceDraft } from "@/services/api/ecommerce";
+import { skuDraftPatch } from "./product-identity";
 import { ecommerceTypeConfig } from "./type-config";
 
 export type CommercePhraseGroup = { key: string; label: string; phrases: string[] };
@@ -73,6 +74,15 @@ export const commerceScenes: CommerceScene[] = [
         phrases: [story, background, light, style],
     },
     {
+        label: "SKU 图",
+        imageType: "sku",
+        count: ecommerceTypeConfig.sku.defaultCount,
+        summary: "按款式制作，保持统一尺度和背景。在商品资料中为每款设置张数并绑定专属参考图。",
+        materials: { required: "SKU 名称和出图张数", suggested: "各款实物参考图" },
+        planned: true,
+        phrases: [background, light, composition],
+    },
+    {
         label: "营销物料",
         imageType: "marketing",
         count: 1,
@@ -102,6 +112,7 @@ export function commerceSceneDraft(draft: EcommerceDraft, scene: CommerceScene):
         productionGroups: undefined,
         imageType: scene.imageType,
         count: scene.count,
+        ...(scene.imageType === "sku" ? skuDraftPatch({ ...draft, imageType: "sku" }, draft.skus) : {}),
         typeOptions: scene.distribution ? { distribution: scene.distribution } : {},
         noText: Boolean(ecommerceTypeConfig[scene.imageType]?.noText) || draft.creativeOptions?.textMode === "none" || (draft.noText && !ecommerceTypeConfig[draft.imageType]?.noText),
         modelEnabled: !white && draft.modelEnabled,

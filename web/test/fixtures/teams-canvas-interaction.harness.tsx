@@ -208,7 +208,7 @@ test("the workspace invitation dot tracks pending invitations for the signed-in 
         const userId = useUserStore((state) => state.user?.id);
         return (
             <>
-                <WorkspaceTopBar sidebarOpen={false} onToggleSidebar={() => {}} />
+                <WorkspaceTopBar mobileViewport sidebarOpen={false} onToggleSidebar={() => {}} />
                 <TeamInvitationCenter key={userId} />
                 <Outlet />
             </>

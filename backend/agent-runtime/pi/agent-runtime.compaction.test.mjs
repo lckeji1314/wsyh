@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,12 +11,19 @@ import test from "node:test";
 const runtime = fileURLToPath(new URL("./agent-runtime.mjs", import.meta.url));
 const initialUsage = { input: 1000, output: 100, cacheRead: 5000, cacheWrite: 1000, totalTokens: 7100 };
 
-async function runRuntime(request, onModel) {
+async function runRuntime(request, onModel, snapshotMode = "full") {
   const directory = await mkdtemp(join(tmpdir(), "agent-compaction-test-"));
+  if (process.platform === "win32") {
+    await writeFile(join(directory, ".yingce-run.json"), JSON.stringify({ version: 1, parentPID: process.pid, childPID: 0 }), { flag: "wx" });
+  }
   const modelRequests = [];
   const bridgeEvents = [];
+  let sessionJSONL = request.sessionJSONL ?? "";
+  let revision = request.features?.snapshotRevision ?? 0;
+  let rejected = false;
   const server = createServer(async (req, res) => {
     try {
+      req.setEncoding("utf8");
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const payload = JSON.parse(raw);
@@ -29,6 +37,28 @@ async function runRuntime(request, onModel) {
         res.end(JSON.stringify({ content: JSON.stringify({ result: "READABLE_SOURCE ".repeat(500) }) }));
       } else {
         bridgeEvents.push(payload);
+        if (payload.type === "session_snapshot") {
+          assert(!rejected, "a conflicting append must not be overwritten");
+          sessionJSONL = payload.sessionJSONL;
+          if (snapshotMode !== "full") {
+            res.end(JSON.stringify({ ok: true, revision: ++revision }));
+            return;
+          }
+        } else if (payload.type === "session_snapshot_delta") {
+          assert.notEqual(snapshotMode, "full");
+          assert.equal(payload.baseRevision, revision);
+          assert.equal(payload.baseBytes, Buffer.byteLength(sessionJSONL));
+          assert.equal(payload.baseHash, createHash("sha256").update(sessionJSONL).digest("hex"));
+          assert(payload.append.endsWith("\n"));
+          if (snapshotMode === "stale") {
+            rejected = true;
+            res.end(JSON.stringify({ ok: true, revision }));
+            return;
+          }
+          sessionJSONL += payload.append;
+          res.end(JSON.stringify({ ok: true, revision: ++revision }));
+          return;
+        }
         res.end(JSON.stringify({ ok: true }));
       }
     } catch (error) {
@@ -37,7 +67,11 @@ async function runRuntime(request, onModel) {
     }
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const child = spawn(process.execPath, [runtime], { stdio: ["pipe", "pipe", "pipe"], env: { PATH: process.env.PATH, NODE_ENV: "production", PI_OFFLINE: "1", YINGCE_AGENT_RUN_DIR: directory, HOME: directory, TMPDIR: directory } });
+  const child = spawn(process.execPath, [runtime], { stdio: ["pipe", "pipe", "pipe"], env: {
+    PATH: process.env.PATH, NODE_ENV: "production", PI_OFFLINE: "1", YINGCE_AGENT_RUN_DIR: directory,
+    YINGCE_AGENT_WINDOWS_PARENT: String(process.pid), HOME: directory, TMPDIR: directory,
+    ...(process.env.YINGCE_AGENT_SDK_BUNDLE === "1" ? { YINGCE_AGENT_SDK_BUNDLE: "1", YINGCE_AGENT_METRICS: "1" } : {}),
+  } });
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", (chunk) => { stdout += chunk; });
@@ -60,12 +94,21 @@ async function runRuntime(request, onModel) {
       exited,
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`runtime timed out: ${stderr || stdout}`)), 30000); }),
     ]);
+    if (snapshotMode === "stale") {
+      assert(rejected);
+      assert.equal(code, 1, stdout);
+      assert.match(stdout, /delta was not acknowledged/);
+      assert.doesNotMatch(stdout, /"settled"/);
+      assert.equal(bridgeEvents.filter(e => e.type.startsWith("session_snapshot")).at(-1).type, "session_snapshot_delta");
+      return;
+    }
     assert.equal(code, 0, stderr || stdout);
     const output = stdout.split("\n").filter(Boolean).map(JSON.parse);
     assert.ok(output.some((event) => event.event === "settled"), stdout);
+    if (process.env.WSYH_EXPECT_AGENT_BUNDLE === "1") assert.equal(output.find(e => e.event === "settled").metrics?.bundled, true);
     assert.ok(!output.some((event) => event.event === "runtime_error"), stdout);
-    const sessionJSONL = bridgeEvents.filter((event) => event.type === "session_snapshot").at(-1)?.sessionJSONL;
-    assert.ok(sessionJSONL, "session must be saved through the governed bridge");
+    assert.ok(sessionJSONL && bridgeEvents.some(e => e.type === "session_snapshot" || e.type === "session_snapshot_delta"),
+      "session must be saved through the governed bridge");
     return { modelRequests, bridgeEvents, sessionJSONL, entries: sessionJSONL.split("\n").filter(Boolean).map(JSON.parse) };
   } finally {
     clearTimeout(timer);
@@ -114,4 +157,42 @@ test("Pi context overflow recovery does not retain the recovered runtime error",
   assert.equal(conversations, 3);
   assert.ok(result.bridgeEvents.some((event) => event.type === "compaction_start" && event.reason === "overflow"));
   assert.ok(result.entries.some((entry) => Array.isArray(entry.message?.content) && entry.message.content.some((part) => part.text === "Recovered successfully.")));
+});
+
+test("negotiated snapshots flush a compacted session and reject a stale acknowledgement", async () => {
+  const features = { snapshotDelta: true, snapshotRevision: 0, toolSchemaId: "compaction-test" };
+  let first = true;
+  const result = await runRuntime({ features }, payload => {
+    if (payload.purpose === "compaction") {
+      assert.deepEqual(payload.tools, []);
+      assert.equal(payload.toolSchemaId, undefined);
+      return { text: "已核对第一条工具回执 🎬" };
+    }
+    assert.equal(payload.toolSchemaId, features.toolSchemaId);
+    assert.deepEqual(payload.toolNames, ["read_feedback"]);
+    if (first) {
+      first = false;
+      return { toolCalls: [{ id: "qa", name: "read_feedback", arguments: {} }], usage: initialUsage };
+    }
+    return { text: "完成" };
+  }, "delta");
+  const snapshots = result.bridgeEvents.filter(e => e.type.startsWith("session_snapshot"));
+  assert.equal(snapshots[0].type, "session_snapshot");
+  assert(snapshots.some(e => e.type === "session_snapshot_delta"));
+  assert(result.entries.some(row => row.type === "compaction" && row.summary.includes("🎬")));
+  const end = result.bridgeEvents.findIndex(e => e.type === "compaction_end");
+  assert(end > 0 && result.bridgeEvents.slice(0, end).some(e => e.append?.includes("🎬")));
+  await runRuntime({
+    features: { ...features, snapshotRevision: snapshots.length }, sessionJSONL: result.sessionJSONL,
+    prompt: "继续复核", model: { id: "test-model", contextWindow: 65536, maxTokens: 8192 },
+  }, () => ({ text: "未确认的后缀" }), "stale");
+});
+
+test("older snapshot acknowledgements keep subsequent sends in full mode", async () => {
+  const result = await runRuntime({ features: { snapshotDelta: true } }, (_, calls) => calls.length === 1
+    ? { toolCalls: [{ id: "old", name: "read_feedback", arguments: {} }] }
+    : { text: "完整回执" });
+  assert.equal(result.modelRequests.length, 2);
+  assert(result.bridgeEvents.filter(e => e.type === "session_snapshot").length >= 2);
+  assert(!result.bridgeEvents.some(e => e.type === "session_snapshot_delta"));
 });

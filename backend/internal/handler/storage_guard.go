@@ -51,10 +51,12 @@ var storageReadOnlyExemptRoutes = map[string]struct{}{
 	"/agent/conversations/:id/compact":     {},
 	"/dramas/:id/pause":                    {},
 	// 导出只读取已有资源，超容量只读时仍允许用户把作品带走。
-	"/dramas/:id/episodes/:episodeId/jianying-draft": {},
-	"/dramas/:id/asset-package":                      {},
-	"/creation-runs/:id/release":                     {},
-	"/creation-runs/:id/heartbeat":                   {},
+	"/dramas/:id/episodes/:episodeId/jianying-draft/preview": {},
+	"/dramas/:id/episodes/:episodeId/jianying-draft":         {},
+	"/dramas/:id/asset-package/preview":                      {},
+	"/dramas/:id/asset-package":                              {},
+	"/creation-runs/:id/release":                             {},
+	"/creation-runs/:id/heartbeat":                           {},
 }
 
 func storageReadOnlyExempt(method, fullPath string) bool {

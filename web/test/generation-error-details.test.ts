@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CONTENT_MODERATION_MESSAGE, generationErrorMessage, generationFailureMetadata } from "../src/lib/generation-error";
+import { CONTENT_MODERATION_MESSAGE, generationErrorMessage, generationErrorRecovery, generationFailureMetadata } from "../src/lib/generation-error";
 import { STORAGE_LIMIT_REASONS } from "../src/lib/workspace-storage";
 
 test("Agent history quota explains recovery without offering file storage", () => {
@@ -8,6 +8,25 @@ test("Agent history quota explains recovery without offering file storage", () =
     expect(generationErrorMessage({ reason })).not.toMatch(/充值|购买|素材/);
     expect(STORAGE_LIMIT_REASONS.has(reason)).toBe(false);
     expect(STORAGE_LIMIT_REASONS.has("storage_capacity_exceeded")).toBe(true);
+});
+
+test("quota_exceeded preserves specific asset and canvas limits instead of misleading credit topup copy", () => {
+    const assetLimitError = Object.assign(new Error("账号素材数量已达到 2000 个上限"), { code: 40301, reason: "quota_exceeded" });
+    const assetMessage = generationErrorMessage(assetLimitError);
+    expect(assetMessage).toContain("账号素材数量已达到 2000 个上限");
+    expect(assetMessage).toContain("素材库清理");
+    expect(assetMessage).not.toContain("积分或额度不足");
+    expect(generationErrorRecovery(assetMessage)).toBe("cleanup_assets");
+
+    const canvasLimitError = Object.assign(new Error("账号画布数量已达到 200 个上限"), { code: 40301, reason: "quota_exceeded" });
+    const canvasMessage = generationErrorMessage(canvasLimitError);
+    expect(canvasMessage).toContain("账号画布数量已达到 200 个上限");
+    expect(generationErrorRecovery(canvasMessage)).toBe("cleanup_canvases");
+
+    const genericQuotaError = Object.assign(new Error(""), { code: 40301, reason: "quota_exceeded" });
+    const creditMessage = generationErrorMessage(genericQuotaError);
+    expect(creditMessage).toBe("积分或额度不足，请充值后再试。");
+    expect(generationErrorRecovery(creditMessage)).toBe("topup_credits");
 });
 
 describe("safe upstream error details", () => {

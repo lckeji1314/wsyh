@@ -150,12 +150,155 @@ func (s *Service) CloudAgentConversationRuns(userID, conversationID, after strin
 		page.NextCursor = encodeCloudAgentHistoryCursor(rows[limit-1])
 		rows = rows[:limit]
 	}
-	for _, row := range rows {
-		run, err := s.CloudAgentRun(userID, row.ID)
+	// Bound the lifetime of hydrated transcripts and compressed input bodies.
+	// A requested page can have up to 100 turns, each with its own transcript.
+	for len(rows) > 0 {
+		n := min(16, len(rows))
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = rows[i].ID
+		}
+		group, err := s.repo.CloudAgentViewRows(userID, conversationID, ids)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, kernel.NotFound("Agent 对话不存在")
+		}
 		if err != nil {
 			return nil, err
 		}
-		page.Items = append(page.Items, run)
+		views := make([]*agentRunView, len(group))
+		for i := range group {
+			if views[i], err = s.decodeAgentView(&group[i]); err != nil {
+				return nil, err
+			}
+		}
+		facts, err := s.agentViewFacts(userID, views)
+		if err != nil {
+			return nil, err
+		}
+		for _, view := range views {
+			run, err := s.cloudAgentExecutionOutput(view, facts)
+			if err != nil {
+				return nil, err
+			}
+			page.Items = append(page.Items, run)
+		}
+		rows = rows[n:]
 	}
 	return page, nil
+}
+
+type agentRunView struct {
+	skillAdmin bool
+	task       *model.Task
+	run        *model.CloudAgentExecution
+	initial    cloudAgentState
+	state      cloudAgentRuntime
+	stateErr   error
+	archived   []model.CloudAgentEventRecord
+}
+
+func (s *Service) decodeAgentView(row *repository.CloudAgentViewRow) (*agentRunView, error) {
+	task, run := &row.Task, &row.Run
+	if task.ID == "" || task.UserID == "" || task.ID != run.ID || task.UserID != run.UserID || task.Operation != cloudAgentOperation {
+		return nil, kernel.NotFound("Agent 运行不存在")
+	}
+	state, decodeErr := cloudAgentDecode(run)
+	var initial cloudAgentState
+	var ok bool
+	if run.CheckpointVersion == 2 && decodeErr == nil {
+		// Identity and control columns are checked independently of the
+		// checkpoint. Never expose an approval from a mismatched request.
+		if run.CanvasID != task.ProjectID || state.ParentID != run.ParentID {
+			return nil, kernel.NotFound("Agent 运行不存在")
+		}
+	} else {
+		carrier := task
+		if run.CheckpointVersion == 2 && task.InputJSON == "" {
+			// Only a damaged v2 snapshot needs another read. Preserve the
+			// original request fallback without trusting stale task metadata.
+			var err error
+			carrier, err = s.repo.TaskForUser(task.UserID, task.ID)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, kernel.NotFound("Agent 运行不存在")
+			}
+			if err != nil {
+				return nil, err
+			}
+			if carrier.ID != task.ID || carrier.UserID != task.UserID || carrier.Operation != task.Operation || carrier.ProjectID != task.ProjectID {
+				return nil, kernel.NotFound("Agent 运行不存在")
+			}
+		}
+		initial, ok = cloudAgentInitialFromTask(carrier)
+	}
+	if !ok {
+		var err error
+		initial, err = cloudAgentInitialFromCheckpoint(task, run, &state, decodeErr)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if decodeErr != nil {
+		// A damaged terminal checkpoint is still readable. Never advertise
+		// approvals, active work, or recovery options from invalid state.
+		state = cloudAgentRuntime{Request: initial.Request, ParentID: initial.ParentID, Skills: initial.Skills, SkillVersions: initial.SkillVersions, TaskIDs: []string{task.ID}, Events: []CloudAgentEvent{}}
+	}
+	return &agentRunView{task: task, run: run, initial: initial, state: state, stateErr: decodeErr, archived: row.ArchivedEvents}, nil
+}
+
+func (s *Service) agentViewFacts(userID string, views []*agentRunView) (*cloudAgentPageFacts, error) {
+	states := make(map[string]*cloudAgentRuntime, len(views))
+	var failed []string
+	// 已降权的管理员不能依靠旧对话中的创建时角色继续查看脚本诊断。
+	var roleChecked, admin bool
+	for _, view := range views {
+		if view.state.Request.WorkspaceAdmin && view.stateErr == nil {
+			if !roleChecked {
+				var err error
+				admin, err = s.skillDomain().IsAdministrator(userID)
+				if err != nil {
+					return nil, err
+				}
+				roleChecked = true
+			}
+			view.skillAdmin = admin
+		}
+		states[view.run.ID] = &view.state
+		if view.run.Status == "failed" {
+			failed = append(failed, view.run.ID)
+		}
+	}
+	return s.loadCloudAgentPageFacts(userID, states, failed...)
+}
+
+func (s *Service) loadAgentView(userID, id string) (*agentRunView, error) {
+	if userID == "" || id == "" {
+		return nil, kernel.NotFound("Agent 运行不存在")
+	}
+	rows, err := s.repo.CloudAgentViewRows(userID, "", []string{id})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// Only a legacy carrier without an execution row can be initialized.
+		// Never overwrite an existing execution with missing input or archive.
+		if _, lookupErr := s.repo.CloudAgentRevision(userID, id); lookupErr == nil {
+			return nil, kernel.NotFound("Agent 运行不存在")
+		} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+			return nil, lookupErr
+		}
+		task, initial, taskErr := s.cloudAgentTask(userID, id)
+		if taskErr != nil {
+			return nil, taskErr
+		}
+		if err = s.ensureCloudAgentExecution(task, initial); err != nil {
+			if agentStorageCapacityError(err) {
+				if cleanupErr := s.repo.FailCloudAgentReservation(userID, id, err.Error()); cleanupErr != nil {
+					return nil, errors.Join(err, cleanupErr)
+				}
+			}
+			return nil, err
+		}
+		rows, err = s.repo.CloudAgentViewRows(userID, "", []string{id})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.decodeAgentView(&rows[0])
 }

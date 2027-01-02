@@ -10,7 +10,7 @@ import { agentCopy } from "@/lib/canvas/agent-appearance";
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePopoverAnchorAlign } from "@/hooks/use-popover-anchor-align";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ArrowDown, Brain, Check, ChevronDown, Download, Ellipsis, LoaderCircle, MessageSquarePlus, PanelRight, PictureInPicture2, Scaling, Settings2, ShieldCheck, X, Blocks } from "lucide-react";
+import { ArrowDown, Brain, Check, ChevronDown, Download, Ellipsis, LoaderCircle, MessageSquarePlus, PanelRight, PictureInPicture2, Scaling, Settings2, ShieldCheck, SlidersHorizontal, X, Blocks } from "lucide-react";
 import { agentModifierShortcut } from "@/lib/canvas/agent-outbox";
 import { Button, Input, Popover } from "antd";
 import { CanvasAnchoredDropdown as Dropdown } from "./canvas-anchored-dropdown";
@@ -21,10 +21,14 @@ import type { AgentMediaResult } from "@/lib/canvas/cloud-agent-media-results";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { AgentCanvasUndoState, AgentCanvasUndoTarget } from "@/lib/canvas/agent-canvas-undo";
-import type { AgentMediaSettings, AgentPermissionMode, AgentReasoningMode } from "@/services/api/agent";
+import type { AgentBranchSource, AgentMediaSettings, AgentPermissionMode, AgentReasoningMode, AgentRun, AgentRecoveryAction } from "@/services/api/agent";
+import { AgentBudget } from "./canvas-cloud-agent-budget";
+import { agentQueueNotice } from "@/lib/canvas/cloud-agent-events";
+import { AgentDeliveryCard } from "./canvas-cloud-agent-delivery";
 import { buildAgentFeedSegments } from "@/lib/canvas/agent-operation-feed";
 import { AgentWelcome } from "./canvas-agent-welcome";
 import { useEffectiveConfig } from "@/stores/use-config-store";
+import { useTranslation } from "react-i18next";
 import { agentPermissionLabel, agentPermissionMenuItems, agentPermissionShortLabel, agentPermissionVisual } from "./canvas-agent-permissions";
 import { Kbd } from "@/components/ui/base/kbd";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
@@ -48,6 +52,7 @@ export function AgentHeader({
     onNew,
     onHistory,
     onSettings,
+    onProjectMemory,
     onResetLayout,
     docked = false,
     onToggleDock,
@@ -65,6 +70,7 @@ export function AgentHeader({
     onNew: () => void;
     onHistory: () => void;
     onSettings: () => void;
+    onProjectMemory?: () => void;
     onResetLayout: () => void;
     docked?: boolean;
     /** 只在画布里、视口够宽时提供：在“停靠右侧”和“浮动窗口”之间切换。 */
@@ -78,6 +84,7 @@ export function AgentHeader({
     const modifierEnter = agentModifierShortcut("Enter");
     const title = hasMessages ? conversationTitle || agentCopy(appearance.panelTitle, appearance.agentName) : "新对话";
     const moreItems = [
+        ...(onProjectMemory ? [{ key: "project-memory", icon: <Brain className="size-3.5" />, label: "项目记忆", onClick: onProjectMemory }] : []),
         ...(onToggleDock ? [{ key: "dock", icon: docked ? <PictureInPicture2 className="size-3.5" /> : <PanelRight className="size-3.5" />, label: docked ? "改为浮动窗口" : "停靠到画布右侧", onClick: onToggleDock }] : []),
         { key: "settings", icon: <Settings2 className="size-3.5" />, label: "Agent 设置", onClick: onSettings },
         { key: "layout", icon: <Scaling className="size-3.5" />, label: docked ? "恢复默认宽度" : "恢复默认大小和位置", onClick: onResetLayout },
@@ -257,7 +264,14 @@ export function AgentContextRing({ view, theme }: { view: AgentContextUsageView;
                 </div>
             }
         >
-            <button type="button" className={`agent-context-ring is-${view.phase}`} aria-label={`${usageHeading}，${phaseLabel}。点击查看明细`} aria-expanded={open} title="查看上下文用量" onPointerDown={(event) => event.stopPropagation()}>
+            <button
+                type="button"
+                className={`agent-context-ring is-${view.phase}${view.ratio === undefined ? " is-compact" : ""}`}
+                aria-label={`${usageHeading}，${phaseLabel}。点击查看明细`}
+                aria-expanded={open}
+                title="查看上下文用量"
+                onPointerDown={(event) => event.stopPropagation()}
+            >
                 <span
                     className="agent-context-ring-visual"
                     aria-hidden="true"
@@ -270,9 +284,11 @@ export function AgentContextRing({ view, theme }: { view: AgentContextUsageView;
                 >
                     {marker ? <span className="agent-context-ring-marker" /> : null}
                 </span>
-                <span className="agent-context-meter-copy">
-                    <strong>{meterLabel}</strong>
-                </span>
+                {view.ratio !== undefined ? (
+                    <span className="agent-context-meter-copy">
+                        <strong>{meterLabel}</strong>
+                    </span>
+                ) : null}
             </button>
         </Popover>
     );
@@ -333,6 +349,10 @@ const EMPTY_MEDIA_RESULTS: readonly AgentMediaResult[] = [];
 
 export function AgentConversation({
     theme,
+    run,
+    recoveryDisabled,
+    onRecoverySnapshot,
+    onRecoveryDraft,
     messages,
     mediaResults = EMPTY_MEDIA_RESULTS,
     references,
@@ -357,12 +377,17 @@ export function AgentConversation({
     withdrawingInterjectionId,
     onRequeueInterjection,
     onReplyOption,
+    onBranch,
     replyOptionsDisabled = false,
     retryableErrorId = null,
     onRetryRun,
     retryingRun = false,
 }: {
     theme: CanvasTheme;
+    run?: AgentRun | null;
+    recoveryDisabled?: boolean;
+    onRecoverySnapshot?: (next: AgentRun, action?: AgentRecoveryAction) => void;
+    onRecoveryDraft?: (text: string) => void;
     messages: CloudAgentChatMessage[];
     /** 批次里已成功的条目；时间线在批次消息的位置出结果卡，封面和比例取自画布节点。 */
     mediaResults?: readonly AgentMediaResult[];
@@ -392,6 +417,7 @@ export function AgentConversation({
     onRequeueInterjection?: (messageId: string, mode: "send" | "edit") => void;
     /** 不传表示当前不该出现选项卡片（例如 ask_user 提问条已在展示）。 */
     onReplyOption?: (text: string) => void;
+    onBranch?: (source: AgentBranchSource) => void;
     replyOptionsDisabled?: boolean;
     /** 可以重试的失败卡片（本轮失败且空闲时）；重试用新的幂等键重新发起一轮，会重新计费。 */
     retryableErrorId?: string | null;
@@ -413,17 +439,18 @@ export function AgentConversation({
     const startIndex = Math.max(0, segments.length - visibleCount);
     const lastMessage = messages.at(-1);
     const tail = segments.at(-1);
-    const liveActivity = busy && !approval && activity === "running";
+    const queue = useMemo(() => (activity === "stopping" || activity === "submitting" ? undefined : agentQueueNotice(run)), [activity, run]);
+    const liveActivity = busy && !approval && !queue && activity === "running";
     const tailItem = tail?.kind === "activity" ? tail.items.at(-1) : tail?.item;
     const inlineActivity = liveActivity && ((tail?.kind === "activity" && tailItem?.role === "tool") || (tailItem?.role === "assistant" && tailItem.streaming));
-    const activityLabel = { submitting: "正在发送…", queued: "等待启动", running: "正在处理", stopping: "正在停止…" }[activity];
+    const activityLabel = queue?.text || { submitting: "正在发送…", queued: "等待启动", running: "正在处理", stopping: "正在停止…" }[activity];
     const replyOptionsEnabled = Boolean(onReplyOption) && !busy && !approval;
     const replyTarget = useMemo(() => (replyOptionsEnabled ? agentReplyOptionsTarget(messages) : null), [messages, replyOptionsEnabled]);
     // 父组件每次渲染（例如输入框每敲一个字）都会传入新的回调和引用表。消息组件已 memo，
     // 这里换成稳定的回调和“只看链接字段”的引用表，消息才能跳过与它无关的重渲染。
-    const handlersRef = useRef({ onUndo, onWithdrawInterjection, onRequeueInterjection, onReplyOption, onRetryRun });
+    const handlersRef = useRef({ onUndo, onWithdrawInterjection, onRequeueInterjection, onReplyOption, onRetryRun, onBranch });
     useLayoutEffect(() => {
-        handlersRef.current = { onUndo, onWithdrawInterjection, onRequeueInterjection, onReplyOption, onRetryRun };
+        handlersRef.current = { onUndo, onWithdrawInterjection, onRequeueInterjection, onReplyOption, onRetryRun, onBranch };
     });
     const stableRetry = useCallback(() => handlersRef.current.onRetryRun?.(), []);
     const pauseFollow = useCallback(() => {
@@ -452,8 +479,10 @@ export function AgentConversation({
     const stableWithdraw = useCallback((messageId: string) => handlersRef.current.onWithdrawInterjection?.(messageId), []);
     const stableRequeue = useCallback((messageId: string, mode: "send" | "edit") => handlersRef.current.onRequeueInterjection?.(messageId, mode), []);
     const stableReply = useCallback((text: string) => handlersRef.current.onReplyOption?.(text), []);
+    const stableBranch = useCallback((source: AgentBranchSource) => handlersRef.current.onBranch?.(source), []);
     const linkReferences = useLinkStableReferences(references);
     const showWelcome = messages.length === 0 && !busy && !approval;
+    const needsRecovery = Boolean(run?.recoveryOptions?.length || run?.budgetSummary?.requiresReview || (run?.delivery && run.delivery.status !== "verified"));
 
     // 自己发送时恢复跟随；阅读旧消息时不让流式输出抢走滚动位置。
     useLayoutEffect(() => {
@@ -525,16 +554,21 @@ export function AgentConversation({
                                 isStreaming={liveActivity && segment.item.streaming === true && segment.item === lastMessage}
                                 replyOptions={replyTarget?.id === segment.item.id ? replyTarget.options : null}
                                 onReplyOption={replyTarget?.id === segment.item.id && onReplyOption ? stableReply : undefined}
+                                onBranch={segment.item.branchFrom && onBranch ? stableBranch : undefined}
                                 replyOptionsDisabled={replyOptionsDisabled}
-                                onRetry={onRetryRun && retryableErrorId === segment.item.id ? stableRetry : undefined}
+                                onRetry={!needsRecovery && onRetryRun && retryableErrorId === segment.item.id ? stableRetry : undefined}
                                 retrying={retryingRun && retryableErrorId === segment.item.id}
                             />
                         );
                     })}
+                    {run && <AgentDeliveryCard key={run.id} run={run} disabled={recoveryDisabled || Boolean(approval)} onSnapshot={onRecoverySnapshot} onDraft={onRecoveryDraft} onFocusNode={onFocusNode} />}
+                    {run && <AgentBudget key={`budget-${run.id}`} run={run} />}
                     {approval ? (
                         <ApprovalCard
                             key={approval.approvalId}
                             approval={approval}
+                            sharedCanvas={Boolean(run?.branchId && run.canvasId)}
+                            targetScope={run?.targetScope}
                             theme={theme}
                             submitting={approvalSubmitting}
                             blockedReason={approvalBlockedReason}
@@ -549,6 +583,7 @@ export function AgentConversation({
                         {busy && !approval && !inlineActivity ? (
                             <motion.div
                                 key="working"
+                                data-agent-queue={queue?.reason}
                                 className="agent-working-reveal"
                                 initial={{ height: 0, opacity: 0 }}
                                 animate={{ height: "auto", opacity: 1 }}
@@ -599,7 +634,18 @@ export function ComposerControls({
     const thinkingAnchor = usePopoverAnchorAlign(thinkingOpen);
     const thinking = modelCapabilityConfigFor(config, selectedModel).text?.thinking || LEGACY_TEXT_THINKING_CONFIG;
     const levels = thinkingLevelsFor(thinking);
+    const resolvedThinking = resolveThinkingLevel(thinking, reasoningMode);
     const thinkingLabel = reasoningMode === "auto" ? "默认" : reasoningMode === "deep" ? "深入" : THINKING_LEVEL_LABELS[reasoningMode];
+    const thinkingHint =
+        reasoningMode === "auto"
+            ? resolvedThinking
+                ? `跟随模型默认策略（当前：${THINKING_LEVEL_LABELS[resolvedThinking]}）`
+                : "跟随模型默认推理策略"
+            : reasoningMode === "off"
+              ? "跳过深度思考，优先最快响应"
+              : reasoningMode === "max"
+                ? "启用最高推理预算，适合复杂统筹"
+                : "按所选档位分配模型思考深度";
     const permissionVisual = agentPermissionVisual(permissionMode);
     const PermissionIcon = permissionVisual.icon;
     return (
@@ -620,8 +666,8 @@ export function ComposerControls({
             {canUseSkills && (
                 <button
                     type="button"
-                    className="agent-skills-trigger flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[var(--fs-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/25"
-                    style={{ color: selectedSkillCount ? theme.accent.primary : theme.node.muted, background: skillsOpen ? theme.node.fill : "transparent" }}
+                    className="agent-skills-trigger flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-2 text-[var(--fs-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/25"
+                    style={{ color: selectedSkillCount ? theme.node.text : theme.node.muted, background: skillsOpen ? theme.node.fill : "transparent" }}
                     aria-label={`打开 Skills 技能库${selectedSkillCount ? `，本对话已固定 ${selectedSkillCount} 个` : ""}`}
                     aria-expanded={skillsOpen}
                     aria-haspopup="dialog"
@@ -640,17 +686,27 @@ export function ComposerControls({
                     open={thinkingOpen}
                     onOpenChange={setThinkingOpen}
                     trigger="click"
-                    placement="top"
+                    placement="topLeft"
+                    autoAdjustOverflow
                     arrow={false}
+                    classNames={{ root: "agent-context-popover" }}
+                    getPopupContainer={() => document.body}
+                    styles={{ root: { "--agent-surface-base": theme.node.panel, "--agent-ink": theme.node.text, "--agent-accent": theme.accent.primary } as CSSProperties }}
                     content={
                         <div className="agent-thinking-popover">
-                            <ThinkingLevelSlider levels={levels} value={reasoningMode} resolvedLevel={resolveThinkingLevel(thinking, reasoningMode)} onChange={onReasoningModeChange} />
+                            <div className="agent-thinking-popover-head">
+                                <span className="agent-thinking-popover-title">推理强度</span>
+                                <span className="agent-thinking-popover-badge">{thinkingLabel}</span>
+                            </div>
+                            <ThinkingLevelSlider levels={levels} value={reasoningMode} resolvedLevel={resolvedThinking} onChange={onReasoningModeChange} />
+                            <p className="agent-thinking-popover-hint">{thinkingHint}</p>
                         </div>
                     }
                 >
                     <button type="button" className="agent-thinking-trigger" aria-label={`选择推理强度：${thinkingLabel}`} title={`推理强度：${thinkingLabel}`} aria-expanded={thinkingOpen} onPointerDown={(event) => event.stopPropagation()}>
-                        <Brain className="size-3.5" aria-hidden="true" />
-                        <span className="agent-thinking-label">{thinkingLabel}</span>
+                        <SlidersHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="agent-thinking-label">推理 · {thinkingLabel}</span>
+                        <ChevronDown className="agent-thinking-chevron size-3 shrink-0" aria-hidden="true" data-open={thinkingOpen || undefined} />
                     </button>
                 </Popover>
             ) : null}
@@ -660,6 +716,8 @@ export function ComposerControls({
 
 export function ApprovalCard({
     approval,
+    sharedCanvas,
+    targetScope,
     theme,
     submitting,
     blockedReason,
@@ -670,6 +728,8 @@ export function ApprovalCard({
     onReject,
 }: {
     approval: ApprovalState;
+    sharedCanvas?: boolean;
+    targetScope?: AgentRun["targetScope"];
     theme: CanvasTheme;
     /** 本机的审批请求正在提交。 */
     submitting: boolean;
@@ -713,7 +773,12 @@ export function ApprovalCard({
                   .map((item) => item.message)
                   .join("；")
             : "";
+    const { t, i18n } = useTranslation();
     const action = agentApprovalPresentation(approval.detail);
+    const removals = action.items.filter((item) => item.operation === "remove_node").length;
+    const disconnects = action.items.filter((item) => item.operation === "disconnect_nodes").length;
+    const destructive = removals + disconnects > 0;
+    const approveDisabled = submitting || Boolean(blockedReason || action.blockedReason || targetGenerating || settingsError);
     return (
         <section className="canvas-agent-approval-card" aria-label={action.title}>
             <div className="canvas-agent-approval-header">
@@ -721,12 +786,32 @@ export function ApprovalCard({
                     <ShieldCheck className="size-4" />
                 </span>
                 <h3>{action.title}</h3>
-                <span className="canvas-agent-approval-badge">{targetGenerating ? "已在节点中生成" : "等待你的确认"}</span>
+                {!action.rejectOnly && <span className="canvas-agent-approval-badge">{targetGenerating ? "已在节点中生成" : "等待你的确认"}</span>}
             </div>
             <p className="canvas-agent-approval-description" style={{ color: theme.node.muted }}>
                 {action.description}
             </p>
-            {action.items.length ? (
+            {sharedCanvas && (
+                <p data-agent-shared-canvas className="canvas-agent-approval-description">
+                    本分支与原会话共用画布。批准的画布修改也会在原会话中生效。
+                </p>
+            )}
+            {targetScope && (
+                <p className="canvas-agent-approval-description">
+                    限定{targetScope.kind === "region" ? "选区" : "指定节点"} · {targetScope.nodeIds.length} 个节点 · 画布版本 {targetScope.canvasRevision}
+                </p>
+            )}
+            {destructive && (
+                <p data-agent-destructive role="alert" className="canvas-agent-approval-description font-medium text-status-error">
+                    {[removals ? `删除 ${removals} 个画布节点` : "", disconnects ? `断开 ${disconnects} 条连接` : ""].filter(Boolean).join("，")}。请核对下方目标，原始素材会保留。
+                </p>
+            )}
+            {action.blockedReason && action.description !== action.blockedReason && (
+                <p role="alert" className="canvas-agent-approval-description">
+                    {action.blockedReason}
+                </p>
+            )}
+            {action.rejectOnly ? null : action.items.length ? (
                 <div className="canvas-agent-approval-items" aria-label="涉及节点">
                     {action.items.map((item, index) => (
                         <ApprovalPreviewItemView
@@ -782,19 +867,21 @@ export function ApprovalCard({
                     </p>
                 ) : null}
                 <button type="button" className="canvas-agent-approval-reject" disabled={submitting || Boolean(blockedReason)} onClick={onReject}>
-                    暂不执行
+                    {action.rejectOnly ? t("canvasC.skillScript.reject") : "暂不执行"}
                 </button>
-                <button
-                    type="button"
-                    className="canvas-agent-approval-approve"
-                    disabled={submitting || Boolean(blockedReason) || Boolean(targetGenerating) || Boolean(settingsError)}
-                    onClick={() => {
-                        if (!settingsError) onApprove(mediaSettings);
-                    }}
-                >
-                    {submitting ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
-                    {submitting ? "正在提交" : targetGenerating ? "已在节点中生成" : "同意执行"}
-                </button>
+                {!action.rejectOnly && (
+                    <button
+                        type="button"
+                        className="canvas-agent-approval-approve"
+                        disabled={approveDisabled}
+                        onClick={() => {
+                            if (!approveDisabled) onApprove(mediaSettings);
+                        }}
+                    >
+                        {submitting ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
+                        {submitting ? "正在提交" : targetGenerating ? "已在节点中生成" : "同意执行"}
+                    </button>
+                )}
             </div>
         </section>
     );
@@ -821,11 +908,11 @@ export function ApprovalPreviewItemView({ item, theme, onFocusNode }: { item: Re
         <article className={`canvas-agent-approval-item canvas-agent-approval-item-${item.operation}${item.fields?.length ? " canvas-agent-approval-item-has-fields" : ""}`}>
             <div className="canvas-agent-approval-item-main">
                 <span className={`canvas-agent-approval-operation canvas-agent-approval-operation-${item.operation}`}>{approvalOperationLabels[item.operation]}</span>
-                {item.operation === "connect_nodes" ? (
+                {item.operation === "connect_nodes" || item.operation === "disconnect_nodes" ? (
                     <div className="canvas-agent-approval-connection">
                         {renderNode(item.nodeTitle, item.nodeId, item.nodeTypeLabel, "source")}
                         <span className="canvas-agent-approval-arrow" aria-hidden="true">
-                            →
+                            {item.operation === "disconnect_nodes" ? "断开" : "→"}
                         </span>
                         {renderNode(item.targetNodeTitle, item.targetNodeId, undefined, "target")}
                     </div>
@@ -845,7 +932,7 @@ export function ApprovalPreviewItemView({ item, theme, onFocusNode }: { item: Re
             </div>
             {item.fields?.length ? (
                 <div className="canvas-agent-approval-field-list">
-                    {["add_node", "create_drama_project", "create_drama_episode"].includes(item.operation) ? "包含：" : "修改："}
+                    {["add_node", "create_drama_project", "create_drama_episode", "ecommerce_quality_check"].includes(item.operation) ? "包含" : "修改"}
                     {item.fields.map((field) => (
                         <span key={field}>{field}</span>
                     ))}
@@ -862,8 +949,8 @@ export function ApprovalPreviewItemView({ item, theme, onFocusNode }: { item: Re
                 </details>
             ) : item.details?.length ? (
                 <div className="canvas-agent-approval-detail-list">
-                    {item.details.map((detail) => (
-                        <span key={detail}>{detail}</span>
+                    {item.details.map((detail, index) => (
+                        <span key={`${index}-${detail}`}>{detail}</span>
                     ))}
                 </div>
             ) : null}

@@ -27,8 +27,9 @@
 }
 .ecs-video-script .ecs-video-warning {
     color: var(--user-ink);
-    border-radius: var(--r-md);
-    background: color-mix(in srgb, var(--status-warning) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--status-warning) 28%, var(--user-border));
+    border-radius: var(--r-lg, 10px);
+    background: color-mix(in srgb, var(--status-warning) 10%, var(--user-surface));
     padding: var(--space-2) var(--space-3);
 }
 .ecs-video-heading,
@@ -47,6 +48,8 @@
 }
 .ecs-video-script .ecs-video-title {
     justify-content: flex-start;
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid color-mix(in srgb, var(--user-border) 75%, transparent);
 }
 .ecs-video-title p {
     margin-inline-end: auto;
@@ -55,6 +58,7 @@
 .ecs-video-title .ant-btn,
 .ecs-shot-tools .ant-btn {
     min-height: 30px;
+    border-radius: var(--r-md, 8px);
 }
 .ecs-video-script .ecs-main > .ecs-video-heading:not(:first-child) {
     margin-top: var(--space-4);
@@ -70,17 +74,19 @@
 .ecs-video-frame {
     background: var(--ecs-frame);
     height: clamp(200px, calc(100dvh - 400px), 680px);
-    border-radius: var(--r-lg);
+    border: 1px solid color-mix(in srgb, var(--user-border) 72%, transparent);
+    border-radius: var(--r-xl, 14px);
     color: var(--user-ink-muted);
     text-align: center;
     overflow: hidden;
 }
 .ecs-video-frame[data-empty="true"] {
-    height: clamp(112px, 18dvh, 180px);
+    height: clamp(148px, 22dvh, 220px);
     border: 1px dashed var(--user-border-strong);
+    background: var(--user-surface);
 }
 .ecs-video-frame > span:has(svg) svg {
-    color: var(--user-studio-accent);
+    color: var(--user-ink-muted);
 }
 .ecs-video-frame > span {
     width: 100%;
@@ -211,21 +217,23 @@
 }
 .ecs-video-strip button[aria-pressed="true"],
 .ecs-video-choices button[aria-pressed="true"] {
-    border-color: var(--control-selected-border);
-    background: var(--control-selected-bg);
-    color: var(--control-selected-fg);
+    border-color: color-mix(in srgb, var(--user-ink) 56%, var(--user-border));
+    background: color-mix(in srgb, var(--user-ink) 6%, var(--user-surface));
+    color: var(--user-ink);
+    font-weight: 600;
 }
 .ecs-video-strip button[aria-pressed="true"] {
-    border-color: var(--user-studio-accent);
-    box-shadow: 0 0 0 1px var(--user-studio-accent);
+    border-color: var(--user-ink);
+    box-shadow: none;
 }
 .ecs-video-strip button:hover,
 .ecs-video-choices button:not(:disabled):hover {
-    border-color: var(--workspace-accent);
+    border-color: var(--user-border-strong);
+    background: var(--user-surface-hover);
 }
 .ecs-video-strip button:focus-visible,
 .ecs-video-choices button:focus-visible {
-    outline: 2px solid var(--workspace-accent);
+    outline: 2px solid var(--control-focus-ring);
     outline-offset: 2px;
 }
 .ecs-video-choices button:disabled {
@@ -250,11 +258,14 @@
 }
 .ecs-video-frame-field {
     margin-top: var(--space-3);
-    border-top: var(--ecs-divider);
-    padding-top: var(--space-3);
+    padding: 10px 12px;
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-lg, 10px);
+    background: var(--user-surface-muted);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    gap: var(--space-2);
 }
 .ecs-video-frame-field label {
     display: grid;
@@ -350,11 +361,25 @@
     gap: var(--space-2);
     padding: var(--space-3) var(--ecs-gutter);
     border-top: 1px solid var(--user-border);
-    background: var(--user-surface);
+    background: color-mix(in srgb, var(--user-surface-muted) 38%, var(--user-surface));
     flex: none;
     max-height: 44%;
     overflow-y: auto;
     scrollbar-width: thin;
+}
+.ecs-video-submit .ant-btn-primary:not(:disabled) {
+    min-height: 40px;
+    border-radius: var(--r-lg, 10px);
+    border-color: var(--button-primary-bg, #18181b);
+    background: var(--button-primary-bg, #18181b);
+    color: var(--button-primary-fg, #ffffff);
+    font-weight: 600;
+    box-shadow: 0 2px 6px rgba(24, 24, 27, 0.16);
+}
+.ecs-video-submit .ant-btn-primary:not(:disabled):hover {
+    border-color: var(--button-primary-hover-bg, #27272a);
+    background: var(--button-primary-hover-bg, #27272a);
+    color: var(--button-primary-fg, #ffffff);
 }
 .ecs-video-submit > .ant-btn-primary {
     min-height: 40px;

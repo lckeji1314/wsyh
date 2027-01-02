@@ -19,6 +19,7 @@ import { assertCommerceConsumerCopy, commerceTypographyInstruction } from "./con
 import { commercePlatformImageRule, commercePlatformListingMain } from "./platform-style";
 import { commerceRestrictedPhrase } from "./platform-knowledge";
 import { commerceImageGroup } from "./production-groups";
+import { preflightCommerceLayouts } from "./layout-preflight";
 
 export function manuallyEditedCommerceImage(original: EcommercePlan["images"][number], edited: EcommercePlan["images"][number]) {
     if (original.prompt === edited.prompt) return edited;
@@ -67,7 +68,7 @@ const commerceFixedRegenerationShifts = ["微调商品的摆放角度与朝向�
  */
 export function commerceRegenerationVariation(draft: EcommerceDraft, image: EcommercePlan["images"][number], random: () => number = Math.random) {
     const fixed = ["white", "sku", "size", "three-view", "package"].includes(image.imageType) || commercePlatformListingMain(draft.platform, image.imageType, draft.typeOptions?.purpose) || Boolean(draft.referenceMode && draft.referenceMode !== "product");
-    const hasCopy = commerceImageAllowsText(draft, image) && Boolean((image.copy || "").trim());
+    const hasCopy = image.layoutMode !== "precise" && commerceImageAllowsText(draft, image) && Boolean((image.copy || "").trim());
     const people = imagePeopleMode(draft, image);
     const pool = fixed ? commerceFixedRegenerationShifts : [...commerceRegenerationShifts, ...(hasCopy ? [commerceRegenerationLayoutShift] : []), ...(commerceImageUsesModel(draft, image) ? [commerceRegenerationPersonShift] : [])];
     const shift = pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
@@ -100,8 +101,27 @@ const commerceArtifactGuard = "避免 AI 痕迹：扭曲或乱码文字、变形
 /** Exactly the image parameters accepted by POST /workbench/tasks; any extra key is rejected by the backend. */
 export type CommerceImageParameters = { size: string; quality?: string; imageResolution?: string; count: 1 };
 
+// Some pixel channels publish ratios and exact dimensions together but
+// disable their tier picker. Never send a bare ratio to such a channel when
+// the catalogue provides an exact mapping. Use its default tier first, then
+// the smallest explicitly allowed pixel size for that same ratio.
+export function commercePixelPreset(profile: ImageCapabilityConfig, ratio: string) {
+    const field = profile.parameters?.find((p) => p.name === "size" && p.enabled !== false);
+    if (!/^\d+:\d+$/.test(ratio) || field?.encoding !== "pixels" || profile.resolution.supported) return ratio;
+    const matches = (profile.size.presets ?? []).filter((p) => p.ratio === ratio && /^[1-9]\d*x[1-9]\d*$/i.test(p.size) && profile.size.values.includes(p.size) && (!field.values?.length || field.values.includes(p.size)));
+    const tier = profile.size.defaultTier;
+    if (tier) return matches.find((p) => p.tier === tier)?.size ?? ratio;
+    const preferred = matches.find((p) => p.size === profile.size.default);
+    if (preferred) return preferred.size;
+    const area = (size: string) => {
+        const [w, h] = size.split(/x/i).map(Number);
+        return w * h;
+    };
+    return matches.sort((a, b) => area(a.size) - area(b.size))[0]?.size ?? ratio;
+}
+
 export function commerceImageParameters(profile: ImageCapabilityConfig, ratio: string, resolution: string): CommerceImageParameters {
-    const normalized = normalizeImageValue(profile, { size: ratio, imageResolution: resolution, quality: profile.quality.default, count: "1" });
+    const normalized = normalizeImageValue(profile, { size: commercePixelPreset(profile, ratio), imageResolution: resolution, quality: profile.quality.default, count: "1" });
     // Submit the selected ratio itself; never substitute a wider generation canvas.
     return { size: String(normalized.size || ratio), quality: normalized.quality, imageResolution: normalized.imageResolution, count: 1 };
 }
@@ -122,13 +142,31 @@ export function commerceImageAllowsText(draft: EcommerceDraft, image: PlanImage)
 export function commerceImagePrompt(draft: EcommerceDraft, image: EcommercePlan["images"][number], productSummary = "", visualStrategy = "", parameters?: Pick<CommerceImageParameters, "size">) {
     const allowsText = commerceImageAllowsText(draft, image);
     if (!image.manualPrompt && allowsText) assertCommerceConsumerCopy(image.copy || "");
-    const prompt = baseCommerceImagePrompt(draft, image, productSummary, visualStrategy);
-    const reference = commerceReferenceImageInstruction(draft, image);
+    const precise = image.layoutMode === "precise";
+    if (precise && !allowsText) throw new Error("当前图片不允许新增文字，请关闭精确排版");
+    const source = precise ? { ...draft, noText: true } : draft;
+    const shot = precise ? { ...image, copy: "", informationComponent: "" } : image;
+    const prompt = baseCommerceImagePrompt(source, shot, productSummary, visualStrategy);
+    const reference = commerceReferenceImageInstruction(source, shot);
     const extended = Boolean(parameters?.size && parameters.size !== image.ratio);
     const fullBleed = `【画幅】按 ${extended ? "本次生成尺寸" : image.ratio} 原生构图，full bleed edge-to-edge artwork，场景与背景连续延伸到四条边。禁止上下黑条、白条、letterbox、pillarbox、相框、胶片边框；不能把横向海报缩进竖向画幅。商品参考图即使是多视角拼贴说明板，也只提取商品身份，不复制原板的分格、边框、文字布局。`;
     const frame = extended ? commerceExtendedCanvasNote(image.ratio) : commerceTallCanvasSafeArea(image.ratio);
-    const typography = allowsText && !image.manualPrompt && (image.copy || "").trim() ? `\n\n${commerceTypographyInstruction}` : "";
-    return `${prompt}${reference ? `\n\n【参考执行】（优先于默认的构图变化建议，用户本张编辑及真实商品约束仍优先）${reference}` : ""}\n\n${fullBleed}${frame}${typography}`;
+    const typography = !precise && allowsText && !image.manualPrompt && (image.copy || "").trim() ? `\n\n${commerceTypographyInstruction}` : "";
+    const sku = image.skuId ? draft.skus.find((entry) => entry.id === image.skuId) : undefined;
+    const model = sku?.modelNumber || draft.modelNumber;
+    const quantity = sku?.expectedQuantity || draft.expectedQuantity;
+    const facts = [
+        draft.brandText && `实物品牌原文「${draft.brandText}」，保留实物标识，不另加品牌字样`,
+        model && `商品型号「${model}」`,
+        quantity && `画面商品数量为 ${quantity} 件`,
+        sku && `仅展示当前 SKU ${JSON.stringify({ name: sku.name, color: sku.color, spec: sku.spec, packaging: sku.packaging })}，其他款式不得混入`,
+        draft.forbiddenContent && `禁止出现「${draft.forbiddenContent}」`,
+    ].filter(Boolean);
+    const identity = facts.length ? `\n\n【商品硬约束】${facts.join("。")}。借鉴图、样稿均不得提供商品身份与参数。` : "";
+    const result = `${prompt}${reference ? `\n\n【参考执行】（优先于默认的构图变化建议，用户本张编辑及真实商品约束仍优先）${reference}` : ""}\n\n${fullBleed}${frame}${typography}${identity}`;
+    if (!precise) return result;
+    const rule = "【精确排版底图】只输出完整无新增文字的商品摄影底图。忽略分镜、参考和旧提示词中要求绘制标题、卖点、标注、图标、价格或文字框的内容。仅保留商品本身的真实 Logo、刻度及包装原文。主体完整，四周留白，排版由系统另行完成。";
+    return `${rule}\n\n${result}\n\n${rule}`;
 }
 
 function commerceExtendedCanvasNote(ratio: string) {
@@ -272,7 +310,7 @@ export async function prepareCommercePlanningPayload(draft: EcommerceDraft, maxI
 function commerceGenerationBaseReferences(draft: EcommerceDraft) {
     if (draft.referenceMode !== "detail" && !draft.cloneOptions) return activeCommerceReferences(draft);
     const useModels = commerceUsesModelReferences(draft);
-    return normalizeEcommerceReferenceGroups(draft).references.filter((ref) => (!draft.cloneOptions || ref.role !== "sku") && (ref.role !== "model" || useModels));
+    return normalizeEcommerceReferenceGroups(draft).references.filter((ref) => ref.role !== "sku" && (ref.role !== "model" || useModels));
 }
 
 function detailProductReferences(draft: EcommerceDraft, image: PlanImage) {
@@ -306,13 +344,30 @@ export function commerceImageReferences(draft: EcommerceDraft, image: EcommerceP
     });
 }
 
+/** 只在同一轮、同款、同语言下延续样稿。必须先确认来源，再判断图片容量和文字降级。 */
+export function commerceScopedSample(images: readonly EcommercePlanImage[], image: EcommercePlanImage, sample: EcommercePlan["sample"]) {
+    if (!sample?.imageId || !sample.taskId || !sample.resourceId || image.id === sample.imageId) return;
+    const source = images.find((entry) => entry.id === sample.imageId);
+    if (!source || source.roundId !== image.roundId || (source.skuId || "") !== (image.skuId || "") || !source.language || source.language !== image.language) return;
+    if (source.taskId !== sample.taskId && !source.versions?.some((version) => version.taskId === sample.taskId && version.id === sample.taskId)) return;
+    if (sample.groupId && (source.groupId !== sample.groupId || image.groupId !== sample.groupId)) return;
+    return sample;
+}
+
+/** 普通图位不得借用某款专图。跨语言仅可采用明确无新增文字的原始作品。 */
+export function allowCommerceReuseLanguage(draft: EcommerceDraft, image: EcommercePlanImage) {
+    if (image.skuId) return false;
+    if (!draft.language || draft.language === image.language) return true;
+    return Boolean(image.language && image.sourceDraft?.noText === true && !image.copy?.trim());
+}
+
 /** 询价、容量检查和提交使用同一份参考清单。样稿只提供视觉语言，不能代替实物或逐屏裁片。 */
 export function commerceSampleInput(draft: EcommerceDraft, image: PlanImage, index: number, sample: EcommercePlan["sample"], maxImages: number, quoting = false) {
     const pendingCrop = quoting && draft.referenceMode === "detail" && !image.referenceScreen?.resourceId;
     const refs = pendingCrop ? detailProductReferences(draft, image) : commerceImageReferences(draft, image, index, false);
     const count = refs.length + Number(pendingCrop);
     if (!sample || image.id === sample.imageId || (sample.groupId && sample.groupId !== commerceImageGroup(image, draft, index))) {
-        return { refs, count, prompt: "", textOnly: false, sampleTaskId: undefined };
+        return { refs, count, prompt: "", textOnly: false, sampleTaskId: undefined, sampleDescriptionTaskId: undefined };
     }
     const existing = refs.findIndex((ref) => ref.resourceId === sample.resourceId);
     const textOnly = existing < 0 && count >= Math.min(20, maxImages);
@@ -324,6 +379,7 @@ export function commerceSampleInput(draft: EcommerceDraft, image: PlanImage, ind
         count: count + Number(append),
         textOnly,
         sampleTaskId: textOnly ? undefined : sample.taskId,
+        sampleDescriptionTaskId: textOnly ? sample.taskId : undefined,
         prompt: `\n\n【视觉延续】${direction}。${description}。商品身份、结构和颜色只以真实商品素材为准。样稿不提供规格、文案、价格或人物依据。保持本张独立构图及文字、人物和平台限制。`,
     };
 }
@@ -379,17 +435,19 @@ export function assertCommerceImageReferenceCapacity(referenceCount: number, mod
  * uses the set's recommendation for every image. The plan itself keeps "auto".
  */
 export function commerceGenerationRatio(config: Config, draft: Pick<EcommerceDraft, "platform" | "imageType"> & Partial<Pick<EcommerceDraft, "typeOptions">>, image: { imageModel: string; ratio: string; imageType?: string; groupId?: string }) {
-    const sizes = modelCapabilityConfigFor(config, image.imageModel).image?.size.values || [];
-    return resolveAutoImageSize(image.ratio, sizes, draft.platform, image.groupId || (draft.imageType === "set" ? "set" : image.imageType || draft.imageType), draft.typeOptions?.purpose);
+    const profile = modelCapabilityConfigFor(config, image.imageModel).image;
+    const ratio = resolveAutoImageSize(image.ratio, profile?.size.values || [], draft.platform, image.groupId || (draft.imageType === "set" ? "set" : image.imageType || draft.imageType), draft.typeOptions?.purpose);
+    return profile ? commercePixelPreset(profile, ratio) : ratio;
 }
 
-// 资产 ID 用于交付授权。原图资源取当前任务的首张产出，旧作品保留原资源和 Blob 下载路径。
+// 资产 ID 用于交付授权。原图资源跟随实际资产的输出序号，旧作品保留原资源和 Blob 下载路径。
 export function commerceImageResult(image: EcommercePlanImage, task?: GenerationTask, variant?: "thumbnail" | "original") {
     const assetId = task?.status === "succeeded" ? imageResultAsset(task) : undefined;
-    let resourceId = image.resourceId;
-    let src = task?.previewUrl;
+    const outputIndex = assetId ? task?.outputs?.find((output) => output.materializedAssetId === assetId)?.outputIndex : undefined;
+    let resourceId = outputIndex ? undefined : image.resourceId;
+    let src = outputIndex ? undefined : task?.previewUrl;
     try {
-        const output = task?.status === "succeeded" ? parseBackendGenerationResult(task).images?.[0] : undefined;
+        const output = task?.status === "succeeded" ? parseBackendGenerationResult(task).images?.[outputIndex ?? 0] : undefined;
         const key = typeof output?.storageKey === "string" ? output.storageKey : undefined;
         resourceId = resourceIdFromStorageKey(key) || resourceId;
         if (variant) {
@@ -399,12 +457,12 @@ export function commerceImageResult(image: EcommercePlanImage, task?: Generation
     } catch {
         // 旧任务可能只保留了资产和预览。
     }
-    return { assetId, resourceId, src };
+    return { assetId, resourceId, src, outputIndex };
 }
 
 export function commerceDeliveryItem(image: EcommercePlanImage, index: number, task?: GenerationTask): EcommerceExportItem | undefined {
-    const { assetId, resourceId } = commerceImageResult(image, task);
-    return assetId ? { image, index, assetId, resourceId } : undefined;
+    const { assetId, resourceId, outputIndex } = commerceImageResult(image, task);
+    return assetId ? { image, index, assetId, resourceId, ...(outputIndex ? { outputIndex } : {}) } : undefined;
 }
 
 // Keep a small client-side pool: the provider queue gets all pages promptly,
@@ -413,6 +471,7 @@ export const commerceImageSubmissionConcurrency = 3;
 
 export async function submitCommerceImages(config: Config, draft: EcommerceDraft, plan: EcommercePlan, project: EcommerceProject, onSaved: (project: EcommerceProject, plan: EcommercePlan) => void, clone = false) {
     assertCommercePlanCurrent(plan, draft);
+    await preflightCommerceLayouts(draft, plan.images);
     for (const [index, image] of plan.images.entries()) {
         if (image.taskId || !commerceAllowsText(draft, image.imageType)) continue;
         const phrase = commerceRestrictedPhrase(image.copy || "");

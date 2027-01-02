@@ -133,7 +133,7 @@ export function BannerAnnouncementsSlider() {
                     } catch (error) {
                         window.dispatchEvent(new CustomEvent("wallet:updated"));
                         if (error instanceof ApiError && error.status === 409) {
-                            message.info("今天已经签到过了，已为你打开积分明细");
+                            message.info(t("create.shell.alreadyCheckedIn"));
                             openWorkspaceWallet({ tab: "income" });
                             return;
                         }

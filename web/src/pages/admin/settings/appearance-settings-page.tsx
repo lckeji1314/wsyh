@@ -1,27 +1,25 @@
-import { brandStudioLabel, commitPublicAppearance, DEFAULT_PUBLIC_APPEARANCE } from "@/stores/use-appearance-store";
+import { commitPublicAppearance, DEFAULT_PUBLIC_APPEARANCE } from "@/stores/use-appearance-store";
 import { deleteAdminResources } from "@/services/api/admin-storage";
 import { AdminStatusBadge, SettingsSectionCard } from "@/pages/admin/components/admin-ui";
 import { AdminPageFrame } from "@/pages/admin/components/admin-shell";
-import { Palette, RefreshCw, Undo2, RotateCcw, Save, Sun, Moon, MonitorPlay, Globe2, Search, Copyright, Type } from "lucide-react";
+import { Palette, RefreshCw, Undo2, RotateCcw, Save, Sun, Moon, Globe2, Search, Copyright } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Switch } from "@/pages/admin/ui/controls";
-import { SkinThemeEditor } from "@/pages/admin/settings/components/skin-theme-editor";
 import { CanvasAppearanceEditor } from "./components/canvas-appearance-editor";
 import { UpdateAnnouncementEditor } from "./components/update-announcement-editor";
 import { DEFAULT_UPDATE_ANNOUNCEMENT, normalizeUpdateAnnouncement, validateUpdateAnnouncement, type UpdateAnnouncement } from "@/lib/update-announcement";
 import { App, Button, Tabs, Form, Input } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBlocker } from "react-router";
-import { cloneSkinDefinition, DEFAULT_CLASSIC_SKIN, normalizeSkinDefinition, type SkinDefinition, duplicateSkinDefinition } from "@/lib/skin-themes";
-import { DEFAULT_CANVAS_APPEARANCE, type CanvasAppearance } from "@/lib/canvas/agent-appearance";
-import { getAdminAppearance, type AdminAppearance, type AppearanceAssetSlot, resetAdminAppearance, uploadAppearanceAsset, updateAdminAppearance } from "@/services/api/appearance";
-import { normalizeDraftCopy, normalizeSingleLine, hasUnsupportedControlCharacter, validateSkinDrafts, useAppearancePreviews, AppearanceSkeleton, AssetPicker, LogoThemePreview } from "./appearance-settings-parts";
-import { type DraftFiles, FILE_RULES, type ResetState } from "./appearance-settings-parts";
+import { DEFAULT_CANVAS_APPEARANCE, normalizeCanvasAppearance, type CanvasAppearance } from "@/lib/canvas/agent-appearance";
+import { getAdminAppearance, type AdminAppearance, resetAdminAppearance, uploadAppearanceAsset, updateAdminAppearance } from "@/services/api/appearance";
+import { normalizeDraftCopy, normalizeSingleLine, hasUnsupportedControlCharacter, useAppearancePreviews, AppearanceSkeleton, AssetPicker, LogoThemePreview } from "./appearance-settings-parts";
+import { type DraftFiles, FILE_RULES, type LogoSlot, type ResetState } from "./appearance-settings-parts";
 
 export { type DraftFiles, FILE_RULES, type ResetState } from "./appearance-settings-parts";
 
-const EMPTY_FILES: DraftFiles = { logo: null, "logo-dark": null, video: null, poster: null };
-const EMPTY_RESETS: ResetState = { logo: false, "logo-dark": false, video: false, poster: false };
+const EMPTY_FILES: DraftFiles = { logo: null, "logo-dark": null };
+const EMPTY_RESETS: ResetState = { logo: false, "logo-dark": false };
 
 export default function AppearanceSettingsPage() {
     const { message, modal } = App.useApp();
@@ -32,12 +30,7 @@ export default function AppearanceSettingsPage() {
     const [updates, setUpdates] = useState<UpdateAnnouncement>(DEFAULT_UPDATE_ANNOUNCEMENT);
     const [canvasUploading, setCanvasUploading] = useState(false);
     const [brandSlug, setBrandSlug] = useState("");
-    const [authHeroTitle, setAuthHeroTitle] = useState("");
-    const [authHeroDescription, setAuthHeroDescription] = useState("");
-    const [authVideoAutoplay, setAuthVideoAutoplay] = useState(true);
     const [logoFrameEnabled, setLogoFrameEnabled] = useState(true);
-    const [skinId, setSkinId] = useState("classic");
-    const [skinThemes, setSkinThemes] = useState<SkinDefinition[]>([DEFAULT_CLASSIC_SKIN]);
     const [seoTitle, setSeoTitle] = useState("");
     const [seoDescription, setSeoDescription] = useState("");
     const [seoKeywords, setSeoKeywords] = useState("");
@@ -56,23 +49,16 @@ export default function AppearanceSettingsPage() {
     const inputRefs = {
         logo: useRef<HTMLInputElement>(null),
         "logo-dark": useRef<HTMLInputElement>(null),
-        video: useRef<HTMLInputElement>(null),
-        poster: useRef<HTMLInputElement>(null),
     };
 
     const dirty =
         Boolean(setting) &&
         (JSON.stringify(updates) !== JSON.stringify(normalizeUpdateAnnouncement(setting?.updates)) ||
-            JSON.stringify(canvas) !== JSON.stringify(setting?.canvas || DEFAULT_CANVAS_APPEARANCE) ||
+            JSON.stringify(canvas) !== JSON.stringify(normalizeCanvasAppearance(setting?.canvas)) ||
             canvasUploading ||
             brandName.trim() !== setting?.brandName ||
             brandSlug.trim().toLocaleLowerCase() !== setting?.brandSlug ||
-            normalizeDraftCopy(authHeroTitle) !== setting?.authHeroTitle ||
-            normalizeDraftCopy(authHeroDescription) !== setting?.authHeroDescription ||
-            authVideoAutoplay !== setting?.authVideoAutoplay ||
             logoFrameEnabled !== setting?.logoFrameEnabled ||
-            skinId !== setting?.skinId ||
-            JSON.stringify(skinThemes) !== JSON.stringify(setting?.skinThemes) ||
             normalizeSingleLine(seoTitle) !== setting?.seoTitle ||
             normalizeDraftCopy(seoDescription) !== setting?.seoDescription ||
             normalizeSingleLine(seoKeywords) !== setting?.seoKeywords ||
@@ -85,19 +71,12 @@ export default function AppearanceSettingsPage() {
     const blocker = useBlocker(dirty && !saving && !restoring);
 
     const applySetting = useCallback((value: AdminAppearance) => {
-        const themes = value.skinThemes.length ? value.skinThemes.map((theme) => normalizeSkinDefinition(theme)) : [cloneSkinDefinition(DEFAULT_CLASSIC_SKIN)];
-        const selectedID = themes.some((theme) => theme.id === value.skinId) ? value.skinId : "classic";
-        setSetting({ ...value, skinThemes: themes, skinId: selectedID });
+        setSetting(value);
         setBrandName(value.brandName);
-        setCanvas(value.canvas || DEFAULT_CANVAS_APPEARANCE);
+        setCanvas(normalizeCanvasAppearance(value.canvas));
         setUpdates(normalizeUpdateAnnouncement(value.updates));
         setBrandSlug(value.brandSlug);
-        setAuthHeroTitle(value.authHeroTitle);
-        setAuthHeroDescription(value.authHeroDescription);
-        setAuthVideoAutoplay(value.authVideoAutoplay);
         setLogoFrameEnabled(value.logoFrameEnabled);
-        setSkinThemes(themes);
-        setSkinId(selectedID);
         setSeoTitle(value.seoTitle);
         setSeoDescription(value.seoDescription);
         setSeoKeywords(value.seoKeywords);
@@ -144,7 +123,7 @@ export default function AppearanceSettingsPage() {
         if (blocker.state !== "blocked") return;
         modal.confirm({
             title: "放弃站点及外观调整？",
-            content: "当前品牌、画布 Agent、更新公告、SEO、备案、皮肤或媒体配置尚未保存，离开后草稿会丢失。线上站点不会改变。",
+            content: "当前品牌、画布 Agent、更新公告、SEO、备案或媒体配置尚未保存，离开后草稿会丢失。线上站点不会改变。",
             okText: "放弃并离开",
             cancelText: "继续编辑",
             okButtonProps: { danger: true },
@@ -162,7 +141,7 @@ export default function AppearanceSettingsPage() {
         return () => window.removeEventListener("beforeunload", beforeUnload);
     }, [dirty, restoring, saving]);
 
-    const selectFile = (slot: AppearanceAssetSlot, file?: File) => {
+    const selectFile = (slot: LogoSlot, file?: File) => {
         if (!file) return;
         const rule = FILE_RULES[slot];
         if (!rule.accept.split(",").includes(file.type) || file.size <= 0 || file.size > rule.maxBytes) {
@@ -170,32 +149,14 @@ export default function AppearanceSettingsPage() {
             if (inputRefs[slot].current) inputRefs[slot].current.value = "";
             return;
         }
-        setFiles((current) => ({
-            ...current,
-            [slot]: file,
-            ...(slot === "video" ? { poster: null } : {}),
-        }));
-        setResets((current) => ({
-            ...current,
-            [slot]: false,
-            ...(slot === "video" ? { poster: true } : {}),
-        }));
-        if (slot === "video" && inputRefs.poster.current) inputRefs.poster.current.value = "";
+        setFiles((current) => ({ ...current, [slot]: file }));
+        setResets((current) => ({ ...current, [slot]: false }));
     };
 
-    const resetAsset = (slot: AppearanceAssetSlot) => {
-        setFiles((current) => ({
-            ...current,
-            [slot]: null,
-            ...(slot === "video" ? { poster: null } : {}),
-        }));
-        setResets((current) => ({
-            ...current,
-            [slot]: true,
-            ...(slot === "video" ? { poster: true } : {}),
-        }));
+    const resetAsset = (slot: LogoSlot) => {
+        setFiles((current) => ({ ...current, [slot]: null }));
+        setResets((current) => ({ ...current, [slot]: true }));
         if (inputRefs[slot].current) inputRefs[slot].current.value = "";
-        if (slot === "video" && inputRefs.poster.current) inputRefs.poster.current.value = "";
     };
 
     const discardDraft = () => {
@@ -204,12 +165,7 @@ export default function AppearanceSettingsPage() {
         setUpdates(normalizeUpdateAnnouncement(setting.updates));
         setBrandName(setting.brandName);
         setBrandSlug(setting.brandSlug);
-        setAuthHeroTitle(setting.authHeroTitle);
-        setAuthHeroDescription(setting.authHeroDescription);
-        setAuthVideoAutoplay(setting.authVideoAutoplay);
         setLogoFrameEnabled(setting.logoFrameEnabled);
-        setSkinId(setting.skinId);
-        setSkinThemes(setting.skinThemes.map((theme) => cloneSkinDefinition(theme)));
         setSeoTitle(setting.seoTitle);
         setSeoDescription(setting.seoDescription);
         setSeoKeywords(setting.seoKeywords);
@@ -233,7 +189,7 @@ export default function AppearanceSettingsPage() {
         }
         modal.confirm({
             title: "放弃调整并重新读取？",
-            content: "重新读取会丢弃当前品牌、画布 Agent、更新公告、SEO、备案、皮肤和待上传文件。",
+            content: "重新读取会丢弃当前品牌、画布 Agent、更新公告、SEO、备案和待上传文件。",
             okText: "放弃并刷新",
             cancelText: "继续编辑",
             okButtonProps: { danger: true },
@@ -245,7 +201,7 @@ export default function AppearanceSettingsPage() {
         if (!setting?.configured || saving || refreshing || restoring || canvasUploading) return;
         modal.confirm({
             title: `恢复“${DEFAULT_PUBLIC_APPEARANCE.brandName}”默认外观？`,
-            content: "品牌名称、英文标识、Logo、画布 Agent 名称/文案/形象、更新公告、登录页文案、视频、封面、SEO、备案和皮肤主题会立即恢复为项目内置值；自定义公告会清空并关闭，展示原有更新日志。已上传文件仍保留在存储资源中，不会被删除。",
+            content: "站点品牌、Logo、画布助手、更新公告、SEO 和备案等全部外观配置会恢复为项目默认值。自定义公告会清空并关闭，重新展示原有更新日志。已上传文件仍保留在存储资源中，不会被删除。",
             okText: "恢复默认",
             cancelText: "取消",
             okButtonProps: { danger: true },
@@ -285,8 +241,6 @@ export default function AppearanceSettingsPage() {
         }
         const nextBrandName = brandName.trim();
         const nextBrandSlug = brandSlug.trim().toLocaleLowerCase();
-        const nextAuthHeroTitle = normalizeDraftCopy(authHeroTitle);
-        const nextAuthHeroDescription = normalizeDraftCopy(authHeroDescription);
         const nextSeoTitle = normalizeSingleLine(seoTitle);
         const nextSeoDescription = normalizeDraftCopy(seoDescription);
         const nextSeoKeywords = normalizeSingleLine(seoKeywords);
@@ -301,16 +255,6 @@ export default function AppearanceSettingsPage() {
         if (!/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(nextBrandSlug)) {
             setActiveTab("brand");
             message.error("英文品牌标识须为 1 到 48 位小写字母、数字或连字符");
-            return;
-        }
-        if (!nextAuthHeroTitle || Array.from(nextAuthHeroTitle).length > 80 || hasUnsupportedControlCharacter(nextAuthHeroTitle)) {
-            setActiveTab("auth");
-            message.error("登录页主标题必须为 1 到 80 个字符，可使用换行");
-            return;
-        }
-        if (Array.from(nextAuthHeroDescription).length > 160 || hasUnsupportedControlCharacter(nextAuthHeroDescription)) {
-            setActiveTab("auth");
-            message.error("登录页说明文案不能超过 160 个字符，可使用换行");
             return;
         }
         for (const [value, label, max, tab] of [
@@ -341,22 +285,14 @@ export default function AppearanceSettingsPage() {
                 return;
             }
         }
-        const skinError = validateSkinDrafts(skinThemes, skinId);
-        if (skinError) {
-            setActiveTab("skins");
-            message.error(skinError);
-            return;
-        }
         setSaving(true);
         const uploadedIDs: string[] = [];
         try {
-            const ids: Record<AppearanceAssetSlot, string> = {
+            const ids: Record<LogoSlot, string> = {
                 logo: resets.logo ? "" : setting.logoResourceId,
                 "logo-dark": resets["logo-dark"] ? "" : setting.darkLogoResourceId,
-                video: resets.video ? "" : setting.authVideoResourceId,
-                poster: resets.poster ? "" : setting.authVideoPosterResourceId,
             };
-            for (const slot of ["logo", "logo-dark", "video", "poster"] as AppearanceAssetSlot[]) {
+            for (const slot of ["logo", "logo-dark"] as const) {
                 const file = files[slot];
                 if (!file) continue;
                 const resource = await uploadAppearanceAsset(slot, file);
@@ -368,16 +304,15 @@ export default function AppearanceSettingsPage() {
                 updates,
                 brandName: nextBrandName,
                 brandSlug: nextBrandSlug,
-                authHeroTitle: nextAuthHeroTitle,
-                authHeroDescription: nextAuthHeroDescription,
                 logoResourceId: ids.logo,
                 darkLogoResourceId: ids["logo-dark"],
                 logoFrameEnabled,
-                authVideoResourceId: ids.video,
-                authVideoPosterResourceId: ids.poster,
-                authVideoAutoplay,
-                skinId,
-                skinThemes,
+                // 外观接口整组保存，沿用已存的文案和媒体引用，避免编辑其他设置时清空旧素材。
+                authHeroTitle: setting.authHeroTitle,
+                authHeroDescription: setting.authHeroDescription,
+                authVideoResourceId: setting.authVideoResourceId,
+                authVideoPosterResourceId: setting.authVideoPosterResourceId,
+                authVideoAutoplay: setting.authVideoAutoplay,
                 seoTitle: nextSeoTitle,
                 seoDescription: nextSeoDescription,
                 seoKeywords: nextSeoKeywords,
@@ -411,44 +346,10 @@ export default function AppearanceSettingsPage() {
     const lightLogoSelected = Boolean(files.logo || (!resets.logo && setting?.logoResourceId));
     const darkLogoSelected = Boolean(files["logo-dark"] || (!resets["logo-dark"] && setting?.darkLogoResourceId));
     const status = setting?.configured ? <AdminStatusBadge label="已自定义" tone="success" /> : <AdminStatusBadge label="使用原始外观" tone="neutral" />;
-    const copyCustomized = normalizeDraftCopy(authHeroTitle) !== DEFAULT_PUBLIC_APPEARANCE.authHeroTitle || normalizeDraftCopy(authHeroDescription) !== DEFAULT_PUBLIC_APPEARANCE.authHeroDescription;
     const draftBrandName = brandName.trim() || "站点名称";
-    const selectedSkin = skinThemes.find((skin) => skin.id === skinId) || skinThemes[0] || DEFAULT_CLASSIC_SKIN;
-
-    const changeSkin = (next: SkinDefinition) => {
-        if (next.locked) return;
-        setSkinThemes((current) => current.map((theme) => (theme.id === next.id ? next : theme)));
-    };
-
-    const duplicateSkin = (sourceID: string) => {
-        if (skinThemes.length >= 16) return;
-        const source = skinThemes.find((theme) => theme.id === sourceID) || DEFAULT_CLASSIC_SKIN;
-        const copy = duplicateSkinDefinition(
-            source,
-            skinThemes.map((theme) => theme.id),
-        );
-        setSkinThemes((current) => [...current, copy]);
-        setSkinId(copy.id);
-    };
-
-    const deleteSkin = (targetID: string) => {
-        const target = skinThemes.find((theme) => theme.id === targetID);
-        if (!target || target.locked) return;
-        modal.confirm({
-            title: `删除主题“${target.name}”？`,
-            content: "删除会随本页其他调整一起保存；保存前仍可点击“撤销调整”恢复。若它当前启用，将自动切回经典黑白。",
-            okText: "删除主题",
-            cancelText: "取消",
-            okButtonProps: { danger: true },
-            onOk: () => {
-                setSkinThemes((current) => current.filter((theme) => theme.id !== targetID));
-                if (skinId === targetID) setSkinId("classic");
-            },
-        });
-    };
 
     return (
-        <AdminPageFrame title="站点及外观" description="统一管理品牌身份、登录页、搜索信息、备案展示与全站皮肤主题" scroll>
+        <AdminPageFrame title="站点及外观" description="统一管理品牌身份、搜索信息、备案展示、画布配置和更新公告" scroll>
             {loading ? (
                 <AppearanceSkeleton />
             ) : loadError || !setting ? (
@@ -475,7 +376,7 @@ export default function AppearanceSettingsPage() {
                                     <strong>{dirty ? "站点配置有调整待保存" : "站点及外观已与服务端同步"}</strong>
                                     <AdminStatusBadge label={dirty ? "尚未生效" : "服务端当前值"} tone={dirty ? "warning" : "neutral"} />
                                 </div>
-                                <p>{dirty ? "切换分类保留草稿；保存修改会一次应用品牌、登录页、更新公告、SEO、备案和皮肤调整。" : "按分类管理站点配置，修改后统一保存。"}</p>
+                                <p>{dirty ? "切换分类会保留草稿，保存时统一应用各项修改。" : "按分类管理站点配置，修改后统一保存。"}</p>
                             </div>
                         </div>
                         <div className="admin-appearance-command-actions">
@@ -514,7 +415,7 @@ export default function AppearanceSettingsPage() {
                                     >
                                         <div className="admin-appearance-brand-layout">
                                             <Form className="admin-appearance-form" layout="vertical" requiredMark={false} disabled={saving || refreshing || restoring}>
-                                                <Form.Item label="品牌名称" extra="1–40 个字符。保存后同步到登录页、工作台、管理后台与浏览器标题。">
+                                                <Form.Item label="品牌名称" extra="1–40 个字符。保存后同步到登录弹窗、工作台、管理后台与浏览器标题。">
                                                     <Input value={brandName} maxLength={40} showCount placeholder="输入品牌名称" onChange={(event) => setBrandName(event.target.value)} />
                                                 </Form.Item>
                                                 <Form.Item label="英文品牌标识" extra="1–48 位小写字母、数字或连字符，例如 hima-studio。对象存储可一键采用该值作为路径前缀。">
@@ -561,7 +462,7 @@ export default function AppearanceSettingsPage() {
                                                 <div className="admin-appearance-logo-frame-option">
                                                     <div className="admin-appearance-logo-frame-copy">
                                                         <strong>禁用 Logo 后面的圆角矩形外框</strong>
-                                                        <p id="appearance-logo-frame-help">开启后，工作台和管理后台导航只显示 Logo 本身；Logo 会等比放大到原外框的可用区域，导航占位保持不变。</p>
+                                                        <p id="appearance-logo-frame-help">开启后，登录弹窗、工作台和管理后台导航只显示 Logo 本身，导航占位保持不变。</p>
                                                     </div>
                                                     <div className="admin-appearance-logo-frame-control">
                                                         <span>{logoFrameEnabled ? "保留外框" : "已禁用外框"}</span>
@@ -578,102 +479,6 @@ export default function AppearanceSettingsPage() {
                                                     <LogoThemePreview label="浅色界面" icon={<Sun />} src={previews.logoLight} dark={false} frameEnabled={logoFrameEnabled} />
                                                     <LogoThemePreview label="深色界面" icon={<Moon />} src={previews.logoDark} dark frameEnabled={logoFrameEnabled} />
                                                 </div>
-                                            </div>
-                                        </div>
-                                    </SettingsSectionCard>
-                                ),
-                            },
-                            {
-                                key: "auth",
-                                label: "登录页",
-                                destroyOnHidden: true,
-                                children: (
-                                    <SettingsSectionCard
-                                        className="admin-appearance-section admin-appearance-auth-section"
-                                        icon={<MonitorPlay className="size-4" aria-hidden="true" />}
-                                        title="登录页内容与媒体"
-                                        description="登录、注册与找回密码共享左侧品牌文案和影片；更换视频会同时取消旧封面，避免品牌串帧。"
-                                        status={
-                                            <AdminStatusBadge
-                                                label={copyCustomized || setting.authVideoResourceId || setting.authVideoPosterResourceId ? "已配置" : "使用原始内容"}
-                                                tone={copyCustomized || setting.authVideoResourceId || setting.authVideoPosterResourceId ? "success" : "neutral"}
-                                            />
-                                        }
-                                    >
-                                        <div className="admin-appearance-auth-layout">
-                                            <div className="admin-appearance-auth-controls">
-                                                <Form className="admin-appearance-form" layout="vertical" requiredMark={false} disabled={saving || refreshing || restoring}>
-                                                    <Form.Item label="登录页主标题" extra="1–80 个字符，可换行；登录、注册和找回密码页面共用。">
-                                                        <Input.TextArea value={authHeroTitle} maxLength={80} showCount autoSize={{ minRows: 2, maxRows: 4 }} placeholder="输入登录页主标题" onChange={(event) => setAuthHeroTitle(event.target.value)} />
-                                                    </Form.Item>
-                                                    <Form.Item label="登录页说明文案（可选）" extra="最多 160 个字符，可换行；留空时不显示说明。">
-                                                        <Input.TextArea
-                                                            value={authHeroDescription}
-                                                            maxLength={160}
-                                                            showCount
-                                                            autoSize={{ minRows: 2, maxRows: 5 }}
-                                                            placeholder="补充一句品牌介绍或产品定位"
-                                                            onChange={(event) => setAuthHeroDescription(event.target.value)}
-                                                        />
-                                                    </Form.Item>
-                                                </Form>
-                                                <div className="admin-appearance-media-list">
-                                                    <div className="admin-appearance-video-autoplay-option">
-                                                        <span className="admin-appearance-video-autoplay-copy">
-                                                            <strong>登录页视频自动播放</strong>
-                                                            <small>默认开启并静音循环播放；访客启用“减少动态效果”时仍尊重其系统偏好。</small>
-                                                        </span>
-                                                        <span className="admin-appearance-video-autoplay-control">
-                                                            <span>{authVideoAutoplay ? "已开启" : "已关闭"}</span>
-                                                            <Switch checked={authVideoAutoplay} disabled={saving || refreshing || restoring} aria-label="登录页视频自动播放" onChange={setAuthVideoAutoplay} />
-                                                        </span>
-                                                    </div>
-                                                    <AssetPicker
-                                                        slot="video"
-                                                        title="品牌视频"
-                                                        description="支持 MP4 或 WebM，最多 256MB；服务器运行时上传配额仍会同时生效。"
-                                                        configured={Boolean(setting.authVideoResourceId) && !resets.video}
-                                                        file={files.video}
-                                                        inputRef={inputRefs.video}
-                                                        onSelect={selectFile}
-                                                        onReset={resetAsset}
-                                                        disabled={saving || refreshing || restoring}
-                                                    />
-                                                    <AssetPicker
-                                                        slot="poster"
-                                                        title="视频封面（可选）"
-                                                        description="自定义视频未设置封面时保持中性背景，不显示原品牌封面。"
-                                                        configured={Boolean(setting.authVideoPosterResourceId) && !resets.poster}
-                                                        file={files.poster}
-                                                        inputRef={inputRefs.poster}
-                                                        onSelect={selectFile}
-                                                        onReset={resetAsset}
-                                                        disabled={saving || refreshing || restoring}
-                                                    />
-                                                </div>
-                                            </div>
-                                            <div className="admin-appearance-preview" aria-label="登录页实时预览">
-                                                <div className="admin-appearance-preview-heading">
-                                                    <div>
-                                                        <span>登录页实时预览</span>
-                                                        <strong>{brandName.trim() || "未命名品牌"}</strong>
-                                                    </div>
-                                                    <AdminStatusBadge label={dirty ? "未保存" : "线上版本"} tone={dirty ? "warning" : "success"} />
-                                                </div>
-                                                <div className="admin-appearance-preview-stage">
-                                                    <video key={`${previews.video}-${authVideoAutoplay}`} src={previews.video} poster={previews.poster || undefined} muted loop playsInline autoPlay={authVideoAutoplay} preload="metadata" />
-                                                    <span className="admin-appearance-preview-shade" />
-                                                    <span className="admin-appearance-preview-brand">
-                                                        <img src={previews.logoDark} alt="" />
-                                                        <strong>{brandName.trim() || "未命名品牌"}</strong>
-                                                    </span>
-                                                    <span className="admin-appearance-preview-copy">
-                                                        <small>{brandStudioLabel({ brandName: brandName.trim(), brandSlug: brandSlug.trim() || "brand-studio" })}</small>
-                                                        <strong>{normalizeDraftCopy(authHeroTitle) || "请输入登录页主标题"}</strong>
-                                                        {normalizeDraftCopy(authHeroDescription) ? <span>{normalizeDraftCopy(authHeroDescription)}</span> : null}
-                                                    </span>
-                                                </div>
-                                                <p>预览与正式登录页使用同一文案和媒体。正式页面会先解析公开配置，再渲染品牌内容。</p>
                                             </div>
                                         </div>
                                     </SettingsSectionCard>
@@ -720,8 +525,8 @@ export default function AppearanceSettingsPage() {
                                     <SettingsSectionCard
                                         className="admin-appearance-section"
                                         icon={<Globe2 className="size-4" aria-hidden="true" />}
-                                        title="首页页尾与备案"
-                                        description="配置公开登录首页底部的版权和备案信息；备案号启用后固定链接工信部备案管理系统。"
+                                        title="登录弹窗页尾与备案"
+                                        description="配置登录弹窗底部的版权和备案信息。启用后，备案号链接至工信部备案管理系统。"
                                         status={<AdminStatusBadge label={icpFilingEnabled ? "展示备案号" : "未展示备案号"} tone={icpFilingEnabled ? "success" : "neutral"} />}
                                     >
                                         <div className="admin-appearance-section-form admin-appearance-footer-settings">
@@ -742,39 +547,15 @@ export default function AppearanceSettingsPage() {
                                             </Form>
                                             <div className="admin-appearance-logo-frame-option">
                                                 <div className="admin-appearance-logo-frame-copy">
-                                                    <strong>在首页底部显示备案号</strong>
-                                                    <p id="appearance-icp-help">启用后，备案号会显示在登录、注册和找回密码页底部，并链接至 https://beian.miit.gov.cn/ 供公众查询。</p>
+                                                    <strong>在登录弹窗底部显示备案号</strong>
+                                                    <p id="appearance-icp-help">登录、注册和找回密码共用同一条备案信息，点击可前往 https://beian.miit.gov.cn/ 查询。</p>
                                                 </div>
                                                 <div className="admin-appearance-logo-frame-control">
                                                     <span>{icpFilingEnabled ? "已显示" : "未显示"}</span>
-                                                    <Switch checked={icpFilingEnabled} disabled={saving || refreshing || restoring} aria-label="在首页底部显示备案号" aria-describedby="appearance-icp-help" onChange={setIcpFilingEnabled} />
+                                                    <Switch checked={icpFilingEnabled} disabled={saving || refreshing || restoring} aria-label="在登录弹窗底部显示备案号" aria-describedby="appearance-icp-help" onChange={setIcpFilingEnabled} />
                                                 </div>
                                             </div>
                                         </div>
-                                    </SettingsSectionCard>
-                                ),
-                            },
-                            {
-                                key: "skins",
-                                label: "皮肤主题",
-                                children: (
-                                    <SettingsSectionCard
-                                        className="admin-appearance-section"
-                                        icon={<Type className="size-4" aria-hidden="true" />}
-                                        title="皮肤主题"
-                                        description="经典黑白采用黑白底色与紫蓝渐变主按钮；复制后可调整浅色、深色、按钮填充及控件参数，所有修改统一保存。"
-                                        status={<AdminStatusBadge label={selectedSkin.name} tone="info" />}
-                                    >
-                                        <SkinThemeEditor
-                                            themes={skinThemes}
-                                            selectedID={skinId}
-                                            disabled={saving || refreshing || restoring}
-                                            onSelect={setSkinId}
-                                            onCreate={() => duplicateSkin("classic")}
-                                            onDuplicate={duplicateSkin}
-                                            onDelete={deleteSkin}
-                                            onChange={changeSkin}
-                                        />
                                     </SettingsSectionCard>
                                 ),
                             },

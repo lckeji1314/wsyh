@@ -12,6 +12,7 @@
   "eagle": {"path":"/plugins/eagle","title":"Eagle 素材库","feature":"pluginCenter"},
   "settings": {"path":"/settings","title":"个人设置"},
   "referral": {"path":"/referral","title":"邀请奖励"},
+  "remake": {"path":"/remake","title":"解析与复刻","guide":"请通过专业来源选择已保存的复刻档案。页面位置不提供未保存内容、当前视频或素材的访问权。专业制作可核对时间轴、申请专业拆镜和另存改编稿。"},
   "ecommerce": {"path":"/ecommerce","title":"电商创作","feature":"ecommerce"},
   "teams": {"path":"/teams","title":"团队列表","feature":"teams"},
   "admin": {"path":"/admin","title":"管理后台"},

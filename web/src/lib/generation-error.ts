@@ -1,54 +1,60 @@
+import { i18n, translate } from "@/i18n";
+
 export const CONTENT_MODERATION_ERROR_CODE = "sensitive_words_detected";
+export const CONTENT_MODERATION_MESSAGE = translate("create.progress.error.moderation");
 
-export const CONTENT_MODERATION_MESSAGE = "内容审核未通过，本次平台积分未扣除或已退还。请修改提示词后重新生成。";
-
-const UPSTREAM_LINK_PLACEHOLDER = "[链接已隐藏]";
-const UPSTREAM_HOST_PLACEHOLDER = "[地址已隐藏]";
 const UPSTREAM_URL_PATTERN = /https?:\/\/[^\s<>"'，。；）]+/gi;
 const UPSTREAM_NETWORK_OPERATION_PATTERN = /\b(?:dial|read|write|proxyconnect)\s+tcp\s+\S+/gi;
 const UPSTREAM_IPV4_PATTERN = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g;
 const USER_VISIBLE_TASK_ID_PATTERN = /\btask[_-][a-z0-9][a-z0-9_-]{2,}\b/gi;
 
-const DEFAULT_GENERATION_ERROR_MESSAGE = "生成失败，请稍后重试。";
-const NETWORK_ERROR_MESSAGE = "网络异常。";
-const MODEL_CAPABILITY_ERROR_MESSAGE = "所选模型不支持当前生成方式或输入，请切换模型或调整输入后重试。";
-const MODEL_PARAMETER_ERROR_MESSAGE = "当前模型不支持这组参数或参考素材，请调整输入或切换模型后重试。";
-const MODEL_SERVICE_ERROR_MESSAGE = "模型服务处理失败，请稍后重试或换用其他模型。";
-
-const REASON_MESSAGES: Record<string, string> = {
-    model_price_not_configured: "当前模型暂未配置价格，请换用其他模型或联系管理员。",
-    model_route_unavailable: "当前模型暂时没有可用渠道，请稍后重试或换用其他模型。",
-    provider_request_failed: MODEL_SERVICE_ERROR_MESSAGE,
-    model_catalog_mismatch: "模型配置已更新，请重新选择模型后再试。",
-    invalid_model_selection: "模型选择无效，请重新选择模型后再试。",
-    quota_exceeded: "积分或额度不足，请充值后再试。",
-    agent_history_capacity_exceeded: "Agent 历史容量不足，请联系管理员调高 Agent 历史额度或清理历史。",
-    storage_capacity_exceeded: "账号存储空间不足，请清理素材或购买存储空间后再试。",
-    storage_read_only: "账号已超出存储容量且宽限期已结束，当前为只读状态。请删除素材或购买存储空间。",
-    drama_budget_exhausted: "这部短剧已达到预算上限（含画布精修花费），请在短剧设置里提高预算后再生成。",
-    rate_limited: "请求过于频繁，请稍后再试。",
-    timeout: "模型服务响应超时，请稍后再试。",
-    bad_gateway: "模型服务暂时不可用，请稍后再试。",
-    unavailable: "模型服务暂时不可用，请稍后再试。",
-    upstream_dns_failed: "模型服务暂时不可用，请稍后再试。",
-    unauthorized: "当前登录状态或权限不足，请重新登录后再试。",
-    forbidden: "当前账号没有执行此操作的权限。",
-    failed_precondition: "当前请求条件不满足，请检查输入或换用其他模型。",
-    conflict: "请求状态已发生变化，请刷新后再试。",
-    internal: "系统暂时无法完成生成，请稍后再试。",
+const REASON_KEYS: Record<string, string> = {
+    model_price_not_configured: "create.progress.error.noPrice",
+    model_route_unavailable: "create.progress.error.noRoute",
+    provider_request_failed: "create.progress.error.provider",
+    model_catalog_mismatch: "create.progress.error.catalog",
+    invalid_model_selection: "create.progress.error.invalidModel",
+    agent_history_capacity_exceeded: "errors.reason.agent_history_capacity_exceeded",
+    storage_capacity_exceeded: "errors.reason.storage_capacity_exceeded",
+    storage_read_only: "create.progress.error.readOnly",
+    drama_budget_exhausted: "create.progress.error.dramaBudget",
+    rate_limited: "errors.reason.rate_limited",
+    timeout: "create.progress.error.timeout",
+    bad_gateway: "create.progress.error.unavailable",
+    unavailable: "create.progress.error.unavailable",
+    upstream_dns_failed: "create.progress.error.unavailable",
+    unauthorized: "create.progress.error.signIn",
+    forbidden: "errors.reason.forbidden",
+    failed_precondition: "create.progress.error.precondition",
+    conflict: "create.progress.error.conflict",
+    internal: "create.progress.error.internal",
 };
+
+// 消息可能从已落库的描述再次进入格式化，避免把已翻译的提示当作上游英文技术错误。
+function knownErrorMessage(value: string, target = i18n.language) {
+    if (!value) return "";
+    for (const group of ["create.progress.error", "errors.reason", "create.conversation", "create.status", "create.page", "create.flow", "create.handoff", "create.entryErrors"]) {
+        const source = i18n.getResource("zh-CN", "translation", group) as Record<string, string> | undefined;
+        const localized = i18n.getResource(i18n.language, "translation", group) as Record<string, string> | undefined;
+        if (!source || !localized) continue;
+        const key = Object.keys(source).find((name) => source[name] === value || localized[name] === value);
+        if (key) return (target === "zh-CN" ? source : localized)[key];
+    }
+    return "";
+}
 
 // 用户可见文案（画布失败原因、积分流水备注）不能出现上游地址；
 // 与后端 redactUpstreamAddress 保持同一套占位符。
 export function redactUpstreamAddress(value: string) {
     if (!value.trim()) return value;
+    const hiddenHost = translate("create.progress.error.hiddenHost");
     return value
-        .replace(UPSTREAM_URL_PATTERN, UPSTREAM_LINK_PLACEHOLDER)
+        .replace(UPSTREAM_URL_PATTERN, translate("create.progress.error.hiddenLink"))
         .replace(UPSTREAM_NETWORK_OPERATION_PATTERN, (match) => {
             const fields = match.split(/\s+/);
-            return fields.length >= 2 ? `${fields[0]} ${fields[1]} ${UPSTREAM_HOST_PLACEHOLDER}:` : UPSTREAM_HOST_PLACEHOLDER;
+            return fields.length >= 2 ? `${fields[0]} ${fields[1]} ${hiddenHost}:` : hiddenHost;
         })
-        .replace(UPSTREAM_IPV4_PATTERN, UPSTREAM_HOST_PLACEHOLDER);
+        .replace(UPSTREAM_IPV4_PATTERN, hiddenHost);
 }
 
 export type GenerationFailureMetadata = {
@@ -67,46 +73,124 @@ export function generationFailureMetadata(error: unknown, prompt: string): Gener
     };
 }
 
+export type GenerationErrorRecovery = "cleanup_assets" | "cleanup_canvases" | "manage_storage" | "topup_credits" | null;
+
+// API 暂时用同一个 quota_exceeded 表示多类限额。保留具体额度与处理动作，不能一律引导充值。
+const quotaLimits: { pattern: RegExp; key: string; action: GenerationErrorRecovery }[] = [
+    { pattern: /^账号素材数量已达到 (\d+) 个上限/, key: "create.progress.assetLimit", action: "cleanup_assets" },
+    { pattern: /^账号画布数量已达到 (\d+) 个上限/, key: "create.progress.canvasLimit", action: "cleanup_canvases" },
+    { pattern: /^账号素材数量不能超过 (\d+) 个/, key: "create.progress.assetMax", action: "cleanup_assets" },
+    { pattern: /^账号画布数量不能超过 (\d+) 个/, key: "create.progress.canvasMax", action: "cleanup_canvases" },
+    { pattern: /^账号画布和素材数据已达到 (\d+)MB 上限/, key: "create.progress.dataLimit", action: "cleanup_assets" },
+    { pattern: /^账号任务历史已达到 (\d+) 条上限/, key: "create.progress.historyLimit", action: null },
+    { pattern: /^账号任务历史数据已达到 (\d+)GB 上限/, key: "create.progress.historySize", action: null },
+    { pattern: /^账号上游请求日志已达到 (\d+) 条上限/, key: "create.progress.logLimit", action: null },
+];
+
+export function generationQuotaIssue(value: string, target = i18n.language) {
+    const limit = value.match(/\d+/)?.[0];
+    if (limit) {
+        for (const { pattern, key, action } of quotaLimits) {
+            const message = translate(key, { limit });
+            if (pattern.test(value) || value === message) return { message: translate(key, { limit, lng: target }), action };
+        }
+    }
+    if (/^积分不足，请先使用兑换码充值/.test(value) || value === translate("create.progress.error.redeem")) {
+        return { message: translate("create.progress.error.redeem", { lng: target }), action: "topup_credits" as const };
+    }
+    if (/^(?:积分不足|积分或额度不足|余额不足)(?:[，。！!]|$)/.test(value) || value === translate("create.progress.error.credits")) {
+        return { message: translate("create.progress.error.credits", { lng: target }), action: "topup_credits" as const };
+    }
+    return undefined;
+}
+
+export function generationErrorRecovery(error: unknown, renderedMessage?: string): GenerationErrorRecovery {
+    const reason = structuredErrorReason(error);
+    if (reason === "storage_capacity_exceeded" || reason === "storage_read_only") return "manage_storage";
+    for (const text of [rawGenerationError(error), renderedMessage]) {
+        if (!text) continue;
+        if (isProviderBalanceError(text)) return null;
+        const quota = generationQuotaIssue(text);
+        if (quota) return quota.action;
+        if (text === translate(REASON_KEYS.storage_capacity_exceeded) || text === translate(REASON_KEYS.storage_read_only) || text === translate("errors.reason.storage_read_only") || /存储空间|文件容量|只读状态/.test(text)) return "manage_storage";
+        if (/素材数量|画布和素材数据/.test(text)) return "cleanup_assets";
+        if (/画布数量/.test(text)) return "cleanup_canvases";
+        if (/积分.*不足|余额不足/.test(text)) return "topup_credits";
+    }
+    return null;
+}
+
+function quotaExceededMessage(raw: string) {
+    if (!raw) return translate("create.progress.error.credits");
+    const info = generationQuotaIssue(raw);
+    if (info) return info.message;
+    if (raw === "已超出可用额度" || isTechnicalProviderMessage(raw) || containsInfrastructureDetails(raw) || isNetworkFailure(raw)) return translate("errors.reason.quota_exceeded");
+    const detail = raw.replace(/[。！!]+$/, "");
+    if (/素材数量/.test(detail) && !/删除|清理/.test(detail)) return translate("create.progress.cleanAssets", { detail });
+    if (/画布数量/.test(detail) && !/删除|清理/.test(detail)) return translate("create.progress.cleanCanvases", { detail });
+    return raw;
+}
+
+function isProviderBalanceError(value: string) {
+    return /(?:模型服务|渠道供应商|渠道)余额不足/.test(value) || value === translate("create.entryErrors.providerBalance");
+}
+
+// 历史仅保存现有 error 字段。固定提示按源语言保存，读取时再按当前语言渲染，并保留限额对应的恢复操作。
+export function generationHistoryErrorMessage(error: unknown) {
+    const message = generationErrorMessage(error);
+    if (i18n.language === "zh-CN") return message;
+    return generationQuotaIssue(message, "zh-CN")?.message || knownErrorMessage(message, "zh-CN") || message;
+}
+
 export function generationErrorMessage(error: unknown) {
     const original = rawGenerationError(error);
     const upstreamIndex = original.indexOf("；上游：");
+    // 保留原错误中的 524，避免本地化提示遮蔽「重新生成可能再次扣费」的确认流程。
+    const summary = upstreamIndex < 0 ? original : original.slice(0, upstreamIndex);
+    if (i18n.language !== "zh-CN" && /(?:上游网关超时（524）|HTTP\s*524\b)/i.test(summary)) return `524 · ${translate("create.page.regenerateUncertainContent")}`;
     if (upstreamIndex >= 0) {
         const prefix = original.slice(0, upstreamIndex).trim();
-        if (isContentModerationError(prefix)) return CONTENT_MODERATION_MESSAGE;
+        if (isContentModerationError(prefix)) return translate("create.progress.error.moderation");
         const hint = actionableUpstreamReason(original.slice(upstreamIndex + "；上游：".length));
-        if (hint) return sanitizeUserVisibleError(prefix ? `${prefix}；${hint}` : hint);
+        if (hint) return sanitizeUserVisibleError(prefix && i18n.language === "zh-CN" ? `${prefix}；${hint}` : hint);
     }
     const raw = sanitizeUserVisibleError(original);
-    if (isContentModerationError(raw)) return contentModerationMessage(raw);
+    if (isContentModerationError(raw)) return translate("create.progress.error.moderation");
 
     const reason = structuredErrorReason(error);
-    if (reason === "model_capability_not_supported") return MODEL_CAPABILITY_ERROR_MESSAGE;
-    if (reason === "invalid_argument" && isModelCapabilityFailure(raw)) return MODEL_CAPABILITY_ERROR_MESSAGE;
-    if (reason === "invalid_argument" && isModelParameterFailure(raw)) return MODEL_PARAMETER_ERROR_MESSAGE;
-    if (reason && REASON_MESSAGES[reason]) return REASON_MESSAGES[reason];
+    if (isProviderBalanceError(raw)) return translate("create.entryErrors.providerBalance");
+    if (reason === "model_capability_not_supported") return translate("create.progress.error.capability");
+    if (reason === "invalid_argument" && isModelCapabilityFailure(raw)) return translate("create.progress.error.capability");
+    if (reason === "invalid_argument" && isModelParameterFailure(raw)) return translate("create.progress.error.parameters");
+    if (reason === "quota_exceeded") return quotaExceededMessage(raw);
+    if (reason && Object.hasOwn(REASON_KEYS, reason)) return translate(REASON_KEYS[reason]);
+    const recognized = generationQuotaIssue(raw)?.message || knownErrorMessage(raw);
+    if (recognized) return recognized;
+    if (i18n.language !== "zh-CN") {
+        if (raw === "模型服务拒绝了请求，请检查模型和参数") return translate("create.progress.error.precondition");
+        if (raw === "模型服务请求失败") return translate("create.progress.error.provider");
+        if (raw === "模型服务响应超时，请稍后重试") return translate("create.progress.error.timeout");
+        if (raw === "模型请求已取消") return translate("errors.canceled");
+    }
 
     const providerMessage = extractStructuredProviderMessage(raw) || extractWrappedProviderMessage(raw);
     const displayMessage = providerMessage || raw;
-    if (isContentModerationError(displayMessage)) return contentModerationMessage(displayMessage);
+    if (isContentModerationError(displayMessage)) return translate("create.progress.error.moderation");
     const resourceStorageMessage = resourceStorageFailureMessage(raw) || resourceStorageFailureMessage(displayMessage);
     if (resourceStorageMessage) return resourceStorageMessage;
-    if (isNetworkFailure(displayMessage)) return NETWORK_ERROR_MESSAGE;
+    if (isNetworkFailure(displayMessage)) return translate("create.progress.error.network");
     if (!providerMessage && !keepsProviderDetail(displayMessage)) {
-        if (hasHttpStatus(raw, 429)) return "服务当前繁忙，请稍后重试。";
-        if (hasHttpStatus(raw, 401, 403)) return "生成服务鉴权失败，请检查渠道配置。";
-        if (hasHttpStatus(raw, 404)) return "生成服务地址不可用，请检查渠道配置。";
-        if (hasHttpStatus(raw, 500, 502, 503, 504)) return REASON_MESSAGES.unavailable;
-        if (containsInfrastructureDetails(raw)) return NETWORK_ERROR_MESSAGE;
+        if (hasHttpStatus(raw, 429)) return translate("create.progress.error.busy");
+        if (hasHttpStatus(raw, 401, 403)) return translate("create.progress.error.auth");
+        if (hasHttpStatus(raw, 404)) return translate("create.progress.error.endpoint");
+        if (hasHttpStatus(raw, 500, 502, 503, 504)) return translate("create.progress.error.unavailable");
+        if (containsInfrastructureDetails(raw)) return translate("create.progress.error.network");
     }
-    if (isModelCapabilityFailure(displayMessage)) return MODEL_CAPABILITY_ERROR_MESSAGE;
-    if (isModelParameterFailure(displayMessage)) return MODEL_PARAMETER_ERROR_MESSAGE;
+    if (isModelCapabilityFailure(displayMessage)) return translate("create.progress.error.capability");
+    if (isModelParameterFailure(displayMessage)) return translate("create.progress.error.parameters");
     if (keepsProviderDetail(displayMessage)) return displayMessage;
-    if (isTechnicalProviderMessage(displayMessage)) return MODEL_SERVICE_ERROR_MESSAGE;
-    return displayMessage || DEFAULT_GENERATION_ERROR_MESSAGE;
-}
-
-function contentModerationMessage(raw: string) {
-    return CONTENT_MODERATION_MESSAGE;
+    if (isTechnicalProviderMessage(displayMessage)) return translate("create.progress.error.provider");
+    return displayMessage || translate("create.progress.error.failed");
 }
 
 function sanitizeUserVisibleError(value: string) {
@@ -117,16 +201,16 @@ function sanitizeUserVisibleError(value: string) {
     const detail = index >= 0 ? redacted.slice(index + marker.length) : "";
     const actionable = actionableUpstreamReason(detail);
     const result = actionable ? `${prefix}${prefix ? "；" : ""}${actionable}` : prefix;
-    return result.replace(USER_VISIBLE_TASK_ID_PATTERN, "[任务标识已隐藏]");
+    return result.replace(USER_VISIBLE_TASK_ID_PATTERN, translate("create.progress.error.hiddenId"));
 }
 
 function actionableUpstreamReason(value: string) {
     const lower = value.toLowerCase();
     const image = lower.includes("image") || lower.includes("图片") || lower.includes("file") || lower.includes("参考图");
     const tooLarge = lower.includes("too large") || lower.includes("exceed") || lower.includes("超过") || lower.includes("25mb") || lower.includes("25 mb");
-    if (image && tooLarge) return "参考图片超过模型支持的大小限制，请压缩图片后重试。";
-    if (lower.includes("model_not_found") || lower.includes("model not found") || lower.includes("无可用渠道")) return "当前模型暂无可用渠道，请更换模型或联系管理员。";
-    if (image && (lower.includes("unsupported size") || lower.includes("图片尺寸不支持") || lower.includes("unsupported format") || lower.includes("图片格式不支持"))) return "参考图片的尺寸或格式不符合模型要求，请调整图片后重试。";
+    if (image && tooLarge) return translate("create.progress.error.tooLarge");
+    if (lower.includes("model_not_found") || lower.includes("model not found") || lower.includes("无可用渠道")) return translate("create.progress.error.missingModel");
+    if (image && (lower.includes("unsupported size") || lower.includes("图片尺寸不支持") || lower.includes("unsupported format") || lower.includes("图片格式不支持"))) return translate("create.progress.error.imageFormat");
     return "";
 }
 
@@ -140,7 +224,7 @@ export function generationErrorCode(error: unknown) {
 
 export function isContentModerationError(value: unknown) {
     const text = value instanceof Error ? value.message : String(value || "");
-    return text.toLowerCase().includes(CONTENT_MODERATION_ERROR_CODE) || text.includes("内容审核未通过");
+    return text.toLowerCase().includes(CONTENT_MODERATION_ERROR_CODE) || text.includes("内容审核未通过") || text === translate("create.progress.error.moderation");
 }
 
 export function unchangedModeratedPrompt(metadata: { errorDetails?: string; generationErrorCode?: string; failedPromptFingerprint?: string } | undefined, prompt: string) {
@@ -250,9 +334,9 @@ function containsInfrastructureDetails(value: string) {
 
 function resourceStorageFailureMessage(value: string) {
     if (!value) return "";
-    if (/\bUserDisable\b/i.test(value)) return "对象存储账号已停用，请检查或更换对象存储配置。";
+    if (/\bUserDisable\b/i.test(value)) return translate("create.progress.error.storageDisabled");
     if (/(?:参考(?:图片|媒体)上传失败|OSS 上传失败|对象存储|腾讯云 COS|七牛云|火山引擎 TOS)/i.test(value)) {
-        return "参考素材上传到对象存储失败，请检查对象存储配置后重试。";
+        return translate("create.progress.error.storageUpload");
     }
     return "";
 }

@@ -100,6 +100,35 @@ func TestRetiredSkillExcludedFromIndustryRecommendations(t *testing.T) {
 	}
 }
 
+func TestPaidSkillRecommendationIsSkippedUntilGranted(t *testing.T) {
+	svc, db := newCatalogTest(t)
+	member := createSkillTestUser(t, db, "subscriber", model.UserRoleUser, model.UserStatusActive)
+	if err := svc.EnsureBuiltinSkills(); err != nil {
+		t.Fatal(err)
+	}
+	seeds, err := loadSkillRecommendations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	industry := seeds.Industries[0]
+	id := industry.Skills[0].SkillID
+	if err := svc.repo.UpdateSkillFields(id, map[string]any{"is_paid": true, "price_microcredits": 1000000}); err != nil {
+		t.Fatal(err)
+	}
+	req := SkillRecommendationInstallRequest{SkillIDs: []string{id}}
+	result, err := svc.InstallSkillRecommendations(member.ID, industry.IndustryID, req)
+	if err != nil || !slices.Equal(result.SkippedPaid, []string{id}) || len(result.Installed) != 0 {
+		t.Fatalf("locked skill must be skipped: %+v %v", result, err)
+	}
+	if err := db.Create(&model.SkillEntitlement{ID: "granted", UserID: member.ID, SkillID: id, Source: model.SkillEntitlementAdminGrant, GrantedByUserID: "owner"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	result, err = svc.InstallSkillRecommendations(member.ID, industry.IndustryID, req)
+	if err != nil || !slices.Equal(result.Installed, []string{id}) || len(result.SkippedPaid) != 0 {
+		t.Fatalf("granted skill should install: %+v %v", result, err)
+	}
+}
+
 func TestNormalizeSkillAgentModeDefaultsToAuto(t *testing.T) {
 	for input, want := range map[string]string{"": "auto", "auto": "auto", "manual": "manual", "bogus": "auto"} {
 		if got := NormalizeSkillAgentMode(input); got != want {

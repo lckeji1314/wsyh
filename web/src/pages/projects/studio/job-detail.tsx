@@ -1,13 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
-import { Button } from "antd";
+import { App, Button, Checkbox } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { AlertCircle, CheckCircle2, Clock3, Copy, Crosshair, Loader2, XCircle } from "lucide-react";
 
 import { AppModal } from "@/components/ui/product/app-modal";
 import { getDramaJob, type DramaJob, type DramaJobAttempt, type DramaJobTask } from "@/services/api/drama";
+import { getDramaPriority, setDramaPriority, type DramaRank } from "@/services/api/drama-priority";
 
 import { formatCredits, MediaThumb, useResourceMediaUrl } from "../drama-shared";
 
@@ -175,6 +176,7 @@ export function JobDetailModal({ projectId, job, onClose, onLocate }: { projectI
                         </div>
                     </dl>
                     <div className="drama-jobd-body thin-scrollbar">
+                        {current.status === "queued" ? <DispatchPriority key={projectId + current.id} projectId={projectId} job={current} /> : null}
                         {query.isLoading ? <div className="drama-jobd-empty">正在读取请求记录…</div> : null}
                         {detail && !detail.attempts.length ? <div className="drama-jobd-empty">{status === "queued" ? "还没有提交过请求，正在排队。" : "没有请求记录。"}</div> : null}
                         {detail?.attempts.map((attempt, index) => (
@@ -184,6 +186,87 @@ export function JobDetailModal({ projectId, job, onClose, onLocate }: { projectI
                 </div>
             ) : null}
         </AppModal>
+    );
+}
+
+const priorityLabels: Record<DramaRank, string> = { priority: "优先", normal: "常规", idle: "闲时精修" };
+
+function DispatchPriority({ projectId, job }: { projectId: string; job: DramaJob }) {
+    const [open, setOpen] = useState(false);
+    const [selected, setSelected] = useState([job.id]);
+    const { message } = App.useApp();
+    const queryClient = useQueryClient();
+    // 选择期间冻结版本。后台变动由服务端拒绝，不能在用户不知情时替换要调序的批次。
+    const plan = useQuery({
+        queryKey: ["drama", projectId, "priority", job.id],
+        queryFn: ({ signal }) => getDramaPriority(projectId, job.id, signal),
+        enabled: open,
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+        retry: false,
+        gcTime: 0,
+    });
+    const items = plan.data?.items ?? [];
+    const targets = items.filter((item) => selected.includes(item.jobId));
+    const refresh = () => {
+        setSelected([job.id]);
+        void plan.refetch();
+    };
+    const change = useMutation({
+        mutationFn: (rank: DramaRank) => setDramaPriority(projectId, targets, rank),
+        onSuccess: ({ count }) => {
+            void message.success(`已调整 ${count} 项的派发顺序`);
+            setSelected([job.id]);
+            void queryClient.invalidateQueries({ queryKey: ["drama", projectId] });
+        },
+        onError: (error) => void message.error(error instanceof Error ? error.message : "调整失败，请刷新后重试"),
+    });
+    const busy = change.isPending || plan.isFetching;
+    return (
+        <section className="drama-jobd-attempt">
+            <Button size="small" aria-expanded={open} onClick={() => setOpen(!open)}>
+                {open ? "收起调序" : "调整派发顺序"}
+            </Button>
+            {open ? (
+                <div className="mt-2 grid gap-2">
+                    <p className="drama-jobd-muted">仅调整同工序排队任务，保留依赖、审批与预算限制。排队满 30 分钟后按先后顺序优先派发。</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Checkbox
+                            disabled={busy || !items.length || plan.isError}
+                            checked={!!items.length && targets.length === items.length}
+                            indeterminate={targets.length > 0 && targets.length < items.length}
+                            onChange={(e) => setSelected(e.target.checked ? items.map((item) => item.jobId) : [])}
+                        >
+                            选择{job.episodeId ? "本集" : "本组"}所列任务（{targets.length}/{items.length}）
+                        </Checkbox>
+                        {plan.data && plan.data.total > items.length ? <span className="drama-jobd-muted">同组共 {plan.data.total} 项，本次最多 100 项</span> : null}
+                        <Button size="small" className="ml-auto" loading={plan.isFetching} disabled={change.isPending} onClick={refresh}>
+                            刷新队列
+                        </Button>
+                    </div>
+                    {plan.isError ? (
+                        <p role="alert">{plan.error.message}</p>
+                    ) : (
+                        <div className="grid max-h-44 gap-2 overflow-y-auto py-1 thin-scrollbar">
+                            {items.map((item) => (
+                                <Checkbox key={item.jobId} checked={selected.includes(item.jobId)} disabled={busy} onChange={(e) => setSelected(e.target.checked ? [...selected, item.jobId] : selected.filter((id) => id !== item.jobId))}>
+                                    {item.jobId === job.id ? "当前 · " : ""}
+                                    {item.label} · {priorityLabels[item.rank]}
+                                    {item.aged ? " · 久候优先" : ""}
+                                </Checkbox>
+                            ))}
+                        </div>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                        {(["priority", "normal", "idle"] as const).map((rank) => (
+                            <Button key={rank} size="small" loading={change.isPending && change.variables === rank} disabled={busy || plan.isError || !targets.some((target) => target.rank !== rank)} onClick={() => change.mutate(rank)}>
+                                设为{priorityLabels[rank]}
+                            </Button>
+                        ))}
+                    </div>
+                </div>
+            ) : null}
+        </section>
     );
 }
 

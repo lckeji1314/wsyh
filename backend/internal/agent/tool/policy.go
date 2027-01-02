@@ -18,7 +18,7 @@ const (
 	KindControl Kind = iota
 	// KindRead 只读取事实，不产生副作用。
 	KindRead
-	// KindWrite 修改画布或结构化内容，但不提交收费任务。
+	// KindWrite 修改业务数据，或经专用审批调用外部系统。画布媒体单独归入 KindMedia。
 	KindWrite
 	// KindMedia 创建草稿并提交收费生成任务，总是走独立审批。
 	KindMedia
@@ -35,6 +35,17 @@ const (
 	CacheCanvasRevision
 	// CacheSkillVersion 结果随技能版本失效。
 	CacheSkillVersion
+)
+
+// SourceKind records only the categories frozen for the current turn.
+// The business layer must still resolve and authorize the exact source index.
+type SourceKind uint8
+
+const (
+	SourcePersona SourceKind = 1 << iota
+	SourceProduct
+	SourceDelivery
+	SourceRemake
 )
 
 // Policy 是一个工具的全部运行时分类。
@@ -54,6 +65,9 @@ type Policy struct {
 	RequiresCanvas    bool
 	RequiresSkills    bool
 	RequiresWriteMode bool
+	RequiresSource    SourceKind
+	// Production is derived only from the server-frozen work request.
+	RequiresProduction bool
 	// RequiresMemory 只在用户没有关闭长期记忆时暴露。
 	RequiresMemory bool
 	// RequiresDrama 只在画布关联了当前用户的短剧作品时暴露。
@@ -78,7 +92,11 @@ type Policy struct {
 // Scope contains server-derived capabilities for this run, never model claims.
 type Scope struct {
 	Canvas         bool
+	Targeted       bool
+	Sources        SourceKind
+	Production     bool
 	Skills         bool
+	SkillSandbox   bool
 	Vision         bool
 	ReadOnly       bool
 	IncludeProfile bool
@@ -97,10 +115,19 @@ type Scope struct {
 }
 
 func (p Policy) Allowed(scope Scope) bool {
+	if p.Name == SkillScript {
+		return false
+	}
 	if p.Name == "" || (p.Name == AgentProfileRead && !scope.IncludeProfile) {
 		return false
 	}
 	if !p.contextAllowed(scope) || !p.workspaceAllowed(scope) {
+		return false
+	}
+	if p.RequiresSource != 0 && scope.Sources&p.RequiresSource != p.RequiresSource {
+		return false
+	}
+	if scope.Targeted && !p.targetAllowed(scope) {
 		return false
 	}
 	if (p.Vision && !scope.Vision) || ((p.Write() || p.RequiresWriteMode) && scope.ReadOnly) {
@@ -109,8 +136,40 @@ func (p Policy) Allowed(scope Scope) bool {
 	return true
 }
 
+// A canvas target never grants authority over another page, device or MCP.
+// Writes admitted here must also pass the node-level transaction guard.
+func (p Policy) targetAllowed(scope Scope) bool {
+	if !scope.Canvas || p.RequiresBridge || p.RequiresWorkspace || p.RequiresWorkspaceAdmin || p.RequiresDramaPageContext {
+		return false
+	}
+	switch p.Name {
+	case ProductionRead, ProductionPrepare, ProductionControl:
+		// The projected action schema and execution service still restrict
+		// targeted requests to the same frozen canvas and node set.
+		return scope.Production
+	case AgentProfileRead, MemorySearch, SkillReadFile, SkillSearch, SkillMarketSearch, DeliveryVerify:
+		return true
+	case PersonaGetProfile, EcommerceGetProduct, EcommerceGetDelivery, RemakeGetAnalysis:
+		// The independently bound source must pass RequiresSource first.
+		return true
+	case CanvasGetState, CanvasListNodeTypes, CanvasReadText, CanvasReadBatchTable, CanvasReadStoryboard:
+		return true
+	case ModelList, CanvasPreflight:
+		return true
+	case ImageAnnotationRender:
+		return !scope.ReadOnly
+	case PlanUpdate, AskUser, SkillRecommend, MediaBatchControl, CanvasInspectImage, ImageTextDetect:
+		return true
+	case CanvasApplyOps, CanvasArrangeNodes, CanvasEditStoryboard, CanvasEditBatchTable, GenerateMedia, GenerateMediaBatch, ImageLayerSplit:
+		return true
+	default:
+		return false
+	}
+}
+
 func (p Policy) contextAllowed(scope Scope) bool {
-	return (!p.RequiresCanvas || scope.Canvas) &&
+	return (!p.RequiresProduction || scope.Production) &&
+		(!p.RequiresCanvas || scope.Canvas) &&
 		(!p.RequiresSkills || scope.Skills) &&
 		(!p.RequiresMemory || scope.Memory) &&
 		(!p.RequiresBridge || scope.Bridge) &&
@@ -157,10 +216,17 @@ const (
 	ImageTextDetect        = "image_text_detect"
 	ImageAnnotationRender  = "image_annotation_render"
 	SkillReadFile          = "skill_read_file"
+	SkillScript            = "skill_script"
 	SkillSearch            = "skill_search"
 	SkillMarketSearch      = "skill_market_search"
 	SkillRecommend         = "skill_recommend"
 	TaskGet                = "task_get"
+	DeliveryVerify         = "delivery_verify"
+	PersonaGetProfile      = "persona_get_profile"
+	EcommerceGetProduct    = "ecommerce_get_product"
+	EcommerceGetDelivery   = "ecommerce_get_delivery"
+	EcommerceQualityCheck  = "ecommerce_quality_check"
+	RemakeGetAnalysis      = "remake_get_analysis"
 	CanvasInspectImage     = "canvas_inspect_image"
 	MemoryUpdate           = "memory_update"
 	MemorySearch           = "memory_search"
@@ -203,6 +269,9 @@ const (
 	WorkspaceCanvasCreate  = "workspace_canvas_create"
 	AdminChannelRead       = "admin_channel_read"
 	AdminChannelUpdate     = "admin_channel_update"
+	ProductionRead         = "production_read"
+	ProductionPrepare      = "production_prepare"
+	ProductionControl      = "production_control"
 )
 
 var offsets = []string{"offset", "connectionOffset", "storyboardOffset"}
@@ -251,6 +320,12 @@ func policies() []Policy {
 		{Name: SkillMarketSearch, Kind: KindRead, OutsideTransaction: true},
 		{Name: SkillRecommend, Kind: KindControl},
 		{Name: TaskGet, Kind: KindRead},
+		{Name: DeliveryVerify, Kind: KindRead, OutsideTransaction: true},
+		{Name: PersonaGetProfile, Kind: KindRead, RequiresSource: SourcePersona, OutsideTransaction: true},
+		{Name: EcommerceGetProduct, Kind: KindRead, RequiresSource: SourceProduct, OutsideTransaction: true},
+		{Name: EcommerceGetDelivery, Kind: KindRead, RequiresSource: SourceDelivery, OutsideTransaction: true},
+		{Name: EcommerceQualityCheck, Kind: KindWrite, RequiresSource: SourceDelivery, AlwaysApprove: true, OutsideTransaction: true},
+		{Name: RemakeGetAnalysis, Kind: KindRead, RequiresSource: SourceRemake, OutsideTransaction: true},
 		{Name: CanvasInspectImage, Kind: KindPrepare, Vision: true, RequiresCanvas: true},
 		{Name: MemoryUpdate, Kind: KindControl, RequiresWriteMode: true, RequiresMemory: true, OutsideTransaction: true},
 		{Name: ImageLayerSplit, Kind: KindMedia, RequiresCanvas: true},
@@ -286,6 +361,9 @@ func policies() []Policy {
 		{Name: WorkspaceCanvasCreate, Kind: KindWrite, RequiresWorkspace: true, AlwaysApprove: true},
 		{Name: AdminChannelRead, Kind: KindRead, Cacheable: true, RequiresWorkspaceAdmin: true},
 		{Name: AdminChannelUpdate, Kind: KindWrite, RequiresWorkspaceAdmin: true, AlwaysApprove: true},
+		{Name: ProductionRead, Kind: KindRead, RequiresProduction: true, OutsideTransaction: true},
+		{Name: ProductionPrepare, Kind: KindPrepare, RequiresProduction: true, RequiresWriteMode: true, OutsideTransaction: true},
+		{Name: ProductionControl, Kind: KindWrite, RequiresProduction: true, AlwaysApprove: true, OutsideTransaction: true},
 	}
 }
 

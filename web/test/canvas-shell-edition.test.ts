@@ -18,12 +18,13 @@ describe("L08 float geometry", () => {
         expect(defaultAgentPanelLayout({ width: 1175, height: 943 })).toEqual({ width: 530, height: 640, left: 633, top: 291 });
         expect(defaultAgentPanelLayout({ width: 1280, height: 800 })).toEqual({ width: 530, height: 640, left: 738, top: 148 });
     });
-    test("a docked body starts below a 48px topbar, 4px from right/bottom; the height follows the viewport", () => {
+    test("a docked body snaps flush below the 48px unified top bar with a 1px T-junction seam; the height follows the viewport", () => {
         const selectors = new Set(parse("canvas-cloud-agent.css").nodes.flatMap((node: any) => (node.type === "rule" ? [node.selector] : [])));
         expect(selectors.has(".canvas-agent-panel.is-docked")).toBe(true);
         const css = read("canvas-cloud-agent.css");
-        expect(css).toContain("inset: 48px 4px 4px auto");
-        expect(css).toContain("height: calc(100% - 52px)");
+        expect(css).toContain("inset: 48px 0 0 auto");
+        expect(css).toContain("height: calc(100% - 48px)");
+        expect(css).toContain("border-radius: 0");
         expect(css).toContain("width: min(var(--agent-dock-width, 530px), calc(100vw - 64px))");
     });
     test("drag threshold and secondary constraints", () => {
@@ -62,7 +63,7 @@ describe("L08 float geometry", () => {
         expect(source).toContain('data-agent-placement={dock.active ? "docked" : "floating"}');
         expect(source).toContain('className={`canvas-agent-panel fixed z-[calc(var(--z-toast)+1)] flex min-w-0 flex-col overflow-hidden${dock.active ? " is-docked" : ""}`}');
         expect(read("canvas-workspace-rail.css")).not.toContain(".canvas-main-toolbar");
-        expect(read("canvas-workspace-rail.css")).toContain("top: calc(-1 * var(--canvas-topbar-h));");
+        expect(read("canvas-workspace-rail.css")).toContain("top: 10px;");
         expect(read("canvas-workspace-panel.css")).not.toContain("container-type: inline-size");
     });
     test("docking narrows the editor but preserves the full width of the top bar", () => {
@@ -96,10 +97,10 @@ describe("L08 launcher and motion", () => {
     test("dock/float and secondary controls carry independent clocks, and reduced motion removes movement", () => {
         const css = read("canvas-cloud-agent.css");
         expect(css).toMatch(/transition:\s*right 280ms cubic-bezier\(\.?0?\.2, 0, 0, 1\),\s*bottom 280ms cubic-bezier\(\.?0?\.2, 0, 0, 1\),\s*border-radius 280ms cubic-bezier\(\.?0?\.2, 0, 0, 1\)/);
-        expect(css).toContain("-webkit-backdrop-filter: blur(10px)");
-        expect(css).toContain("--agent-panel-radius-float: 29px");
-        expect(css).toContain("--agent-radius-shell: 20px");
-        expect(css).toMatch(/\.canvas-agent-panel \.agent-composer-surface \{\s*border-radius: 21px;/);
+        expect(css).not.toContain("-webkit-backdrop-filter: blur(10px)");
+        expect(css).toContain("--agent-panel-radius-float: 18px");
+        expect(css).toContain("--agent-radius-shell: 18px");
+        expect(css).toMatch(/\.canvas-agent-panel \.agent-composer-surface \{\s*border-radius: 14px;/);
         const source = read("canvas-cloud-agent-panel.tsx");
         expect(source).toContain("duration: reducedMotion ? 0 : 0.28, ease: [0.2, 0, 0, 1]");
         expect(source).toContain("y: 16, scale: 0.96");
@@ -114,23 +115,24 @@ describe("L08 launcher and motion", () => {
 });
 
 describe("L01–L03 shell contracts and CSS", () => {
-    test("desktop shell declares a 56px rail, 48px header and two rows", () => {
+    test("desktop shell declares a frameless stage, floating 38px top islands, and centered 56px labeled tool dock", () => {
         const css = read("canvas-workspace-rail.css");
-        expect(css).toContain("grid-template-columns: 56px minmax(0, 1fr)");
-        expect(css).toContain("grid-template-rows: 48px minmax(0, 1fr)");
+        expect(css).toContain("grid-template-columns: minmax(0, 1fr)");
+        expect(css).toContain("grid-template-rows: minmax(0, 1fr)");
         expect(css).toContain("width: 56px");
-        expect(css).toContain("height: 48px");
-        expect(css).toContain("gap: 12px");
-        expect(css).toContain("gap: 3px");
-        expect(css).toContain("height: 57px");
-        expect(css).toContain("grid-column: 2;");
-        expect(css).toContain("grid-row: 2;");
+        expect(css).toContain("height: 38px");
+        expect(css).toContain("column-gap: 12px");
+        expect(css).toContain("gap: 2px");
+        expect(css).toContain("height: 42px");
+        expect(css).toContain("grid-column: 1;");
+        expect(css).toContain("grid-row: 1;");
         expect(css).not.toContain("inset: max(var(--canvas-workspace-edge)");
         const panel = read("canvas-workspace-panel.tsx");
         expect(panel).toContain("canvas-workspace-rail-home");
         expect(panel).not.toContain("hasLocalHeading");
         expect(panel).not.toContain("heading:");
         for (const label of ["节点列表", "素材广场", "资产库", "添加节点", "全部功能", "导演台", "编辑器", "任务", "历史"]) expect(panel).toContain(label);
+        for (const shortLabel of ["节点", "素材", "资产", "添加", "功能", "导演", "剪辑", "任务", "历史"]) expect(panel).toContain(`shortLabel: "${shortLabel}"`);
         expect(panel).toContain("onInsertAssets");
         expect(panel).toContain("onCancelTask");
         expect(panel).toContain("<CanvasWorkspaceHistoryPanel");
@@ -165,6 +167,6 @@ describe("L01–L03 shell contracts and CSS", () => {
         for (const file of files) expect(parse(file).nodes.length).toBeGreaterThan(0);
         expect(read("canvas-workspace-rail.css")).not.toContain(".ant-modal");
         expect(read("canvas-cloud-agent.css")).toContain(".canvas-agent-launcher-hit");
-        expect(read("canvas-workspace-rail.css")).toContain("border-radius: var(--r-2xl);");
+        expect(read("canvas-workspace-rail.css")).toContain("border-radius: 14px;");
     });
 });

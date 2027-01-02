@@ -55,10 +55,13 @@ func (s *Service) beginTaskRouteAttempt(task *model.Task) (*model.RouteAttempt, 
 			}
 			return existing, nil
 		case "accepted":
+			if task.ProviderRequestID != "" && existing.ProviderRequestID != "" && task.ProviderRequestID != existing.ProviderRequestID {
+				return nil, routeDispatchUncertainError{"原任务与受理凭据不一致，请先核对原订单"}
+			}
 			if existing.ProviderRequestID != "" || task.ProviderRequestID != "" {
 				if task.ProviderRequestID == "" {
 					task.ProviderRequestID = existing.ProviderRequestID
-					if err := s.repo.UpdateTaskProviderState(task.ID, task.ProviderRequestID, task.PollStage, task.NextPollAt); err != nil {
+					if err := s.repo.RecordTaskProviderReceipt(task, existing.ID, task.ProviderRequestID, "accepted", task.NextPollAt); err != nil {
 						return nil, err
 					}
 				}
@@ -67,14 +70,22 @@ func (s *Service) beginTaskRouteAttempt(task *model.Task) (*model.RouteAttempt, 
 			return nil, routeDispatchUncertainError{"上游已接受请求，但没有可恢复的任务 ID"}
 		case "submission_unknown":
 			if existing.ProviderRequestID != "" || task.ProviderRequestID != "" {
+				if existing.ProviderRequestID != "" && task.ProviderRequestID != "" && task.ProviderRequestID != existing.ProviderRequestID {
+					return nil, routeDispatchUncertainError{"原任务与受理凭据不一致，请先核对原订单"}
+				}
 				if task.ProviderRequestID == "" {
 					task.ProviderRequestID = existing.ProviderRequestID
-					if err := s.repo.UpdateTaskProviderState(task.ID, task.ProviderRequestID, task.PollStage, task.NextPollAt); err != nil {
+					if err := s.repo.RecordTaskProviderReceipt(task, existing.ID, task.ProviderRequestID, "accepted", task.NextPollAt); err != nil {
 						return nil, err
 					}
 				}
 				existing.DispatchState = "accepted"
-				if err := s.repo.SaveRouteAttempt(existing); err != nil {
+				existing.ProviderRequestID = task.ProviderRequestID
+				if task.LeaseOwner != "" {
+					if err := s.repo.FinishTaskRoute(task, existing); err != nil {
+						return nil, err
+					}
+				} else if err := s.repo.SaveRouteAttempt(existing); err != nil {
 					return nil, err
 				}
 				return existing, nil
@@ -98,6 +109,22 @@ func (s *Service) beginTaskRouteAttempt(task *model.Task) (*model.RouteAttempt, 
 		return s.switchTaskToNextRoute(task, attempts)
 	}
 	return s.createRouteAttempt(task, routed, len(attempts)+1)
+}
+
+func (s *Service) dispatchClaimedRoute(task *model.Task, attempt *model.RouteAttempt) error {
+	if task == nil || attempt == nil || task.LeaseOwner == "" {
+		return repository.ErrTaskLeaseLost
+	}
+	if err := s.repo.DispatchTaskRoute(task, attempt); err != nil {
+		if errors.Is(err, repository.ErrTaskLeaseLost) {
+			return err
+		}
+		return routeDispatchUncertainError{"派发凭据已变化，保留原任务待核对"}
+	}
+	if attempt.DispatchState == "not_sent" {
+		attempt.Status, attempt.DispatchState = "dispatching", "submission_unknown"
+	}
+	return nil
 }
 
 func (s *Service) markRouteAttemptDispatching(attempt *model.RouteAttempt) error {
@@ -332,7 +359,7 @@ func (s *Service) switchTaskToNextRoute(task *model.Task, attempts []model.Route
 			return nil, err
 		}
 	}
-	if err := s.repo.SwitchTaskLogicalRoute(task.ID, previousRouteID, selected.Route.ID, string(encoded), task.BillingOrderID, selected.ChannelModel.ChannelID, selected.ChannelModel.ID, replacement, costOrder.BillingCostSnapshot, binding); err != nil {
+	if err := s.repo.SwitchTaskLogicalRoute(task.ID, previousRouteID, selected.Route.ID, string(encoded), task.BillingOrderID, selected.ChannelModel.ChannelID, selected.ChannelModel.ID, replacement, costOrder.BillingCostSnapshot, binding, task); err != nil {
 		if errors.Is(err, repository.ErrInsufficientCredits) {
 			return nil, BadAuthRequest("模型服务价格发生变化，当前积分余额不足")
 		}
@@ -549,7 +576,9 @@ func (s *Service) finishTaskRouteAttempt(attempt *model.RouteAttempt, task *mode
 			attempt.DispatchState = "submission_unknown"
 		}
 	}
-	if err := s.repo.SaveRouteAttempt(attempt); err != nil {
+	if err := s.repo.FinishTaskRoute(task, attempt); err != nil {
+		// An uncommitted rejection is not permission to change providers.
+		attempt.DispatchState = "submission_unknown"
 		log.Printf("route attempt terminal state save failed attempt_id=%s task_id=%s: %v", attempt.ID, attempt.TaskID, err)
 	}
 }

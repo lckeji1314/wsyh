@@ -1,0 +1,185 @@
+/* 画布提示词弹层沿用现有工作面。灰阶文字与输入区跟随画布主题，焦点环收在可滚动区内。 */
+.canvas-preset-picker-trigger,
+.canvas-preset-picker-action {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    min-height: var(--space-7);
+    padding-inline: var(--space-2);
+    border-radius: var(--r-md);
+    color: var(--text-secondary);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.canvas-preset-picker-trigger[data-compact] {
+    width: var(--space-7);
+    padding-inline: 0;
+}
+
+.canvas-preset-picker-trigger:is(:hover, [aria-expanded="true"]),
+.canvas-preset-picker-action:enabled:hover,
+.canvas-preset-picker-option:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+}
+
+.canvas-preset-picker-action:disabled {
+    opacity: var(--button-disabled-opacity);
+    cursor: not-allowed;
+}
+
+.canvas-preset-picker-menu {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    width: min(var(--panel-width-compact), calc(100vw - var(--space-6)));
+    max-height: calc(100dvh - var(--space-8));
+    padding: var(--space-2);
+    color: var(--text-primary);
+    font-size: var(--fs-ui);
+}
+
+.canvas-preset-picker-bar,
+.canvas-preset-picker-name,
+.canvas-preset-picker-form > header {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.canvas-preset-picker-bar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+}
+
+.canvas-preset-picker-menu .canvas-preset-picker-search.ant-input-affix-wrapper,
+.canvas-preset-picker-form :is(input, textarea) {
+    width: 100%;
+    min-height: var(--space-8);
+    padding-inline: var(--space-2);
+    background: var(--canvas-composer-control-surface);
+    border: 0;
+    border-radius: var(--r-md);
+    color: var(--text-primary);
+    font-size: var(--fs-ui);
+    box-shadow: none;
+}
+
+.canvas-preset-picker-form :is(input, textarea) {
+    font-weight: 400;
+}
+
+.canvas-preset-picker-trigger:focus-visible,
+.canvas-preset-picker-menu :is(.canvas-preset-picker-action, .canvas-preset-picker-option, .canvas-preset-picker-form input, textarea):focus-visible,
+.canvas-preset-picker-menu .canvas-preset-picker-search.ant-input-affix-wrapper:focus-within {
+    outline: 2px solid var(--text-primary);
+    outline-offset: -2px;
+}
+
+.canvas-preset-picker-results,
+.canvas-preset-picker-form {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    min-height: 0;
+}
+
+.canvas-preset-picker-results {
+    max-height: min(18rem, 48dvh);
+}
+
+.canvas-preset-picker-option {
+    display: block;
+    width: 100%;
+    min-height: var(--space-12);
+    padding: var(--space-2);
+    border-radius: var(--r-md);
+    text-align: start;
+    cursor: pointer;
+}
+
+.canvas-preset-picker-name {
+    font-size: var(--fs-ui);
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.canvas-preset-picker-skill,
+.canvas-preset-picker-status,
+.canvas-preset-picker-description,
+.canvas-preset-picker-form p {
+    font-size: var(--fs-caption);
+    font-weight: 400;
+    color: var(--text-secondary);
+    line-height: 1.5;
+}
+
+.canvas-preset-picker-skill {
+    flex-shrink: 0;
+    margin-inline-start: auto;
+}
+
+.canvas-preset-picker-description {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.canvas-preset-picker-status {
+    padding: var(--space-4) var(--space-2);
+    text-align: center;
+    margin: 0;
+}
+
+.canvas-preset-picker-form {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-1);
+}
+
+.canvas-preset-picker-form label {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-1);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+}
+
+.canvas-preset-picker-form textarea {
+    padding-block: var(--space-2);
+    line-height: 1.5;
+    resize: vertical;
+}
+
+.canvas-preset-picker-form p {
+    margin: 0;
+}
+
+.canvas-preset-picker-form [role="alert"] {
+    color: var(--status-error);
+}
+
+.canvas-preset-picker-form button[type="submit"] {
+    justify-self: end;
+}
+
+@media (hover: none) and (pointer: coarse) {
+    .canvas-preset-picker-action {
+        min-height: var(--space-10);
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .canvas-preset-picker-trigger,
+    .canvas-preset-picker-action,
+    .canvas-preset-picker-option {
+        transition:
+            background-color 140ms ease-out,
+            color 140ms ease-out;
+    }
+}

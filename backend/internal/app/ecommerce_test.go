@@ -562,3 +562,137 @@ func TestEcommerceImageVersionsValidateInactiveTaskOwnershipAndBinding(t *testin
 		t.Fatalf("stored slot task must remain editable: %v", err)
 	}
 }
+
+func TestEcommerceDeliverableVersionOwnershipAndRecovery(t *testing.T) {
+	svc, db, _, _ := ecommerceCreationTestService(t)
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(record any) {
+		t.Helper()
+		if err := db.Create(record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"original", "first", "second", "foreign"} {
+		owner := "user"
+		if id == "foreign" {
+			owner = "other"
+		}
+		create(&model.Resource{ID: id, UserID: owner, Kind: "image", Status: model.ResourceStatusReady, Size: 2048, MimeType: "image/png"})
+		create(&model.Asset{ID: "asset-" + id, UserID: owner, Kind: "image", PayloadJSON: `{"kind":"image","data":{"storageKey":"resource:` + id + `"}}`})
+	}
+	if err := db.Model(project).Updates(map[string]any{"active_round_id": "round", "plan_json": `{"images":[{"id":"slot","taskId":"render"}]}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	create(&model.Task{ID: "render", Type: "canvas_image", UserID: "user", Status: model.TaskStatusSucceeded, ProjectID: project.ID, ResultJSON: `{"images":[{"resourceId":"original"}]}`})
+	create(&model.Task{ID: "unrelated", Type: "canvas_image", UserID: "user", Status: model.TaskStatusSucceeded, ProjectID: "other-project", ResultJSON: `{"images":[{"resourceId":"original"}]}`})
+	selection := func(version int64, previous string) EcommerceDeliverySelection {
+		revision := version
+		return EcommerceDeliverySelection{TaskID: "render", RoundID: "round", ImageID: "slot", ExpectedVersion: &version, ExpectedSelectionRevision: &revision, PreviousDeliverableID: &previous}
+	}
+	input := SaveEcommerceDeliverableRequest{
+		EcommerceDeliverySelection: selection(0, ""), OperationID: "first-op", SourceResourceID: "original", ResourceID: "first", AssetID: "asset-first",
+		Layout: EcommerceDeliveryLayout{Copy: "原装 500 mL", Position: "top", Font: "sans"},
+	}
+	for _, mutate := range []func(*SaveEcommerceDeliverableRequest){
+		func(r *SaveEcommerceDeliverableRequest) { r.TaskID = "unrelated" },
+		func(r *SaveEcommerceDeliverableRequest) { r.ResourceID, r.AssetID = "foreign", "asset-foreign" },
+		func(r *SaveEcommerceDeliverableRequest) { r.SourceResourceID = "second" },
+		func(r *SaveEcommerceDeliverableRequest) { r.AssetID = "asset-second" },
+		func(r *SaveEcommerceDeliverableRequest) { r.Layout.Copy = " " },
+		func(r *SaveEcommerceDeliverableRequest) { r.PreviousDeliverableID = nil },
+	} {
+		invalid := input
+		mutate(&invalid)
+		if _, err := svc.SaveEcommerceDeliverable("user", project.ID, invalid); err == nil {
+			t.Fatalf("accepted invalid delivery %+v", invalid)
+		}
+	}
+	first, err := svc.SaveEcommerceDeliverable("user", project.ID, input)
+	if err != nil || first.Version != 1 || !first.Adopted || first.SourceResourceID != "original" {
+		t.Fatalf("save first: %+v %v", first, err)
+	}
+	replay, err := svc.SaveEcommerceDeliverable("user", project.ID, input)
+	if err != nil || replay.ID != first.ID {
+		t.Fatalf("replay created a second revision: %+v %v", replay, err)
+	}
+	if _, err := svc.EcommerceDeliverables("other", project.ID, ""); err == nil {
+		t.Fatal("other user listed the delivery")
+	}
+	input.AssetID, input.ResourceID, input.Layout.Copy = "asset-second", "second", "容量 500 mL"
+	if _, err := svc.SaveEcommerceDeliverable("user", project.ID, input); err == nil {
+		t.Fatal("stale revision replaced the adopted version")
+	}
+	input.OperationID = "second-op"
+	input.EcommerceDeliverySelection = selection(1, first.ID)
+	second, err := svc.SaveEcommerceDeliverable("user", project.ID, input)
+	if err != nil || second.Version != 2 || !second.Adopted {
+		t.Fatalf("save second: %+v %v", second, err)
+	}
+	adopt := AdoptEcommerceDeliverableRequest{EcommerceDeliverySelection: selection(2, second.ID), DeliverableID: &first.ID}
+	if _, err := svc.AdoptEcommerceDeliverable("other", project.ID, adopt); err == nil {
+		t.Fatal("another user adopted a revision")
+	}
+	if restored, err := svc.AdoptEcommerceDeliverable("user", project.ID, adopt); err != nil || !restored.Adopted || restored.ID != first.ID {
+		t.Fatalf("restore first: %+v %v", restored, err)
+	}
+	original := ""
+	adopt.DeliverableID = &original
+	if _, err := svc.AdoptEcommerceDeliverable("user", project.ID, adopt); err == nil {
+		t.Fatal("stale adoption overwrote a newer selection")
+	}
+	rows, err := svc.EcommerceDeliverables("user", project.ID, "")
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("history: %+v %v", rows, err)
+	}
+	latest, err := svc.repo.EcommerceAdoptedDeliverables("user", []string{"render"})
+	if err != nil || latest["render"].ID != first.ID {
+		t.Fatalf("batch export selected the wrong revision: %+v %v", latest, err)
+	}
+	adopt.EcommerceDeliverySelection = selection(2, first.ID)
+	adopt.ExpectedSelectionRevision = ptrInt64(3)
+	if restored, err := svc.AdoptEcommerceDeliverable("user", project.ID, adopt); err != nil || restored != nil {
+		t.Fatalf("restore source: %+v %v", restored, err)
+	}
+	if refs, err := svc.repo.AssetBusinessReferences("user", second.AssetID); err != nil || len(refs) != 1 || refs[0].ID != project.ID {
+		t.Fatalf("unselected delivery lost asset protection: %+v %v", refs, err)
+	}
+	snapshot, err := svc.repo.ResourceReferenceSnapshot("user", "", []string{"original", "second"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	protected := map[string]bool{}
+	for _, ref := range snapshot.Direct {
+		if ref.Kind == "电商排版成品" {
+			protected[ref.ResourceID] = true
+		}
+	}
+	if !protected["original"] || !protected["second"] {
+		t.Fatalf("delivery resources are not protected: %+v", protected)
+	}
+	batch := model.EcommerceBatch{ID: "catalog", UserID: "user", IdempotencyKey: "batch-key", InputHash: "input", Status: "paused", Version: 1,
+		Items: []model.EcommerceBatchItem{{ID: "item", UserID: "user", BatchID: "catalog", ProjectID: project.ID, ImageID: "slot", RequestJSON: `{"references":[{"resourceId":"original"}]}`}},
+	}
+	if err := svc.repo.CreateEcommerceBatch(&batch); err != nil {
+		t.Fatal(err)
+	}
+	deletion := DeleteEcommerceProjectsRequest{IDs: []string{project.ID}, ExpectedTotal: ptrInt64(1)}
+	if _, err := svc.DeleteEcommerceProjects("user", deletion); err == nil {
+		t.Fatal("deleted product during paused production")
+	}
+	batch.Status = "cancelled"
+	if err := svc.repo.SaveEcommerceBatch(&batch, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DeleteEcommerceProjects("user", deletion); err != nil {
+		t.Fatal(err)
+	}
+	if refs, err := svc.repo.AssetBusinessReferences("user", second.AssetID); err != nil || len(refs) != 0 {
+		t.Fatalf("orphaned delivery links: %+v %v", refs, err)
+	}
+	if _, err := svc.repo.ResourceForUser("user", second.ResourceID); err != nil {
+		t.Fatal("project deletion removed a saved image", err)
+	}
+}

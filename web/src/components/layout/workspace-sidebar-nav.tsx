@@ -1,7 +1,7 @@
-import { ChevronRight, Image as ImageIcon, PanelLeftClose, ScanFace, ScanLine, ShoppingBag, Users, Wallet } from "lucide-react";
+import { ChevronRight, Clapperboard, Image as ImageIcon, PanelLeftClose, ShoppingBag, UserRound, Users, Wallet } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -15,6 +15,9 @@ import { cn } from "@/lib/utils";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { useUserStore, type FeatureAvailability } from "@/stores/use-user-store";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
+import { LanguageMenu } from "./language-menu";
+import { SystemAnnouncementCenter } from "./system-announcement-center";
+import { WorkspaceAccountMenu } from "./workspace-account-menu";
 import { WorkspaceSidebarCheckin } from "./workspace-sidebar-checkin";
 import { WorkspaceSidebarExtensionSlot } from "./workspace-sidebar-extension";
 import { mediaParseQuery } from "@/services/api/media-parse";
@@ -45,6 +48,10 @@ const COLLAPSED_TITLE_KEYS: Record<string, string> = {
     home: "nav.collapsed.home",
     projects: "nav.collapsed.projects",
     canvas: "nav.collapsed.canvas",
+    ecommerce: "create.shell.shopShort",
+    "digital-human": "create.shell.avatarsShort",
+    "team-members": "create.shell.membersShort",
+    "team-wallet": "shell.credits",
     remake: "nav.collapsed.remake",
     assets: "nav.collapsed.assets",
     skills: "nav.collapsed.skills",
@@ -59,31 +66,41 @@ function toolItem(slug: NavigationToolSlug, to: string, t: TFunction): Workspace
 }
 
 function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction, showParser: boolean): WorkspaceNavGroup[] {
+    const studioItems: WorkspaceNavItem[] = [
+        ...(features.shortDramaEnabled ? [{ ...toolItem("projects", "/projects", t), title: t("nav.sidebar.projects") }] : []),
+        ...(features.ecommerceEnabled || isGuest ? [{ id: "ecommerce", title: t("nav.sidebar.ecommerce"), icon: ShoppingBag, to: "/ecommerce" }] : []),
+        { id: "digital-human", title: t("nav.sidebar.digitalHuman"), icon: UserRound, to: "/digital-human", tag: "New" },
+        ...(!isGuest || showParser ? [{ id: "remake", title: t("nav.sidebar.remake"), icon: Clapperboard, to: isGuest ? "/toolbox/media-parse" : "/remake" }] : []),
+    ];
     return [
         {
             items: [
                 { ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") },
-                ...(features.shortDramaEnabled ? [{ ...toolItem("projects", "/projects", t), title: t("nav.sidebar.projects"), tag: "New" as const }] : []),
                 { ...toolItem("canvas", "/canvas", t), title: t("nav.sidebar.canvas") },
-                ...(!isGuest || showParser ? [{ id: "remake", title: t("nav.sidebar.remake"), icon: ScanLine, to: isGuest ? "/toolbox/media-parse" : "/remake", tag: "Hot" as const }] : []),
-                { id: "digital-human", title: t("nav.sidebar.digitalHuman"), icon: ScanFace, to: "/digital-human", tag: "New" },
-                ...(features.ecommerceEnabled || isGuest ? [{ id: "ecommerce", title: t("nav.sidebar.ecommerce"), icon: ShoppingBag, to: "/ecommerce", tag: "Hot" as const }] : []),
             ],
         },
+        ...(studioItems.length
+            ? [
+                  {
+                      heading: t("nav.sidebar.headingStudios"),
+                      items: studioItems,
+                  },
+              ]
+            : []),
         {
             heading: t("nav.sidebar.headingTools"),
             items: [
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
-                ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
-                { ...toolItem("mcp", "/mcp", t), title: t("nav.sidebar.mcp"), tag: "New" },
                 { ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") },
+                { ...toolItem("mcp", "/mcp", t), title: t("nav.sidebar.mcp") },
+                ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
                 ...(!isGuest && features.taskCenterEnabled ? [{ id: "tasks", title: t("nav.sidebar.history"), icon: ImageIcon, to: "/tasks" }] : []),
             ],
         },
     ];
 }
 
-function WorkspaceBrand({ collapsed, onNavigate, onExpand, onCollapse }: { collapsed: boolean; onNavigate: () => void; onExpand: () => void; onCollapse: () => void }) {
+function WorkspaceBrand({ collapsed, notification, onNavigate, onExpand, onCollapse }: { collapsed: boolean; notification?: ReactNode; onNavigate: () => void; onExpand: () => void; onCollapse: () => void }) {
     const appearance = useAppearanceStore((state) => state.appearance);
     const { t } = useTranslation();
     const expandRef = useRef<HTMLButtonElement>(null);
@@ -120,6 +137,7 @@ function WorkspaceBrand({ collapsed, onNavigate, onExpand, onCollapse }: { colla
                         {mark}
                         <span className="app-workspace-brand-wordmark truncate">{appearance.brandName}</span>
                     </Link>
+                    {notification}
                     <button
                         ref={collapseRef}
                         type="button"
@@ -155,7 +173,7 @@ function NavItem({ item, activeId, onSelect, onLogout, level = 0, collapsed = fa
     const Icon = item.icon;
     const rowStyle = !collapsed && level ? ({ paddingLeft: `${level * 12 + 8}px` } as CSSProperties) : undefined;
 
-    const collapsedTitle = COLLAPSED_TITLE_KEYS[item.id] ? t(COLLAPSED_TITLE_KEYS[item.id]) : item.title.slice(0, 2);
+    const collapsedTitle = COLLAPSED_TITLE_KEYS[item.id] ? t(COLLAPSED_TITLE_KEYS[item.id]) : item.title;
     const rowContent = (
         <>
             <span className="app-workspace-nav-main flex min-w-0 items-center gap-2">
@@ -173,7 +191,7 @@ function NavItem({ item, activeId, onSelect, onLogout, level = 0, collapsed = fa
                 {item.badge !== undefined ? <span className="flex min-w-5 items-center justify-center rounded-full bg-primary/10 px-2 py-0.5 text-[var(--fs-tiny)] font-medium tabular-nums text-primary">{item.badge}</span> : null}
                 {!collapsed && item.tag ? (
                     <span className="app-workspace-nav-tag" data-kind={item.tag}>
-                        {item.tag}
+                        {t(item.tag === "New" ? "create.shell.newTag" : "create.shell.hotTag")}
                     </span>
                 ) : null}
                 {hasChildren ? <ChevronRight className={cn("size-3.5 shrink-0 text-foreground/40 transition-transform duration-200", isOpen && "rotate-90")} strokeWidth={2} /> : null}
@@ -250,38 +268,14 @@ function NavItem({ item, activeId, onSelect, onLogout, level = 0, collapsed = fa
 }
 
 function NavGroup({ group, activeId, onNavigate, onLogout, collapsed }: { group: WorkspaceNavGroup; activeId: string; onNavigate: () => void; onLogout: () => void; collapsed: boolean }) {
-    const hasActive = group.items.some((item) => item.id === activeId || (item.id === "settings" && activeId.startsWith("settings:")));
-    const [isOpen, setIsOpen] = useState(true);
-
-    // 激活项所在分组自动展开，保证当前位置可见。
-    useEffect(() => {
-        if (hasActive) setIsOpen(true);
-    }, [hasActive]);
-
-    const content = (
-        <div className="flex flex-col gap-1">
-            {group.items.map((item) => (
-                <NavItem key={item.id} item={item} activeId={activeId} onSelect={onNavigate} onLogout={onLogout} collapsed={collapsed} />
-            ))}
-        </div>
-    );
-
-    // 无标题分组（核心导航入口）常驻展示，不做折叠。
-    if (!group.heading || collapsed) {
-        return (
-            <div className="app-workspace-nav-group flex shrink-0 flex-col" data-nav-group-heading={group.heading || ""}>
-                {content}
-            </div>
-        );
-    }
-
     return (
-        <div className="app-workspace-nav-group flex shrink-0 flex-col" data-nav-group-heading={group.heading}>
-            <button type="button" onClick={() => setIsOpen((open) => !open)} aria-expanded={isOpen} className="app-workspace-nav-group-toggle select-none">
-                <span className="app-workspace-nav-group-label">{group.heading}</span>
-                <ChevronRight className={cn("size-3.5 shrink-0 text-foreground/35 transition-transform duration-200", isOpen && "rotate-90")} strokeWidth={2} />
-            </button>
-            {isOpen ? <div className="min-h-0 pt-1">{content}</div> : null}
+        <div className="app-workspace-nav-group flex shrink-0 flex-col" data-nav-group-heading={group.heading || ""}>
+            {!collapsed && group.heading ? <div className="app-workspace-nav-group-label">{group.heading}</div> : null}
+            <div className="flex flex-col gap-0.5">
+                {group.items.map((item) => (
+                    <NavItem key={item.id} item={item} activeId={activeId} onSelect={onNavigate} onLogout={onLogout} collapsed={collapsed} />
+                ))}
+            </div>
         </div>
     );
 }
@@ -293,7 +287,7 @@ export function workspaceNavActiveId(pathname: string, section?: string | null) 
     return slug === "settings" && section ? `settings:${section}` : slug;
 }
 
-export function WorkspaceSidebarNav({ collapsed, onNavigate, onExpand, onCollapse }: { collapsed: boolean; onNavigate: () => void; onExpand: () => void; onCollapse: () => void }) {
+export function WorkspaceSidebarNav({ collapsed, mobileViewport, drawerOpen, onNavigate, onExpand, onCollapse }: { collapsed: boolean; mobileViewport: boolean; drawerOpen: boolean; onNavigate: () => void; onExpand: () => void; onCollapse: () => void }) {
     const { pathname } = useLocation();
     const [searchParams] = useSearchParams();
     const features = useUserStore((state) => state.features);
@@ -315,13 +309,13 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onExpand, onCollaps
                                   .flatMap((group) => group.items)
                                   .filter((item) => item.id === "canvas" || item.id === "assets" || (features.creditsEnabled && item.id === "home"))
                                   .map((item) => ({ ...item, to: `${base}${item.id === "home" ? "/create" : item.to}` })),
-                              { id: "team-members", title: "成员与邀请", icon: Users, to: `${base}/members` },
-                              ...(features.creditsEnabled ? [{ id: "team-wallet", title: "团队积分", icon: Wallet, to: `${base}/wallet` }] : []),
+                              { id: "team-members", title: t("create.shell.teamMembers"), icon: Users, to: `${base}/members` },
+                              ...(features.creditsEnabled ? [{ id: "team-wallet", title: t("create.shell.teamCredits"), icon: Wallet, to: `${base}/wallet` }] : []),
                           ],
                       },
                   ]
                 : personalGroups,
-        [base, features.creditsEnabled, personalGroups, teamId],
+        [base, features.creditsEnabled, personalGroups, teamId, t],
     );
     const section = pathname.slice(base.length).split("/")[1];
     const activeId = teamId && (section === "members" || section === "wallet") ? `team-${section}` : pathname === "/teams" ? "teams" : workspaceNavActiveId(pathname.slice(base.length) || "/canvas", searchParams.get("section"));
@@ -364,9 +358,13 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onExpand, onCollaps
         };
     }, [groups, handleScroll]);
 
+    // 移动端由顶栏承载公告与账户，抽屉打开时才挂载积分入口。
+    const notification = !mobileViewport && user ? <SystemAnnouncementCenter key={`announcements-${user.id}`} userId={user.id} className="app-workspace-sidebar-notification" autoOpen /> : null;
+    const showCredits = Boolean(user && features.creditsEnabled && (!mobileViewport || drawerOpen));
+
     return (
         <div className={cn("app-workspace-sidebar-nav flex h-full shrink-0 flex-col", collapsed && "is-collapsed")}>
-            <WorkspaceBrand collapsed={collapsed} onNavigate={onNavigate} onExpand={onExpand} onCollapse={onCollapse} />
+            <WorkspaceBrand collapsed={collapsed} notification={collapsed ? null : notification} onNavigate={onNavigate} onExpand={onExpand} onCollapse={onCollapse} />
 
             <LayoutGroup id="workspace-sidebar-nav">
                 <div
@@ -391,7 +389,18 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onExpand, onCollaps
                 </div>
             </LayoutGroup>
 
-            <div className="app-workspace-sidebar-footer shrink-0 px-3 py-3">{!teamId ? <WorkspaceSidebarCheckin collapsed={collapsed} /> : null}</div>
+            {(!mobileViewport || showCredits) && (
+                <div className="app-workspace-sidebar-footer">
+                    {collapsed && notification}
+                    {showCredits && <WorkspaceSidebarCheckin key={`credits-${user?.id}`} collapsed={collapsed} onNavigate={onNavigate} />}
+                    {!mobileViewport && (
+                        <div className="app-workspace-sidebar-identity">
+                            <WorkspaceAccountMenu variant="sidebar" collapsed={collapsed} />
+                            {!user && <LanguageMenu variant="sidebar" />}
+                        </div>
+                    )}
+                </div>
+            )}
         </div>
     );
 }

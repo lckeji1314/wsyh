@@ -83,6 +83,7 @@ func executeProtocolCreateRequest(ctx context.Context, input canvasGenerationInp
 	applyTextResponseFormat(body, input, wire)
 	spec.Body = body
 	if !input.StreamText {
+		delete(body, "stream")
 		data, err := executeProtocolRequest(withTextResponseValidation(ctx, wire, nil, true), input.Config, spec)
 		return data, nil, err
 	}

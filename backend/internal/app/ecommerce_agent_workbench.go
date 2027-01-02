@@ -556,7 +556,14 @@ func commerceRemakePlanningRule(focus string) string {
 
 // Prepare before billing/admission so the persisted task, model routing and
 // worker use one input snapshot and one normal task charge. No nested Agent run.
-func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]any, prompt string, pending ...*ecommerceSkillPlan) (string, error) {
+func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]any, prompt string) (string, error) {
+	// encoding/json accepts case-insensitive field names. Only the server may
+	// opt an owned project into the additional model step.
+	for key := range input {
+		if strings.EqualFold(key, ecommerceSelectionField) {
+			delete(input, key)
+		}
+	}
 	metadata, _ := input["metadata"].(map[string]any)
 	if stringValue(metadata["source"]) != "ecommerce-agent" || stringValue(input["mode"]) != "text" {
 		return prompt, nil
@@ -567,23 +574,23 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 	for _, key := range []string{"ecommerceSkillIds", "ecommerceSkillMode", "ecommerceSkillWarnings", "ecommerceSkillProvenance", "ecommerceManagedSkills", "ecommerceSkillTrace"} {
 		delete(metadata, key)
 	}
-	var plan *ecommerceSkillPlan
-	if len(pending) > 0 && pending[0] != nil {
-		plan = pending[0]
-		plan.query = prompt
-	}
+	request := prompt
 	stage := stringValue(metadata["stage"])
 	if stage == "video-script" {
-		if !hadSelection && mode == "" {
+		if (!hadSelection && mode == "") || metadata["ecommerceVideoReview"] != nil {
 			return prompt, nil
 		}
 		metadata["ecommerceSkillMode"] = "auto"
-		resolved, err := s.commerceAutoVideoMethod(userID, stringValue(metadata["ecommerceProjectId"]), prompt, metadata, plan)
+		project, err := s.EcommerceProject(userID, stringValue(metadata["ecommerceProjectId"]))
 		if err != nil {
 			return "", err
 		}
-		input["prompt"] = resolved
-		return resolved, nil
+		var draft EcommerceDraft
+		if json.Unmarshal([]byte(project.DraftJSON), &draft) == nil {
+			input[ecommerceSelectionField] = newEcommerceSkillSelection(draft, nil, request, true)
+		}
+		input["prompt"] = prompt
+		return prompt, nil
 	}
 	// The workbench sends directions as a one-line request and reads back
 	// {recommendationId, directions}; only this adapter writes that contract.
@@ -624,12 +631,9 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 		}
 		metadata["ecommerceDraft"] = draft
 	}
-	if plan != nil {
-		plan.query = ecommerceSkillQuery(draft) + " " + prompt
-	}
 	if legacy {
-		// Keep the existing workbench task, output contract and pricing. Use the
-		// same approved reference material without running a second model step.
+		input[ecommerceSelectionField] = newEcommerceSkillSelection(draft, nil, request, false)
+		// The original workbench and the Agent share the same selection step, even for non-detail images.
 		if draft.CloneOptions["kind"] != "" {
 			prompt += commerceRemakePlanningRule(draft.CloneOptions["focus"])
 		}
@@ -670,12 +674,11 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 			return prompt, nil
 		}
 		prompt += "\n\n" + ecommerceagent.MarketingKnowledge(category) + "\n" + ecommerceagent.DetailPlanningKnowledge(draft.Platform, draft.detailCount()) + "\n" + ecommerceagent.WorkbenchDetailPlanningMethod + "\n" + ecommerceagent.ProductPlanningKnowledge(category)
-		managed, calls, err := s.ecommerceManagedSkillBlock(draft, nil, plan)
+		taxonomy, err := s.ecommerceTaxonomyContext(draft, nil)
 		if err != nil {
 			return "", err
 		}
-		prompt += "\n" + managed + draft.groupPrompt() + ecommerceArtworkConstraints(draft)
-		metadata["ecommerceManagedSkills"] = calls
+		prompt += "\n" + taxonomy + draft.groupPrompt() + ecommerceArtworkConstraints(draft)
 		metadata["ecommerceTaxonomy"] = ecommercecatalog.ResolveProduct(request.Category, draft.ProductName)
 		input["prompt"] = prompt
 		return prompt, nil
@@ -804,12 +807,12 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 		// Product-specific narrative and the confirmed font system also constrain
 		// the sampled layout kit, which only supplies compositional variety.
 		prompt += "\n" + ecommerceagent.ProductPlanningKnowledge(knowledgeRequest.Category) + "\n已选 visualSystem 的字体家族、字重、配色和图形语言优先于随机版式示例；随机组件只在该美术系统内变化。不得把某品类常见配置当作当前商品规格。"
-		managed, calls, err := s.ecommerceManagedSkillBlock(draft, strategy, plan)
+		input[ecommerceSelectionField] = newEcommerceSkillSelection(draft, strategy, request, false)
+		taxonomy, err := s.ecommerceTaxonomyContext(draft, strategy)
 		if err != nil {
 			return "", err
 		}
-		prompt += "\n" + managed
-		metadata["ecommerceManagedSkills"] = calls
+		prompt += "\n" + taxonomy
 		metadata["ecommerceTaxonomy"] = ecommercecatalog.ResolveProduct(knowledgeRequest.Category, draft.ProductName)
 		metadata["ecommerceDraft"] = draft
 		metadata["ecommerceKnowledgeVersion"] = ecommerceagent.CreativeKnowledgeVersion
@@ -1037,7 +1040,9 @@ func appendMissingEcommercePromptRules(input canvasGenerationInput, draft Ecomme
 	if !strings.Contains(image.Prompt, ecommerceProductAnchor) {
 		image.Prompt = ecommerceProductAnchor + ", " + image.Prompt
 	}
-	if draft.SkillMode != "manual" && ecommercePeopleAllowed(draft) && !ecommerceHandsOnly(draft) && !strings.Contains(image.Prompt, ecommerceagent.HumanPhotographyKnowledge) {
+	page := draft
+	page.ImageType = ecommerceSkillImageType(draft, image.ImageType)
+	if draft.SkillMode != "manual" && ecommercePeopleAllowed(page) && !ecommerceHandsOnly(page) && !strings.Contains(image.Prompt, ecommerceagent.HumanPhotographyKnowledge) {
 		image.Prompt += "\n" + ecommerceagent.HumanPhotographyKnowledge
 	}
 	if !strings.Contains(image.Prompt, ecommerceagent.LayoutSafetyRule) {
@@ -1046,7 +1051,7 @@ func appendMissingEcommercePromptRules(input canvasGenerationInput, draft Ecomme
 	if draft.SkillMode == "manual" {
 		return
 	}
-	if rules := ecommerceManagedImageRules(input.Metadata); rules != "" && !strings.Contains(image.Prompt, rules) {
+	if rules := ecommerceManagedImageRules(input.Metadata, draft, image); rules != "" && !strings.Contains(image.Prompt, rules) {
 		image.Prompt += "\n" + rules
 	}
 	// The confirmed direction's visual lock is enforced server-side, so the

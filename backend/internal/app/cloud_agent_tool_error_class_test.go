@@ -3,8 +3,61 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
 	"testing"
+
+	"gorm.io/gorm"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
+
+func TestCloudAgentRecoveryTwelveCauses(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		err    error
+		class  string
+		action string
+	}{
+		{recoveryNetwork, io.ErrUnexpectedEOF, "", "prepare_rework"},
+		{recoveryTimeout, context.DeadlineExceeded, "", "prepare_rework"},
+		{recoveryRate, providerHTTPError{StatusCode: 429}, "", "prepare_rework"},
+		{recoveryUnavailable, providerHTTPError{StatusCode: 503}, "", "prepare_rework"},
+		{recoveryArguments, errors.New("bad input"), "schema_error", "prepare_rework"},
+		{recoveryTool, errors.New("unclassified"), "tool_error", "prepare_rework"},
+		{recoveryMissing, gorm.ErrRecordNotFound, "", "recheck"},
+		{recoveryConflict, repository.ErrCreationConflict, "", "recheck"},
+		{recoveryRejected, errors.New("denied"), "approval_rejected", "stop"},
+		{recoveryCancelled, context.Canceled, "", "stop"},
+		{recoveryBalance, repository.ErrInsufficientCredits, "", "request_approval"},
+		{recoveryUncertain, routeDispatchUncertainError{"submitted"}, "", "query_original"},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			payload := map[string]any{"errorClass": tc.class}
+			detail := map[string]any{}
+			if tc.reason == recoveryCancelled {
+				detail["cancellationSource"] = model.TaskCancellationUserRequest
+			}
+			attachCloudAgentToolRecovery(payload, detail, tc.err)
+			policy, ok := payload["recovery"].(map[string]any)
+			if !ok || policy["reason"] != tc.reason || policy["action"] != tc.action || policy["automatic"] != false || detail["recovery"] == nil {
+				t.Fatalf("unexpected recovery policy: %+v", payload)
+			}
+			detail = map[string]any{"phase": "completion", "taskId": "original", "taskSubmitted": true}
+			attachCloudAgentToolRecovery(payload, detail, tc.err)
+			if p := payload["recovery"].(map[string]any); p["action"] != "query_original" || p["taskId"] != "original" || detail["retryable"] != false {
+				t.Fatalf("resubmission suggested: %+v", detail)
+			}
+		})
+	}
+	payload := map[string]any{"errorClass": "cancelled"}
+	attachCloudAgentToolRecovery(payload, map[string]any{}, context.Canceled)
+	if policy := payload["recovery"].(map[string]any); policy["action"] != "query_original" || policy["reason"] != recoveryNetwork {
+		t.Fatalf("worker disconnect attributed to user: %+v", policy)
+	}
+	if !retryAgentInspectionRead(io.ErrUnexpectedEOF) || retryAgentInspectionRead(context.Canceled) || retryAgentInspectionRead(context.DeadlineExceeded) || retryAgentInspectionRead(gorm.ErrRecordNotFound) {
+		t.Fatal("metadata retries must be transient and safe")
+	}
+}
 
 // handoff 工作项 B 的第一步：把"模型输出问题"与"权限/状态/上游"分开，并且只加标注不改行为。
 func TestCloudAgentToolErrorClass(t *testing.T) {
@@ -36,6 +89,7 @@ func TestCloudAgentToolErrorClass(t *testing.T) {
 		{"上游 5xx", canvasRequest, call("task_get"), providerHTTPError{StatusCode: 503}, true, cloudAgentToolErrorUpstream, true, "report_to_user"},
 		{"上游 4xx", canvasRequest, call("task_get"), providerHTTPError{StatusCode: 400}, true, cloudAgentToolErrorUpstream, false, "report_to_user"},
 		{"超时", canvasRequest, call("task_get"), context.DeadlineExceeded, true, cloudAgentToolErrorUpstream, true, "report_to_user"},
+		{"取消不重试", canvasRequest, call("task_get"), context.Canceled, true, "cancelled", false, "report_to_user"},
 		{"其它", canvasRequest, call("task_get"), errors.New("说不清"), true, cloudAgentToolErrorUnknown, false, "report_to_user"},
 		{"媒体准入失败", canvasRequest, call("generate_media"), &cloudAgentMediaAdmissionError{
 			error:          errors.New("model admission rejected"),

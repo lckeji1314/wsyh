@@ -1,0 +1,95 @@
+.drama-retake {
+    display: grid;
+    gap: 12px;
+    max-height: 76dvh;
+    overflow: auto;
+    padding: 4px;
+    font-size: var(--fs-body);
+    font-variant-numeric: tabular-nums;
+}
+
+.drama-retake-players,
+.drama-retake-edit {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.drama-retake-players figure {
+    min-width: 0;
+    margin: 0;
+    background: var(--drama-sunken);
+}
+
+.drama-retake-players figure:only-child {
+    grid-column: 1 / -1;
+}
+
+.drama-retake-players figcaption {
+    padding: 6px 12px;
+    font-size: var(--fs-tiny);
+    color: var(--drama-muted);
+}
+
+.drama-retake-players video {
+    display: block;
+    width: 100%;
+    height: clamp(160px, 30dvh, 320px);
+    object-fit: contain;
+    background: var(--drama-panel);
+}
+
+.drama-retake-line,
+.drama-retake-edit label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.drama-retake-edit > div,
+.drama-retake-confirm,
+.drama-retake-entry {
+    display: grid;
+    align-content: start;
+    min-width: 0;
+    gap: 8px;
+    padding-block: 12px;
+    border-top: 1px solid var(--drama-line);
+}
+
+.drama-retake-edit .ant-input-number {
+    width: 118px;
+}
+
+.drama-retake small {
+    font-size: var(--fs-tiny);
+    color: var(--drama-muted);
+    overflow-wrap: anywhere;
+}
+
+.drama-retake [role="alert"] {
+    color: var(--drama-err);
+    overflow-wrap: anywhere;
+}
+
+.drama-retake-confirm {
+    border-bottom: 1px solid var(--drama-line);
+}
+
+.drama-retake-entry .drama-retake-line small {
+    margin-right: auto;
+}
+
+@media (max-width: 680px) {
+    .drama-retake-edit,
+    .drama-retake-players {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+    }
+
+    .drama-retake-players video {
+        height: 22dvh;
+    }
+}

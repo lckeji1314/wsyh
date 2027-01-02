@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/inspirations"
@@ -97,6 +100,11 @@ type Service struct {
 	poseLibrary              *poselibrary.Service
 	userInspirations         *inspirations.Service
 	piRunnerMu               sync.Mutex
+	agentStream              *agentStreamHub
+	agentStageObserver       atomic.Pointer[agentStageObserver]
+	agentAdmission           agentAdmission
+	agentRootScanMu          sync.Mutex
+	agentRootScanCursor      string
 	piRunnerWg               sync.WaitGroup
 	piRunners                map[string]context.CancelFunc
 	// piRunnerRestarts 记录审批恢复时旧会话仍在收尾的运行，旧会话退出后再启动一次。
@@ -135,11 +143,11 @@ const taskWorkerConcurrency = 3
 const taskLogPayloadLimit = 4000
 
 type CreateTaskRequest struct {
-	creationPrepare *creationTaskPreparation
-	admission       *taskAdmission
-	workbenchKind   string
-	// 审批改参已持有 storageMu，容量校验必须复用同一写事务。
-	approvalTx            *repository.Repository
+	ecommerceQuality      bool
+	ecommerceVideoQuality bool
+	creationPrepare       *creationTaskPreparation
+	admission             *taskAdmission
+	workbenchKind         string
 	ProjectID             string         `json:"projectId"`
 	Type                  string         `json:"type"`
 	Operation             string         `json:"operation"`
@@ -177,6 +185,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 		}
 	}
 	service := &Service{repo: repo, dataDir: dataDir, activeStorageTests: make(map[string]bool), activeCancels: make(map[string]context.CancelFunc), agentConflictStreak: make(map[string]int), agentSchedulerWake: make(chan struct{}, 1), taskDispatcherWake: make(chan struct{}, 1), piRunners: make(map[string]context.CancelFunc), coordinator: coordinator, runtimeErr: err, pluginRuntime: pluginRuntime, pluginRuntimeErr: pluginRuntimeErr, paymentRegistry: paymentRegistry, workerID: newID(), routeCatalogTTL: 30 * time.Second, routeCatalogMaxStale: 5 * time.Minute, routeHealthBlocked: make(map[string]time.Time), geminiCacheLocks: make(map[string]*geminiCacheKeyLock)}
+	service.initAgentStream()
 	service.taskBillingCoordinator = newTaskBillingCoordinator(service.repo)
 	service.taskTerminalCoordinator = newTaskTerminalCoordinator(service)
 	service.taskRouteExecutor = newTaskRouteExecutor(service)
@@ -184,6 +193,12 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.taskWorkerCoordinator = newTaskWorkerCoordinator(service)
 	service.taskLifecycleCoordinator = newTaskLifecycleCoordinator(service)
 	service.skills = skills.New(service.repo, service.dataDir, service.runWorkerLoop)
+	service.skills.SetAdminNotifier(func(ctx context.Context, notice skills.AdminNotice) {
+		service.notifyAdmin(ctx, adminNotice{
+			Kind: notice.Kind, DedupeKey: notice.DedupeKey, Title: notice.Title, Body: notice.Body,
+			TargetType: notice.TargetType, TargetID: notice.TargetID, Link: notice.Link,
+		})
+	})
 	service.tools = tools.New(service.repo)
 	service.prompts = prompts.New(service.repo, promptAdminGate{svc: service})
 	service.auth = auth.New(service.repo, authHost{svc: service}, nil)
@@ -222,7 +237,11 @@ func (s *Service) StartWorker() {
 	s.startBillingAutoRefundWorker()
 	s.startArkPortraitWorker()
 	s.startDramaScheduler()
+	s.startDramaVoiceScheduler()
+	s.startDramaRetakeScheduler()
 	s.startVideoSeriesScheduler()
+	s.startEcommerceBatchScheduler()
+	s.startEcommerceQueueScheduler()
 	s.startConsumptionReportWorker()
 	s.startEmailBatchWorker()
 	s.startFeishuFeedbackWorker()
@@ -231,6 +250,24 @@ func (s *Service) StartWorker() {
 	s.startMCPWorkRecovery()
 	s.startMCPInstallCleanup()
 	s.startBridgeWorker(ctx)
+	s.startAgentRuntimeWorkers()
+}
+
+// StartAgentWorkers runs the real task dispatcher and Agent recovery in an
+// isolated acceptance service. Other production schedulers remain stopped.
+func (s *Service) StartAgentWorkers() {
+	ctx, started := s.backgroundWorkers().Start()
+	if !started {
+		return
+	}
+	s.taskWorker().startDispatcher(ctx)
+	s.startAgentRuntimeWorkers()
+}
+
+func (s *Service) startAgentRuntimeWorkers() {
+	if !s.disablePiRuntime && strings.TrimSpace(os.Getenv("YINGCE_AGENT_URL")) == "" {
+		s.runWorkerLoop(agentruntime.MaintainWarmProcesses)
+	}
 	s.runWorkerTask(s.syncAgentSessionLimit)
 	s.runWorkerLoop(func(ctx context.Context) {
 		ticker := time.NewTicker(3 * time.Second)
@@ -356,7 +393,7 @@ func (s *Service) hydrateTaskProviderRequestID(task *model.Task) {
 		return
 	}
 	if task.BillingOrderID != "" {
-		if order, err := s.repo.BillingOrder(task.BillingOrderID); err == nil {
+		if order, err := s.repo.BillingOrder(task.BillingOrderID); err == nil && order.TaskID == task.ID && taskOrderInScope(task.UserID, *order) {
 			task.ProviderRequestID = strings.TrimSpace(order.ProviderRequestID)
 		}
 	}
@@ -365,7 +402,7 @@ func (s *Service) hydrateTaskProviderRequestID(task *model.Task) {
 
 func (s *Service) hydrateTaskProviderRequestIDFromLog(task *model.Task) {
 	if task.ProviderRequestID == "" {
-		if providerRequestID, err := s.repo.LatestProviderRequestIDForTask(task.ID); err == nil {
+		if providerRequestID, err := s.repo.CurrentTaskProviderReceipt(task); err == nil {
 			task.ProviderRequestID = providerRequestID
 		}
 	}

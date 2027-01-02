@@ -6,19 +6,19 @@ import (
 	"yingce/backend/internal/model"
 )
 
-// AgentMemoryRecallRuns reads only owned, completed work. Journal bodies remain
-// paged separately so opening a new conversation never hydrates full transcripts.
-func (r *Repository) AgentMemoryRecallRuns(userID, excludeRunID, keyword string, limit int) ([]model.CloudAgentExecution, error) {
+// The server-issued scope must match even for unscoped personal conversations.
+// Apply it before ranking turns and before reading any journal bodies.
+func (r *Repository) AgentMemoryRecallRuns(userID, memoryScope, excludeRunID, keyword string, limit int) ([]model.CloudAgentExecution, error) {
 	rows := []model.CloudAgentExecution{}
 	if strings.TrimSpace(userID) == "" || limit < 1 {
 		return rows, nil
 	}
 	query := r.db.Table("cloud_agent_executions e").
 		Select("e.id, e.user_id, e.conversation_id, e.title, e.canvas_id, e.status, e.event_count, e.created_at, e.updated_at").
-		Where("e.user_id = ? AND e.status = ? AND e.cleanup_pending = ?", userID, "completed", false)
+		Where("e.user_id = ? AND e.memory_scope = ? AND e.status = ? AND e.cleanup_pending = ?", userID, memoryScope, "completed", false)
 	if excludeRunID != "" {
 		query = query.Where(`NOT EXISTS (SELECT 1 FROM cloud_agent_executions x
-			WHERE x.user_id = e.user_id AND x.id = ?
+			WHERE x.user_id = e.user_id AND x.memory_scope = e.memory_scope AND x.id = ?
 			AND COALESCE(NULLIF(x.conversation_id, ''), x.id) = COALESCE(NULLIF(e.conversation_id, ''), e.id))`, excludeRunID)
 	}
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
@@ -32,7 +32,7 @@ func (r *Repository) AgentMemoryRecallRuns(userID, excludeRunID, keyword string,
 		// One recent completed turn per conversation; a long conversation must
 		// not crowd every other conversation out of the automatic recall window.
 		query = query.Where(`NOT EXISTS (SELECT 1 FROM cloud_agent_executions n
-			WHERE n.user_id = e.user_id AND n.status = 'completed' AND n.cleanup_pending = false
+			WHERE n.user_id = e.user_id AND n.memory_scope = e.memory_scope AND n.status = 'completed' AND n.cleanup_pending = false
 			AND COALESCE(NULLIF(n.conversation_id, ''), n.id) = COALESCE(NULLIF(e.conversation_id, ''), e.id)
 			AND (n.created_at > e.created_at OR (n.created_at = e.created_at AND n.id > e.id)))`)
 	}

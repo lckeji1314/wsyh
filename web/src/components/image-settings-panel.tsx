@@ -4,7 +4,7 @@ import { imageResolutionUsesQuality, imageSizePresets } from "@/lib/image-size-p
 import { useEffect, useState, type ReactNode } from "react";
 import { ConfigProvider } from "antd";
 import { Switch } from "@/components/ui/base/switch";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { Minus, Plus } from "lucide-react";
 
 import { type CanvasTheme } from "@/lib/canvas-theme";
 import { buildImageResolutionOptions, formatImageResolutionSize } from "@/lib/image-resolution-tiers";
@@ -79,9 +79,9 @@ export function ImageProfileControls({
     showTransparent = true,
     showSize = true,
     showCount = true,
-    className = "w-[304px] space-y-3 rounded-2xl px-1 py-0.5",
+    className = "w-[312px] space-y-3 rounded-2xl px-0.5 py-0.5",
     maxCount = 15,
-    quickCount = 3,
+    quickCount: _quickCount = 3,
     countLimit,
     bypassPriceGuard = false,
 }: Omit<ImageSettingsPanelProps, "config"> & { profile: ImageCapabilityConfig; protocol?: string; config: ImageSettings; priceTiers?: ReturnType<typeof imageModelPriceTiers> }) {
@@ -97,7 +97,7 @@ export function ImageProfileControls({
         return (
             <ImageSettingsTheme theme={theme}>
                 <div className={className}>
-                    {showTitle ? <div className="mb-3 text-base font-semibold">图像设置</div> : null}
+                    {showTitle ? <div className="media-settings-panel-title">图像设置</div> : null}
                     <ImageParameterFields profile={profile} config={config} onChange={onConfigChange} showSize={showSize} showCount={showCount} showQuality={showQuality} showTransparent={showTransparent} countLimit={countLimit} />
                 </div>
             </ImageSettingsTheme>
@@ -114,48 +114,59 @@ export function ImageProfileControls({
                     if (document.activeElement instanceof HTMLInputElement && event.currentTarget.contains(document.activeElement)) document.activeElement.blur();
                 }}
             >
-                {showTitle ? <div className="text-base font-semibold">图像设置</div> : null}
+                {showTitle ? <div className="media-settings-panel-title">图像设置</div> : null}
                 {/* 张数与透明背景放在最前：尺寸列表较长，放在后面时需要滚动才能看到。 */}
                 {showCount && effectiveMaxCount > 1 ? (
-                    <div className="space-y-2">
-                        <SettingTitle color={theme.node.muted}>生成张数</SettingTitle>
-                        <div className="grid grid-cols-4 gap-2">
-                            {Array.from({ length: Math.min(3, effectiveMaxCount) }, (_, index) => index + 1).map((value) => (
-                                <OptionPill key={value} selected={count === value} theme={theme} onClick={() => onConfigChange("count", String(value))}>
-                                    {value}
-                                </OptionPill>
-                            ))}
-                            {effectiveMaxCount >= 4 ? <CountStepperInput value={count} max={effectiveMaxCount} theme={theme} onChange={(value) => onConfigChange("count", String(value))} /> : null}
+                    <div className="image-param-section">
+                        <div className="image-param-header">
+                            <span className="image-param-title">生成张数</span>
+                            <span className="image-param-current">{count} 张</span>
+                        </div>
+                        <div className="image-count-control-row">
+                            <div className="image-size-tiers image-count-presets" role="group" aria-label="生成张数">
+                                {Array.from({ length: Math.min(3, effectiveMaxCount) }, (_, index) => index + 1).map((value) => (
+                                    <button key={value} type="button" aria-pressed={count === value} onMouseDown={(event) => event.stopPropagation()} onClick={() => onConfigChange("count", String(value))}>
+                                        {value}
+                                    </button>
+                                ))}
+                            </div>
+                            {effectiveMaxCount >= 4 ? <CountStepperInput value={count} max={effectiveMaxCount} onChange={(value) => onConfigChange("count", String(value))} /> : null}
                         </div>
                     </div>
                 ) : null}
                 {showTransparent && profile.transparentBackground.supported ? (
-                    <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                            <SettingTitle color={theme.node.muted}>透明背景</SettingTitle>
-                            <div className="mt-1 text-[var(--fs-label)]" style={{ color: theme.node.muted }}>
-                                请求模型输出保留 Alpha 通道的 PNG
+                    <div className="image-param-section">
+                        <div className="media-switch-row">
+                            <div className="min-w-0">
+                                <div className="media-switch-row-label">透明背景</div>
+                                <div className="mt-0.5 text-[var(--fs-label)]" style={{ color: theme.node.muted }}>
+                                    请求模型输出保留 Alpha 通道的 PNG
+                                </div>
                             </div>
+                            <span title="是否支持透明背景由当前模型接口决定" onMouseDown={(event) => event.stopPropagation()}>
+                                <Switch size="sm" checked={transparentBackground} onChange={(checked) => onConfigChange("transparentBackground", checked ? "true" : "false")} />
+                            </span>
                         </div>
-                        <span title="是否支持透明背景由当前模型接口决定" onMouseDown={(event) => event.stopPropagation()}>
-                            <Switch size="sm" checked={transparentBackground} onChange={(checked) => onConfigChange("transparentBackground", checked ? "true" : "false")} />
-                        </span>
                     </div>
                 ) : null}
                 {showQuality && profile.quality.supported && !imageResolutionUsesQuality(profile) ? (
-                    <div className="space-y-2">
-                        <SettingTitle color={theme.node.muted}>{isGrokResolutionQuality(profile) ? "分辨率" : "质量"}</SettingTitle>
-                        <div className={`grid gap-2 ${activeQualityOptions.length <= 2 ? "grid-cols-2" : "grid-cols-4"}`}>
+                    <div className="image-param-section">
+                        <div className="image-param-header">
+                            <span className="image-param-title">{isGrokResolutionQuality(profile) ? "分辨率" : "质量"}</span>
+                            <span className="image-param-current">{imageQualityLabel(quality)}</span>
+                        </div>
+                        <div className={activeQualityOptions.length > 4 ? "image-size-tiers is-multi-row" : "image-size-tiers"}>
                             {activeQualityOptions.map((item) => (
-                                <OptionPill
+                                <button
                                     key={item.value}
-                                    selected={quality === item.value}
+                                    type="button"
+                                    aria-pressed={quality === item.value}
                                     disabled={!bypassPriceGuard && !hasPriceTierForImageSelection(priceTiers, item.value, activeSize)}
-                                    theme={theme}
+                                    onMouseDown={(event) => event.stopPropagation()}
                                     onClick={() => onConfigChange("quality", item.value)}
                                 >
                                     {item.label}
-                                </OptionPill>
+                                </button>
                             ))}
                         </div>
                     </div>
@@ -182,14 +193,33 @@ export function applyImageSizeSelection(onConfigChange: ImageSettingsPanelProps[
 }
 
 export function ImageSettingsTheme({ theme, children }: { theme: CanvasTheme; children: ReactNode }) {
+    const isDark = theme.canvas.background.toLowerCase() !== "#ffffff";
+    const surfaceBg = isDark ? "#16181f" : "#ffffff";
+    const mediaThemeStyle = {
+        display: "contents",
+        "--media-ink": theme.node.text,
+        "--media-muted": theme.node.muted,
+        "--media-title-opacity": "1",
+        "--media-tray-bg": isDark ? "rgba(255, 255, 255, 0.055)" : "#f2f4f7",
+        "--media-tray-border": isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.07)",
+        "--media-pill-active-bg": isDark ? "#282c37" : "#ffffff",
+        "--media-pill-active-shadow": isDark ? "0 1px 2px rgba(0, 0, 0, 0.38), inset 0 0 0 1px rgba(255, 255, 255, 0.14)" : "0 1px 2px rgba(15, 23, 42, 0.08), inset 0 0 0 1px rgba(15, 23, 42, 0.1)",
+        "--media-card-bg": isDark ? "rgba(255, 255, 255, 0.045)" : "#f3f4f6",
+        "--media-card-hover-bg": isDark ? "rgba(255, 255, 255, 0.085)" : "#eaecef",
+        "--media-card-active-bg": isDark ? "rgba(255, 255, 255, 0.12)" : "#e4e7ec",
+        "--media-card-active-stroke": isDark ? "rgba(255, 255, 255, 0.32)" : "rgba(15, 23, 42, 0.28)",
+        "--media-divider": isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.07)",
+    } as React.CSSProperties;
     return (
         <ConfigProvider
             theme={{
-                token: { colorBgContainer: theme.canvas.background, colorBgElevated: theme.canvas.background, colorBorder: theme.node.stroke, colorPrimary: theme.node.activeStroke, colorText: theme.node.text, colorTextLightSolid: theme.node.panel },
-                components: { Button: { defaultBg: theme.canvas.background, defaultBorderColor: theme.node.stroke, defaultColor: theme.node.text } },
+                token: { colorBgContainer: surfaceBg, colorBgElevated: surfaceBg, colorBorder: theme.node.stroke, colorPrimary: theme.node.activeStroke, colorText: theme.node.text, colorTextLightSolid: theme.node.panel },
+                components: { Button: { defaultBg: surfaceBg, defaultBorderColor: theme.node.stroke, defaultColor: theme.node.text } },
             }}
         >
-            {children}
+            <div className="media-settings-theme-scope" style={mediaThemeStyle}>
+                {children}
+            </div>
         </ConfigProvider>
     );
 }
@@ -219,23 +249,7 @@ function hasPriceTierForImageSelection(tiers: ReturnType<typeof imageModelPriceT
     });
 }
 
-function OptionPill({ selected, disabled = false, theme, onClick, children }: { selected: boolean; disabled?: boolean; theme: CanvasTheme; onClick: () => void; children: ReactNode }) {
-    return (
-        <button
-            type="button"
-            aria-pressed={selected}
-            className="media-option-card h-8 cursor-pointer rounded-full px-2 text-xs transition-colors hover:brightness-110 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 disabled:cursor-not-allowed disabled:opacity-40"
-            style={{ background: `var(${selected ? "--media-option-selected" : "--media-option-bg"}, ${selected ? theme.toolbar.activeBg : "transparent"})`, color: theme.node.text, outlineColor: theme.node.muted }}
-            disabled={disabled}
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={onClick}
-        >
-            {children}
-        </button>
-    );
-}
-
-function CountStepperInput({ value, max, theme, onChange }: { value: number; max: number; theme: CanvasTheme; onChange: (value: number) => void }) {
+function CountStepperInput({ value, max, onChange }: { value: number; max: number; onChange: (value: number) => void }) {
     const isSelected = value >= 4;
     const [draftValue, setDraftValue] = useState(() => (value >= 4 ? String(value) : "4"));
 
@@ -295,15 +309,10 @@ function CountStepperInput({ value, max, theme, onChange }: { value: number; max
     };
 
     return (
-        <div
-            className="group relative flex h-8 items-center overflow-hidden rounded-full border text-xs transition-colors cursor-pointer select-none"
-            style={{
-                background: isSelected ? theme.toolbar.activeBg : theme.toolbar.itemHover,
-                borderColor: isSelected ? theme.accent.primary : "transparent",
-                color: theme.node.text,
-            }}
-            onClick={handleSelectThis}
-        >
+        <div className={`image-count-stepper${isSelected ? " is-selected" : ""}`} onClick={handleSelectThis}>
+            <button type="button" tabIndex={-1} onClick={handleStepDown} disabled={value <= 1 && isSelected} className="image-count-step-btn" title="减少 1 张" aria-label="减少 1 张">
+                <Minus className="size-3" />
+            </button>
             <input
                 type="text"
                 inputMode="numeric"
@@ -318,41 +327,11 @@ function CountStepperInput({ value, max, theme, onChange }: { value: number; max
                         handleSelectThis();
                     }
                 }}
-                className="w-full min-w-0 flex-1 bg-transparent pl-2 pr-0.5 text-center font-medium text-xs outline-none"
-                style={{ color: theme.node.text, WebkitTextFillColor: theme.node.text }}
+                className="image-count-step-input"
             />
-            <div className="flex flex-col h-full w-4.5 shrink-0 border-l justify-center items-center divide-y" style={{ borderColor: `${theme.toolbar.border}80` }}>
-                <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={handleStepUp}
-                    disabled={value >= max && isSelected}
-                    className="flex flex-1 w-full items-center justify-center hover:bg-black/15 dark:hover:bg-white/15 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="增加 1 张"
-                    aria-label="增加 1 张"
-                >
-                    <ChevronUp className="size-2.5 opacity-70" />
-                </button>
-                <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={handleStepDown}
-                    disabled={value <= 1 && isSelected}
-                    className="flex flex-1 w-full items-center justify-center hover:bg-black/15 dark:hover:bg-white/15 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="减少 1 张"
-                    aria-label="减少 1 张"
-                >
-                    <ChevronDown className="size-2.5 opacity-70" />
-                </button>
-            </div>
-        </div>
-    );
-}
-
-function SettingTitle({ children, color }: { children: string; color: string }) {
-    return (
-        <div className="text-xs font-medium" style={{ color }}>
-            {children}
+            <button type="button" tabIndex={-1} onClick={handleStepUp} disabled={value >= max && isSelected} className="image-count-step-btn" title="增加 1 张" aria-label="增加 1 张">
+                <Plus className="size-3" />
+            </button>
         </div>
     );
 }

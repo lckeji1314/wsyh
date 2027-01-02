@@ -28,7 +28,7 @@ export function hasMentionTokenBoundary(token: string, value: string, end: numbe
     return NAME_MENTION_BOUNDARY.test(next);
 }
 
-export function splitMentionText(value: string, references: CanvasResourceReference[]): MentionTextPart[] {
+export function splitMentionText(value: string, references: CanvasResourceReference[], tokenShape: "serialized" | "source" = "serialized"): MentionTextPart[] {
     if (!value) return [];
     if (!references.length) return [{ type: "text", text: value }];
     const referenceByToken = new Map<string, { reference: CanvasResourceReference; serializedToken: string }>();
@@ -55,12 +55,28 @@ export function splitMentionText(value: string, references: CanvasResourceRefere
         }
         if (index > textStart) parts.push({ type: "text", text: value.slice(textStart, index) });
         const matched = referenceByToken.get(token)!;
-        parts.push({ type: "mention", token: matched.serializedToken, reference: matched.reference });
+        parts.push({ type: "mention", token: tokenShape === "source" ? token : matched.serializedToken, reference: matched.reference });
         index += token.length;
         textStart = index;
     }
     if (textStart < value.length) parts.push({ type: "text", text: value.slice(textStart) });
     return parts;
+}
+
+/** 按同一工具在编辑器中的出现次序定位原文。其他胶囊可能用别名显示，不能拿序列化偏移直接切原文。 */
+export function editableMentionSourceRange(editor: HTMLElement, chip: HTMLElement, value: string, references: CanvasResourceReference[]) {
+    const id = chip.dataset.mentionReferenceId;
+    const siblings = Array.from(editor.querySelectorAll<HTMLElement>("[data-mention-reference-id]")).filter((item) => item.dataset.mentionReferenceId === id);
+    const occurrence = siblings.indexOf(chip);
+    if (occurrence < 0) return null;
+    const ranges: EditableSelection[] = [];
+    let start = 0;
+    for (const part of splitMentionText(value, references, "source")) {
+        const end = start + (part.type === "text" ? part.text : part.token).length;
+        if (part.type === "mention" && part.reference.id === id) ranges.push({ start, end });
+        start = end;
+    }
+    return ranges.length === siblings.length ? ranges[occurrence] : null;
 }
 
 export function renderEditableParts(editor: HTMLElement, parts: MentionTextPart[]) {

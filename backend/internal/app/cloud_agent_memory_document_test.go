@@ -1,12 +1,15 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 func memoryUpdateCall(id, arguments string) cloudAgentCall {
@@ -99,12 +102,12 @@ func TestAgentMemoryTextRejectsLeaksAndRuleOverrides(t *testing.T) {
 }
 
 func TestAgentMemorySnapshotShowsUsageEmptyHintAndNudge(t *testing.T) {
-	empty := agentMemorySnapshotText(model.AgentMemoryDocumentModeAuto, 5000, nil, false)
+	empty := agentMemorySnapshotText(model.AgentMemoryDocumentModeAuto, 5000, nil, false, false)
 	if !strings.Contains(empty, "用量 0/5000") || !strings.Contains(empty, "目前还没有记忆") || strings.Contains(empty, "提示：") {
 		t.Fatalf("empty snapshot should invite recording without a nudge: %s", empty)
 	}
 	entries := []model.AgentMemoryEntry{{ID: "u1", Section: "user", Text: "称呼用户为长官"}, {ID: "n2", Section: "notes", Text: "竖屏优先"}}
-	text := agentMemorySnapshotText(model.AgentMemoryDocumentModeReview, 5000, entries, agentMemoryNudge("以后都用竖屏"))
+	text := agentMemorySnapshotText(model.AgentMemoryDocumentModeReview, 5000, entries, agentMemoryNudge("以后都用竖屏"), false)
 	for _, want := range []string{"## 关于用户", "[u1] 称呼用户为长官", "## 工作笔记", "[n2] 竖屏优先", "需确认模式", "memory_update 记下"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("snapshot missing %q: %s", want, text)
@@ -217,6 +220,56 @@ func TestMemoryUpdateToolAppliesOnceEmitsEventAndCanBeUndone(t *testing.T) {
 	}
 }
 
+func TestMemoryUpdateRequiresLiveRunner(t *testing.T) {
+	s, _, root := interjectionPiRoot(t)
+	if ok, err := s.repo.ClaimCloudAgentRunner("user", root.ID, "owner", time.Minute); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	live := repository.WithCloudAgentRunner(t.Context(), root.ID, "owner")
+	stale := repository.WithCloudAgentRunner(t.Context(), root.ID, "former")
+	state := cloudAgentRuntime{RuntimeRunID: root.ID, Request: CloudAgentRequest{PermissionMode: "auto", MemoryMode: "auto"}, runnerCtx: stale}
+	call := memoryUpdateCall("memory-handoff", `{"operations":[{"action":"add","section":"user","text":"偏好暖色调"}]}`)
+	if _, err := cloudAgentHandleMemoryUpdate(s.repo, "user", &state, call, s); !errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+		t.Fatalf("former owner wrote memory: %v", err)
+	}
+	// Losing the distributed slot during an otherwise valid write must roll
+	// back both the document and its per-call idempotency record.
+	slot, stop := context.WithCancel(live)
+	defer stop()
+	err := withCloudAgentToolWrite(s.repo.WithCloudAgentRunnerContext(slot), "user", root.ID, func(tx *repository.Repository) error {
+		ops := []agentMemoryOperation{{Action: "add", Section: "user", Text: "偏好暖色调"}}
+		_, _, err := (&Service{repo: tx}).agentMemoryAgentWrite("user", root.ID, call.ID, ops, "")
+		stop()
+		return err
+	})
+	if !errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+		t.Fatalf("slot loss during write: %v", err)
+	}
+	if _, err := s.UpdateAgentMemoryDocumentSettings("user", AgentMemoryDocSettingsRequest{Mode: "review"}); err != nil {
+		t.Fatal(err)
+	}
+	state.Request.MemoryMode = "review"
+	state.runnerCtx = nil
+	if _, err := cloudAgentHandleMemoryUpdate(s.repo.WithContext(stale), "user", &state, call, s); !errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+		t.Fatalf("gateway lost its owner check: %v", err)
+	}
+	doc, err := s.AgentMemoryDocument("user")
+	if err != nil || len(doc.Entries) != 0 || doc.PendingCount != 0 {
+		t.Fatalf("a stale change survived: %+v %v", doc, err)
+	}
+	state.runnerCtx = live
+	state.MemoryWriteCalls = 0
+	for range 2 {
+		result, err := cloudAgentHandleMemoryUpdate(s.repo, "user", &state, call, s)
+		if err != nil || result.(map[string]any)["status"] != agentMemoryOutcomePending {
+			t.Fatalf("live owner failed to stage or replay: %+v %v", result, err)
+		}
+	}
+	if doc, err := s.AgentMemoryDocument("user"); err != nil || len(doc.Entries) != 0 || doc.PendingCount != 1 {
+		t.Fatalf("review admission did not commit exactly once: %+v %v", doc, err)
+	}
+}
+
 func TestMemoryReviewModeKeepsAgentChangesPendingUntilApproved(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	if sqlDB, err := db.DB(); err == nil {
@@ -247,7 +300,7 @@ func TestMemoryReviewModeKeepsAgentChangesPendingUntilApproved(t *testing.T) {
 	if _, _, err := s.agentMemoryAgentWrite("user", "run-2", "call-2", ops, ""); err == nil {
 		t.Fatal("agent writes must be refused while memory is off")
 	}
-	snapshot, err := s.cloudAgentMemorySnapshotForRun("user", "记住这个")
+	snapshot, err := s.cloudAgentMemorySnapshotForRun("user", "记住这个", "", "", "")
 	if err != nil || snapshot.Mode != model.AgentMemoryDocumentModeOff || snapshot.Text != "" {
 		t.Fatalf("off mode must not inject memory: %+v err=%v", snapshot, err)
 	}

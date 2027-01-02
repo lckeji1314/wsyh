@@ -4,10 +4,13 @@ import "time"
 
 // CloudAgentExecution checkpoints orchestration independently of billed tasks.
 type CloudAgentExecution struct {
-	ID                string `gorm:"primaryKey;size:80"`
-	UserID            string `gorm:"index;size:36"`
-	Status            string `gorm:"index;size:32"`
-	Revision          int64
+	ID       string `gorm:"primaryKey;size:80"`
+	UserID   string `gorm:"index;size:36"`
+	Status   string `gorm:"index;size:32"`
+	Revision int64
+	// Instance ownership is independent of the public checkpoint revision.
+	RunnerToken       string `json:"-" gorm:"size:120;not null;default:''"`
+	RunnerExpiresAt   int64  `json:"-" gorm:"not null;default:0"` // Database Unix milliseconds.
 	CheckpointVersion int    `gorm:"not null;default:0"`
 	ConversationID    string `gorm:"index;size:80"`
 	ParentID          string `gorm:"index;size:80"`
@@ -18,6 +21,7 @@ type CloudAgentExecution struct {
 	Transcript        []CloudAgentMessageRecord `gorm:"foreignKey:RunID;references:ID" json:"-"`
 	// Control fields remain writable even when the transcript cannot be decoded or saved.
 	CanvasID         string `gorm:"size:80"`
+	MemoryScope      string `gorm:"size:128;not null;default:'';index"`
 	ActiveTaskID     string `gorm:"size:80"`
 	MediaTaskID      string `gorm:"size:80"`
 	CleanupPending   bool   `gorm:"not null;default:false;index"`

@@ -1,6 +1,7 @@
 import { workspacePath, workspaceTeamId } from "@/lib/workspace-routes";
 import { migrateCanvasNodeModel } from "@/lib/canvas/migrate-canvas-node-model";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { App, Button, Dropdown, Modal } from "antd";
@@ -8,7 +9,7 @@ import { Select } from "@/components/ui/base/select";
 import { ArrowDownAZ, Clock3, Download, FileUp, ListFilter, LoaderCircle, Plus, SlidersHorizontal } from "lucide-react";
 import { ListSearchInput } from "@/components/ui/base/list-search-input";
 
-import { CollectionGrid, PageHeader, WorkspacePage } from "@/components/layout/workspace-page";
+import { CollectionGrid, WorkspacePage } from "@/components/layout/workspace-page";
 import { CollectionToolbar } from "@/components/layout/collection-toolbar";
 import { WorkspaceErrorState, WorkspaceLoadingState, WorkspaceNoResultsState, WorkspaceState } from "@/components/layout/workspace-state";
 
@@ -37,6 +38,7 @@ import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { trackSiteTrafficAction } from "@/services/site-traffic";
 
 export default function CanvasPage() {
+    const { t } = useTranslation();
     const { message } = App.useApp();
     const { exporting, exportProjects, canTransfer, transferHint } = useCanvasExport();
     const brandName = useAppearanceStore((state) => state.appearance.brandName);
@@ -107,9 +109,9 @@ export default function CanvasPage() {
             openingProjectIdRef.current = id;
             setOpeningProjectId(id);
             void loadCanvasProjectPage("navigate").catch(() => undefined);
-            window.requestAnimationFrame(() => navigate(workspacePath(`/canvas/${id}${forwardedQuery}`), { state: canvasDraftNavigationState(id) }));
+            window.requestAnimationFrame(() => navigate(workspacePath(`/canvas/${id}${forwardedQuery}`), { replace: handoffMode, state: canvasDraftNavigationState(id) }));
         },
-        [forwardedQuery, navigate],
+        [forwardedQuery, handoffMode, navigate],
     );
     const createAndEnter = () => {
         trackSiteTrafficAction("new_canvas");
@@ -131,7 +133,21 @@ export default function CanvasPage() {
     const selectedProjects = projects.filter((project) => selectedIds.includes(project.id));
     const projectFilterLabel = projectFilter === "all" ? "全部画布" : projectFilter === "independent" ? "自由画布" : projectNames.get(projectFilter) || "项目画布";
     const sortLabel = sort === "name" ? "按名称" : sort === "nodes" ? "按节点" : "最近更新";
-    const projectFilterItems = useMemo(() => [{ key: "all", label: "全部画布" }, { key: "independent", label: "自由画布" }, ...(projectQuery.data?.projects || []).map(({ project }) => ({ key: project.id, label: project.name }))], [projectQuery.data]);
+    const projectFilterItems = useMemo(
+        () => [
+            { key: "all", label: "全部画布" },
+            { key: "independent", label: "自由画布" },
+            ...(projectQuery.data?.projects || []).map(({ project }) => ({
+                key: project.id,
+                label: (
+                    <span className="block max-w-56 truncate" title={project.name}>
+                        {project.name}
+                    </span>
+                ),
+            })),
+        ],
+        [projectQuery.data],
+    );
     const sortItems = [
         { key: "updated", label: "最近更新", icon: <Clock3 className="size-3.5" /> },
         { key: "name", label: "按名称", icon: <ArrowDownAZ className="size-3.5" /> },
@@ -198,21 +214,47 @@ export default function CanvasPage() {
 
     return (
         <WorkspacePage className="studio-collection-page">
-            <div className="studio-band">
-                <PageHeader
-                    title="自由画布"
-                    meta={<span className="app-projects-header-meta">{totalProjects} 个</span>}
-                    actions={
-                        <div className="collection-header-actions">
-                            <Button type="primary" disabled={!hydrated} icon={<Plus />} onClick={createAndEnter}>
-                                新建画布
-                            </Button>
-                            <Button disabled={!hydrated || !canTransfer} title={transferHint} icon={<FileUp />} onClick={() => useCanvasTransferStore.getState().openImport({})}>
-                                导入
-                            </Button>
+            <header className="studio-command-bar" aria-label="画布工作台顶栏">
+                <div className="studio-command-left">
+                    <h1 className="studio-command-title">
+                        {t("nav.tools.canvas")}
+                        <span className="studio-command-divider" aria-hidden="true" />
+                    </h1>
+                    {!workspaceTeamId ? (
+                        <div className="studio-scope-pills" role="group" aria-label="画布范围">
+                            <button type="button" className="studio-scope-pill" aria-pressed={projectFilter === "all"} onClick={() => setProjectFilter("all")}>
+                                <span>全部画布</span>
+                                <small>{totalProjects}</small>
+                            </button>
+                            <button type="button" className="studio-scope-pill" aria-pressed={projectFilter === "independent"} onClick={() => setProjectFilter("independent")}>
+                                <span>独立画布</span>
+                            </button>
+                            {(projectQuery.data?.projects?.length ?? 0) > 0 ? (
+                                <Dropdown
+                                    trigger={["click"]}
+                                    placement="bottomLeft"
+                                    menu={{
+                                        items: projectFilterItems,
+                                        selectedKeys: [projectFilter],
+                                        onClick: ({ key }) => setProjectFilter(String(key)),
+                                    }}
+                                >
+                                    <button type="button" className="studio-scope-pill" aria-label="按所属项目筛选" title={projectFilterLabel} aria-pressed={projectFilter !== "all" && projectFilter !== "independent"}>
+                                        <SlidersHorizontal className="size-3.5" />
+                                        <span className="max-w-48 truncate">{projectFilter !== "all" && projectFilter !== "independent" ? projectFilterLabel : "按项目"}</span>
+                                    </button>
+                                </Dropdown>
+                            ) : null}
                         </div>
-                    }
-                />
+                    ) : (
+                        <div className="studio-scope-pills">
+                            <span className="studio-scope-pill" aria-pressed="true">
+                                <span>团队画布</span>
+                                <small>{totalProjects}</small>
+                            </span>
+                        </div>
+                    )}
+                </div>
 
                 <CollectionToolbar
                     label="画布浏览工具"
@@ -222,27 +264,33 @@ export default function CanvasPage() {
                         setProjectFilter("all");
                         setSort("updated");
                     }}
+                    trailing={
+                        <div className="collection-header-actions">
+                            <span className="studio-command-divider" aria-hidden="true" />
+                            <Button disabled={!hydrated || !canTransfer} title={transferHint} icon={<FileUp />} onClick={() => useCanvasTransferStore.getState().openImport({})}>
+                                导入
+                            </Button>
+                            <Button type="primary" disabled={!hydrated} icon={<Plus />} onClick={createAndEnter}>
+                                新建画布
+                            </Button>
+                        </div>
+                    }
                 >
                     <ListSearchInput value={keyword} placeholder="搜索画布" aria-label="搜索画布" onValueChange={setKeyword} />
-                    {!workspaceTeamId && (
-                        <Dropdown trigger={["click"]} placement="bottomLeft" menu={{ items: projectFilterItems, selectedKeys: [projectFilter], onClick: ({ key }) => setProjectFilter(String(key)) }}>
-                            <Button icon={<SlidersHorizontal />} aria-label="按所属项目筛选">
-                                {projectFilterLabel}
-                            </Button>
-                        </Dropdown>
-                    )}
-                    <Dropdown trigger={["click"]} placement="bottomLeft" menu={{ items: sortItems, selectedKeys: [sort], onClick: ({ key }) => setSort(key as typeof sort) }}>
+                    <Dropdown trigger={["click"]} placement="bottomRight" menu={{ items: sortItems, selectedKeys: [sort], onClick: ({ key }) => setSort(key as typeof sort) }}>
                         <Button icon={sort === "updated" ? <Clock3 /> : sort === "name" ? <ArrowDownAZ /> : <ListFilter />} aria-label="画布排序">
                             {sortLabel}
                         </Button>
                     </Dropdown>
                 </CollectionToolbar>
-            </div>
+            </header>
 
             <div className="collection-content">
                 {selectedIds.length ? (
-                    <div className="collection-selection-bar">
-                        <strong className="mr-auto font-medium">已选 {selectedIds.length} 个画布</strong>
+                    <div className="collection-selection-bar" role="group" aria-label="批量操作">
+                        <strong className="mr-auto font-medium tabular-nums" aria-live="polite">
+                            已选 {selectedIds.length} 个画布
+                        </strong>
                         {!workspaceTeamId && (
                             <Button
                                 size="small"

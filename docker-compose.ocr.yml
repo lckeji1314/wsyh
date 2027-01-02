@@ -1,0 +1,19 @@
+# 仅用于 Linux amd64 的源码构建。与 docker-compose.local.yml 或 deploy + build 叠加。
+services:
+  backend:
+    image: wsyh-backend:ocr
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        CANVAS_OCR_DEPS: "1"
+    environment:
+      WSYH_F51_OCR_CONFIG: /opt/yingce/ocr/ocr.json
+      CANVAS_SKILL_PYTHON_ENABLED: "false"
+    volumes:
+      - type: bind
+        source: "${CANVAS_OCR_ASSET_DIR:?请设置含 ocr.json 和已核验模型及字体的绝对目录}"
+        target: /opt/yingce/ocr
+        read_only: true
+        bind:
+          create_host_path: false

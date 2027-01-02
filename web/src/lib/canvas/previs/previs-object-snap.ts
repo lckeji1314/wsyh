@@ -1,5 +1,7 @@
-import { Box3, EdgesGeometry, LineBasicMaterial, LineSegments, Matrix3, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, Raycaster, Vector3, type Group, type Intersection, type Object3D } from "three";
+import { Box3, EdgesGeometry, InstancedMesh, LineBasicMaterial, LineSegments, Matrix3, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, Raycaster, Vector3, type Group, type Intersection, type Object3D } from "three";
 
+import { measurePrevis } from "@/lib/canvas/previs/previs-performance";
+import { createPrevisSpatialIndex, traversePrevisMeshes } from "@/lib/canvas/previs/previs-spatial-index";
 import type { PrevisObject, PrevisVec3 } from "@/types/previs";
 
 const FACE_DISTANCE = 0.12;
@@ -13,11 +15,13 @@ function readBody(root: Object3D) {
     const meshes: Mesh[] = [];
     const inverse = new Matrix4().makeRotationY(-root.rotation.y);
     inverse.multiply(new Matrix4().makeTranslation(-root.position.x, -root.position.y, -root.position.z));
-    root.traverseVisible((mesh) => {
-        if (!(mesh instanceof Mesh) || mesh.userData.previsCaptureExclude) return;
-        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-        if (!mesh.geometry.boundingBox) return;
-        local.union(mesh.geometry.boundingBox.clone().applyMatrix4(new Matrix4().multiplyMatrices(inverse, mesh.matrixWorld)));
+    const box = new Box3();
+    const relation = new Matrix4();
+    traversePrevisMeshes(root, (mesh) => {
+        const source = mesh instanceof InstancedMesh ? mesh : mesh.geometry;
+        if (!source.boundingBox) source.computeBoundingBox();
+        if (!source.boundingBox) return;
+        local.union(box.copy(source.boundingBox).applyMatrix4(relation.multiplyMatrices(inverse, mesh.matrixWorld)));
         meshes.push(mesh);
     });
     if (local.isEmpty()) return null;
@@ -33,6 +37,12 @@ type Body = NonNullable<ReturnType<typeof readBody>>;
 
 /** 只给平移使用。沿单根轴只允许该轴上的邻面贴合，手动高度和摄影机不参与。 */
 export function createPrevisObjectSnap(target: Group, object: PrevisObject) {
+    const snap = measurePrevis("snapStart", () => prepareSnap(target, object));
+    if (!snap) return null;
+    return { dispose: snap.dispose, move: (...args: Parameters<typeof snap.move>) => measurePrevis("snap", () => snap.move(...args)) };
+}
+
+function prepareSnap(target: Group, object: PrevisObject) {
     const parent = target.parent;
     if (!parent || object.kind === "layout" || object.modelScene || object.kind === "billboard") return null;
     const moving = readBody(target);
@@ -44,6 +54,12 @@ export function createPrevisObjectSnap(target: Group, object: PrevisObject) {
         if (body) others.push(body);
     }
     if (!others.length) return null;
+    const index = createPrevisSpatialIndex(others);
+    const nearby: Body[] = [];
+    const hits: Intersection[] = [];
+    const region = new Box3();
+    // 侧贴合按对方的两条局部轴投影，粗筛范围须覆盖该朝向下投影矩形的四角。
+    const reach = Math.SQRT2 * Math.hypot(moving.half.x, moving.half.z) + FACE_DISTANCE;
     const actor = object.kind === "actor" || object.primitive === "character";
     const footOffset = actor ? 0 : target.position.y - moving.world.min.y;
     const initialFoot = target.position.y - footOffset;
@@ -53,12 +69,21 @@ export function createPrevisObjectSnap(target: Group, object: PrevisObject) {
     const matrix = new Matrix3();
     const center = new Vector3();
     const difference = new Vector3();
-    const supports = (hit: Intersection) => hit.face && normal.copy(hit.face.normal).applyNormalMatrix(matrix.getNormalMatrix(hit.object.matrixWorld)).y >= 0.88;
+    const instance = new Matrix4();
+    const supports = (hit: Intersection) => {
+        if (!hit.face) return false;
+        let world = hit.object.matrixWorld;
+        if (hit.object instanceof InstancedMesh && hit.instanceId !== undefined) {
+            hit.object.getMatrixAt(hit.instanceId, instance);
+            world = instance.premultiply(world);
+        }
+        return normal.copy(hit.face.normal).applyNormalMatrix(matrix.getNormalMatrix(world)).y >= 0.88;
+    };
     const pointerSurface = (pointer: Raycaster) => {
         let nearest: Intersection | undefined;
-        for (const { world, meshes } of others) {
-            if (!pointer.ray.intersectsBox(world)) continue;
-            const hit = pointer.intersectObjects(meshes, false)[0];
+        for (const { meshes } of index.queryRay(pointer.ray, nearby)) {
+            hits.length = 0;
+            const hit = pointer.intersectObjects(meshes, false, hits)[0];
             if (hit && (!nearest || hit.distance < nearest.distance)) nearest = hit;
         }
         return nearest && supports(nearest) ? nearest.point : undefined;
@@ -69,9 +94,12 @@ export function createPrevisObjectSnap(target: Group, object: PrevisObject) {
         probe.ray.origin.set(x, limit + 0.001, z);
         probe.ray.direction.copy(DOWN);
         let height = 0;
-        for (const { world, meshes } of others) {
-            if (x < world.min.x || x > world.max.x || z < world.min.z || z > world.max.z || world.min.y > limit || world.max.y <= height) continue;
-            for (const hit of probe.intersectObjects(meshes, false)) {
+        region.min.set(x, 0, z);
+        region.max.set(x, limit, z);
+        for (const { world, meshes } of index.queryBox(region, nearby)) {
+            if (world.max.y <= height) continue;
+            hits.length = 0;
+            for (const hit of probe.intersectObjects(meshes, false, hits)) {
                 if (hit.point.y <= height) break;
                 if (!supports(hit)) continue;
                 height = hit.point.y;
@@ -100,16 +128,19 @@ export function createPrevisObjectSnap(target: Group, object: PrevisObject) {
             if (bypass || axes.includes("Y")) return raw;
             let [x, y, z] = raw;
             center.set(x, y, z).add(offset);
-            if (axes === "XZ" && (initialFoot <= 0.01 || startedOnSurface)) {
+            const followSurface = axes === "XZ" && (initialFoot <= 0.01 || startedOnSurface);
+            let limit = initialFoot + 1.5;
+            if (followSurface) {
                 // 斜视时指针所指台面与地面交点相距很远。直接拖动以指针所指的真实表面为准。
                 const surface = pointer && pointerSurface(pointer);
                 if (surface && surface.y > 0) {
                     x = surface.x - offset.x;
                     z = surface.z - offset.z;
                     y = surface.y + footOffset;
+                    limit = surface.y + 0.02;
                     center.set(x, y, z).add(offset);
                 } else {
-                    const height = supportAt(center.x, center.z, initialFoot + 1.5);
+                    const height = supportAt(center.x, center.z, limit);
                     if (height > 0 || startedOnSurface) y = height + footOffset;
                 }
             }
@@ -117,7 +148,9 @@ export function createPrevisObjectSnap(target: Group, object: PrevisObject) {
             let best = FACE_DISTANCE;
             let dx = 0,
                 dz = 0;
-            for (const other of others) {
+            region.min.set(center.x - reach, center.y - moving.half.y, center.z - reach);
+            region.max.set(center.x + reach, center.y + moving.half.y, center.z + reach);
+            for (const other of index.queryBox(region, nearby)) {
                 difference.subVectors(center, other.center);
                 if (Math.abs(difference.y) >= moving.half.y + other.half.y - 0.001) continue;
                 for (let index = 0; index < 2; index++) {
@@ -138,6 +171,8 @@ export function createPrevisObjectSnap(target: Group, object: PrevisObject) {
             }
             x += dx;
             z += dz;
+            // 侧贴合可能把脚底移出台面或推入空洞。保留手动抬高与单轴约束。
+            if (followSurface && (dx !== 0 || dz !== 0)) y = supportAt(x + offset.x, z + offset.z, limit) + footOffset;
             guide.visible = true;
             guide.position.set(x + offset.x, y - footOffset + 0.005, z + offset.z);
             return [x, y, z];

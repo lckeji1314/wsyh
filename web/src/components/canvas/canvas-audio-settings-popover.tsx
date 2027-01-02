@@ -140,7 +140,7 @@ export function CanvasAudioSettingsPopover({ config, referenceAudioLabels = [], 
                     onBindingsChange={onBindingsChange}
                     onConfigChange={onConfigChange}
                     theme={theme}
-                    className="space-y-4"
+                    className="w-full space-y-3.5"
                 />
             </CanvasSettingsPopover>
             {manager && selection && view?.targetId ? (

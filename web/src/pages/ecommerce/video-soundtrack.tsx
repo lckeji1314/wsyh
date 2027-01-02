@@ -7,7 +7,7 @@ import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { probeMediaDurationMs } from "@/lib/media-metadata";
 import { captureUserSession } from "@/lib/user-scope";
 import { workspaceTeamId } from "@/lib/workspace-routes";
-import type { EcommerceDraft } from "@/services/api/ecommerce";
+import type { EcommerceDraft, EcommercePlan } from "@/services/api/ecommerce";
 import { ApiError } from "@/services/api/request";
 import { playbackVariantUrl, resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
 import { createGenerationTask, isGenerationTaskTerminalError, queryGenerationTask } from "@/services/api/task-center";
@@ -21,13 +21,15 @@ import { useUserStore } from "@/stores/use-user-store";
 import { workbenchTaskOutputs } from "../workbench/workbench-batches";
 import { labelOf, styles } from "./catalog";
 import { prepareMix, renderMix, saveMix, type MixAudio, type MixSettings, type MixSource, type PreparedMix } from "./video-mix";
+import type { VideoScriptDraft } from "./video-script-plan";
 import "./video-soundtrack.css";
 
 const AssetPicker = lazy(() => import("../workbench/workbench-asset-picker").then((module) => ({ default: module.WorkbenchAssetPicker })));
+const VideoQualityEntry = lazy(() => import("./video-quality-panel").then((module) => ({ default: module.VideoQualityEntry })));
 const moods = ["轻快", "高级", "温馨", "动感", "科技", "舒缓"];
 type SourceClip = Omit<MixSource["clips"][number], "resourceId"> & { taskId: string; outputIndex?: number; resourceId?: string };
-export type SoundtrackInput = { clips: SourceClip[]; narration?: MixSource["narration"]; goal?: string; warnings?: string[] };
-type Props = { source: SoundtrackInput; projectId: string; scope: string; draft: EcommerceDraft; onClose: () => void };
+export type SoundtrackInput = { clips: SourceClip[]; narration?: MixSource["narration"]; goal?: string; warnings?: string[]; script?: VideoScriptDraft };
+type Props = { source: SoundtrackInput; projectId: string; scope: string; draft: EcommerceDraft; plan?: EcommercePlan | null; planningModel?: string; onClose: () => void };
 type Order = { model: string; prompt: string; durationMs: number; signature: string; operationId: string; taskId?: string };
 type Library = { tracks: MixAudio[]; pending?: Order };
 type Output = { blob: Blob; durationMs: number; url: string; audioOnly: boolean };
@@ -57,7 +59,7 @@ async function resolveSource(source: SoundtrackInput, projectId: string, signal:
     return prepareMix({ clips, narration: source.narration }, signal);
 }
 
-export function VideoSoundtrack({ source, projectId, scope, draft, onClose }: Props) {
+export function VideoSoundtrack({ source, projectId, scope, draft, plan: productPlan, planningModel, onClose }: Props) {
     const config = useEffectiveConfig();
     const credits = useUserStore((state) => state.features.creditsEnabled);
     const models = useMemo(() => musicModels(config), [config]);
@@ -79,6 +81,7 @@ export function VideoSoundtrack({ source, projectId, scope, draft, onClose }: Pr
     const [clipIndex, setClipIndex] = useState(0);
     const [output, setOutput] = useState<Output>();
     const [saved, setSaved] = useState("");
+    const [savedVideo, setSavedVideo] = useState<string>();
     const [progress, setProgress] = useState("");
     const [rendering, setRendering] = useState(false);
     const [error, setError] = useState("");
@@ -233,6 +236,7 @@ export function VideoSoundtrack({ source, projectId, scope, draft, onClose }: Pr
         setSettings((prev) => ({ ...prev, ...patch }));
         setOutput(undefined);
         setSaved("");
+        setSavedVideo(undefined);
         setError("");
     }
 
@@ -257,6 +261,7 @@ export function VideoSoundtrack({ source, projectId, scope, draft, onClose }: Pr
             );
             signal.throwIfAborted();
             setSaved("");
+            setSavedVideo(undefined);
             setOutput({ ...result, audioOnly, url: URL.createObjectURL(result.blob) });
         });
     }
@@ -328,12 +333,20 @@ export function VideoSoundtrack({ source, projectId, scope, draft, onClose }: Pr
                                         onClick={() =>
                                             void run("正在保存成片…", async (signal) => {
                                                 const result = await saveMix(mixedVideo.blob, fileName, mixedVideo.durationMs);
-                                                if (!signal.aborted) setSaved(result.warning || "成片已保存到素材库。");
+                                                if (!signal.aborted) {
+                                                    setSaved(result.warning || "成片已保存到素材库。");
+                                                    setSavedVideo(result.resourceId);
+                                                }
                                             })
                                         }
                                     >
                                         保存到素材库
                                     </Button>
+                                    {savedVideo && (
+                                        <Suspense fallback={null}>
+                                            <VideoQualityEntry projectId={projectId} review={{ draft, plan: productPlan, planningModel: planningModel || "", script: source.script }} video={{ resourceId: savedVideo, name: fileName }} />
+                                        </Suspense>
+                                    )}
                                 </div>
                                 <p role="status">{saved || "成片暂存于本次预览，关闭或调整混音前请先下载或保存。"}</p>
                             </>

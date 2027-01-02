@@ -41,7 +41,7 @@ func (s *Service) RecommendedDramaSettingsPreset(userID string) (DramaRecommende
 	}
 	preset := defaultDramaSettingsPreset()
 	for _, row := range rows {
-		if row.Status != model.SkillStatusEnabled {
+		if row.Status != model.SkillStatusEnabled || row.PurchaseRequired {
 			continue
 		}
 		switch row.ID {

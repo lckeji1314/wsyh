@@ -219,48 +219,72 @@ function AssetArea({ kind, value, onChange, label, fromLink = false, compact = f
                 ) : (
                     <label htmlFor={fileId} className="rm-asset-choose" data-disabled={blocked}>
                         {symbol}
-                        <strong>{dragging ? "松开即可上传" : `拖放或粘贴${mediaName}`}</strong>
+                        <span className="rm-asset-copy">
+                            <strong>{dragging ? "松开即可上传" : `拖放或粘贴参考${mediaName}`}</strong>
+                            <span className="rm-asset-muted">{kind === "video" ? "支持本地上传或从素材库选择 · 最长 10 分钟 / 512 MB" : "支持点击上传、Ctrl/⌘+V 粘贴或从个人素材库选取"}</span>
+                        </span>
                     </label>
                 )}
                 {current && (
-                    <span className="rm-asset-name" title={current.name}>
-                        {compact ? label : current.name}
-                    </span>
-                )}
-                {progress ? (
-                    <div className="rm-asset-actions">
-                        <span role="status">{progress}</span>
-                        <Button size="small" type="text" onClick={() => active.current?.abort()}>
-                            {multiple ? "停止添加" : "取消"}
-                        </Button>
+                    <div className="rm-asset-bar">
+                        <span className="rm-asset-name" title={current.name}>
+                            {compact ? label : current.name}
+                        </span>
+                        {progress ? (
+                            <div className="rm-asset-actions">
+                                <span role="status">{progress}</span>
+                                <Button size="small" type="text" onClick={() => active.current?.abort()}>
+                                    {multiple ? "停止添加" : "取消"}
+                                </Button>
+                            </div>
+                        ) : (
+                            <div className="rm-asset-actions">
+                                {!fromLink && (
+                                    <Button type="text" size="small" icon={<Upload size={14} />} disabled={blocked} aria-label={`替换${label}`} onClick={() => fileRef.current?.click()}>
+                                        替换
+                                    </Button>
+                                )}
+                                {!fromLink && (
+                                    <Button size="small" type="text" icon={<FolderOpen size={14} />} disabled={blocked} onClick={() => setPicker(true)}>
+                                        素材库
+                                    </Button>
+                                )}
+                                <IconButton
+                                    icon={X}
+                                    aria-label={`移除${label}`}
+                                    title="移除"
+                                    disabled={disabled}
+                                    onClick={() => {
+                                        setError("");
+                                        onChange([]);
+                                    }}
+                                />
+                            </div>
+                        )}
                     </div>
-                ) : (
-                    <div className="rm-asset-actions">
-                        {!fromLink && (current || !compact) && (
-                            <Button type={current ? "text" : "default"} size={current ? "small" : "middle"} icon={<Upload size={15} />} disabled={blocked} aria-label={current ? `替换${label}` : undefined} onClick={() => fileRef.current?.click()}>
-                                {current ? "替换" : "本地上传"}
-                            </Button>
-                        )}
-                        {!fromLink && (
-                            <Button size={compact || current ? "small" : "middle"} type={compact || current ? "text" : "default"} icon={<FolderOpen size={16} />} disabled={blocked} onClick={() => setPicker(true)}>
-                                素材库
-                            </Button>
-                        )}
-                        {current && (
-                            <IconButton
-                                icon={X}
-                                aria-label={`移除${label}`}
-                                title="移除"
-                                disabled={disabled}
-                                onClick={() => {
-                                    setError("");
-                                    onChange([]);
-                                }}
-                            />
-                        )}
-                    </div>
                 )}
-                {!compact && !current && kind === "video" && <span className="rm-asset-muted">最长 10 分钟 · 最大 512 MB</span>}
+                {!current &&
+                    (progress ? (
+                        <div className="rm-asset-actions">
+                            <span role="status">{progress}</span>
+                            <Button size="small" type="text" onClick={() => active.current?.abort()}>
+                                {multiple ? "停止添加" : "取消"}
+                            </Button>
+                        </div>
+                    ) : (
+                        <div className="rm-asset-actions">
+                            {!fromLink && !compact && (
+                                <Button type="default" size="middle" icon={<Upload size={15} />} disabled={blocked} onClick={() => fileRef.current?.click()}>
+                                    本地上传
+                                </Button>
+                            )}
+                            {!fromLink && (
+                                <Button size={compact ? "small" : "middle"} type={compact ? "text" : "default"} icon={<FolderOpen size={15} />} disabled={blocked} onClick={() => setPicker(true)}>
+                                    素材库
+                                </Button>
+                            )}
+                        </div>
+                    ))}
             </div>
             {error && (
                 <div role="alert" className="rm-asset-error">

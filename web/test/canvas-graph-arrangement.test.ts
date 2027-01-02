@@ -154,6 +154,22 @@ describe("整理后的取景（padding 0.12、左上 48）", () => {
         expect(bounds.top * viewport.k + viewport.y).toBeCloseTo(48, 8);
     });
 
+    test("支持按左、上、右、下安全区边距取景以避让左侧工具坞与顶部浮岛", () => {
+        const bounds = { left: 100, top: 50, right: 1100, bottom: 650 };
+        const viewport = arrangeViewportForBounds(
+            bounds,
+            { width: 1200, height: 800 },
+            {
+                insetLeft: 92,
+                insetTop: 72,
+                insetRight: 48,
+                insetBottom: 72,
+            },
+        );
+        expect(bounds.left * viewport.k + viewport.x).toBeCloseTo(92, 8);
+        expect(bounds.top * viewport.k + viewport.y).toBeCloseTo(72, 8);
+    });
+
     test("倍率钳制在 0.05–8", () => {
         expect(arrangeViewportForBounds({ left: 0, top: 0, right: 10, bottom: 10 }, { width: 4000, height: 4000 }).k).toBe(8);
         expect(arrangeViewportForBounds({ left: 0, top: 0, right: 1_000_000, bottom: 1_000_000 }, { width: 800, height: 600 }).k).toBe(0.05);

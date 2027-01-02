@@ -5,7 +5,7 @@ import { useNavigate } from "react-router";
 import { Box, ChevronLeft, ChevronRight, Clapperboard, Columns2, Expand, Film, MessageCircle, RotateCcw, Search } from "lucide-react";
 
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
-import { searchDramaShots, type DramaCast, type DramaEpisodeDetail, type DramaSegment, type DramaShot, type DramaShotPatch, type DramaTake } from "@/services/api/drama";
+import { searchDramaShots, type DramaCast, type DramaEpisodeDetail, type DramaSegment, type DramaShot, type DramaShotPatch, type DramaTake, type DramaStoryboardSettings } from "@/services/api/drama";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { MediaThumb, parseList } from "../drama-shared";
 import { SegmentPrompt, SegmentToolbar, ShotEditor, type SegmentWorkspaceProps } from "./segment-dialog";
@@ -14,11 +14,13 @@ import { secondsLabel, segmentState, SegmentStatus, SegmentVideo } from "./segme
 import { ReferenceBoard } from "./segment-references";
 import { StoryboardThumbnail, useStoryboardThumbnailVisibility, type ObserveStoryboardCard } from "./storyboard-thumbnail";
 import { DramaTakeList } from "./take-list";
+import { DirectorRehearsal } from "./director-rehearsal";
 import "./director-board.css";
 
 type Panel = "shot" | "prompt" | "assets" | "takes";
 type Props = {
     detail: DramaEpisodeDetail;
+    storyboard: DramaStoryboardSettings;
     workspace: SegmentWorkspaceProps;
     viewControl: ReactNode;
     shotId?: string;
@@ -165,7 +167,7 @@ function ShotAssets({ shot, castById, busy, onPatch }: { shot: DramaShot; castBy
 }
 
 /** 一个视频段可以有多个镜头。切镜只定位脚本和预览，生成、版本和参考始终归属整段。 */
-export function DirectorBoard({ detail, workspace: w, viewControl, shotId, onSelect, onOpen }: Props) {
+export function DirectorBoard({ detail, storyboard, workspace: w, viewControl, shotId, onSelect, onOpen }: Props) {
     const { episode, segments, shots } = detail;
     const { focused, setFocused } = useStudioSegmentFocus();
     const [panel, setPanel] = useState<Panel>("shot");
@@ -200,6 +202,7 @@ export function DirectorBoard({ detail, workspace: w, viewControl, shotId, onSel
             <div className="director-bar">
                 {viewControl}
                 <ShotSearch detail={detail} onSelect={select} />
+                <DirectorRehearsal detail={detail} storyboard={storyboard} current={current} aspectRatio={w.aspectRatio} onSelect={select} onPrevis={(item) => w.onOpenCanvas(item, "previs")} canvasOpening={w.canvasOpening} />
                 <Button size="small" type="text" icon={<Box size={15} />} loading={w.canvasOpening} onClick={() => w.onOpenCanvas(segment, "previs")}>
                     3D 预演
                 </Button>

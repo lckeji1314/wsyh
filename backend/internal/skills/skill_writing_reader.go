@@ -24,6 +24,9 @@ func (s *Service) OpenWritingSkill(userID, skillID, expectedVersion string) (*Wr
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireSkillUnlocked(userID, skill); err != nil {
+		return nil, err
+	}
 	versionID := expectedVersion
 	if versionID == "" || strings.HasPrefix(versionID, "legacy:") {
 		versionID = skill.CurrentVersionID
@@ -40,7 +43,7 @@ func (s *Service) OpenWritingSkill(userID, skillID, expectedVersion string) (*Wr
 	}
 	reader := &WritingSkillReader{VersionID: versionID, service: s, snapshot: snapshot, files: make(map[string]model.SkillFile)}
 	for _, file := range snapshot.files {
-		if (file.Kind == "markdown" || file.Kind == "text") && !strings.HasPrefix(file.Path, "scripts/tests/") {
+		if (file.Kind == "markdown" || file.Kind == "text") && !internalSkillPath(file.Path) {
 			reader.Paths = append(reader.Paths, file.Path)
 			reader.files[file.Path] = file
 		}

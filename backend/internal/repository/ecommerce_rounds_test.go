@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -56,6 +57,57 @@ func ecommerceRoundsTestProject(planJSON string) *model.EcommerceProject {
 		PlanJSON:      planJSON,
 		ActiveRoundID: "active-1",
 		Revision:      1,
+	}
+}
+
+func TestEcommerceRoundStableAndLegacyReceiptBindings(t *testing.T) {
+	db := ecommerceRoundsTestDB(t)
+	if err := db.AutoMigrate(&model.EcommerceBatchItem{}, &model.EcommerceQualityReview{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(db)
+	slot := ecommerceRoundsTestImage("slot", "task", "")
+	project := ecommerceRoundsTestProject(ecommerceRoundsTestPlan(slot))
+	if err := repo.CreateEcommerceProject(project); err != nil {
+		t.Fatal(err)
+	}
+	active := project.ActiveRoundID
+	if got, err := repo.ResolveEcommerceRoundID(project.UserID, project.ID, active, "slot", "task"); err != nil || got != active {
+		t.Fatalf("active = %q %v", got, err)
+	}
+	next := *project
+	next.PlanJSON = "{}"
+	if err := repo.SaveEcommerceProjectRounds(&next, project.Revision, EcommerceRoundsSaveOptions{RoundMode: true, AdvanceRound: true, ActiveRoundID: active}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repo.ResolveEcommerceRoundID(project.UserID, project.ID, active, "slot", "task"); err != nil || got != active || got == next.ActiveRoundID {
+		t.Fatalf("archive = %q %v", got, err)
+	}
+	for _, invalid := range [][4]string{{"other", active, "slot", "task"}, {project.UserID, active, "second", "task"}, {project.UserID, active, "slot", "other"}, {project.UserID, "unproven", "slot", "task"}} {
+		if _, err := repo.ResolveEcommerceRoundID(invalid[0], project.ID, invalid[1], invalid[2], invalid[3]); err == nil {
+			t.Fatal("accepted unrelated round", invalid)
+		}
+	}
+	// Simulate an existing v8 archive with a different ID and an original batch receipt.
+	row, err := repo.EcommerceRound(project.UserID, project.ID, active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(row).Update("id", "archive-v8").Error; err != nil {
+		t.Fatal(err)
+	}
+	item := model.EcommerceBatchItem{ID: "item", BatchID: "batch", ProjectID: project.ID, UserID: project.UserID, RoundID: active, ImageID: "slot", TaskID: "task", CreatedAt: row.CreatedAt.Add(-time.Minute)}
+	if err := db.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repo.ResolveEcommerceRoundID(project.UserID, project.ID, active, "slot", "task"); err != nil || got != "archive-v8" {
+		t.Fatalf("v8 round = %q %v", got, err)
+	}
+	if err := db.Model(&item).UpdateColumn("created_at", row.CreatedAt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ResolveEcommerceRoundID(project.UserID, project.ID, active, "slot", "task"); err == nil {
+		t.Fatal("ambiguous timestamp accepted")
 	}
 }
 

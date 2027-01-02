@@ -1,9 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { loadCloudAgentConversation, mergeCloudAgentConversation, mergeCloudAgentConversations, projectCloudAgentConversation, refreshCloudAgentConversations, type CloudAgentHistoryClient } from "@/services/cloud-agent-history";
+import {
+    loadCloudAgentConversation,
+    mergeCloudAgentConversation,
+    mergeCloudAgentConversations,
+    projectCloudAgentConversation,
+    refreshCloudAgentConversations,
+    restoreCloudAgentContextUsage,
+    type CloudAgentHistoryClient,
+} from "@/services/cloud-agent-history";
 import type { AgentEvent, AgentRun, AgentConversationSummary } from "@/services/api/agent";
 import type { CloudAgentConversation } from "@/services/cloud-agent-conversations";
 import { ApiError } from "@/services/api/request";
 import { getActiveUserScope } from "@/lib/user-scope";
+import { applyAgentEvent } from "@/lib/canvas/cloud-agent-events";
 
 const at = "2026-10-23T00:00:00Z";
 const conversationId = "conversation-1";
@@ -42,6 +51,156 @@ function client(overrides: Partial<CloudAgentHistoryClient> = {}): CloudAgentHis
 }
 
 describe("Agent cloud conversation history", () => {
+    test("replays the latest delivery without marking a finished conversation as a verified creation", () => {
+        const older = { status: "pending" as const, summary: "等待文件", items: [] };
+        const current = { status: "blocked" as const, summary: "版本已变化", items: [{ status: "blocked" as const, tool: "generate_media", callId: "call", outputIndex: 1 }] };
+        const events = [event("first", 2, "delivery_updated", { delivery: current }), event("first", 1, "delivery_updated", { delivery: older }), event("second", 3, "delivery_updated", { delivery: older })];
+        const history = projectCloudAgentConversation(conversationId, [run("first", { events, latestSeq: 2 })]);
+        expect(history.run?.status).toBe("completed");
+        expect(history.run?.delivery).toEqual(current);
+        expect(history.lastEventSeq).toBe(2);
+        const snapshot = { ...current, status: "verified" as const, summary: "恢复完成", items: [] };
+        expect(projectCloudAgentConversation(conversationId, [run("first", { events, delivery: snapshot })]).run?.delivery).toEqual(snapshot);
+    });
+
+    test("keeps current delivery through an older receipt and preserves unknown cost on a status snapshot", () => {
+        let target: AgentRun | null = run("first", { status: "running" });
+        const accept = (e: AgentEvent) =>
+            applyAgentEvent(
+                e,
+                () => {},
+                (update) => {
+                    target = typeof update === "function" ? update(target) : update;
+                },
+                () => {},
+            );
+        const delivery = { status: "verified", summary: "正式采用已确认", items: [] };
+        accept(event("first", 4, "delivery_updated", { delivery }));
+        accept(event("first", 3, "delivery_updated", { delivery: { ...delivery, status: "pending" } }));
+        accept(event("second", 5, "delivery_updated", { delivery: { ...delivery, status: "failed" } }));
+        accept(event("first", 0, "run_status", { revision: 4, status: "completed", recoveryOptions: [{ action: "query_original", callId: "choose" }] }));
+        accept(event("first", 0, "run_status", { revision: 2, status: "running", spentCredits: 0 }));
+        expect(target).toMatchObject({ revision: 4, status: "completed", latestSeq: 4, delivery, recoveryOptions: [{ action: "query_original", callId: "choose" }] });
+        expect(target?.spentCredits).toBeUndefined();
+    });
+
+    test("refreshes only the observed terminal budget without replaying history when its parent revision stays unchanged", async () => {
+        const budgetSummary = {
+            limitMicrocredits: 100,
+            authorizedMicrocredits: 100,
+            remainingMicrocredits: 0,
+            estimatedMicrocredits: 0,
+            settledMicrocredits: 0,
+            reservedMicrocredits: 100,
+            refundedMicrocredits: 0,
+            uncertainMicrocredits: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedTokens: 0,
+            cacheWriteTokens: 0,
+            knownUsageTasks: 0,
+            unknownUsageTasks: 1,
+            taskCount: 1,
+            unknownCostTasks: 0,
+            usageKnown: false,
+            costKnown: true,
+            visualCalls: 1,
+            externalCalls: 0,
+            mediaTasks: 0,
+            pendingInterjections: 0,
+            requiresReview: false,
+            estimateKnown: false,
+            items: [],
+        };
+        const source = run("first", { budgetSummary, latestSeq: 1, eventCount: 1, events: [event("first", 1, "assistant_message", { messageId: "answer", text: "完成" })] });
+        const cached = projectCloudAgentConversation(conversationId, [source]);
+        const settled = { ...budgetSummary, reservedMicrocredits: 0, settledMicrocredits: 90, refundedMicrocredits: 10 };
+        let calls = 0;
+        const tracked = client({
+            listRuns: async () => {
+                throw new Error("unexpected full reload");
+            },
+            getRun: async (id, _signal, params) => {
+                calls++;
+                expect(params).toEqual({ sinceSeq: 1, eventLimit: 1 });
+                return { run: run(id, { budgetSummary: settled, eventCount: 1, events: [], spentCredits: 0.00009 }) };
+            },
+        });
+        const input = { canvasId: "canvas-1", existing: [cached], client: tracked };
+        expect((await refreshCloudAgentConversations(input))[0]).toBe(cached);
+        const [fresh] = await refreshCloudAgentConversations({ ...input, observedConversationIds: [conversationId] });
+        expect(calls).toBe(1);
+        expect(fresh.run?.budgetSummary).toEqual(settled);
+        expect(fresh.runs?.[0].budgetSummary).toEqual(settled);
+        expect(fresh.run?.events).toEqual(source.events);
+        expect(fresh.messages).toEqual(cached.messages);
+        expect(fresh.lastEventSeq).toBe(1);
+    });
+
+    test("only the final persisted answer of each completed turn can start a branch", () => {
+        const first = run("first", {
+            revision: 7,
+            events: [
+                event("first", 1, "assistant_message", { messageId: "before-tool", text: "准备读取" }),
+                event("first", 2, "assistant_message", { messageId: "final", text: "完成" }),
+                event("first", 3, "assistant_snapshot", { messageId: "snapshot", text: "临时快照" }),
+            ],
+        });
+        const second = run("second", { parentId: first.id, revision: 9, events: [event("second", 1, "assistant_message", { messageId: "answer-two", text: "已修订" })] });
+        const result = projectCloudAgentConversation(conversationId, [second, first]);
+        expect(result.messages.filter((m) => m.branchFrom).map((m) => [m.id, m.branchFrom])).toEqual([
+            ["final", { runId: first.id, revision: 7 }],
+            ["answer-two", { runId: second.id, revision: 9 }],
+        ]);
+        for (const changed of [{ cleanupPending: true }, { status: "failed" as const }, { status: "cancelled" as const }, { status: "waiting_approval" as const }, { revision: 0 }]) {
+            const remote = projectCloudAgentConversation(conversationId, [first, { ...second, ...changed }]);
+            expect(remote.messages.find((m) => m.id === "answer-two")?.branchFrom).toBeUndefined();
+        }
+        const snapshot = projectCloudAgentConversation(conversationId, [run("snapshot", { activeMessage: { messageId: "active", text: "未入库" } })]);
+        expect(snapshot.messages.some((m) => m.branchFrom)).toBe(false);
+    });
+
+    test("branch history stays separate and a revoked answer cannot retain a cached branch button", () => {
+        const original = run("first", { events: [event("first", 1, "assistant_message", { messageId: "answer", text: "原回复" })] });
+        const old = projectCloudAgentConversation(conversationId, [original]);
+        const invalidated = projectCloudAgentConversation(conversationId, [{ ...original, revision: 2, cleanupPending: true }]);
+        expect(mergeCloudAgentConversation(old, invalidated).messages.find((m) => m.id === "answer")?.branchFrom).toBeUndefined();
+        const branch = projectCloudAgentConversation("different", [run("different", { conversationId: "different", branchId: "different", branchFrom: { runId: original.id, revision: 1 } })]);
+        expect(branch.title).toStartWith("分支 · ");
+        expect(branch.messages.some((message) => message.text === "原回复")).toBe(false);
+        expect(mergeCloudAgentConversations([old], [branch])).toHaveLength(2);
+        expect(() => mergeCloudAgentConversation(old, branch)).toThrow("归属不一致");
+    });
+
+    test("restores only ordered Pi readings and compactions of the active run without replaying actions", () => {
+        const reading = event("second", 2, "context_pressure", { tokenSource: "pi", estimatedInputTokens: 40 });
+        const start = event("second", 4, "context_compaction_requested", { compactionId: "compact" });
+        const done = event("second", 5, "context_compacted", { compactionId: "compact" });
+        const first = run("first", { events: [event("first", 7, "context_pressure", { tokenSource: "pi", estimatedInputTokens: 100 })] });
+        const second = run("second", { parentId: "first", events: [start, reading, event("second", 3, "context_pressure", { tokenSource: "provider" })] });
+        const projected = projectCloudAgentConversation(conversationId, [second, first]);
+        const pending = restoreCloudAgentContextUsage(projected);
+        expect(pending.reading?.estimatedInputTokens).toBe(40);
+        expect(pending.compactionPending?.compactionId).toBe("compact");
+        const finished = restoreCloudAgentContextUsage({ ...projected, run: { ...second, events: [done, start, done] }, lastEventSeq: 5 });
+        expect(finished.readingStale).toBe(true);
+        expect(finished.compactionPending).toBeNull();
+        expect(finished.compactionSeq).toBe(5);
+        expect(restoreCloudAgentContextUsage({ ...projected, run: first, contextUsage: pending, lastEventSeq: 7 }).reading?.estimatedInputTokens).toBe(100);
+        expect(restoreCloudAgentContextUsage({ ...projected, run: null, contextUsage: pending }).reading).toBeNull();
+    });
+
+    test("retains newer live readings after a local reload and ignores events past its cursor", () => {
+        const reading = (seq: number) => event("first", seq, "context_pressure", { tokenSource: "pi", estimatedInputTokens: seq });
+        const live = projectCloudAgentConversation(conversationId, [run("first", { events: [reading(6)] })]);
+        const contextUsage = restoreCloudAgentContextUsage(live);
+        const stale = run("first", { events: [reading(1), reading(9)] });
+        const cached = { ...live, run: stale, runs: [], contextUsage };
+        expect(restoreCloudAgentContextUsage(cached).readingSeq).toBe(6);
+        expect(restoreCloudAgentContextUsage({ ...cached, lastEventSeq: 9 }).readingSeq).toBe(9);
+        expect(restoreCloudAgentContextUsage({ ...cached, lastEventSeq: 1 }).readingSeq).toBe(1);
+    });
+
     test("restores every run page and every event page from the first event", async () => {
         const reads: Array<{ id: string; seq: number; fromStart?: boolean }> = [];
         const restored = await loadCloudAgentConversation(conversationId, {
@@ -257,6 +416,7 @@ describe("Agent cloud conversation history", () => {
             ...remote,
             id: "browser-local-id",
             draft: "未发送草稿",
+            draftTarget: { canvasId: "canvas-1", targetScope: { mode: "edit" as const, kind: "nodes" as const, nodeIds: ["locked"], canvasRevision: 8 } },
             draftPrefill: { text: "读取原镜头", displayText: "未发送草稿", target: { canvasId: "", pageContext: { kind: "drama", projectId: "project", episodeId: "episode", shotId: "shot-1" } } },
             localSelectedCanvasId: "canvas-1",
             messages: [
@@ -269,6 +429,7 @@ describe("Agent cloud conversation history", () => {
         expect(merged.id).toBe("browser-local-id");
         expect(merged.serverConversationId).toBe(conversationId);
         expect(merged.draft).toBe("未发送草稿");
+        expect(merged.draftTarget).toEqual(local.draftTarget);
         expect(merged.draftPrefill).toEqual(local.draftPrefill);
         expect(merged.localSelectedCanvasId).toBe("canvas-1");
         expect(merged.messages.map((item) => item.text)).toEqual(["界面里的简短问题", "服务器新回复", "提交结果未知"]);

@@ -13,8 +13,6 @@ export type VerificationPolicy = {
 export type VerificationMethod = "sms" | "email" | "sms_email";
 export type VerificationPurpose = "login" | "register" | "bind" | "password_reset";
 export type VerificationDraft = { ticket: string; email: string; phone: string; emailCode: string; smsCode: string };
-/** 登录验证码已核验，注册时只需验证服务端要求的另一项联系方式。 */
-export type VerifiedRegistration = { registrationTicket: string } & ({ verifiedMethod: "email"; email: string; remainingMethod?: "sms" } | { verifiedMethod: "sms"; phone: string; remainingMethod?: "email" });
 export const emptyVerification: VerificationDraft = { ticket: "", email: "", phone: "", emailCode: "", smsCode: "" };
 export const methodLabels: Record<VerificationMethod, string> = { sms: "短信验证码", email: "邮件验证码", sms_email: "短信 + 邮箱双重验证" };
 
@@ -29,28 +27,11 @@ export function verificationMethods(policy: VerificationPolicy, purpose: "login"
     return [...(policy.smsRegistration ? ["sms" as const] : []), ...(policy.emailRegistration ? ["email" as const] : [])];
 }
 
-/** 注册凭证代替已核验的登录码，补验时只提交另一项的票据和验证码。 */
-export function verifiedRegistrationFields(verified: VerifiedRegistration, additional: VerificationDraft, contactEmail: string) {
-    const { registrationTicket, remainingMethod } = verified;
-    if (verified.verifiedMethod === "email") {
-        return {
-            registrationTicket,
-            email: verified.email,
-            ...(remainingMethod === "sms" ? { ticket: additional.ticket, phone: additional.phone, smsCode: additional.smsCode } : {}),
-        };
-    }
-    return {
-        registrationTicket,
-        phone: verified.phone,
-        ...(remainingMethod === "email" ? { ticket: additional.ticket, email: additional.email, emailCode: additional.emailCode } : { email: contactEmail }),
-    };
-}
-
-export const startVerification = (input: { purpose: VerificationPurpose; method: VerificationMethod; email?: string; phone?: string; password?: string; autoRegister?: boolean; registrationTicket?: string } & CaptchaProof) =>
+export const startVerification = (input: { purpose: VerificationPurpose; method: VerificationMethod; email?: string; phone?: string; password?: string } & CaptchaProof) =>
     http.post<{ ticket: string; expiresIn: number; retryAfter: number }>("/auth/verification", input, input.purpose === "bind" ? undefined : { session: "public" });
 export async function loginVerification(input: VerificationDraft & { acceptedTerms: boolean } & CaptchaProof) {
-    const result = await http.post<AuthLoginResult | { registration: VerifiedRegistration }>("/auth/verification/login", input, { session: "public" });
-    if (!("registration" in result)) invalidateAuthSessionCache();
+    const result = await http.post<AuthLoginResult>("/auth/verification/login", input, { session: "public" });
+    if ("user" in result || "totp" in result) invalidateAuthSessionCache();
     return result;
 }
 export async function bindVerification(input: VerificationDraft) {

@@ -5,6 +5,9 @@ package skillsandbox
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -52,15 +55,39 @@ func readLimited(r io.Reader, limit int) ([]byte, error) {
 	return data, nil
 }
 
-func Execute(parent context.Context, req Request) (json.RawMessage, error) {
-	worker, ok := configuredUID("CANVAS_SKILL_PYTHON_WORKER_UID")
-	if os.Getenv("CANVAS_SKILL_PYTHON_ENABLED") != "true" || !ok {
-		return nil, ErrUnavailable
-	}
-	if _, ok := req.verified(); !ok {
+// A framed request keeps the client write side open. A disconnect cancels
+// the job. Neither side can mistake a preflight for a legacy execution.
+type exchange struct {
+	Operation string  `json:"operation"`
+	Request   Request `json:"request"`
+	Policy    string  `json:"policy,omitempty"`
+	Expires   int64   `json:"expires,omitempty"`
+}
+
+// 本版本暂停所有技能包程序。旧环境变量、站点配置和批准记录均不能启动执行器。
+func Enabled() bool { return false }
+
+func Check(ctx context.Context, req Request) (string, error) {
+	data, err := send(ctx, exchange{Operation: "check", Request: req})
+	return string(data), err
+}
+
+func Execute(parent context.Context, req Request, policyID string, expires int64) (json.RawMessage, error) {
+	if len(policyID) != 64 || expires <= time.Now().Unix() {
 		return nil, ErrDenied
 	}
-	wire, err := json.Marshal(req)
+	return send(parent, exchange{Operation: "run", Request: req, Policy: policyID, Expires: expires})
+}
+
+func send(parent context.Context, job exchange) (json.RawMessage, error) {
+	worker, ok := configuredUID("CANVAS_SKILL_PYTHON_WORKER_UID")
+	if !Enabled() || !ok {
+		return nil, ErrUnavailable
+	}
+	if _, ok := job.Request.verified(); !ok {
+		return nil, ErrDenied
+	}
+	wire, err := json.Marshal(job)
 	if err != nil || len(wire) > maxWire {
 		return nil, ErrDenied
 	}
@@ -81,11 +108,14 @@ func Execute(parent context.Context, req Request) (json.RawMessage, error) {
 	if conn.SetDeadline(deadline) != nil {
 		return nil, ErrUnavailable
 	}
-	if _, err = io.Copy(conn, bytes.NewReader(wire)); err != nil || conn.CloseWrite() != nil {
+	if err = binary.Write(conn, binary.BigEndian, uint32(len(wire))); err != nil {
+		return nil, ErrUnavailable
+	}
+	if _, err = io.Copy(conn, bytes.NewReader(wire)); err != nil {
 		return nil, ErrUnavailable
 	}
 	// A one-byte status keeps untrusted stdout out of error messages.
-	data, err := readLimited(conn, maxWire+1)
+	data, err := readLimited(conn, maxOutput+1)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
@@ -94,8 +124,15 @@ func Execute(parent context.Context, req Request) (json.RawMessage, error) {
 		return nil, ErrDenied
 	case 'E':
 		return nil, errExecution
+	case 'C':
+		if job.Operation == "check" && len(data) == 65 {
+			if _, err := hex.DecodeString(string(data[1:])); err == nil {
+				return data[1:], nil
+			}
+		}
+		return nil, ErrDenied
 	case 'O':
-		if !ValidObject(data[1:], maxWire) {
+		if job.Operation != "run" || !job.Request.acceptsOutput(data[1:]) {
 			return nil, errExecution
 		}
 		return data[1:], nil
@@ -104,8 +141,9 @@ func Execute(parent context.Context, req Request) (json.RawMessage, error) {
 }
 
 type policy struct {
-	Image string     `json:"image"`
-	Allow []approval `json:"allow"`
+	digest string
+	Image  string     `json:"image"`
+	Allow  []approval `json:"allow"`
 }
 
 // Read the offline approval list again for each job. A removal is effective
@@ -136,6 +174,8 @@ func loadPolicy() (*policy, error) {
 			return nil, ErrDenied
 		}
 	}
+	sum := sha256.Sum256(body)
+	p.digest = hex.EncodeToString(sum[:])
 	return &p, nil
 }
 
@@ -165,26 +205,57 @@ func serveOne(parent context.Context, c *net.UnixConn, client uint32) {
 	if c.SetWriteDeadline(deadline) != nil {
 		return
 	}
-	data, err := readLimited(c, maxWire)
-	var req Request
-	if err != nil || !strictObject(data, &req) {
+	var size uint32
+	if binary.Read(c, binary.BigEndian, &size) != nil || size == 0 || size > maxWire {
 		return
 	}
+	data := make([]byte, size)
+	var job exchange
+	if _, err := io.ReadFull(c, data); err != nil || !strictObject(data, &job) {
+		return
+	}
+	req := job.Request
 	p, err := loadPolicy()
 	if err != nil || !p.authorize(req) {
 		_, _ = c.Write([]byte{'D'})
 		return
 	}
+	if job.Operation == "check" && job.Policy == "" && job.Expires == 0 {
+		_, _ = io.WriteString(c, "C"+p.digest)
+		return
+	}
+	if job.Operation != "run" || job.Policy != p.digest || job.Expires <= time.Now().Unix() {
+		_, _ = c.Write([]byte{'D'})
+		return
+	}
+	ctx, stop := context.WithDeadline(ctx, time.Unix(job.Expires, 0))
+	defer stop()
+	if c.SetReadDeadline(deadline) != nil {
+		return
+	}
+	go func() { var b [1]byte; _, _ = c.Read(b[:]); stop() }()
 	// No package identifiers, filenames or host paths reach the container.
+	// Resource contents are input copies; the container mounts nothing.
+	resources := req.Resources
+	if resources == nil {
+		resources = []Resource{}
+	}
 	payload, err := json.Marshal(struct {
-		Source string          `json:"source"`
-		Input  json.RawMessage `json:"input"`
-	}{req.Source, req.Input})
+		Source    string          `json:"source"`
+		Input     json.RawMessage `json:"input"`
+		Resources []Resource      `json:"resources"`
+		Adapter   string          `json:"adapter"`
+		Business  bool            `json:"business,omitempty"`
+	}{Source: req.Source, Input: req.Input, Resources: resources, Adapter: req.Adapter, Business: req.Business})
 	if err != nil || len(payload) > maxWire || ctx.Err() != nil {
 		return
 	}
 	out, err := RunContainer(ctx, p.Image, payload)
-	if err != nil || ctx.Err() != nil || !ValidObject(out, maxWire) {
+	if err == ErrUnavailable {
+		_, _ = c.Write([]byte{'U'})
+		return
+	}
+	if err != nil || ctx.Err() != nil || !req.acceptsOutput(out) {
 		_, _ = c.Write([]byte{'E'})
 		return
 	}
@@ -195,7 +266,7 @@ func serveOne(parent context.Context, c *net.UnixConn, client uint32) {
 
 func Serve(ctx context.Context) error {
 	client, ok := configuredUID("CANVAS_SKILL_PYTHON_CLIENT_UID")
-	if !ok || os.Geteuid() == 0 || os.Getuid() != os.Geteuid() || os.Getenv("CANVAS_SKILL_PYTHON_ENABLED") != "true" {
+	if !Enabled() || !ok || os.Geteuid() == 0 || os.Getuid() != os.Geteuid() {
 		return ErrUnavailable
 	}
 	st, err := os.Lstat(socketDir)

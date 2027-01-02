@@ -258,7 +258,7 @@ export function useCanvasProjectLifecycle({
 
     useEffect(
         () =>
-            subscribeAgentCanvasRefresh((project, previous, source) => {
+            subscribeAgentCanvasRefresh((project, previous, source, preserveViewport) => {
                 if (!projectLoaded || project.id !== projectId) return;
                 if (source === "sync") {
                     const fallbackTheme = useCanvasThemeStore.getState().theme;
@@ -336,7 +336,7 @@ export function useCanvasProjectLifecycle({
                     // 镜头跟随编辑器里的实际位置：用户可能正拖着其中某个节点。
                     const liveById = new Map(merged.nodes.map((node) => [node.id, node]));
                     const nodes = focus.nodes.map((node) => liveById.get(node.id)).filter((node): node is CanvasNodeData => Boolean(node));
-                    if (nodes.length) setAgentFocus({ projectId: project.id, focus: { ...focus, nodes } });
+                    if (nodes.length) setAgentFocus({ projectId: project.id, focus: { ...focus, nodes, preserveViewport } });
                 }
             }),
         [

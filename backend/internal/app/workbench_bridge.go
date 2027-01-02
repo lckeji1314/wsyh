@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"yingce/backend/internal/assets"
@@ -107,35 +108,26 @@ func (s *Service) SetWorkbenchPresetEnabled(actor *model.User, id string, enable
 }
 
 func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, traceID, requestID string) (*model.Task, error) {
+	input, err := s.resolveWorkbenchTaskRequest(userID, req, false)
+	if err != nil {
+		return nil, err
+	}
+	input.TraceID, input.RequestID = traceID, requestID
+	return s.CreateTask(userID, *input)
+}
+
+// 单次生成和电商批次共用项目归属、样稿、素材、模型与参数解析，只有后者须先报价再入队。
+func (s *Service) resolveWorkbenchTaskRequest(userID string, req WorkbenchTaskInput, fromBatch bool) (*CreateTaskRequest, error) {
 	projectID := strings.TrimSpace(req.EcommerceProjectID)
+	if req.EcommerceVideoBinding != nil && (projectID == "" || req.Kind != WorkbenchKindVideo || fromBatch) {
+		return nil, BadAuthRequest("仅商品视频任务可以绑定成片款式")
+	}
 	if err := s.requireWorkbenchGeneration(userID, req.Kind, projectID); err != nil {
 		return nil, err
 	}
-	if req.EcommerceSampleTaskID != "" {
-		if projectID == "" || req.Kind != WorkbenchKindImage {
-			return nil, BadAuthRequest("仅商品图片任务可以使用已确认样稿")
-		}
-		project, err := s.repo.EcommerceProject(userID, projectID)
-		if err != nil {
-			return nil, NotFound("电商项目不存在")
-		}
-		var plan model.EcommercePlan
-		if json.Unmarshal([]byte(project.PlanJSON), &plan) != nil || plan.Sample == nil || plan.Sample.TaskID != req.EcommerceSampleTaskID {
-			return nil, BadAuthRequest("样稿已更换，请重新确认")
-		}
-		if err := s.validateEcommerceSample(userID, projectID, &plan); err != nil {
-			return nil, err
-		}
-		found := false
-		for _, ref := range req.References {
-			if ref.Kind == "image" && ref.ResourceID == plan.Sample.ResourceID {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil, BadAuthRequest("图片任务未引用已确认的样稿")
-		}
+	binding, err := s.workbenchImageBinding(userID, projectID, req, fromBatch)
+	if err != nil {
+		return nil, err
 	}
 	resolved, err := s.workbenchDomain().ResolveTask(userID, req)
 	if err != nil {
@@ -147,9 +139,24 @@ func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, tra
 	}
 	resolved.Input["config"] = providerConfig
 	if projectID != "" {
-		resolved.Input["metadata"].(map[string]any)["ecommerceProjectId"] = projectID
+		metadata := resolved.Input["metadata"].(map[string]any)
+		metadata["ecommerceProjectId"] = projectID
+		if req.EcommerceVideoBinding != nil {
+			metadata["ecommerceVideoBinding"] = req.EcommerceVideoBinding
+		}
+		if binding != "" {
+			metadata["ecommerceRoundId"] = req.EcommerceRoundID
+			metadata["ecommerceImageId"] = req.EcommerceImageID
+			metadata["ecommerceBindingHash"] = binding
+			if req.EcommerceSourceTaskID != "" {
+				metadata["ecommerceSourceTaskId"] = req.EcommerceSourceTaskID
+			}
+		}
 		if req.EcommerceSampleTaskID != "" {
-			resolved.Input["metadata"].(map[string]any)["ecommerceSampleTaskId"] = req.EcommerceSampleTaskID
+			metadata["ecommerceSampleTaskId"] = req.EcommerceSampleTaskID
+			if req.EcommerceSampleTextOnly {
+				metadata["ecommerceSampleTextOnly"] = true
+			}
 		}
 	}
 	modelName, ok := providerConfig["model"].(string)
@@ -157,7 +164,104 @@ func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, tra
 		return nil, BadAuthRequest("所选系统模型不可用")
 	}
 	resolved.Model = modelName
-	return s.CreateTask(userID, CreateTaskRequest{ProjectID: projectID, Type: resolved.TaskType, Operation: resolved.Operation, Prompt: resolved.Prompt, Model: resolved.Model, LogicalModelID: resolved.LogicalModelID, Input: resolved.Input, TraceID: traceID, RequestID: requestID, workbenchKind: req.Kind})
+	return &CreateTaskRequest{ProjectID: projectID, Type: resolved.TaskType, Operation: resolved.Operation, Prompt: resolved.Prompt, Model: resolved.Model, LogicalModelID: resolved.LogicalModelID, Input: resolved.Input, workbenchKind: req.Kind}, nil
+}
+
+// 不带图位的普通工作台请求沿用原路径。生成、样稿和改稿按服务端保存的图位锁定商品身份。
+func (s *Service) workbenchImageBinding(userID, projectID string, req WorkbenchTaskInput, fromBatch bool) (string, error) {
+	if req.EcommerceImageID == "" && req.EcommerceRoundID == "" && req.EcommerceSourceTaskID == "" && req.EcommerceSampleTaskID == "" && !req.EcommerceSampleTextOnly {
+		return "", nil
+	}
+	if projectID == "" || req.Kind != WorkbenchKindImage {
+		return "", BadAuthRequest("仅商品图片任务可以关联商品图位或样稿")
+	}
+	project, err := s.repo.EcommerceProject(userID, projectID)
+	if err != nil {
+		return "", NotFound("电商项目不存在")
+	}
+	editing := req.EcommerceSourceTaskID != ""
+	if editing && (fromBatch || req.EcommerceSampleTaskID != "" || req.EcommerceSampleTextOnly) {
+		return "", BadAuthRequest("改稿不可同时使用样稿或批次原始图位")
+	}
+	rawDraft, rawPlan := project.DraftJSON, project.PlanJSON
+	if req.EcommerceRoundID != project.ActiveRoundID {
+		if !editing || req.EcommerceRoundID == "" {
+			return "", creationConflict("商品轮次已变化，请重新打开方案")
+		}
+		round, err := s.repo.EcommerceRound(userID, projectID, req.EcommerceRoundID)
+		if err != nil {
+			return "", NotFound("原作品轮次不存在")
+		}
+		rawDraft, rawPlan = round.DraftJSON, round.PlanJSON
+	}
+	var plan model.EcommercePlan
+	var draft EcommerceDraft
+	if json.Unmarshal([]byte(rawPlan), &plan) != nil || json.Unmarshal([]byte(rawDraft), &draft) != nil {
+		return "", BadAuthRequest("商品方案或档案无法读取")
+	}
+	if req.EcommerceSampleTaskID != "" {
+		if plan.Sample == nil || plan.Sample.TaskID != req.EcommerceSampleTaskID {
+			return "", BadAuthRequest("样稿已更换，请重新确认")
+		}
+		if err := s.validateEcommerceSample(userID, projectID, &plan); err != nil {
+			return "", err
+		}
+		if !req.EcommerceSampleTextOnly && !slices.ContainsFunc(req.References, func(ref workbench.TaskReference) bool {
+			return ref.Kind == "image" && ref.ResourceID == plan.Sample.ResourceID
+		}) {
+			return "", BadAuthRequest("图片任务未引用已确认的样稿")
+		}
+	}
+	index := slices.IndexFunc(plan.Images, func(image model.EcommercePlanTask) bool { return image.ID == req.EcommerceImageID })
+	if index < 0 || strings.TrimSpace(req.EcommerceImageID) == "" {
+		return "", BadAuthRequest("请指定本轮方案中的目标图位")
+	}
+	image := plan.Images[index]
+	// 批次仅在失败重做时允许覆盖已有的失败任务；最终绑定在入队事务内再核对原回执。
+	if !fromBatch && image.TaskID != req.EcommerceSourceTaskID {
+		return "", creationConflict("原作品版本已变化，请刷新后核对")
+	}
+	if err := validateEcommerceSampleTarget(draft, plan, index, req); err != nil {
+		return "", err
+	}
+	if !editing && req.EcommerceSampleTaskID == "" && plan.Sample != nil && slices.ContainsFunc(req.References, func(ref workbench.TaskReference) bool { return ref.ResourceID == plan.Sample.ResourceID }) {
+		return "", BadAuthRequest("引用样稿时必须指定已确认的样稿任务")
+	}
+	if err := validateWorkbenchImageSKU(draft, image, req); err != nil {
+		return "", err
+	}
+	return ecommerceBoundFactsHash(draft, image), nil
+}
+
+func validateWorkbenchImageSKU(draft EcommerceDraft, image model.EcommercePlanTask, req WorkbenchTaskInput) error {
+	if image.Reused && len(image.SourceDraft) > 0 {
+		var source EcommerceDraft
+		if json.Unmarshal(image.SourceDraft, &source) != nil {
+			return BadAuthRequest("原作品商品快照无法读取")
+		}
+		draft = source
+	}
+	var skuResource string
+	if image.SkuID != "" || draft.ImageType == "sku" {
+		idx := slices.IndexFunc(draft.Skus, func(sku EcommerceSku) bool { return sku.ID != "" && sku.ID == image.SkuID })
+		if idx < 0 {
+			return BadAuthRequest("当前图位缺少有效的 SKU 绑定")
+		}
+		skuResource = draft.Skus[idx].ResourceID
+	}
+	hasSKU := false
+	for _, ref := range req.References {
+		if ecommerceDraftHasReference(draft.References, "sku", ref.ResourceID) {
+			if ref.Kind != "image" || skuResource == "" || ref.ResourceID != skuResource || hasSKU {
+				return BadAuthRequest("当前图片包含重复或其他款式的 SKU 参考图")
+			}
+			hasSKU = true
+		}
+	}
+	if skuResource != "" && !hasSKU {
+		return BadAuthRequest("当前款式的 SKU 参考图未正确绑定")
+	}
+	return nil
 }
 
 // The generic tasks endpoint also accepts workbench submissions from configured user channels.

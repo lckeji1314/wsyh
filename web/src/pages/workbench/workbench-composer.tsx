@@ -1,5 +1,5 @@
 import { Button, Dropdown, Image, Progress, Select, Switch } from "antd";
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, Clapperboard, FolderOpen, ImagePlus, Images, LayoutGrid, Megaphone, Mic, Palette, PenLine, Plus, ScanSearch, ShoppingBag, UserRound, X } from "lucide-react";
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, Clapperboard, FolderOpen, ImagePlus, Images, LayoutGrid, Megaphone, Mic, Palette, PenLine, Plus, RotateCcw, ScanSearch, ShoppingBag, UserRound, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
@@ -71,6 +71,7 @@ export function SceneSection({
     onOpenLibrary,
     onChoose,
     onRetry,
+    onReset,
 }: {
     kind: WorkbenchKind;
     tool: WorkbenchTool | null;
@@ -80,6 +81,7 @@ export function SceneSection({
     onOpenLibrary: () => void;
     onChoose: (tool: WorkbenchTool | null) => void;
     onRetry: () => void;
+    onReset?: () => void;
 }) {
     const subtitle = tool ? workbenchToolSubtitle(tool) : kind === "image" ? "不套用场景模板，直接描述想要的商品画面" : "不套用场景模板，直接描述镜头里发生什么";
     const example = tool?.resultExample;
@@ -89,10 +91,19 @@ export function SceneSection({
             title={kind === "image" ? "图片工具" : "视频工具"}
             hint={tool ? undefined : "选用工具可套用模板"}
             aside={
-                <Button size="small" type="text" className="wb-text-action" onClick={onOpenLibrary}>
-                    全部工具
-                    <ArrowRight className="size-3.5" />
-                </Button>
+                <>
+                    <Button size="small" type="text" className="wb-text-action" onClick={onOpenLibrary}>
+                        全部工具
+                        <ArrowRight className="size-3.5" />
+                    </Button>
+                    {onReset ? (
+                        <Tooltip title="清空场景、素材、描述和参数（作品不受影响）">
+                            <button type="button" className="wb-icon-button" data-icon-only aria-label="重置创作面板" onClick={onReset}>
+                                <RotateCcw />
+                            </button>
+                        </Tooltip>
+                    ) : null}
+                </>
             }
         >
             <button type="button" className="wb-scene-current" onClick={onOpenLibrary} aria-haspopup="dialog" title={tool ? `${tool.name}\n${subtitle}` : "选择工具"}>
@@ -252,16 +263,23 @@ export function ProductMaterials({
                 ) : (
                     <div className="wb-product-empty-card">
                         <span className="ecs-upload-symbol" aria-hidden>
-                            <ImagePlus size={30} strokeWidth={1.5} />
+                            <ImagePlus size={22} strokeWidth={1.65} />
                         </span>
-                        <strong>添加商品素材</strong>
+                        <div className="wb-product-empty-copy">
+                            <strong>添加商品素材</strong>
+                            <small>{canAdd ? "上传或从素材库选择商品素材，也可以直接填写画面描述。" : "当前模型或场景无法添加素材，可直接填写画面描述。"}</small>
+                        </div>
                         {canAdd && (
                             <div className="wb-product-empty-actions">
                                 {addButton("本地上传", <Plus size={16} />, onPick)}
                                 {addButton("素材库", <FolderOpen size={16} />, onOpenLibrary)}
                             </div>
                         )}
-                        <small>{canAdd ? "上传或从素材库选择商品素材，也可以直接填写画面描述。" : "当前模型或场景无法添加素材，可直接填写画面描述。"}</small>
+                        {canAdd && (
+                            <p className="wb-product-empty-roles" aria-hidden="true">
+                                {kind === "video" ? "首帧 · 尾帧 · 商品参考图" : "主图 · 细节 · 包装与参考"}
+                            </p>
+                        )}
                     </div>
                 )}
             </div>
@@ -366,6 +384,7 @@ function ReferenceGroup({
     limit,
     label,
     detail,
+    compact = false,
     onPick,
     onDrop,
     onOpenLibrary,
@@ -377,6 +396,7 @@ function ReferenceGroup({
     limit: number;
     label: string;
     detail: string;
+    compact?: boolean;
     onPick: () => void;
     onDrop: (files: File[]) => void;
     onOpenLibrary: () => void;
@@ -385,9 +405,10 @@ function ReferenceGroup({
 }) {
     const [dragging, setDragging] = useState(false);
     const full = items.length >= limit;
+    const compactRow = compact && !items.length;
     return (
         <div
-            className={cn("wb-ref-row", dragging && "is-dragging")}
+            className={cn("wb-ref-row", compactRow && "is-compact-empty", dragging && "is-dragging")}
             onDragOver={(event) => {
                 if (full || !hasDraggedFiles(event)) return;
                 event.preventDefault();
@@ -419,7 +440,7 @@ function ReferenceGroup({
                     </span>
                     <span className="wb-drop-copy">
                         <strong>{label}</strong>
-                        <small>{detail}</small>
+                        {!compactRow ? <small>{detail}</small> : null}
                     </span>
                 </button>
             )}
@@ -436,6 +457,7 @@ export function ReferenceSection({
     tool,
     references,
     unslottedLimit,
+    compactEmpty = false,
     onPick,
     onDropFiles,
     onOpenLibrary,
@@ -447,6 +469,7 @@ export function ReferenceSection({
     tool: WorkbenchTool | null;
     references: WorkbenchReference[];
     unslottedLimit: number;
+    compactEmpty?: boolean;
     onPick: (slotKey?: string) => void;
     onDropFiles: (files: File[], slotKey?: string) => void;
     onOpenLibrary: (slotKey?: string) => void;
@@ -461,13 +484,14 @@ export function ReferenceSection({
             清空
         </Button>
     ) : null;
-    const renderGroup = (items: WorkbenchReference[], options: { slotKey?: string; limit: number; label: string; detail: string }) => (
+    const renderGroup = (items: WorkbenchReference[], options: { slotKey?: string; limit: number; label: string; detail: string; compact?: boolean }) => (
         <ReferenceGroup
             kind={kind}
             items={items}
             limit={options.limit}
             label={options.label}
             detail={options.detail}
+            compact={options.compact}
             onPick={() => onPick(options.slotKey)}
             onDrop={(files) => onDropFiles(files, options.slotKey)}
             onOpenLibrary={() => onOpenLibrary(options.slotKey)}
@@ -485,7 +509,12 @@ export function ReferenceSection({
         }
         return (
             <ComposerSection title={kind === "image" ? "商品素材" : "参考素材"} hint={`${references.length} / ${unslottedLimit} · ${mediaHint}`} aside={clearAction}>
-                {renderGroup(references, { limit: unslottedLimit, label: kind === "image" ? "上传商品图" : "上传参考素材", detail: kind === "image" ? "白底或实拍图，外观越清晰越好" : "图片可设为首帧或尾帧" })}
+                {renderGroup(references, {
+                    limit: unslottedLimit,
+                    label: kind === "image" ? "上传商品图" : "上传参考素材",
+                    detail: kind === "image" ? "白底或实拍图，外观越清晰越好" : "图片可设为首帧或尾帧",
+                    compact: compactEmpty,
+                })}
             </ComposerSection>
         );
     }

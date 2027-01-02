@@ -79,13 +79,11 @@ type PublicAuthSettings struct {
 	EmailEnabled          bool `json:"emailEnabled"`
 	EmailCodeRequired     bool `json:"emailCodeRequired"`
 	// EmailRequired：注册必须填写邮箱；EmailVerificationRequired：注册必须先通过验证码。
-	EmailRequired             bool   `json:"emailRequired"`
-	EmailVerificationRequired bool   `json:"emailVerificationRequired"`
-	AgreementTitle            string `json:"agreementTitle,omitempty"`
-	AgreementContent          string `json:"agreementContent,omitempty"`
-	// LoginMode 决定前台登录入口：modal 弹窗，page 跳转独立页面。
-	LoginMode string              `json:"loginMode"`
-	Captcha   PublicCaptchaConfig `json:"captcha"`
+	EmailRequired             bool                `json:"emailRequired"`
+	EmailVerificationRequired bool                `json:"emailVerificationRequired"`
+	AgreementTitle            string              `json:"agreementTitle,omitempty"`
+	AgreementContent          string              `json:"agreementContent,omitempty"`
+	Captcha                   PublicCaptchaConfig `json:"captcha"`
 }
 
 type AuthSessionResult struct {
@@ -118,12 +116,7 @@ func (s *Service) PublicAuthSettings() (*PublicAuthSettings, error) {
 	if count == 0 {
 		// 首个管理员同样要看到服务协议，不能因为跳过注册校验就丢失协议字段。
 		agreementTitle, agreementContent := s.RegistrationAgreement()
-		// 与协议字段一致：首个账号创建前配置读取失败只影响展示，打开方式保持默认弹窗。
-		loginMode := LoginModeModal
-		if _, registration, err := s.readRegistrationSetting(); err == nil {
-			loginMode = normalizeLoginMode(registration.LoginMode)
-		}
-		return &PublicAuthSettings{FirstUser: true, RegistrationEnabled: true, LinuxDOEnabled: false, AgreementTitle: agreementTitle, AgreementContent: agreementContent, LoginMode: loginMode, Captcha: captcha}, nil
+		return &PublicAuthSettings{FirstUser: true, RegistrationEnabled: true, LinuxDOEnabled: false, AgreementTitle: agreementTitle, AgreementContent: agreementContent, Captcha: captcha}, nil
 	}
 	_, registration, err := s.readRegistrationSetting()
 	if err != nil {
@@ -177,7 +170,6 @@ func (s *Service) PublicAuthSettings() (*PublicAuthSettings, error) {
 		EmailVerificationRequired: requireRegistrationCode,
 		AgreementTitle:            agreementTitle,
 		AgreementContent:          agreementContent,
-		LoginMode:                 normalizeLoginMode(registration.LoginMode),
 		Captcha:                   captcha,
 	}, nil
 }

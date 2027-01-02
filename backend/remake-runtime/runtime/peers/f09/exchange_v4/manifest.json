@@ -1,0 +1,84 @@
+{
+ "api": {
+  "09": {
+   "call": "r4.product.inspect_product",
+   "conditions": "Upright tight frame; actual f09.snapshot.v1 references include pixelSha256. No fee or decision.",
+   "entry": "inspect_product(frame_bgr,references,*,alternatives=None,roi_xywh=None,empty_background=None,support_mask=None)",
+   "evidence": "r4.link.frame_packet(...,transitions=report,with_receipt=True) -> (e08.f09.frame.4,e08.product_binding.4)",
+   "input": "uint8 BGR, approved SKU views; optional negative views",
+   "output": "f09.product.v4",
+   "source": "r4/product.py"
+  },
+  "10": {
+   "call": "r4.ocr.recognize_pages",
+   "conditions": "Page geometry available. Recognition unavailable without bundled fonts.",
+   "entry": "recognize_pages(rows,*,method='adaptive',families=tuple(FONTS),cancel=None)",
+   "input": "iterable of {name,im} BGR only; no text or boxes",
+   "output": "f10.read.v4 unavailable; FONT_NOT_BUNDLED",
+   "source": "r4/ocr.py"
+  },
+  "11": {
+   "call": "r4.composite.compile_scene / r4.composite.render_at",
+   "conditions": "R4.1 isolated F consumer, fixed C05 import. Center pivot, display space, explicit opacity and angle.",
+   "entry": "compile_scene(result,refs,receipt,motion,transitions,entries,*,background=None); render_at(scene,assets,*,source_frame,pts,background=None)",
+   "input": "C05 scalar bundles from the same 04, F10 layer tokens, explicit z and known alpha/angle",
+   "output": "f11.composite.v4; Player.at returns BGRA or partial without fabricated raster",
+   "source": "r4/composite.py"
+  }
+ },
+ "artifacts": [],
+ "branch": "F",
+ "derived_from": {
+  "exchange_v3_sha256": "c091a61c1d4f1c2ad6621797a200f551a06d286397b9d36a6423dfb95077740a",
+  "exchange_v4_sha256": "c8af3276e4c0e8df9c1d21e15527fee393106a336aab0c02ba7357d47af23ea6",
+  "original_source_count": 52
+ },
+ "limitations": [
+  "Runtime subset only. Parent exchange artifacts and test results not included."
+ ],
+ "modules": [
+  "09",
+  "10",
+  "11"
+ ],
+ "schema_version": "wsyh.exchange.v4",
+ "scope": "R4.1 package-local subset. Fresh per-file and caller receipts required.",
+ "sources": {
+  "f09_bridge/__init__.py": "908727f8d9ab52600a9764527b9b373bade63aa3780e79ffca1b4fa028f53c3b",
+  "f09_bridge/exchange.py": "7c9f16764050a2af7f0115569cd59bdbcceb29d586b9c4d7cdc89a3f772eae74",
+  "f09_bridge/visibility.py": "d9d09a81111f195231d093fb2e83383999218d847d2584a2d68525bacd2fa279",
+  "f09_product/__init__.py": "7c964e32a9e785296d59eb0655f3019e9a6d5205c9666a3ac9c111bb9330593c",
+  "f09_product/appearance.py": "ee9ac8a27eab7cc7bef6cdee5d5c20d3c500f07970e7c1462a894f306bf4ca19",
+  "f09_product/bundle.py": "43e3aeb25ddade76df617f845e31659b4be2dfc786ba234f4ccc70cca18a4bd0",
+  "f09_product/contracts.py": "129ea22c73530b4f82dd037c55d5eefec2aaf7c4d44515c65c553297e0534973",
+  "f10_layout/__init__.py": "f9d7083be64d28306d052105003a0cf5545d75e8acb60b47dca53faac36ebee1",
+  "f10_layout/pages.py": "5b7a665fc852b9af3c42bd24f192029699070bd3f58f3e821462b64f29447261",
+  "f10_layout/regions.py": "3c93dc6f4e1ef7ef910513b257a6d087910a3f339f013ba2449fcd2277914335",
+  "f11_motion/__init__.py": "28a42bbfbe92a18d177ed15819357bc88dcc48b21ad945591d0f407a7976b47c",
+  "f11_motion/program.py": "d3fc5e63dce39ef7e08d0e6337d7ef4dd2de0b5f28a13e02965361a7737586aa",
+  "licenses/LICENSE-open-design": "9d95806a26532623360eb84bb17d298f394b55ef73fb4c0796d99b4319b2b0da",
+  "licenses/open-design.NOTICE.md": "b9114162590ee1c1cddbd6f6e575730eae8ee3e1a0f3c098d003d5114771eef7",
+  "licenses/openmotion.LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+  "licenses/photo.LICENSE": "569506e4b2d4f8707fbf81e982e75d06e4b5bd0efcad9603512799f4c59cf533",
+  "licenses/photo.json": "f9ac2d5d50c8d9a9570a24b16733b330669366ad435700bf30ed1e6b1a790ee1",
+  "licenses/rea.LICENSE": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458",
+  "licenses/rea.NOTICE": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b",
+  "licenses/rea.json": "137600fda46a192ca545f171985bd228127afd056efb4d5e7e032cdf6c698edd",
+  "licenses/round3.json": "6337bf4798e34b523806972cf872978ccf02e4e10e099b0530d0fe1da6968cb6",
+  "licenses/ui-animation.LICENSE": "81ac64b19ea7ae7f9a8d197705df58f48ffca02c74fca13e565dedf4f7595b46",
+  "licenses/ui-animation.SOURCES.md": "d23005a7bd84a1386f68acc6941d0daa5ee786be823bb348e4c110e5c522da95",
+  "r4/__init__.py": "20608a45068bd22c0dad6e39885b51b5a552a4afc784a8ff6e326d94add32394",
+  "r4/composite.py": "0c4362cee39aadd86d899e564a66f202a6e461205630e38cbc086abd14263fb4",
+  "r4/deps.py": "41ced6580f6f5e84a4e9656fbb17f675bae61ee7903c38fc4cc5509b220d997e",
+  "r4/link.py": "cabc8d6bbb380681f202d91e3a6f757e291ea6a64f79aed9b6fa07af3239886a",
+  "r4/ocr.py": "19753c78435e7200d44dc63ce40c1a3c894ab82bbde032ab8693fe4e99ef9a92",
+  "r4/product.py": "31ed1712784602fdc0bf5c41d0f4b367ca57c9ebc345063d7df0dcfa12006244",
+  "run.py": "06efb3c9c57347522aedee6b99a5c6af9e3a5532c408737eca1e68f7c962fd38",
+  "vendor10/__init__.py": "b7d6f20100f532ddd10fef62fa138c127f3e15ec88d92643c6d97357030b74c2",
+  "vendor10/photo.py": "51758283b42efcd1b75720dffb35ad76fc2ead22b0b3b85c11decc42cbb6f383",
+  "vendor10/rea.py": "6c5d9ecf52489c9b2765f77505adb573e5d70f261007a0b5e7e6e3b65a21f4a8",
+  "vendor11/openmotion.py": "ae29e448dad6524680ff4e3eeceb29a1ae8b399e8db06b9644aade7d952d8815"
+ },
+ "status": "ready",
+ "tests": []
+}

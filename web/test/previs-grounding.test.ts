@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { Box3, BoxGeometry, BufferGeometry, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh, PlaneGeometry, Ray, Raycaster, RingGeometry, Vector3 } from "three";
 
 import { dropPrevisObjectToGround, groundPrevisObject, groundPrevisScene, isPrevisObjectOnGround, isPrevisUprightObject } from "@/lib/canvas/previs/previs-grounding";
+import { getPrevisMeshBVH, registerPrevisStaticMeshes } from "@/lib/canvas/previs/previs-mesh-bvh";
+import { createPrevisObjectSnap } from "@/lib/canvas/previs/previs-object-snap";
 import { createPrevisActor, createPrevisObject, createPrevisScene } from "@/lib/canvas/previs/previs-scene";
+import { createPrevisSpatialIndex } from "@/lib/canvas/previs/previs-spatial-index";
 
 describe("落地规则", () => {
     test("演员与旧 character 保持直立，普通几何体不限制旋转", () => {
@@ -100,5 +104,137 @@ describe("落地规则", () => {
         const box = createPrevisObject("box", "箱子", [0, 0.5, 0]);
         expect(isPrevisObjectOnGround(box, box.transform)).toBe(true);
         expect(isPrevisObjectOnGround(box, { ...box.transform, position: [0, 1.2, 0] })).toBe(false);
+    });
+});
+
+function snapScene() {
+    const scene = new Group();
+    const moving = new Group();
+    moving.position.set(4, 0.05, 2);
+    moving.add(new Mesh(new BoxGeometry(0.1, 0.1, 0.1)));
+    scene.add(moving);
+    const add = (mesh: Mesh) => {
+        const root = new Group();
+        root.userData.previsSupport = true;
+        root.add(mesh);
+        scene.add(root);
+        return root;
+    };
+    const begin = () => createPrevisObjectSnap(moving, createPrevisObject("box", "道具", [4, 0.05, 2]))!;
+    return { scene, moving, add, begin };
+}
+
+describe("预演真实网格求交和吸附", () => {
+    test("空间分区筛出与逐个包围盒检测相同的候选，保留顺序且不残留上次命中", () => {
+        const items = Array.from({ length: 125 }, (_, i) => ({ world: new Box3().setFromCenterAndSize(new Vector3((i * 7) % 11, i % 3, (i * 5) % 17), new Vector3(1, 1, 1)) }));
+        const index = createPrevisSpatialIndex(items);
+        const out: typeof items = [];
+        for (let x = 0; x < 12; x++) {
+            const ray = new Ray(new Vector3(x, 1, -3), new Vector3(0, 0, 1));
+            expect(index.queryRay(ray, out)).toEqual(items.filter((item) => ray.intersectsBox(item.world)));
+            const region = new Box3(new Vector3(x, 0, 1), new Vector3(x + 0.5, 2, 8));
+            expect(index.queryBox(region, out)).toEqual(items.filter((item) => region.intersectsBox(item.world)));
+        }
+    });
+
+    test("穿过真实空洞落地，保留批量渲染下的逻辑模型，排除辅助网格", () => {
+        const { add, begin } = snapScene();
+        const table = new Mesh(new RingGeometry(0.35, 1, 48).rotateX(-Math.PI / 2).translate(0, 0.9, 0));
+        table.visible = false;
+        table.userData.previsBatchedProxy = true;
+        add(table);
+        const helper = new Mesh(new BoxGeometry(2, 0.5, 2));
+        helper.userData.previsCaptureExclude = true;
+        add(helper);
+        const snap = begin();
+        expect(snap.move([0, 0.05, 0], "XZ", false)[1]).toBeCloseTo(0.05);
+        expect(snap.move([0.6, 0.05, 0], "XZ", false)[1]).toBeCloseTo(0.95);
+        snap.dispose();
+    });
+
+    test("同一网格中跳过高处斜面，BVH 与原生多命中、面编号及吸附高度一致", async () => {
+        const { add, begin, scene } = snapScene();
+        const plane = new PlaneGeometry(2, 2, 40, 40).rotateX(-Math.PI / 2).toNonIndexed();
+        const upper = plane.clone().rotateZ(0.95).translate(0, 1.2, 0);
+        const lower = plane.translate(0, 0.6, 0);
+        const geometry = new BufferGeometry().setAttribute("position", new Float32BufferAttribute([...upper.attributes.position.array, ...lower.attributes.position.array], 3));
+        const mesh = new Mesh(geometry);
+        const copy = new Mesh(geometry);
+        const group = add(mesh);
+        group.scale.set(1.5, 1, 0.7);
+        group.rotation.y = 0.3;
+        scene.updateMatrixWorld(true);
+        const ray = new Raycaster(new Vector3(0.013, 2, 0.017), new Vector3(0, -1, 0));
+        const hits = () => ray.intersectObject(mesh).map((item) => [item.faceIndex, item.point.y, item.distance]);
+        const native = hits();
+        expect(native).toHaveLength(2);
+        const snap = begin();
+        const raw: [number, number, number] = [0.013, 0.05, 0.017];
+        const expected = snap.move(raw, "XZ", false, ray);
+        expect(expected[1]).toBeCloseTo(0.65);
+        const release = registerPrevisStaticMeshes(mesh);
+        const releaseCopy = registerPrevisStaticMeshes(copy);
+        try {
+            for (let i = 0; i < 250 && !getPrevisMeshBVH(mesh); i++) await Bun.sleep(10);
+            expect(getPrevisMeshBVH(mesh)).toBeDefined();
+            expect(getPrevisMeshBVH(copy)).toBe(getPrevisMeshBVH(mesh));
+            expect(geometry.index).toBeNull();
+            expect(hits()).toEqual(native);
+            expect(snap.move(raw, "XZ", false, ray)).toEqual(expected);
+            release?.();
+            expect(getPrevisMeshBVH(copy)).toBeDefined();
+            geometry.attributes.position.needsUpdate = true;
+            expect(getPrevisMeshBVH(copy)).toBeUndefined();
+        } finally {
+            release?.();
+            releaseCopy?.();
+            snap.dispose();
+        }
+        expect(mesh.raycast).toBe(Mesh.prototype.raycast);
+        expect(copy.raycast).toBe(Mesh.prototype.raycast);
+    });
+
+    test("旋转墙按墙体朝向吸附，单轴不越界，Y 和 Alt 保持手动位置", () => {
+        const { add, begin, scene } = snapScene();
+        const wall = add(new Mesh(new BoxGeometry(0.2, 2, 6)));
+        wall.rotation.y = Math.PI / 4;
+        wall.position.y = 1;
+        const snap = begin();
+        const d = 0.1 / Math.SQRT2 + 0.05;
+        const raw: [number, number, number] = [d + 0.03, 0.05, -d - 0.03];
+        const [x, , z] = snap.move(raw, "XZ", false);
+        expect(x).toBeCloseTo(d);
+        expect(z).toBeCloseTo(-d);
+        expect(snap.move(raw, "X", false)[2]).toBe(raw[2]);
+        expect(snap.move(raw, "Y", false)).toEqual(raw);
+        expect(snap.move(raw, "XZ", true)).toEqual(raw);
+        snap.dispose();
+        expect(scene.children.length).toBe(2);
+    });
+
+    test("侧贴合移出台面后按最终脚底重查支撑，手动悬空不受影响", () => {
+        const { add, begin, moving } = snapScene();
+        add(new Mesh(new BoxGeometry(1, 0.4, 1))).position.set(-0.5, 0.2, 0);
+        add(new Mesh(new BoxGeometry(0.2, 2, 2))).position.set(-0.1, 1, 0);
+        const snap = begin();
+        const [x, y] = snap.move([-0.01, 0.05, 0], "XZ", false);
+        expect(x).toBeCloseTo(0.05);
+        expect(y).toBeCloseTo(0.05);
+        snap.dispose();
+        moving.position.y = 0.7;
+        const raised = begin();
+        expect(raised.move([-0.01, 0.7, 0], "XZ", false)[1]).toBe(0.7);
+        raised.dispose();
+    });
+
+    test("实例网格按实例矩阵求包围范围和世界法线，斜面不作为支撑", () => {
+        const { add, begin } = snapScene();
+        const mesh = new InstancedMesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), undefined, 2);
+        mesh.setMatrixAt(0, new Matrix4().makeTranslation(4, 0.4, 0));
+        mesh.setMatrixAt(1, new Matrix4().makeRotationZ(0.9).setPosition(4, 0.8, 0));
+        add(mesh);
+        const snap = begin();
+        expect(snap.move([4, 0.05, 0], "XZ", false)[1]).toBeCloseTo(0.45);
+        snap.dispose();
     });
 });

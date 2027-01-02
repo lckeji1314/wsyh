@@ -38,9 +38,9 @@ func TestRegistryMatchesLegacyClassification(t *testing.T) {
 		want []string
 		pred func(Policy) bool
 	}{
-		{"write", append(append([]string{}, legacyWrite...), MCPCallTool, BridgeSubmitJob, BridgeCancelJob, DramaShotUpdate, DramaSettingsUpdate, DramaProjectCreate, DramaEpisodeCreate, DramaChapterUpdate, WorkspaceCanvasCreate, WorkspaceFormAction, AdminChannelUpdate), Policy.Write},
+		{"write", append(append([]string{}, legacyWrite...), MCPCallTool, BridgeSubmitJob, BridgeCancelJob, DramaShotUpdate, DramaSettingsUpdate, DramaProjectCreate, DramaEpisodeCreate, DramaChapterUpdate, WorkspaceCanvasCreate, WorkspaceFormAction, AdminChannelUpdate, EcommerceQualityCheck, ProductionControl), Policy.Write},
 		{"cacheable", legacyCacheable, func(p Policy) bool { return p.Cacheable }},
-		{"readOnly", append(append([]string{}, legacyReadOnly...), MemorySearch, MCPListTools, BridgeListDevices, BridgeListCapabilities, BridgeGetJob, DramaShotRead, DramaStudioRead, DramaModelList, DramaChapterRead, WorkspaceRead, AdminChannelRead), Policy.ReadOnly},
+		{"readOnly", append(append([]string{}, legacyReadOnly...), MemorySearch, MCPListTools, BridgeListDevices, BridgeListCapabilities, BridgeGetJob, DramaShotRead, DramaStudioRead, DramaModelList, DramaChapterRead, WorkspaceRead, AdminChannelRead, DeliveryVerify, PersonaGetProfile, EcommerceGetProduct, EcommerceGetDelivery, RemakeGetAnalysis, ProductionRead), Policy.ReadOnly},
 		{"canvasRevision", legacyCanvasRev, func(p Policy) bool { return p.CacheScope == CacheCanvasRevision }},
 		{"offsetDefaults", legacyOffsetNorm, func(p Policy) bool { return len(p.OffsetDefaults) > 0 }},
 		{"media", legacyMedia, Policy.Media},
@@ -52,11 +52,102 @@ func TestRegistryMatchesLegacyClassification(t *testing.T) {
 	}
 }
 
+func TestSkillScriptUnavailableEvenWithLegacyPermission(t *testing.T) {
+	if _, known := Get(SkillScript); known {
+		t.Fatal("paused script tool must not be registered")
+	}
+	if !Of(GenerateMedia).ApprovalRequired("auto") || !Of(GenerateMediaBatch).ApprovalRequired("auto") {
+		t.Fatal("media generation must still require approval")
+	}
+	legacy := Policy{Name: SkillScript, Kind: KindWrite, RequiresSkills: true}
+	for _, scope := range []Scope{
+		{Skills: true, SkillSandbox: true},
+		{Skills: true},
+		{SkillSandbox: true},
+		{Skills: true, SkillSandbox: true, Production: true},
+		{Skills: true, SkillSandbox: true, ReadOnly: true},
+		{Skills: true, SkillSandbox: true, Canvas: true, Targeted: true},
+	} {
+		if legacy.Allowed(scope) || Of(SkillScript).Allowed(scope) {
+			t.Fatalf("script exposed outside authorized scope: %+v", scope)
+		}
+	}
+}
+
+func TestProfessionalToolPoliciesRequireExplicitSources(t *testing.T) {
+	for name, source := range map[string]SourceKind{
+		PersonaGetProfile: SourcePersona, EcommerceGetProduct: SourceProduct,
+		EcommerceGetDelivery: SourceDelivery, RemakeGetAnalysis: SourceRemake,
+	} {
+		p := Of(name)
+		if p.Allowed(Scope{}) || !p.Allowed(Scope{Sources: source, ReadOnly: true}) ||
+			!p.ReadOnly() || p.Cacheable || !p.OutsideTransaction {
+			t.Fatalf("wrong source or execution policy for %s", name)
+		}
+	}
+	quality := Of(EcommerceQualityCheck)
+	if !quality.Allowed(Scope{Sources: SourceDelivery}) || !quality.ApprovalRequired("auto") ||
+		quality.Allowed(Scope{Sources: SourceProduct}) || quality.Allowed(Scope{Sources: SourceDelivery, ReadOnly: true}) {
+		t.Fatal("quality check requires a selected output, write permission and explicit approval")
+	}
+	verify := Of(DeliveryVerify)
+	if !verify.Allowed(Scope{ReadOnly: true}) || verify.Cacheable || !verify.ReadOnly() || !verify.OutsideTransaction {
+		t.Fatal("delivery verification must read the original result without writing, charging or replaying cached data")
+	}
+}
+
+func TestTargetedCanvasDoesNotGrantUnrelatedWrites(t *testing.T) {
+	scope := Scope{Canvas: true, Targeted: true, Bridge: true, Memory: true, Vision: true,
+		Sources: SourceDelivery, Workspace: true, WorkspaceAdmin: true, WorkspacePageContext: true,
+		Drama: true, DramaPageContext: true}
+	for _, name := range []string{MCPCallTool, MCPListTools, BridgeSubmitJob, AdminChannelUpdate, WorkspaceControl,
+		WorkspaceOpen, MemoryUpdate, WorkspaceCanvasCreate, DramaEpisodeCreate, DramaAdoptCanvasMedia,
+		EcommerceQualityCheck, CanvasBuildBoard, PrevisApplyPatch, PrevisSceneCreate,
+		PrevisSceneRead, DramaGetContext, TaskGet} {
+		if Of(name).Allowed(scope) {
+			t.Errorf("unrelated operation %s enabled for targeted canvas", name)
+		}
+	}
+	if !Of(CanvasApplyOps).Allowed(scope) || !Of(GenerateMedia).Allowed(scope) {
+		t.Fatal("targeted edit lost its guarded canvas or generation tools")
+	}
+	scope.ReadOnly = true
+	for _, name := range Names() {
+		p := Of(name)
+		if (p.Write() || p.RequiresWriteMode) && p.Allowed(scope) {
+			t.Errorf("targeted analysis may not write via %s", name)
+		}
+	}
+	if !Of(CanvasGetState).Allowed(scope) || !Of(CanvasInspectImage).Allowed(scope) || !Of(DeliveryVerify).Allowed(scope) {
+		t.Fatal("analysis lost the tools needed to inspect and verify")
+	}
+}
+
 func TestCacheableToolsAreReadOnly(t *testing.T) {
 	for _, name := range Names() {
 		p := Of(name)
 		if p.Cacheable && !p.ReadOnly() {
 			t.Errorf("%s 可缓存但不是只读工具", name)
+		}
+	}
+}
+
+func TestProductionPolicyIsExplicitScopedAndApprovalBound(t *testing.T) {
+	for name, kind := range map[string]Kind{
+		ProductionRead: KindRead, ProductionPrepare: KindPrepare, ProductionControl: KindWrite,
+	} {
+		p := Of(name)
+		if p.Kind != kind || !p.OutsideTransaction || p.Cacheable || p.Allowed(Scope{Canvas: true, Workspace: true, WorkspaceAdmin: true, Bridge: true}) {
+			t.Fatalf("unscoped production access or incorrect policy for %s", name)
+		}
+		if !p.Allowed(Scope{Production: true}) || !p.Allowed(Scope{Production: true, Canvas: true, Targeted: true}) ||
+			p.Allowed(Scope{Production: true, Targeted: true}) {
+			t.Fatalf("incorrect production scope for %s", name)
+		}
+		if p.Allowed(Scope{Production: true, ReadOnly: true}) != (name == ProductionRead) ||
+			p.ApprovalRequired("auto") != (name == ProductionControl) ||
+			p.ApprovalRequired("request_approval") != (name == ProductionControl) {
+			t.Fatalf("permission or approval bypass for %s", name)
 		}
 	}
 }

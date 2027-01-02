@@ -109,11 +109,11 @@ export function WechatSettingsSection({ setting, refreshing, onSaved, onDirtyCha
                             <MessageCircle className="size-5" aria-hidden="true" />
                         </span>
                         <div className="admin-access-policy-copy">
-                            <strong>在登录与注册页显示微信</strong>
+                            <strong>在登录弹窗显示微信</strong>
                             <p>已有账号可在个人设置中绑定微信，继续使用原有项目与余额。</p>
                         </div>
                         <Form.Item noStyle name="enabled" valuePropName="checked">
-                            <Switch aria-label="在登录与注册页显示微信" />
+                            <Switch aria-label="在登录弹窗显示微信" />
                         </Form.Item>
                     </div>
                     <div className="admin-access-form-section">

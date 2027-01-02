@@ -1,10 +1,35 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 import { activeConnectionPath, CanvasConnectionBeam } from "./canvas-connections";
 import { CANVAS_CONNECTION_STROKE_WIDTH, type CanvasTheme } from "@/lib/canvas-theme";
 import type { CanvasBatchConnectionPreview } from "@/lib/canvas/canvas-batch-connection";
 import type { BatchScroll } from "@/lib/canvas/canvas-batch-references";
 import { canvasScreenStrokeWidth, subscribeCanvasGraphicsViewportPreview } from "@/lib/canvas/canvas-live-viewport";
 import type { CanvasNodeData, ConnectionHandle, Position, ViewportTransform } from "@/types/canvas";
+
+/** 每个控制器独享。命中与提交仍可读取位置，只有草稿层订阅逐帧坐标。 */
+export class CanvasDraftPosition implements Position {
+    x = 0;
+    y = 0;
+    #point: Position = { x: 0, y: 0 };
+    #listeners = new Set<() => void>();
+
+    move(point: Position) {
+        if (point.x === this.x && point.y === this.y) return;
+        this.x = point.x;
+        this.y = point.y;
+        this.#point = point;
+        this.#listeners.forEach((listener) => listener());
+    }
+
+    get snapshot() {
+        return this.#point;
+    }
+
+    subscribe(listener: () => void) {
+        this.#listeners.add(listener);
+        return () => this.#listeners.delete(listener);
+    }
+}
 
 type CanvasConnectionDraftsProps = {
     containerRef: RefObject<HTMLDivElement | null>;
@@ -24,6 +49,11 @@ export function CanvasConnectionDrafts(props: CanvasConnectionDraftsProps) {
     const handles: ConnectionHandle[] = batch ? batch.sourceNodeIds.map((nodeId) => ({ nodeId, handleType: "source" })) : props.connectingParams ? [props.connectingParams] : [];
     const active = handles.length > 0;
     const valid = batch?.status !== "invalid";
+    const position = batch?.mouseWorld ?? props.mouseWorld;
+    const pointer = active && position instanceof CanvasDraftPosition ? position : null;
+    const subscribe = useCallback((listener: () => void) => pointer?.subscribe(listener) ?? (() => {}), [pointer]);
+    const snapshot = () => pointer?.snapshot ?? position;
+    const mouseWorld = useSyncExternalStore(subscribe, snapshot, snapshot);
     useLayoutEffect(() => {
         const world = worldRef.current;
         const container = props.containerRef.current || world?.parentElement?.parentElement;
@@ -46,7 +76,7 @@ export function CanvasConnectionDrafts(props: CanvasConnectionDraftsProps) {
                 <div className="canvas-world-raster-layer absolute origin-top-left">
                     <svg width={1} height={1} className="absolute overflow-visible">
                         {handles.map((handle) => {
-                            const pathD = activeConnectionPath(props.nodeById.get(handle.nodeId), handle, batch?.mouseWorld || props.mouseWorld, props.scriptScrollTopById[handle.nodeId] || 0, props.batchScrollById?.[handle.nodeId]);
+                            const pathD = activeConnectionPath(props.nodeById.get(handle.nodeId), handle, mouseWorld, props.scriptScrollTopById[handle.nodeId] || 0, props.batchScrollById?.[handle.nodeId]);
                             return pathD ? (
                                 <g key={handle.nodeId}>
                                     <path d={pathD} fill="none" stroke={stroke} strokeWidth={canvasScreenStrokeWidth(CANVAS_CONNECTION_STROKE_WIDTH)} strokeOpacity={0.72} strokeLinecap="round" />

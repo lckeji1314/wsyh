@@ -1,0 +1,11 @@
+# 05 数值对照来源与许可
+
+本批仅用本机已有仓库与 CPython、NumPy。对每个指定对象以本地 Git 对象读取，禁止惰性取回，按 LF 归一后核对本地源码。原始 Git 字节的 SHA-256 列在 [origin05.json](origin05.json)。以下为测试对照，不进入 easing05 的运行依赖。
+
+| 工作 | 实际取用、来源与修改 | 许可 |
+|---|---|---|
+| OpenMotion UI Animation | [fit_curves.py 63–92](https://github.com/nexu-io/openmotion/blob/7390abc9237e80bf1846d5975f00a532c5c5466c/library/design/skills/ui-animation/scripts/fit_curves.py#L63-L92)，仅摘入 [om_numeric.py](../round2/om_numeric.py) 的 spring_model、bezier_progress、rms，补 NumPy 导入，移除 CLI、SciPy 及拟合器。用本分支估计的参数做同参求值，未运行其优化器。 | Copyright (c) 2026 Matthew Blode，随附 [MIT](ui-animation.LICENSE)、[SOURCES](SOURCES.md)、[Open Design NOTICE](NOTICE.md) 和 [Open Design 许可](LICENSE-open-design)。OpenMotion 上级仓库 [Apache-2.0](openmotion.LICENSE) 同时保留。原作者路径和中间移植见[首批记录](ATTRIBUTION.md)。 |
+| HyperFrames | 采用本机 [43b724697ae11ba6959942b23bfd9c26a68c6a22 的 curve.ts 21–46](https://github.com/heygen-com/hyperframes/blob/43b724697ae11ba6959942b23bfd9c26a68c6a22/packages/cli/src/measure/curve.ts#L21-L46)，改为 [standards.py](../round2/standards.py) 中的 NumPy 48 模板库，输入改为真实归一化时间。另对指定 [a8332860c396e9224d42b7ea2a9cc8f42918c961](https://github.com/heygen-com/hyperframes/blob/a8332860c396e9224d42b7ea2a9cc8f42918c961/packages/cli/src/measure/curve.ts) 只做静态核对。两份源文件 SHA-256 都是 8d7300a0a5cf77b2a92cdb30bc2b605a213760e9fe0dcb7ccb3f3c457d1a20ec，不合并成绩，不把数值对照称为任一原版 CLI。 | Copyright 2026 HeyGen, Inc.，保留 [Apache-2.0](hyperframes.LICENSE) 与修改声明。相关目录未见另行 NOTICE。未引入 GSAP、媒体处理、浏览器与模型。 |
+| UltraFast | [ultrafast-recon/src/lib.rs 680–709](https://github.com/ultrafastmov/ultrafast/blob/c9a6fce7ba3daee1620050520662982683e16e72/crates/ultrafast-recon/src/lib.rs#L680-L709) 与 [ultrafast-graph/src/curve.rs](https://github.com/ultrafastmov/ultrafast/blob/c9a6fce7ba3daee1620050520662982683e16e72/crates/ultrafast-graph/src/curve.rs#L165-L186)。按同一提交 c9a6fce7ba3daee1620050520662982683e16e72 的预设次序和公式做 NumPy 适配。只比较线性及六种二次、三次预设，最大归一误差上限 0.04。超限标空，未执行 Rust 优化器、追踪或完整简化。 | 工作区 Apache-2.0 OR MIT，采用 [MIT](ultrafast.LICENSE-MIT)，Copyright (c) 2026 The ultrafast.mov contributors。 |
+
+自研的 [models.py](../easing05/models.py) 和 [fit.py](../easing05/fit.py) 不导入上述对照代码。04 新增几何估计使用现有 OpenCV 特征、双向光流及相似变换估计，矩阵和拟合使用既有 NumPy。原有依赖与轮包的许可范围仍按主线登记。未新增字体、模型、权重、外部素材或服务。没有把上游计算的许可扩展到其余工程内容。未发现要求修改公共 README 的条款。若正式接入，应由主线保留实际使用范围内的完整许可、归属、NOTICE 与修改记录，复核发行载荷。本次未批准对外再分发。

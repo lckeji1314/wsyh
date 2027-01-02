@@ -185,6 +185,92 @@ func rewriteMediaPromptMentions(meta Document, objects, nodeTypes map[string]str
 	}
 }
 
+// 通用遍历已改写 id 和 parentId。其余引用只在所属场景、动画或画布节点范围内解析，
+// 避免合并回原画布时错误地引用原件，也不触碰插件的同名字段。
+func rewritePrevisBindings(scene Document, objects, originals, nodeTypes map[string]string) {
+	actorsAndProps := collection(scene["objects"])
+	objectIDs := make(map[string]bool, len(actorsAndProps))
+	for _, value := range actorsAndProps {
+		obj, _ := value.(Document)
+		if id, _ := obj["id"].(string); id != "" {
+			objectIDs[id] = true
+		}
+	}
+	remapSubject := func(owner Document, key string) bool {
+		old, _ := owner[key].(string)
+		if next := objects[old]; objectIDs[next] {
+			owner[key] = next
+			return true
+		}
+		delete(owner, key)
+		return false
+	}
+	restorePathIDs := func(owner Document) {
+		id, _ := owner["id"].(string)
+		old := originals[id]
+		if old == "" {
+			return
+		}
+		for _, value := range collection(owner["keyframes"]) {
+			frame, _ := value.(Document)
+			key, _ := frame["id"].(string)
+			// 轨迹编辑器用所属对象的前缀区分烘焙帧与手工帧。
+			if suffix, ok := strings.CutPrefix(originals[key], old+"-path-"); ok {
+				frame["id"] = id + "-path-" + suffix
+			}
+		}
+	}
+	for _, value := range actorsAndProps {
+		obj, _ := value.(Document)
+		restorePathIDs(obj)
+		if binding, ok := obj["characterBinding"].(Document); ok {
+			ref, _ := binding["referenceNodeId"].(string)
+			if next := objects[ref]; nodeTypes[next] != "" {
+				binding["referenceNodeId"] = next
+			} else {
+				delete(obj, "characterBinding")
+			}
+		}
+		if binding, ok := obj["binding"].(Document); ok {
+			parent, _ := binding["parentId"].(string)
+			if !objectIDs[parent] || parent == obj["id"] {
+				delete(obj, "binding")
+			}
+		}
+		if old, ok := obj["activeMotionClipId"].(string); ok {
+			delete(obj, "activeMotionClipId")
+			for _, clip := range collection(obj["motionClips"]) {
+				motion, _ := clip.(Document)
+				if next := objects[old]; next != "" && motion["id"] == next {
+					obj["activeMotionClipId"] = next
+					break
+				}
+			}
+		}
+	}
+	for _, value := range collection(scene["cameras"]) {
+		camera, _ := value.(Document)
+		restorePathIDs(camera)
+		if !remapSubject(camera, "focusSubjectId") {
+			delete(camera, "subjectHeightRatio")
+		}
+		for _, segment := range collection(camera["moves"]) {
+			move, _ := segment.(Document)
+			remapSubject(move, "subjectId")
+		}
+	}
+	source, _ := scene["dramaSource"].(Document)
+	if refs, ok := source["referenceNodeIds"].([]any); ok {
+		kept := refs[:0]
+		for _, ref := range refs {
+			if id, _ := ref.(string); nodeTypes[id] != "" {
+				kept = append(kept, id)
+			}
+		}
+		source["referenceNodeIds"] = kept
+	}
+}
+
 // 节点与分镜行的 id 已由通用遍历重写。只在画布自己的字段中校对引用，
 // 同名的插件配置、素材定义和普通文案不属于这张画布的节点空间。
 func rewriteCanvasBindings(project Document, objects map[string]string) {
@@ -222,8 +308,16 @@ func rewriteCanvasBindings(project Document, objects map[string]string) {
 		delete(owner, field)
 		return false
 	}
-	for _, value := range collection(project["previsScenes"]) {
+	scenes := collection(project["previsScenes"])
+	originals := map[string]string{}
+	if len(scenes) != 0 {
+		for original, imported := range objects {
+			originals[imported] = original
+		}
+	}
+	for _, value := range scenes {
 		scene, _ := value.(Document)
+		rewritePrevisBindings(scene, objects, originals, nodeTypes)
 		for _, item := range collection(scene["shots"]) {
 			shot, _ := item.(Document)
 			remapOutput(shot, "previewNodeId", "image")

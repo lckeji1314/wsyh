@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { canvasWheelZoomFactor } from "@/lib/canvas/canvas-wheel";
+import { canvasWheelZoomFactor, canvasWheelQueueDelay, shouldDeferCanvasWheelFrame } from "@/lib/canvas/canvas-wheel";
 import { CANVAS_WHEEL_GESTURE_IDLE_MS, CANVAS_WHEEL_HOVER_MS, createCanvasWheelIntent } from "@/lib/canvas/canvas-wheel-intent";
 test("缩放倍率在常见滚轮步长和系统缩放比例下与拆包方式无关", () => {
     for (const profile of ["auto", "standard", "sensitive"] as const) {
@@ -53,4 +53,22 @@ test("modifier wheel can reclaim a text target without changing its scroll owner
     expect(intent.resolve(target, point, 200)).toBe("scroll");
     expect(intent.resolve(target, point, 220, true)).toBe("canvas");
     expect(intent.resolve(target, point, 260)).toBe("canvas");
+});
+
+test("滚轮排队只使用有效的同源时间，兼容 Unix 毫秒", () => {
+    const origin = 1_780_000_000_000;
+    expect(canvasWheelQueueDelay(356, 211, origin)).toBe(145);
+    expect(canvasWheelQueueDelay(356, origin + 211, origin)).toBe(145);
+    for (const t of [0, NaN, Infinity, 361, -5]) expect(canvasWheelQueueDelay(356, t, origin)).toBe(0);
+});
+
+test("正常帧、孤立的慢事件、没有新输入的末帧不等待，连续积压只合并有限次数", () => {
+    expect(shouldDeferCanvasWheelFrame(28, 42, 1, 9, 0)).toBe(false);
+    expect(shouldDeferCanvasWheelFrame(450, 0, 1, 9, 0)).toBe(false);
+    expect(shouldDeferCanvasWheelFrame(130, 110, 2, 14, 0)).toBe(true);
+    expect(shouldDeferCanvasWheelFrame(130, 110, 2, 14, 1)).toBe(false);
+    expect(shouldDeferCanvasWheelFrame(320, 235, 4, 40, 1)).toBe(true);
+    expect(shouldDeferCanvasWheelFrame(320, 235, 4, 40, 2)).toBe(false);
+    expect(shouldDeferCanvasWheelFrame(320, 235, 4, 80, 0)).toBe(false);
+    expect(shouldDeferCanvasWheelFrame(320, 235, 19, 40, 0)).toBe(false);
 });

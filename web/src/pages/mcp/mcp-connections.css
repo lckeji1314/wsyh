@@ -7,48 +7,57 @@
 }
 
 .mcp-connection-choices {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-3);
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
+    background: var(--mcp-track-bg);
 }
 
 .mcp-connection-choice {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: var(--space-3);
+    gap: 6px;
+    height: 28px;
     min-width: 0;
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--user-border);
-    border-radius: var(--user-radius-card);
-    background: var(--user-surface);
-    color: var(--user-ink);
-    font-size: var(--fs-ui);
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--user-ink-muted);
+    font-size: 12.5px;
+    line-height: 1;
+    white-space: nowrap;
     text-decoration: none;
+    transition:
+        background-color 150ms ease,
+        color 150ms ease;
+}
+
+.mcp-connection-choice strong {
+    font-weight: 500;
 }
 
 .mcp-connection-choice[aria-current="true"] {
-    border-color: var(--user-border-strong);
-    background: var(--user-accent-soft);
+    background: var(--mcp-selected-bg);
+    color: var(--user-ink);
+    box-shadow: var(--mcp-selected-shadow);
+}
+
+.mcp-connection-choice[aria-current="true"] strong {
+    font-weight: 600;
 }
 
 .mcp-connection-choice > svg {
     flex-shrink: 0;
-    color: var(--user-accent);
-}
-
-.mcp-connection-choice p {
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-    overflow-wrap: anywhere;
-}
-
-.mcp-connection-choice > svg:last-child {
-    margin-inline-start: auto;
+    color: currentColor;
 }
 
 a.mcp-connection-choice:hover {
     color: var(--user-ink);
-    border-color: var(--user-border-strong);
     background: var(--user-surface-hover);
 }
 

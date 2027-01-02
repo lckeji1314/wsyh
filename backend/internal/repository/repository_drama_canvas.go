@@ -287,5 +287,15 @@ func (r *Repository) dramaResourceReferences(userID string, resourceIDs []string
 		history[i].Kind = DramaResourceReferenceKind
 		history[i].Title = "剧本历史 · " + history[i].Title
 	}
-	return append(references, history...), nil
+	references = append(references, history...)
+	var work []ResourceDirectReference
+	if err := dramaWorkResourceRefs(r.db).Select("id", "title", "resource_id").
+		Where("user_id = ? AND project_id IN (?) AND resource_id IN ?", userID, projects, resourceIDs).
+		Scan(&work).Error; err != nil {
+		return nil, err
+	}
+	for i := range work {
+		work[i].Kind = "短剧制作"
+	}
+	return append(references, work...), nil
 }

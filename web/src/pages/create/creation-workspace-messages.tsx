@@ -1,23 +1,55 @@
 // 创作页消息流：用户消息、媒体结果、生成中占位、引用素材与预览。
 
+import { useTranslation } from "react-i18next";
+import { currentLocale, translate } from "@/i18n";
 import { conversationTimeFormatter, modeLabels, type CreationMessage } from "./creation-types";
 import { creationMessageNeedsResultSync } from "./creation-conversations";
-import { creationMessageMayHaveExternalVideoResult } from "@/lib/creation-message-recovery";
+import { creationMessageMayHaveExternalVideoResult, isMissingVideoResult } from "@/lib/creation-message-recovery";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import lumiAvatarUrl from "@/assets/lumi-avatar.webp?no-inline";
-import { AlertCircle, AlertTriangle, Box, Check, CircleStop, CloudOff, Copy, Download, FileText, Film, Image as ImageIcon, ImageOff, Maximize2, Music2, Pencil, RefreshCw, RotateCcw, UserRound, type LucideIcon, Blocks } from "lucide-react";
+import {
+    AlertCircle,
+    AlertTriangle,
+    Box,
+    Check,
+    CircleStop,
+    CloudOff,
+    Coins,
+    Copy,
+    Download,
+    FileText,
+    Film,
+    FolderOpen,
+    HardDrive,
+    Image as ImageIcon,
+    ImageOff,
+    ImagePlus,
+    Layers,
+    Maximize2,
+    Music2,
+    Pencil,
+    RefreshCw,
+    RotateCcw,
+    UserRound,
+    type LucideIcon,
+    Blocks,
+} from "lucide-react";
 import { GenerationToolCard, type GenerationToolStatus } from "@/components/ai/generation-tool-card";
 import { GenerationPhaseSteps } from "@/components/ai/generation-phase-steps";
 import { MessageReasoning } from "@/components/ai/message-reasoning";
 import { AIMessageMarkdown } from "@/components/ai/ai-message-markdown";
 import { WorkingDots } from "@/components/ai/working-indicator";
 import { UserAvatar } from "@/components/layout/user-avatar";
-import { generationErrorMessage } from "@/lib/generation-error";
+import { generationErrorMessage, generationErrorRecovery } from "@/lib/generation-error";
+import { openStoragePurchase } from "@/lib/workspace-storage";
+import { openWorkspaceWallet } from "@/lib/workspace-wallet";
+import { workspacePath } from "@/lib/workspace-routes";
 import { isGenerationCostUncertainError } from "@/lib/canvas/canvas-generation-batch";
 import { generationPhaseHint, generationPhaseLabel, generationPhaseStep, generationTaskPhase, generationTaskSavingState, generationTaskShowsProgress, type GenerationPhase } from "@/lib/generation-task-display";
 import { useTaskElapsed } from "@/hooks/use-task-elapsed";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useCopyText } from "@/hooks/use-copy-text";
+import { creationReferenceLabel, displayCreationPrompt } from "./creation-references";
 import { displayCanvasResourceMentions } from "@/lib/canvas/canvas-resource-references";
 import type { CreationReference } from "./creation-references";
 import { useUserStore } from "@/stores/use-user-store";
@@ -34,6 +66,7 @@ import { CreationMediaPreviewModal, CreationSignedVideo } from "./creation-attac
 import { creationResultEntries } from "./creation-result-urls";
 import { CREATION_IMAGE_DRAG_TYPE, type CreationImageDrag } from "./creation-reference-drop";
 import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
+import { MediaTools, type MediaResult as EditedMedia } from "@/components/creative-tools/media-tools";
 import { GenerationResultContent } from "@/components/generation-result-content";
 
 export function CreationMessageView({
@@ -46,9 +79,11 @@ export function CreationMessageView({
     onCreateVariant,
     onEditUserMessage,
     onUseImageReference,
+    onMediaResult,
     imageReferenceBusy,
     onContinueCanvas,
     openingCanvas,
+    onNavigatePath,
 }: {
     item: CreationMessage;
     shotNumber: number;
@@ -59,13 +94,21 @@ export function CreationMessageView({
     onCreateVariant: () => void;
     onEditUserMessage: (text: string) => void;
     onUseImageReference: (image: CreationImageDrag) => void;
+    onMediaResult?: (key: string, result: EditedMedia, signal: AbortSignal) => Promise<void>;
     imageReferenceBusy?: boolean;
     onContinueCanvas: (ids?: string[]) => void;
     openingCanvas: boolean;
+    onNavigatePath?: (path: string) => void;
 }) {
+    const { t } = useTranslation();
     const brandName = useAppearanceStore((state) => state.appearance.brandName);
+    const [textCopied, setTextCopied] = useState(false);
+    const textCopyTimer = useRef(0);
+    const copyText = useCopyText();
+    useEffect(() => () => window.clearTimeout(textCopyTimer.current), []);
     if (item.role === "user") return <CreationUserMessage item={item} shotNumber={shotNumber} onEditUserMessage={onEditUserMessage} />;
     const mode = item.mode || "text";
+    const textContent = item.status === "cancelled" ? t("create.status.stopped") : item.content;
     const messageState = creationMessageState(item);
     const stateChip = messageState ? (
         <span className={`creation-message-state is-${messageState.tone}`}>
@@ -76,22 +119,15 @@ export function CreationMessageView({
     const heading =
         mode !== "text" ? (
             <>
-                {shotNumber > 0 ? <span className="creation-shot-badge">镜 {shotNumber}</span> : null}
+                {shotNumber > 0 ? <span className="creation-shot-badge">{t("canvasPage.previs.shot", { index: shotNumber })}</span> : null}
                 <img className="creation-message-mark" src={lumiAvatarUrl} width={26} height={26} alt="" aria-hidden="true" decoding="async" draggable={false} />
-                <strong>{mode === "image" ? "图像生成" : mode === "video" ? "视频生成" : `${modeLabels[mode]}生成`}</strong>
-                {item.status === "done" ? <span className="creation-message-progress-copy">{mode === "image" || mode === "video" ? `你的${mode === "video" ? "视频" : "图像"}已创建` : "创作已完成"}</span> : null}
-                {item.status === "done" ? (
-                    <button type="button" className="creation-message-variant-action" onClick={onCreateVariant}>
-                        <RefreshCw />
-                        生成同款
-                    </button>
-                ) : null}
+                <strong>{mode === "image" ? t("create.message.imageGeneration") : mode === "video" ? t("create.message.videoGeneration") : mode === "audio" ? t("create.thread.audioGeneration") : t("create.thread.modelGeneration")}</strong>
                 {item.createdAt ? <time dateTime={item.createdAt}>{formatMessageTime(item.createdAt)}</time> : null}
                 {stateChip}
             </>
         ) : (
             <>
-                {shotNumber > 0 ? <span className="creation-shot-badge">镜 {shotNumber}</span> : null}
+                {shotNumber > 0 ? <span className="creation-shot-badge">{t("canvasPage.previs.shot", { index: shotNumber })}</span> : null}
                 <img className="creation-message-mark" src={lumiAvatarUrl} width={26} height={26} alt="" aria-hidden="true" decoding="async" draggable={false} />
                 <strong>{brandName}</strong>
                 {item.createdAt ? <time dateTime={item.createdAt}>{formatMessageTime(item.createdAt)}</time> : null}
@@ -109,16 +145,44 @@ export function CreationMessageView({
                             <MessageReasoning reasoning={item.reasoning} isStreaming={item.status === "streaming"} />
                         </div>
                     ) : null}
-                    <div className="creation-message-content">
-                        {item.content ? (
-                            <AIMessageMarkdown isStreaming={item.status === "streaming"}>{item.content}</AIMessageMarkdown>
-                        ) : (
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                                <WorkingDots dotSize={5} gap={2} />
-                                <span>正在生成…</span>
-                            </span>
-                        )}
-                    </div>
+                    {textContent || !item.error ? (
+                        <div className="creation-message-content">
+                            {textContent ? (
+                                <AIMessageMarkdown isStreaming={item.status === "streaming"}>{textContent}</AIMessageMarkdown>
+                            ) : (
+                                <span className="creation-message-waiting">
+                                    <WorkingDots dotSize={4.5} gap={2.5} />
+                                    <span className="ai-shimmer-text">{t("create.thread.drafting")}</span>
+                                </span>
+                            )}
+                        </div>
+                    ) : null}
+                    {item.status === "done" && item.content && !item.error ? (
+                        <div className="creation-text-message-actions">
+                            <Tooltip title={textCopied ? t("canvasB.common.copied") : t("create.thread.copyReply")}>
+                                <button
+                                    type="button"
+                                    className={`creation-text-action-btn${textCopied ? " is-copied" : ""}`}
+                                    aria-label={textCopied ? t("create.thread.replyCopied") : t("create.thread.copyReply")}
+                                    onClick={() => {
+                                        copyText(item.content, t("create.thread.replyCopied"));
+                                        setTextCopied(true);
+                                        window.clearTimeout(textCopyTimer.current);
+                                        textCopyTimer.current = window.setTimeout(() => setTextCopied(false), 1500);
+                                    }}
+                                >
+                                    {textCopied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                                    <span>{textCopied ? t("canvasB.common.copied") : t("canvasB.common.copy")}</span>
+                                </button>
+                            </Tooltip>
+                            <Tooltip title={t("create.thread.regenerateReply")}>
+                                <button type="button" className="creation-text-action-btn" aria-label={t("create.thread.regenerate")} onClick={onRetryFailure}>
+                                    <RefreshCw aria-hidden="true" />
+                                    <span>{t("create.thread.regenerate")}</span>
+                                </button>
+                            </Tooltip>
+                        </div>
+                    ) : null}
                     {item.syncInterrupted && (item.status === "pending" || item.status === "streaming") ? (
                         <div className="creation-message-content">
                             <CreationSyncNotice refreshing={refreshingResult} onRefresh={onRefreshResult} onRetry={onRetryFailure} />
@@ -135,21 +199,15 @@ export function CreationMessageView({
                         refreshingResult={refreshingResult}
                         onCreateVariant={onCreateVariant}
                         onUseImageReference={onUseImageReference}
+                        onMediaResult={onMediaResult}
                         imageReferenceBusy={imageReferenceBusy}
                         onContinueCanvas={onContinueCanvas}
                         openingCanvas={openingCanvas}
+                        onNavigatePath={onNavigatePath}
                     />
                 </GenerationToolCard>
             )}
-            {item.error && mode === "text" ? (
-                <div className="creation-message-error">
-                    <span>{generationErrorMessage(item.error)}</span>
-                    <button type="button" onClick={onRetryFailure}>
-                        <RefreshCw />
-                        重新生成
-                    </button>
-                </div>
-            ) : null}
+            {item.error && mode === "text" ? <CreationMediaFailure item={item} refreshing={refreshingResult} onRefresh={onRefreshResult} onRecoverMedia={onRecoverMedia} onRetry={onRetryFailure} onNavigatePath={onNavigatePath} /> : null}
         </article>
     );
 }
@@ -158,36 +216,39 @@ type CreationMessageStateTone = "pending" | "syncing" | "sync" | "error" | "canc
 
 // 消息头部的状态标签：区分“生成中 / 重新连接中 / 结果待同步 / 生成失败 / 已停止”，不把页面没跟上说成生成失败。
 function creationMessageState(item: CreationMessage): { tone: CreationMessageStateTone; label: string } | null {
-    if (item.status === "pending" || item.status === "streaming") return item.syncInterrupted ? { tone: "syncing", label: "重新连接中" } : item.status === "pending" ? { tone: "pending", label: "生成中" } : null;
-    if (item.status === "cancelled") return { tone: "cancelled", label: "已停止" };
+    if (item.status === "pending" || item.status === "streaming")
+        return item.syncInterrupted ? { tone: "syncing", label: translate("create.thread.reconnecting") } : item.status === "pending" ? { tone: "pending", label: translate("canvasPage.taskStatus.running") } : null;
+    if (item.status === "cancelled") return { tone: "cancelled", label: translate("create.status.stopped") };
     if (item.status === "error") {
-        if (creationMessageNeedsResultSync(item)) return { tone: "sync", label: "结果待同步" };
-        if (item.mediaRecoverable) return { tone: "sync", label: "保存未完成" };
-        return isGenerationCostUncertainError(item.error) ? { tone: "sync", label: "费用待核对" } : { tone: "error", label: "生成失败" };
+        if (creationMessageNeedsResultSync(item)) return { tone: "sync", label: translate("create.thread.pendingSync") };
+        if (item.mediaRecoverable) return { tone: "sync", label: translate("create.thread.saveIncomplete") };
+        return isGenerationCostUncertainError(item.error) ? { tone: "sync", label: translate("account.wallet.ledger.uncertain") } : { tone: "error", label: translate("create.status.failed") };
     }
     return null;
 }
 
 function CreationSyncNotice({ refreshing, onRefresh, onRetry }: { refreshing: boolean; onRefresh: () => void; onRetry: () => void }) {
+    const { t } = useTranslation();
     return (
         <div className="creation-sync-notice" role="status">
             <span>
                 <CloudOff aria-hidden="true" />
-                连接中断，正在自动重连
+                {t("create.thread.connectionLost")}
             </span>
             <button type="button" onClick={onRefresh} disabled={refreshing} aria-busy={refreshing || undefined}>
                 <RefreshCw aria-hidden="true" className={refreshing ? "animate-spin" : undefined} />
-                {refreshing ? "正在刷新" : "立即刷新"}
+                {refreshing ? t("create.thread.refreshing") : t("create.thread.refreshNow")}
             </button>
             {/* 原任务一直拿不到（例如已在任务中心删除）时的出口；点击后会先确认再次扣费。 */}
             <button type="button" className="is-quiet" onClick={onRetry}>
-                重新生成
+                {t("create.thread.regenerate")}
             </button>
         </div>
     );
 }
 
 export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { item: CreationMessage; shotNumber: number; onEditUserMessage: (text: string) => void }) {
+    const { t } = useTranslation();
     const [previewUrl, setPreviewUrl] = useState("");
     const [previewStorageKey, setPreviewStorageKey] = useState<string | undefined>(undefined);
     const [previewType, setPreviewType] = useState<"image" | "video">("image");
@@ -195,14 +256,14 @@ export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { i
     const copyResetTimer = useRef(0);
     const copyText = useCopyText();
     useEffect(() => () => window.clearTimeout(copyResetTimer.current), []);
-    const visiblePrompt = displayCanvasResourceMentions(item.content, item.references || []);
+    const visiblePrompt = displayCreationPrompt(item.content, item.references || []);
     const user = useUserStore((state) => state.user);
     return (
         <article className="creation-user-message">
             <div className="creation-user-message-meta">
-                {shotNumber > 0 ? <span className="creation-shot-badge">镜 {shotNumber}</span> : null}
+                {shotNumber > 0 ? <span className="creation-shot-badge">{t("canvasPage.previs.shot", { index: shotNumber })}</span> : null}
                 {item.createdAt ? <time dateTime={item.createdAt}>{formatMessageTime(item.createdAt)}</time> : null}
-                <strong>{user?.displayName || "你"}</strong>
+                <strong>{user?.displayName || t("create.message.you")}</strong>
                 {user ? (
                     <UserAvatar user={user} className="creation-user-avatar" />
                 ) : (
@@ -212,7 +273,7 @@ export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { i
                 )}
             </div>
             <div className="creation-user-message-copy-wrap">
-                <p>{visiblePrompt || (item.mode === "model" ? "根据参考图片生成 3D 模型" : item.mode === "audio" ? "按所选音频参数处理" : "")}</p>
+                <p>{visiblePrompt || (item.mode === "model" ? t("create.thread.modelPrompt") : item.mode === "audio" ? t("create.thread.audioPrompt") : "")}</p>
             </div>
             {item.references?.length ? <CreationMessageReferences references={item.references} /> : null}
             {item.attachments?.length ? (
@@ -234,13 +295,13 @@ export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { i
                                     setPreviewStorageKey(attachment.storageKey);
                                     setPreviewUrl(kind === "video" ? attachment.url || "" : previewUrl);
                                 }}
-                                aria-label={previewable ? `预览 ${attachment.name || "附件"}` : attachment.name || "附件"}
+                                aria-label={previewable ? t("canvasB.mention.previewLabel", { label: attachment.name || t("create.thread.attachment") }) : attachment.name || t("create.thread.attachment")}
                                 disabled={previewable && !previewUrl}
                             >
                                 {kind === "video" ? (
                                     <CreationSignedVideo storageKey={attachment.storageKey} src={attachment.url || ""} poster={url !== attachment.url ? url : undefined} muted playsInline preload="metadata" />
                                 ) : kind === "image" ? (
-                                    <CachedResourceImage storageKey={attachment.storageKey} src={imageUrl} alt={attachment.name || "附件"} width={44} height={44} loading="lazy" decoding="async" />
+                                    <CachedResourceImage storageKey={attachment.storageKey} src={imageUrl} alt={attachment.name || t("create.thread.attachment")} width={44} height={44} loading="lazy" decoding="async" />
                                 ) : kind === "audio" ? (
                                     <Music2 />
                                 ) : (
@@ -257,13 +318,13 @@ export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { i
                 </div>
             ) : null}
             <div className="creation-user-message-actions">
-                <Tooltip title={copied ? "已复制" : "复制提示词"}>
+                <Tooltip title={copied ? t("canvasB.common.copied") : t("canvasB.imageTools.copyPromptLabel")}>
                     <button
                         type="button"
                         className={`creation-user-message-copy${copied ? " is-copied" : ""}`}
-                        aria-label={copied ? "提示词已复制" : "复制提示词"}
+                        aria-label={copied ? t("create.thread.promptCopied") : t("canvasB.imageTools.copyPromptLabel")}
                         onClick={() => {
-                            copyText(visiblePrompt, "提示词已复制");
+                            copyText(visiblePrompt, t("create.thread.promptCopied"));
                             setCopied(true);
                             window.clearTimeout(copyResetTimer.current);
                             copyResetTimer.current = window.setTimeout(() => setCopied(false), 1500);
@@ -277,8 +338,8 @@ export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { i
                         </span>
                     </button>
                 </Tooltip>
-                <Tooltip title="编辑并重新发送">
-                    <button type="button" className="creation-user-message-edit" aria-label="编辑提示词" onClick={() => onEditUserMessage(visiblePrompt)}>
+                <Tooltip title={t("create.thread.editAndResend")}>
+                    <button type="button" className="creation-user-message-edit" aria-label={t("create.thread.editPrompt")} onClick={() => onEditUserMessage(displayCanvasResourceMentions(item.content, item.references || []))}>
                         <Pencil />
                     </button>
                 </Tooltip>
@@ -304,9 +365,11 @@ export function MediaResult({
     refreshingResult = false,
     onCreateVariant,
     onUseImageReference,
+    onMediaResult,
     imageReferenceBusy,
     onContinueCanvas,
     openingCanvas,
+    onNavigatePath,
 }: {
     item: CreationMessage;
     onRetryFailure: () => void;
@@ -315,10 +378,13 @@ export function MediaResult({
     refreshingResult?: boolean;
     onCreateVariant: () => void;
     onUseImageReference: (image: CreationImageDrag) => void;
+    onMediaResult?: (key: string, result: EditedMedia, signal: AbortSignal) => Promise<void>;
     imageReferenceBusy?: boolean;
     onContinueCanvas: (ids?: string[]) => void;
     openingCanvas: boolean;
+    onNavigatePath?: (path: string) => void;
 }) {
+    const { t } = useTranslation();
     const [previewUrl, setPreviewUrl] = useState("");
     const [previewStorageKey, setPreviewStorageKey] = useState<string | undefined>(undefined);
     const [previewType, setPreviewType] = useState<"image" | "video">("image");
@@ -401,18 +467,26 @@ export function MediaResult({
     const expectedResultCount = resultStorageKeys.length || alignedResultUrls.length;
     const canContinueWithResults = expectedResultCount > 0 && resultAssetIds.length === expectedResultCount;
     if (item.status === "pending") return <CreationMediaPending item={item} refreshing={refreshingResult} onRefresh={onRefreshResult} onRetry={onRetryFailure} />;
-    if ((item.status === "error" || item.status === "cancelled") && !expectedResultCount) return <CreationMediaFailure item={item} refreshing={refreshingResult} onRefresh={onRefreshResult} onRecoverMedia={onRecoverMedia} onRetry={onRetryFailure} />;
+    if ((item.status === "error" || item.status === "cancelled") && !expectedResultCount)
+        return <CreationMediaFailure item={item} refreshing={refreshingResult} onRefresh={onRefreshResult} onRecoverMedia={onRecoverMedia} onRetry={onRetryFailure} onNavigatePath={onNavigatePath} />;
     if ((item.mode === "audio" || item.mode === "model") && item.result)
         return (
             <div className="creation-media-result">
                 <GenerationResultContent result={item.result} />
-                {canContinueWithResults ? (
-                    <div className="creation-media-actions">
-                        <Button type="link" size="small" loading={openingCanvas} onClick={() => onContinueCanvas(resultAssetIds)}>
-                            添加到画布
-                        </Button>
-                    </div>
-                ) : null}
+                <div className="creation-media-actions">
+                    {canContinueWithResults ? (
+                        <button type="button" className="creation-media-action-btn" disabled={openingCanvas} onClick={() => onContinueCanvas(resultAssetIds)}>
+                            <Layers aria-hidden="true" />
+                            {t("create.thread.addToCanvas")}
+                        </button>
+                    ) : null}
+                    {item.status === "done" ? (
+                        <button type="button" className="creation-media-action-btn" onClick={onCreateVariant}>
+                            <RefreshCw aria-hidden="true" />
+                            {t("create.thread.variant")}
+                        </button>
+                    ) : null}
+                </div>
             </div>
         );
     // 远端结果首次解析中不显示空态，避免先闪「没有返回可预览结果」再出现结果。
@@ -421,26 +495,40 @@ export function MediaResult({
             <CreationMediaNotice
                 tone="neutral"
                 icon={ImageOff}
-                title="暂时没有可预览的结果"
-                description={item.taskIds?.length ? "结果可能还在载入或链接已过期，重新获取不会重新生成。" : "这次生成没有返回可预览的内容。"}
+                title={t("create.thread.noPreview")}
+                description={item.taskIds?.length ? t("create.thread.previewExpired") : t("create.thread.emptyResult")}
                 actions={
                     item.taskIds?.length ? (
                         <>
-                            <CreationNoticeButton primary icon={RefreshCw} busy={refreshingResult} busyLabel="正在获取" onClick={onRefreshResult}>
-                                重新获取结果
+                            <CreationNoticeButton primary icon={RefreshCw} busy={refreshingResult} busyLabel={t("create.thread.fetching")} onClick={onRefreshResult}>
+                                {t("create.thread.fetchAgain")}
                             </CreationNoticeButton>
                             <CreationNoticeButton icon={RotateCcw} onClick={onRetryFailure}>
-                                重新生成
+                                {t("create.thread.regenerate")}
                             </CreationNoticeButton>
                         </>
                     ) : (
                         <CreationNoticeButton primary icon={RotateCcw} onClick={onRetryFailure}>
-                            重新生成
+                            {t("create.thread.regenerate")}
                         </CreationNoticeButton>
                     )
                 }
             />
         );
+    const tools = (key: string, tile = false) => {
+        if (!onMediaResult || (item.mode !== "image" && item.mode !== "video") || item.status !== "done" || mediaStates[key] !== "loaded" || !resultStorageKeys.includes(key)) return null;
+        const available = assets.some((asset) => asset.kind === item.mode && (asset.kind === "image" || asset.kind === "video") && asset.status !== "archived" && asset.data.storageKey === key);
+        return available ? (
+            <MediaTools
+                page="create"
+                kind={item.mode}
+                resourceId={resourceIdFromStorageKey(key)}
+                className={tile ? "creation-image-tile-btn" : "creation-media-action-btn"}
+                disabled={imageReferenceBusy || openingCanvas}
+                onAppend={(result, signal) => onMediaResult(key, result, signal)}
+            />
+        ) : null;
+    };
     const videoKey = resultEntries[0]?.key || resultStorageKeys[0] || "video";
     const videoState = displayResultUrls[0] ? mediaStates[videoKey] || "loading" : "loading";
     // 远端地址还在解析的结果位先按同样尺寸占位，不让结果区塌成一行操作按钮。
@@ -458,91 +546,108 @@ export function MediaResult({
                         setPreviewType("video");
                         setPreviewUrl(displayResultUrls[0]);
                     }}
-                    aria-label={videoState === "error" ? "视频加载失败，点击重新加载" : "预览生成视频"}
+                    aria-label={videoState === "error" ? t("create.thread.reloadVideo") : t("create.thread.previewGeneratedVideo")}
                 >
                     {displayResultUrls[0] ? (
                         <video key={`${videoKey}:${mediaAttempts[videoKey] || 0}`} muted preload="metadata" src={displayResultUrls[0]} onLoadedMetadata={() => markResultMedia(videoKey, "loaded")} onError={() => markResultMedia(videoKey, "error")} />
                     ) : null}
-                    {videoState === "error" ? <CreationResultMediaError label="视频加载失败，点击重试" /> : null}
+                    {videoState === "error" ? <CreationResultMediaError label={t("create.thread.retryVideo")} /> : null}
                     <span>
                         <Maximize2 />
-                        预览视频
+                        {t("create.thread.previewVideo")}
                     </span>
                 </button>
             ) : (
-                <div className="creation-image-result-grid">
-                    {resultEntries.map(({ key, url }) => (
-                        <button
-                            key={key}
-                            type="button"
-                            className="creation-image-result"
-                            data-media-state={mediaStates[key] || "loading"}
-                            style={creationResultTileStyle(naturalRatios[key] || creationResultAssetRatio(assets, key) || fallbackRatio)}
-                            onClick={() => {
-                                if (mediaStates[key] === "error") return retryResultMedia(key);
-                                if (mediaStates[key] !== "loaded") return;
-                                setPreviewType("image");
-                                setPreviewUrl(url);
-                            }}
-                            aria-label={mediaStates[key] === "error" ? "图片加载失败，点击重新加载" : mediaStates[key] === "loaded" ? "预览生成图片" : "图片加载中"}
-                            aria-busy={mediaStates[key] === "loaded" || mediaStates[key] === "error" ? undefined : true}
-                        >
-                            <img
-                                key={`${key}:${mediaAttempts[key] || 0}`}
-                                src={url}
-                                alt="生成结果"
-                                draggable={mediaStates[key] === "loaded"}
-                                onDragStart={(event) => {
-                                    if (mediaStates[key] !== "loaded") {
-                                        event.preventDefault();
-                                        return;
-                                    }
-                                    event.dataTransfer.effectAllowed = "copy";
-                                    event.dataTransfer.setData(CREATION_IMAGE_DRAG_TYPE, JSON.stringify({ messageId: item.id, resultKey: key }));
-                                }}
-                                decoding="async"
-                                onLoad={(event) => {
-                                    const { naturalWidth, naturalHeight } = event.currentTarget;
-                                    if (naturalWidth > 0 && naturalHeight > 0) setNaturalRatios((current) => (current[key] === naturalWidth / naturalHeight ? current : { ...current, [key]: naturalWidth / naturalHeight }));
-                                    markResultMedia(key, "loaded");
-                                }}
-                                onError={() => markResultMedia(key, "error")}
-                            />
-                            {mediaStates[key] === "error" ? <CreationResultMediaError label="图片加载失败，点击重试" /> : null}
-                            <span>
-                                <Maximize2 />
-                            </span>
-                        </button>
-                    ))}
+                <div className="creation-image-result-grid" data-count={resultEntries.length + pendingImageKeys.length}>
+                    {resultEntries.map(({ key, url }, index) => {
+                        const tileRatio = naturalRatios[key] || creationResultAssetRatio(assets, key) || fallbackRatio;
+                        return (
+                            <div key={key} className="creation-image-result-card" style={{ "--creation-result-ratio": tileRatio } as CSSProperties}>
+                                <button
+                                    type="button"
+                                    className="creation-image-result"
+                                    data-media-state={mediaStates[key] || "loading"}
+                                    style={creationResultTileStyle(tileRatio)}
+                                    onClick={() => {
+                                        if (mediaStates[key] === "error") return retryResultMedia(key);
+                                        if (mediaStates[key] !== "loaded") return;
+                                        setPreviewType("image");
+                                        setPreviewUrl(url);
+                                    }}
+                                    aria-label={mediaStates[key] === "error" ? t("create.thread.reloadImage") : mediaStates[key] === "loaded" ? t("create.thread.previewGeneratedImage") : t("canvasB.imagePreview.loadingLabel")}
+                                    aria-busy={mediaStates[key] === "loaded" || mediaStates[key] === "error" ? undefined : true}
+                                >
+                                    <img
+                                        key={`${key}:${mediaAttempts[key] || 0}`}
+                                        src={url}
+                                        alt={t("library.tasks.detail.generated")}
+                                        draggable={mediaStates[key] === "loaded"}
+                                        onDragStart={(event) => {
+                                            if (mediaStates[key] !== "loaded") {
+                                                event.preventDefault();
+                                                return;
+                                            }
+                                            event.dataTransfer.effectAllowed = "copy";
+                                            event.dataTransfer.setData(CREATION_IMAGE_DRAG_TYPE, JSON.stringify({ messageId: item.id, resultKey: key }));
+                                        }}
+                                        decoding="async"
+                                        onLoad={(event) => {
+                                            const { naturalWidth, naturalHeight } = event.currentTarget;
+                                            if (naturalWidth > 0 && naturalHeight > 0) setNaturalRatios((current) => (current[key] === naturalWidth / naturalHeight ? current : { ...current, [key]: naturalWidth / naturalHeight }));
+                                            markResultMedia(key, "loaded");
+                                        }}
+                                        onError={() => markResultMedia(key, "error")}
+                                    />
+                                    {mediaStates[key] === "error" ? <CreationResultMediaError label={t("create.thread.retryImage")} /> : null}
+                                    <span>
+                                        <Maximize2 />
+                                    </span>
+                                </button>
+                                {resultEntries.length > 1 && item.mode === "image" && item.status === "done" ? (
+                                    <div className="creation-image-tile-toolbar">
+                                        {tools(key, true)}
+                                        <button type="button" className="creation-image-tile-btn" disabled={imageReferenceBusy} onClick={() => onUseImageReference({ messageId: item.id, resultKey: key })}>
+                                            <ImagePlus aria-hidden="true" />
+                                            {t("create.thread.useImage", { index: index + 1 })}
+                                        </button>
+                                        <a className="creation-image-tile-btn is-icon" href={url} download aria-label={t("create.thread.downloadImage", { index: index + 1 })} title={t("create.thread.downloadImage", { index: index + 1 })}>
+                                            <Download aria-hidden="true" />
+                                        </a>
+                                    </div>
+                                ) : null}
+                            </div>
+                        );
+                    })}
                     {pendingImageKeys.map((storageKey) => (
                         <i key={`pending:${storageKey}`} className="creation-image-result" data-media-state="loading" style={creationResultTileStyle(creationResultAssetRatio(assets, storageKey) || fallbackRatio)} aria-hidden="true" />
                     ))}
                 </div>
             )}
             <div className="creation-media-actions">
-                <span>{isVideo ? "视频结果" : `${displayResultUrls.length} 张图片`}</span>
-                {item.mode === "image" && item.status === "done"
-                    ? resultEntries.map(({ key }, index) => (
-                          <Button key={key} type="link" size="small" disabled={imageReferenceBusy} onClick={() => onUseImageReference({ messageId: item.id, resultKey: key })}>
-                              {displayResultUrls.length === 1 ? "用作参考图" : `用作参考图 ${index + 1}`}
-                          </Button>
-                      ))
-                    : null}
-                <Button type="link" size="small" loading={openingCanvas} disabled={!canContinueWithResults} title={canContinueWithResults ? undefined : "素材保存完成后才能转入画布"} onClick={() => onContinueCanvas(resultAssetIds)}>
-                    添加到画布
-                </Button>
-                {displayResultUrls.map((url, index) => (
-                    <a key={`download-${index}`} href={url} download>
-                        {displayResultUrls.length > 1 ? (
-                            `下载 ${index + 1}`
-                        ) : (
-                            <>
-                                <Download />
-                                下载
-                            </>
-                        )}
+                <span className="creation-media-count">{isVideo ? t("create.thread.videoResult") : displayResultUrls.length === 1 ? t("create.thread.singleImage") : t("create.thread.images", { count: displayResultUrls.length })}</span>
+                {resultEntries.length === 1 && tools(resultEntries[0].key)}
+                {item.mode === "image" && item.status === "done" && resultEntries.length === 1 ? (
+                    <button type="button" className="creation-media-action-btn" disabled={imageReferenceBusy} onClick={() => onUseImageReference({ messageId: item.id, resultKey: resultEntries[0].key })}>
+                        <ImagePlus aria-hidden="true" />
+                        {t("create.thread.asReference")}
+                    </button>
+                ) : null}
+                <button type="button" className="creation-media-action-btn" disabled={!canContinueWithResults || openingCanvas} title={canContinueWithResults ? undefined : t("create.thread.waitForSave")} onClick={() => onContinueCanvas(resultAssetIds)}>
+                    <Layers aria-hidden="true" />
+                    {openingCanvas ? t("create.thread.opening") : t("create.thread.addToCanvas")}
+                </button>
+                {item.status === "done" ? (
+                    <button type="button" className="creation-media-action-btn" onClick={onCreateVariant}>
+                        <RefreshCw aria-hidden="true" />
+                        {t("create.thread.variant")}
+                    </button>
+                ) : null}
+                {displayResultUrls.length === 1 ? (
+                    <a className="creation-media-action-btn" href={displayResultUrls[0]} download>
+                        <Download aria-hidden="true" />
+                        {t("canvasB.common.download")}
                     </a>
-                ))}
+                ) : null}
             </div>
             <CreationMediaPreviewModal url={previewUrl} type={previewType} onClose={() => setPreviewUrl("")} />
         </div>
@@ -554,6 +659,7 @@ export function MediaResult({
  * 底部三段进度与耗时；页面与任务连接中断时给出“立即刷新”，不把等待中断说成失败。
  */
 export function CreationMediaPending({ item, refreshing, onRefresh, onRetry }: { item: CreationMessage; refreshing: boolean; onRefresh: () => void; onRetry: () => void }) {
+    const { t } = useTranslation();
     const mode: CreationMode = item.mode || "image";
     const kind = mode === "audio" ? "audio" : mode === "model" ? undefined : mode === "video" ? "video" : "image";
     const phase: GenerationPhase = item.taskIds?.length ? generationTaskPhase({ status: item.generationStatus || "running", stage: item.generationStage, mediaStage: item.generationMediaStage }) : "submitting";
@@ -586,9 +692,11 @@ export function CreationMediaPending({ item, refreshing, onRefresh, onRetry }: {
             ) : null}
             <span className="creation-media-pending-body">
                 <span className="creation-media-pending-title" role="status">
-                    {generationPhaseLabel(phase, kind, item.generationStage)}
+                    <span className="ai-shimmer-text">{generationPhaseLabel(phase, kind, item.generationStage)}</span>
                 </span>
-                <span className="creation-media-pending-meta">{[progress !== null ? `${progress}%` : "", item.createdAt ? `已用时 ${elapsed}` : ""].filter(Boolean).join(" · ")}</span>
+                <span className="creation-media-pending-meta">
+                    {[progress !== null ? (progress / 100).toLocaleString(currentLocale(), { style: "percent", maximumFractionDigits: 2 }) : "", item.createdAt ? t("create.thread.elapsed", { duration: elapsed }) : ""].filter(Boolean).join(" · ")}
+                </span>
                 {hint ? <span className="creation-media-pending-hint">{hint}</span> : null}
             </span>
             <span className="creation-media-pending-foot">
@@ -627,9 +735,9 @@ function creationPendingSpecs(item: CreationMessage) {
     const settings = item.settings;
     if (!settings) return "";
     const ratio = settings.ratio && settings.ratio.toLowerCase() !== "auto" ? settings.ratio : "";
-    if (item.mode === "video") return [ratio, settings.seconds ? `${settings.seconds} 秒` : "", settings.videoQuality ? `${settings.videoQuality.replace(/p$/i, "")}P` : ""].filter(Boolean).join(" · ");
+    if (item.mode === "video") return [ratio, settings.seconds ? translate("library.tasks.params.seconds", { seconds: settings.seconds }) : "", settings.videoQuality ? `${settings.videoQuality.replace(/p$/i, "")}P` : ""].filter(Boolean).join(" · ");
     const count = Number(settings.count) || 1;
-    return [ratio, count > 1 ? `${count} 张` : ""].filter(Boolean).join(" · ");
+    return [ratio, count > 1 ? translate("canvasB.imageSettings.count", { count }) : ""].filter(Boolean).join(" · ");
 }
 
 /**
@@ -637,18 +745,39 @@ function creationPendingSpecs(item: CreationMessage) {
  * 作品可能已生成（页面没拿到结果）→ 重新获取；作品已生成但保存失败 → 重新保存；
  * 上游网关超时等费用不确定的失败 → 先核对再决定；后端确认失败 → 重新生成。
  */
-function CreationMediaFailure({ item, refreshing, onRefresh, onRecoverMedia, onRetry }: { item: CreationMessage; refreshing: boolean; onRefresh: () => void; onRecoverMedia: () => void; onRetry: () => void }) {
-    const reason = generationErrorMessage(item.error || "生成失败");
+function CreationMediaFailure({
+    item,
+    refreshing,
+    onRefresh,
+    onRecoverMedia,
+    onRetry,
+    onNavigatePath,
+}: {
+    item: CreationMessage;
+    refreshing: boolean;
+    onRefresh: () => void;
+    onRecoverMedia: () => void;
+    onRetry: () => void;
+    onNavigatePath?: (path: string) => void;
+}) {
+    const { t } = useTranslation();
+    const taskLimit = item.error?.match(/同时排队或运行的任务最多 (\d+) 个/);
+    const reason = taskLimit ? t("create.entryErrors.taskCapacity", { limit: taskLimit[1] }) : isMissingVideoResult(item.error) ? t("create.entryErrors.noMediaResult") : generationErrorMessage(item.error || t("create.status.failed"));
+    const navigateTo = (path: string) => {
+        const resolved = workspacePath(path);
+        if (onNavigatePath) onNavigatePath(resolved);
+        else window.location.assign(resolved);
+    };
     if (item.status === "cancelled") {
         return (
             <CreationMediaNotice
                 tone="neutral"
                 icon={CircleStop}
-                title="已停止生成"
-                description={item.content && item.content !== "已停止" ? item.content : "可以调整后重新生成。"}
+                title={t("create.thread.stopped")}
+                description={item.error ? reason : t("create.thread.adjustAfterStop")}
                 actions={
                     <CreationNoticeButton icon={RotateCcw} onClick={onRetry}>
-                        重新生成
+                        {t("create.thread.regenerate")}
                     </CreationNoticeButton>
                 }
             />
@@ -660,16 +789,16 @@ function CreationMediaFailure({ item, refreshing, onRefresh, onRecoverMedia, onR
             <CreationMediaNotice
                 tone="warning"
                 icon={CloudOff}
-                title={queryUpstream ? "视频结果待取回" : "结果暂未同步"}
-                description={queryUpstream ? "重新获取会查询原视频任务，取回后保存作品并按原订单结算。" : "作品可能已在后台生成，只是页面没有及时拿到。重新获取不会重新生成，也不会重复扣费。"}
-                detail={reason ? `原因：${reason}` : undefined}
+                title={queryUpstream ? t("create.thread.videoRetrievalPending") : t("create.thread.notSynced")}
+                description={queryUpstream ? t("create.thread.retrieveVideo") : t("create.thread.retrieveWarning")}
+                detail={reason ? t("library.ark.detail.reason", { reason }) : undefined}
                 actions={
                     <>
-                        <CreationNoticeButton primary icon={RefreshCw} busy={refreshing} busyLabel="正在获取" onClick={onRefresh}>
-                            重新获取结果
+                        <CreationNoticeButton primary icon={RefreshCw} busy={refreshing} busyLabel={t("create.thread.fetching")} onClick={onRefresh}>
+                            {t("create.thread.fetchAgain")}
                         </CreationNoticeButton>
                         <CreationNoticeButton icon={RotateCcw} onClick={onRetry}>
-                            重新生成
+                            {t("create.thread.regenerate")}
                         </CreationNoticeButton>
                     </>
                 }
@@ -681,16 +810,16 @@ function CreationMediaFailure({ item, refreshing, onRefresh, onRecoverMedia, onR
             <CreationMediaNotice
                 tone="warning"
                 icon={AlertTriangle}
-                title="作品已生成，保存未完成"
-                description="保存到素材库时出错。重新保存会接着上次的进度，不会重新生成，也不会重复扣费。"
-                detail={reason ? `原因：${reason}` : undefined}
+                title={t("create.thread.generatedNotSaved")}
+                description={t("create.thread.resumeSave")}
+                detail={reason ? t("library.ark.detail.reason", { reason }) : undefined}
                 actions={
                     <>
-                        <CreationNoticeButton primary icon={RefreshCw} busy={refreshing} busyLabel="正在保存" onClick={onRecoverMedia}>
-                            重新保存
+                        <CreationNoticeButton primary icon={RefreshCw} busy={refreshing} busyLabel={t("create.thread.saving")} onClick={onRecoverMedia}>
+                            {t("create.thread.saveAgain")}
                         </CreationNoticeButton>
                         <CreationNoticeButton icon={RotateCcw} onClick={onRetry}>
-                            重新生成
+                            {t("create.thread.regenerate")}
                         </CreationNoticeButton>
                     </>
                 }
@@ -704,28 +833,71 @@ function CreationMediaFailure({ item, refreshing, onRefresh, onRecoverMedia, onR
             <CreationMediaNotice
                 tone="warning"
                 icon={AlertTriangle}
-                title="上游超时，费用待核对"
-                description="这次请求可能仍在上游执行并产生费用。使用平台积分时，冻结的积分会保留到核对完成后再结算或退回；重新生成会提交新任务并再次计费。"
-                detail={reason ? `原因：${reason}` : undefined}
+                title={t("create.thread.billingUnderReview")}
+                description={t("create.thread.billingWarning")}
+                detail={reason ? t("library.ark.detail.reason", { reason }) : undefined}
                 actions={
                     <CreationNoticeButton icon={RotateCcw} onClick={onRetry}>
-                        重新生成
+                        {t("create.thread.regenerate")}
                     </CreationNoticeButton>
                 }
             />
         );
     }
     const started = Boolean(item.taskIds?.length);
+    const recovery = generationErrorRecovery(item.error, reason);
+    const retryLabel = started ? t("create.thread.regenerate") : t("create.thread.editAgain");
     return (
         <CreationMediaNotice
-            tone="error"
+            tone={recovery === "cleanup_assets" || recovery === "cleanup_canvases" || recovery === "manage_storage" ? "warning" : "error"}
             icon={AlertCircle}
-            title={started ? "生成失败" : "未能开始生成"}
+            title={started ? t("create.status.failed") : t("create.thread.notStarted")}
             description={reason}
             actions={
-                <CreationNoticeButton primary icon={RotateCcw} onClick={onRetry}>
-                    {started ? "重新生成" : "重新编辑"}
-                </CreationNoticeButton>
+                recovery === "cleanup_assets" ? (
+                    <>
+                        <CreationNoticeButton primary icon={FolderOpen} onClick={() => navigateTo("/assets")}>
+                            {t("create.thread.cleanupAssets")}
+                        </CreationNoticeButton>
+                        <CreationNoticeButton icon={RotateCcw} onClick={onRetry}>
+                            {retryLabel}
+                        </CreationNoticeButton>
+                    </>
+                ) : recovery === "cleanup_canvases" ? (
+                    <>
+                        <CreationNoticeButton primary icon={FolderOpen} onClick={() => navigateTo("/canvas")}>
+                            {t("create.thread.cleanupCanvases")}
+                        </CreationNoticeButton>
+                        <CreationNoticeButton icon={RotateCcw} onClick={onRetry}>
+                            {retryLabel}
+                        </CreationNoticeButton>
+                    </>
+                ) : recovery === "manage_storage" ? (
+                    <>
+                        <CreationNoticeButton primary icon={HardDrive} onClick={() => openStoragePurchase()}>
+                            {t("account.wallet.titleStorage")}
+                        </CreationNoticeButton>
+                        <CreationNoticeButton icon={FolderOpen} onClick={() => navigateTo("/assets")}>
+                            {t("create.thread.cleanupAssets")}
+                        </CreationNoticeButton>
+                        <CreationNoticeButton icon={RotateCcw} onClick={onRetry}>
+                            {retryLabel}
+                        </CreationNoticeButton>
+                    </>
+                ) : recovery === "topup_credits" ? (
+                    <>
+                        <CreationNoticeButton primary icon={Coins} onClick={() => openWorkspaceWallet({ tab: "topup", category: "credits" })}>
+                            {t("create.thread.topUp")}
+                        </CreationNoticeButton>
+                        <CreationNoticeButton icon={RotateCcw} onClick={onRetry}>
+                            {retryLabel}
+                        </CreationNoticeButton>
+                    </>
+                ) : (
+                    <CreationNoticeButton primary icon={RotateCcw} onClick={onRetry}>
+                        {retryLabel}
+                    </CreationNoticeButton>
+                )
             }
         />
     );
@@ -757,12 +929,13 @@ function CreationNoticeButton({ primary = false, icon: Icon, busy = false, busyL
 }
 
 export function CreationMessageReferences({ references }: { references: CreationReference[] }) {
+    const { t } = useTranslation();
     return (
-        <div className="creation-user-message-references" aria-label="本次引用">
+        <div className="creation-user-message-references" aria-label={t("create.thread.references")}>
             {references.map((reference) => {
                 const Icon = reference.kind === "skill" ? Blocks : reference.kind === "image" ? ImageIcon : reference.kind === "video" ? Film : reference.kind === "audio" ? Music2 : FileText;
                 const imageUrl = reference.kind === "image" ? resolveResourceUrl(reference.storageKey, reference.previewUrl) : reference.previewUrl;
-                const displayLabel = reference.displayLabel || reference.label;
+                const displayLabel = reference.displayLabel || creationReferenceLabel(reference);
                 return (
                     <span key={reference.id} className="creation-user-message-reference" title={displayLabel}>
                         {imageUrl && reference.kind === "video" ? (
@@ -783,9 +956,26 @@ export function CreationMessageReferences({ references }: { references: Creation
 export type CreationThinking = { title: string; hint: string; steps: string[]; activity: string };
 
 export function thinkingFor(mode: CreationMode, brandName: string): CreationThinking {
-    if (mode === "image") return { title: "正在为你画这一镜", hint: `${brandName}正在理解你的构图意图，并把画面交给模型出图。`, steps: ["理解构图", "定调画风", "生成画面"], activity: "正在理解构图并把画面交给模型出图" };
-    if (mode === "text") return { title: "正在为你写这段", hint: `${brandName}正在梳理你的创作脉络，组织语言与结构。`, steps: ["梳理脉络", "组织语言", "输出段落"], activity: "正在梳理脉络并组织语言" };
-    return { title: "正在为你拍这一镜", hint: `${brandName}正在拆解你的镜头脚本，设计运镜与光线，并交给模型渲染成片。`, steps: ["拆解镜头", "设计运镜", "定调布光", "渲染成片"], activity: "正在按导演思路拆解镜头并渲染" };
+    if (mode === "image")
+        return {
+            title: translate("create.thread.drawing"),
+            hint: translate("create.thread.drawingHint", { brand: brandName }),
+            steps: [translate("create.thread.composition"), translate("create.thread.style"), translate("create.thread.renderImage")],
+            activity: translate("create.thread.drawingActivity"),
+        };
+    if (mode === "text")
+        return {
+            title: translate("create.thread.writing"),
+            hint: translate("create.thread.writingHint", { brand: brandName }),
+            steps: [translate("create.thread.organize"), translate("create.thread.wording"), translate("create.thread.paragraph")],
+            activity: translate("create.thread.writingActivity"),
+        };
+    return {
+        title: translate("create.thread.filming"),
+        hint: translate("create.thread.filmingHint", { brand: brandName }),
+        steps: [translate("create.thread.breakdown"), translate("create.thread.camera"), translate("create.thread.lighting"), translate("create.thread.renderVideo")],
+        activity: translate("create.thread.filmingActivity"),
+    };
 }
 
 export function formatMessageTime(value: string) {

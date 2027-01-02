@@ -36,15 +36,43 @@ func (r *Repository) CloudAgentPiSession(userID, runID string) (*model.CloudAgen
 	return &session, err
 }
 
+// CloudAgentPiSessionRevision reads the active run's native receipt watermark.
+// A missing hot session is zero. Terminal archives never authorize a new step.
+func (r *Repository) CloudAgentPiSessionRevision(userID, runID string) (int64, error) {
+	if userID == "" || runID == "" {
+		return 0, gorm.ErrInvalidData
+	}
+	var revision int64
+	err := r.db.Model(&model.CloudAgentPiSession{}).Select("COALESCE(MAX(revision), 0)").
+		Where("run_id = ? AND user_id = ?", runID, userID).Scan(&revision).Error
+	return revision, err
+}
+
 // SaveCloudAgentPiSession uses a revision predicate so a stale/recovered Pi
 // process cannot overwrite a newer native session snapshot.
 func (r *Repository) SaveCloudAgentPiSession(session *model.CloudAgentPiSession, expectedRevision int64) error {
-	if session == nil || session.RunID == "" || session.UserID == "" {
+	return r.writeAgentPiSession(session, expectedRevision, -1)
+}
+
+// AppendCloudAgentPiSession appends only to the exact owned revision that the
+// authenticated bridge has verified. A cold archive is never a write target.
+func (r *Repository) AppendCloudAgentPiSession(userID, runID string, expectedRevision, baseBytes int64, suffix string) error {
+	if expectedRevision < 1 || baseBytes < 1 || suffix == "" {
+		return gorm.ErrInvalidData
+	}
+	return r.writeAgentPiSession(&model.CloudAgentPiSession{UserID: userID, RunID: runID, SessionJSONL: suffix}, expectedRevision, baseBytes)
+}
+
+func (r *Repository) writeAgentPiSession(session *model.CloudAgentPiSession, expectedRevision, baseBytes int64) error {
+	if session == nil || session.RunID == "" || session.UserID == "" || expectedRevision < 0 {
 		return fmt.Errorf("invalid Agent session identity")
 	}
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		repo := New(tx)
 		if err := repo.beginAgentStorageWrite(session.UserID); err != nil {
+			return err
+		}
+		if err := repo.CheckCloudAgentRunner(session.UserID, session.RunID); err != nil {
 			return err
 		}
 		var previousBytes int64
@@ -56,14 +84,29 @@ func (r *Repository) SaveCloudAgentPiSession(session *model.CloudAgentPiSession,
 			session.Revision = 1
 			result = tx.Clauses(clause.OnConflict{DoNothing: true}).Create(session)
 		} else {
-			var previous model.CloudAgentPiSession
-			if err := tx.First(&previous, "run_id = ? AND user_id = ? AND revision = ?", session.RunID, session.UserID, expectedRevision).Error; err != nil {
-				return err
+			length := byteLengthSQL(repo.Dialect(), "session_jsonl")
+			row := func() *gorm.DB {
+				return tx.Model(&model.CloudAgentPiSession{}).Where("run_id = ? AND user_id = ? AND revision = ?", session.RunID, session.UserID, expectedRevision)
 			}
-			previousBytes = int64(len(previous.SessionJSONL))
-			result = tx.Model(&model.CloudAgentPiSession{}).
-				Where("run_id = ? AND user_id = ? AND revision = ?", session.RunID, session.UserID, expectedRevision).
-				Updates(map[string]any{"session_jsonl": session.SessionJSONL, "revision": expectedRevision + 1, "updated_at": time.Now()})
+			update := row()
+			var value any = session.SessionJSONL
+			if baseBytes >= 0 {
+				// Both supported databases concatenate text in place. The application
+				// sends only the new bytes, which are also the exact quota delta.
+				update = update.Where(length+" = ?", baseBytes)
+				value = gorm.Expr("session_jsonl || ?", session.SessionJSONL)
+			} else {
+				// The bridge already checked the previous prefix. Do not transfer
+				// the entire transcript again just to measure its length.
+				err := row().Select(length).Row().Scan(&previousBytes)
+				if errors.Is(err, sql.ErrNoRows) {
+					return gorm.ErrRecordNotFound
+				}
+				if err != nil {
+					return err
+				}
+			}
+			result = update.Updates(map[string]any{"session_jsonl": value, "revision": expectedRevision + 1, "updated_at": time.Now()})
 		}
 		if result.Error != nil {
 			return result.Error
@@ -71,7 +114,10 @@ func (r *Repository) SaveCloudAgentPiSession(session *model.CloudAgentPiSession,
 		if result.RowsAffected != 1 {
 			return gorm.ErrRecordNotFound
 		}
-		return repo.changeAgentStoredBytes(session.UserID, int64(len(session.SessionJSONL))-previousBytes)
+		if err := repo.changeAgentStoredBytes(session.UserID, int64(len(session.SessionJSONL))-previousBytes); err != nil {
+			return err
+		}
+		return repo.CheckCloudAgentRunner(session.UserID, session.RunID)
 	})
 	if err == nil {
 		session.Revision = expectedRevision + 1
@@ -288,10 +334,26 @@ func (r *Repository) CloudAgentEventRecordCount(userID, runID string) (int64, er
 	return int64(len(payload.Events)), nil
 }
 
+func activeTaskCloudAgent(db *gorm.DB, userID, taskID string) *gorm.DB {
+	return db.Model(&model.CloudAgentExecution{}).
+		Where("user_id = ? AND active_task_id = ? AND status IN ?", userID, taskID, []string{"running", "queued"})
+}
+
+type CloudAgentRunVersion struct {
+	ID       string
+	Revision int64
+}
+
+func (r *Repository) CloudAgentVersionForActiveTask(userID, taskID string) (CloudAgentRunVersion, error) {
+	var run CloudAgentRunVersion
+	err := activeTaskCloudAgent(r.db, userID, taskID).Select("id", "revision").First(&run).Error
+	return run, err
+}
+
 func (r *Repository) CloudAgentForActiveTask(userID, taskID string) (*model.CloudAgentExecution, error) {
 	var run model.CloudAgentExecution
 	err := r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("user_id = ? AND active_task_id = ? AND status IN ?", userID, taskID, []string{"running", "queued"}).First(&run).Error; err != nil {
+		if err := activeTaskCloudAgent(tx, userID, taskID).First(&run).Error; err != nil {
 			return err
 		}
 		return New(tx).hydrateCloudAgent(&run)
@@ -324,23 +386,54 @@ func (r *Repository) CloudAgentRootsAfter(afterID string) ([]model.Task, error) 
 	return tasks, err
 }
 
-// A stable keyset makes waiting rows yield to later runs without changing business timestamps.
-func (r *Repository) ActiveCloudAgentsAfter(after string, limit int) ([]model.CloudAgentExecution, error) {
-	var runs []model.CloudAgentExecution
+// CloudAgentPendingRootsAfter is a read-only admission scan. The caller must
+// reload the selected root before attempting recovery. Terminal and already
+// initialized roots are never replayed.
+func (r *Repository) CloudAgentPendingRootsAfter(afterID string) ([]model.Task, error) {
+	var tasks []model.Task
+	err := r.db.Select("id", "user_id").Where("operation = ? AND agent_execution_ready = false AND status IN ? AND id > ?",
+		"cloud_agent", []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning, model.TaskStatusTextReplay}, afterID).
+		Where("NOT EXISTS (SELECT 1 FROM cloud_agent_executions e WHERE e.id = tasks.id)").
+		Order("id").Limit(50).Find(&tasks).Error
+	return tasks, err
+}
+
+func activeCloudAgentScan(db *gorm.DB, after string, limit int) *gorm.DB {
 	if limit < 1 || limit > 50 {
 		limit = 50
 	}
+	return db.Where("(status IN ? OR cleanup_pending = ?) AND id > ?", []string{"running", "queued", "waiting_user"}, true, after).Order("id").Limit(limit)
+}
+
+func cloudAgentControlColumns(db *gorm.DB) *gorm.DB {
+	return db.Select("id", "user_id", "conversation_id", "parent_id", "revision", "status", "canvas_id",
+		"active_task_id", "media_task_id", "cleanup_pending", "created_at", "updated_at",
+		"checkpoint_version", "event_count", "history_compacted", "runner_token", "runner_expires_at")
+}
+
+func (r *Repository) CloudAgentControl(userID, runID string) (*model.CloudAgentExecution, error) {
+	var run model.CloudAgentExecution
+	err := cloudAgentControlColumns(r.db).Take(&run, "id = ? AND user_id = ?", runID, userID).Error
+	return &run, err
+}
+
+// ActiveCloudAgentControlsAfter intentionally omits prompts, journals and
+// transcripts. Only a prospective owner needs to load the full checkpoint.
+func (r *Repository) ActiveCloudAgentControlsAfter(after string, limit int) ([]model.CloudAgentExecution, error) {
+	var runs []model.CloudAgentExecution
+	err := activeCloudAgentScan(cloudAgentControlColumns(r.db), after, limit).
+		Where("runner_expires_at <= " + r.runnerClock()).Find(&runs).Error
+	return runs, err
+}
+
+// A stable keyset makes waiting rows yield to later runs without changing business timestamps.
+func (r *Repository) ActiveCloudAgentsAfter(after string, limit int) ([]model.CloudAgentExecution, error) {
+	var runs []model.CloudAgentExecution
 	err := r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("(status IN ? OR cleanup_pending = ?) AND id > ?", []string{"running", "queued", "waiting_user"}, true, after).Order("id").Limit(limit).Find(&runs).Error; err != nil {
+		if err := activeCloudAgentScan(tx, after, limit).Find(&runs).Error; err != nil {
 			return err
 		}
-		scoped := New(tx)
-		for i := range runs {
-			if err := scoped.hydrateCloudAgent(&runs[i]); err != nil {
-				return err
-			}
-		}
-		return nil
+		return hydrateAgentPage(tx, runs, nil)
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	return runs, err
 }
@@ -352,56 +445,112 @@ func (r *Repository) CloudAgentRevision(userID, id string) (int64, error) {
 	return run.Revision, err
 }
 
-// RecentCloudAgentEventsForUser returns the journal rows of the caller's most
-// recent runs, ordered by event time. Runs are resolved first so a fixed
-// event limit cannot cut a run in half; an ongoing run may still add events.
-func (r *Repository) RecentCloudAgentEventsForUser(userID string, runLimit int) ([]model.CloudAgentEventRecord, error) {
+// VisitRecentCloudAgentEvents streams complete runs. It deliberately keeps
+// journal bodies out of an all-runs slice. The visitor must not issue SQL on
+// this connection or change run state while the cursor is open.
+func (r *Repository) VisitRecentCloudAgentEvents(userID string, runLimit int, visit func(model.CloudAgentEventRecord) error, inRunScope ...string) error {
 	if runLimit < 1 {
-		return nil, nil
+		return nil
 	}
-	var runIDs []string
-	if err := r.db.Model(&model.CloudAgentExecution{}).
-		Where("user_id = ?", userID).
-		Order("created_at DESC").
-		Limit(runLimit).
-		Pluck("id", &runIDs).Error; err != nil {
-		return nil, err
+	if userID == "" || visit == nil || len(inRunScope) > 1 {
+		return gorm.ErrInvalidData
 	}
-	if len(runIDs) == 0 {
-		return nil, nil
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		q := tx.Model(&model.CloudAgentExecution{}).Where("user_id = ?", userID)
+		if len(inRunScope) == 1 {
+			var source model.CloudAgentExecution
+			if err := tx.Select("id", "memory_scope").Where("id = ? AND user_id = ?", inRunScope[0], userID).Take(&source).Error; err != nil {
+				return err
+			}
+			if source.MemoryScope == "" {
+				q = q.Where("id = ?", source.ID)
+			} else {
+				q = q.Where("memory_scope = ?", source.MemoryScope)
+			}
+		}
+		var runs []model.CloudAgentExecution
+		if err := q.Select("id", "history_compacted").Order("created_at DESC, id DESC").Limit(runLimit).Find(&runs).Error; err != nil {
+			return err
+		}
+		var hot, cold []string
+		for _, run := range runs {
+			if run.HistoryCompacted {
+				cold = append(cold, run.ID)
+			} else {
+				hot = append(hot, run.ID)
+			}
+		}
+		if len(hot) > 0 {
+			if err := visitHotAgentEvents(tx, userID, hot, visit); err != nil {
+				return err
+			}
+		}
+		if len(cold) > 0 {
+			return visitColdAgentEvents(tx, userID, cold, visit)
+		}
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+}
+
+func visitHotAgentEvents(tx *gorm.DB, userID string, runIDs []string, visit func(model.CloudAgentEventRecord) error) error {
+	rows, err := tx.Model(&model.CloudAgentEventRecord{}).Where("user_id = ? AND run_id IN ?", userID, runIDs).
+		Order("run_id, sequence").Rows()
+	if err != nil {
+		return err
 	}
+	defer rows.Close()
+	for rows.Next() {
+		var row model.CloudAgentEventRecord
+		if err := tx.ScanRows(rows, &row); err != nil {
+			return err
+		}
+		if err := visit(row); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func visitColdAgentEvents(tx *gorm.DB, userID string, runIDs []string, visit func(model.CloudAgentEventRecord) error) error {
+	rows, err := tx.Model(&model.CloudAgentHistoryArchive{}).Where("user_id = ? AND run_id IN ?", userID, runIDs).
+		Order("run_id").Rows()
+	if err != nil {
+		if cloudAgentHistoryArchiveUnavailable(err) {
+			return nil
+		}
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var archive model.CloudAgentHistoryArchive
+		if err := tx.ScanRows(rows, &archive); err != nil {
+			return err
+		}
+		payload, err := decodeAgentHistoryView(&archive, true)
+		if err != nil {
+			if cloudAgentHistoryArchiveUnavailable(err) {
+				continue
+			}
+			return err
+		}
+		for _, row := range payload.Events {
+			if err := visit(row); err != nil {
+				return err
+			}
+		}
+	}
+	return rows.Err()
+}
+
+// RecentCloudAgentEventsForUser retains the full, time-ordered compatibility view.
+func (r *Repository) RecentCloudAgentEventsForUser(userID string, runLimit int, inRunScope ...string) ([]model.CloudAgentEventRecord, error) {
 	var records []model.CloudAgentEventRecord
-	if err := r.db.Where("user_id = ? AND run_id IN ?", userID, runIDs).Find(&records).Error; err != nil {
+	err := r.VisitRecentCloudAgentEvents(userID, runLimit, func(record model.CloudAgentEventRecord) error {
+		records = append(records, record)
+		return nil
+	}, inRunScope...)
+	if err != nil {
 		return nil, err
-	}
-	hotRunIDs := make(map[string]bool, len(runIDs))
-	for _, record := range records {
-		hotRunIDs[record.RunID] = true
-	}
-	missingRunIDs := make([]string, 0)
-	for _, runID := range runIDs {
-		if !hotRunIDs[runID] {
-			missingRunIDs = append(missingRunIDs, runID)
-		}
-	}
-	if len(missingRunIDs) > 0 {
-		var archives []model.CloudAgentHistoryArchive
-		if archiveErr := r.db.Where("user_id = ? AND run_id IN ?", userID, missingRunIDs).Find(&archives).Error; archiveErr != nil {
-			if !cloudAgentHistoryArchiveUnavailable(archiveErr) {
-				return nil, archiveErr
-			}
-		} else {
-			for i := range archives {
-				payload, decodeErr := decodeCloudAgentHistoryArchive(&archives[i])
-				if decodeErr != nil {
-					if cloudAgentHistoryArchiveUnavailable(decodeErr) {
-						continue
-					}
-					return nil, decodeErr
-				}
-				records = append(records, payload.Events...)
-			}
-		}
 	}
 	sort.SliceStable(records, func(left, right int) bool {
 		if records[left].CreatedAt.Equal(records[right].CreatedAt) {
@@ -440,20 +589,74 @@ func (r *Repository) TasksForUserIDs(userID string, ids []string) (map[string]*m
 	return result, nil
 }
 
+// CloudAgentBatchTaskStatuses polls one approved batch without repeatedly
+// loading task input, partial output, billing and diagnostic payloads.
+func (r *Repository) CloudAgentBatchTaskStatuses(run *model.CloudAgentExecution, approvalID string, ids []string) (map[string]model.TaskStatus, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if run == nil || run.UserID == "" || run.ID == "" || run.CanvasID == "" || approvalID == "" {
+		return nil, gorm.ErrInvalidData
+	}
+	var rows []struct {
+		ID     string
+		Status model.TaskStatus
+	}
+	if err := r.db.Model(&model.Task{}).Select("id", "status").
+		Where("user_id = ? AND agent_run_id = ? AND project_id = ? AND approval_id = ? AND id IN ?",
+			run.UserID, run.ID, run.CanvasID, approvalID, ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	statuses := make(map[string]model.TaskStatus, len(rows))
+	for _, row := range rows {
+		statuses[row.ID] = row.Status
+	}
+	return statuses, nil
+}
+
+type agentChange struct{ userID, runID string }
+
+// WithAgentChangeNotifier attaches a wake-up hook to this repository copy.
+// Nested transactions coalesce it until the outer transaction commits.
+func (r *Repository) WithAgentChangeNotifier(notify func(userID, runID string, revision int64)) *Repository {
+	copy := *r
+	copy.agentChangeNotifier = notify
+	return &copy
+}
+
+func (r *Repository) agentChanged(key agentChange, revision int64) {
+	if r.agentChangeNotifier == nil {
+		return
+	}
+	if r.agentChanges != nil {
+		r.agentChanges[key] = max(revision, r.agentChanges[key])
+		return
+	}
+	r.agentChangeNotifier(key.userID, key.runID, revision)
+}
+
 // Lock before reading: checkpoints, canvas writes and task reservations commit together.
 func (r *Repository) MutateCloudAgent(userID, id string, revision int64, fn func(*model.CloudAgentExecution, *Repository) error) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
+	var visibleRevision int64
+	err := r.db.Transaction(func(tx *gorm.DB) error {
 		repo := New(tx)
 		// Keep storage -> execution as the common lock order, including nested
 		// session/undo writes, so different runs of one user cannot deadlock.
 		if err := repo.beginAgentStorageWrite(userID); err != nil {
 			return err
 		}
-		q := tx.Model(&model.CloudAgentExecution{}).Where("id = ? AND user_id = ? AND revision = ?", id, userID, revision).UpdateColumn("revision", gorm.Expr("revision + 1"))
+		writer, err := repo.runnerWrite(tx.Model(&model.CloudAgentExecution{}), userID, id)
+		if err != nil {
+			return err
+		}
+		q := writer.Where("id = ? AND user_id = ? AND revision = ?", id, userID, revision).UpdateColumn("revision", gorm.Expr("revision + 1"))
 		if q.Error != nil {
 			return q.Error
 		}
 		if q.RowsAffected != 1 {
+			if err := repo.CheckCloudAgentRunner(userID, id); err != nil {
+				return err
+			}
 			return ErrCreationConflict
 		}
 		run, err := New(tx).CloudAgent(userID, id)
@@ -461,6 +664,7 @@ func (r *Repository) MutateCloudAgent(userID, id string, revision int64, fn func
 			return err
 		}
 		previousEvents := run.EventCount
+		previousStatus, previousCleanup := run.Status, run.CleanupPending
 		previousBytes := int64(len(run.StateJSON))
 		previousEventBodies := make(map[int]string, len(run.Journal))
 		for _, event := range run.Journal {
@@ -523,7 +727,7 @@ func (r *Repository) MutateCloudAgent(userID, id string, revision int64, fn func
 		if len(run.Journal) > 0 && run.Journal[len(run.Journal)-1].Sequence != run.EventCount {
 			return fmt.Errorf("cloud Agent journal watermark is inconsistent")
 		}
-		if err = tx.Omit("Journal", "Transcript").Save(run).Error; err != nil {
+		if err = tx.Omit("Journal", "Transcript", "RunnerToken", "RunnerExpiresAt").Save(run).Error; err != nil {
 			return err
 		}
 		for _, event := range run.Journal {
@@ -554,8 +758,17 @@ func (r *Repository) MutateCloudAgent(userID, id string, revision int64, fn func
 				return err
 			}
 		}
-		return nil
+		if run.EventCount != previousEvents || run.Status != previousStatus || run.CleanupPending != previousCleanup {
+			visibleRevision = run.Revision
+		}
+		// A large checkpoint can outlive its lease while holding the row lock.
+		// Roll back the whole batch, including any task or order admission.
+		return repo.CheckCloudAgentRunner(userID, id)
 	})
+	if err == nil && visibleRevision > 0 {
+		r.agentChanged(agentChange{userID, id}, visibleRevision)
+	}
+	return err
 }
 
 // sameJSONDocument compares event records by JSON meaning rather than source
@@ -680,13 +893,20 @@ func (r *Repository) MarkCloudAgentFailed(userID, id string, revision int64, mes
 	if len(message) > 0 {
 		detail = message[0]
 	}
-	result := r.db.Model(&model.CloudAgentExecution{}).
+	writer, err := r.runnerWrite(r.db.Model(&model.CloudAgentExecution{}), userID, id)
+	if err != nil {
+		return err
+	}
+	result := writer.
 		Where("id = ? AND user_id = ? AND revision = ? AND status IN ?", id, userID, revision, []string{"queued", "running", "waiting_approval", "waiting_user"}).
 		Updates(map[string]any{"status": "failed", "cleanup_pending": true, "failure_message": detail, "revision": gorm.Expr("revision + 1")})
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
+		if err := r.CheckCloudAgentRunner(userID, id); err != nil {
+			return err
+		}
 		return ErrCreationConflict
 	}
 	return nil
@@ -696,13 +916,20 @@ func (r *Repository) MarkCloudAgentFailed(userID, id string, revision int64, mes
 // intentionally does not touch StateJSON: cancellation must still stop the
 // scheduler when the orchestration blob can no longer be decoded.
 func (r *Repository) MarkCloudAgentCancelled(userID, id string, revision int64) error {
-	result := r.db.Model(&model.CloudAgentExecution{}).
+	writer, err := r.runnerWrite(r.db.Model(&model.CloudAgentExecution{}), userID, id)
+	if err != nil {
+		return err
+	}
+	result := writer.
 		Where("id = ? AND user_id = ? AND revision = ? AND status IN ?", id, userID, revision, []string{"queued", "running", "waiting_approval", "waiting_user"}).
 		Updates(map[string]any{"status": "cancelled", "cleanup_pending": true, "revision": gorm.Expr("revision + 1")})
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
+		if err := r.CheckCloudAgentRunner(userID, id); err != nil {
+			return err
+		}
 		return ErrCreationConflict
 	}
 	return nil

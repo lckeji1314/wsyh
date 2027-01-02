@@ -7,10 +7,21 @@ import { usePopoverAnchorAlign } from "@/hooks/use-popover-anchor-align";
 import { imageQualityLabel } from "@/lib/image-quality";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { modelCapabilityConfigFor, videoDraftCapabilityFor, videoDurationOptions } from "@/lib/model-capabilities";
-import { formatPriceRange, hasModelSpecPricing, modelPriceSpecLabel, modelQuoteDescription, modelQuoteRequest, normalizeTierResolution, priceTierSummaryLabel, priceTiersForCurrentSelection, tokenPriceRuleDescription } from "@/lib/model-pricing";
-import { translate } from "@/i18n";
+import {
+    priceUnitLabel,
+    formatPriceRange,
+    hasModelSpecPricing,
+    modelPriceSpecLabel,
+    modelQuoteDescription,
+    modelQuoteRequest,
+    normalizeTierResolution,
+    priceTierSummaryLabel,
+    priceTiersForCurrentSelection,
+    tokenPriceRuleDescription,
+} from "@/lib/model-pricing";
+import { currentLocale, translate } from "@/i18n";
 import { audioBillingUnit, audioOptionLabel, audioParameterLabel, type AudioCapabilityConfig } from "@/lib/audio-parameters";
-import { compatibleModelInGroup, configuredModelDisplayName, modelCompatibilityError, resolveCompatibleModel, type DisplayModelGroup, type ModelRequirements } from "@/lib/model-selection";
+import { modelOperationDisplayLabel, compatibleModelInGroup, configuredModelDisplayName, modelCompatibilityError, resolveCompatibleModel, type DisplayModelGroup, type ModelRequirements } from "@/lib/model-selection";
 import { groupModelsForPicker, isDirectSystemModel, modelChannelLabel, type ModelPickerGroup } from "@/lib/model-picker-groups";
 import { cn } from "@/lib/utils";
 import { modelDisplayName, modelIcon, modelOptionName, resolveModelChannel, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
@@ -41,6 +52,8 @@ type ModelPickerProps = {
     showOptionPrices?: boolean;
     variant?: "default" | "creation";
     requirements?: ModelRequirements;
+    /** 仅创作输入框允许先切换模型，再调整现有参考素材。报价和提交仍使用完整要求。 */
+    allowReferenceMismatch?: boolean;
     showConfiguredModelName?: boolean;
     modelFilter?: (model: string) => boolean;
     /** 独立编辑或预览配置不读取当前会话的系统目录状态。 */
@@ -58,7 +71,7 @@ type ModelPickerProps = {
 };
 
 function videoDraftOptionLabel(modelLabel: string) {
-    return `${modelLabel}（样片模式）`;
+    return translate("create.modelMenu.draft", { model: modelLabel });
 }
 
 export function ModelPicker({
@@ -70,7 +83,7 @@ export function ModelPicker({
     popoverClassName,
     fullWidth = false,
     disabled = false,
-    placeholder = "选择模型",
+    placeholder = translate("create.modelMenu.select"),
     ariaLabel = placeholder,
     preferGroupListOnMobile = false,
     onMissingConfig,
@@ -78,6 +91,7 @@ export function ModelPicker({
     showOptionPrices = showSelectedPrice,
     variant = "creation",
     requirements,
+    allowReferenceMismatch = false,
     showConfiguredModelName = false,
     modelFilter,
     catalogSource = "session",
@@ -116,7 +130,7 @@ export function ModelPicker({
     const usesSystemCatalog = catalogSource === "session" && (!config.channels.length || config.channels.some((channel) => channel.scope === "system"));
     const catalogRelevant = usesSystemCatalog && (!options.length || options.some((model) => resolveModelChannel(config, model).scope === "system"));
     const catalogPending = catalogRelevant && Boolean(userId) && catalogStatus !== "ready";
-    const catalogMessage = catalogStatus === "loading" ? "正在加载模型…" : catalogStatus === "error" ? (options.length ? "模型列表刷新失败，仍可选择已加载模型。" : "模型列表加载失败，请重试。") : "模型列表尚未加载，请重试。";
+    const catalogMessage = translate(catalogStatus === "loading" ? "create.modelMenu.loading" : catalogStatus === "error" ? (options.length ? "create.modelMenu.refreshFailed" : "create.modelMenu.loadFailed") : "create.modelMenu.notLoaded");
     const retryCatalog = () => {
         // 按需加载，避免静态模型展示也初始化整个用户会话模块。
         void import("@/lib/user-session").then(({ refreshSystemChannels }) => refreshSystemChannels()).catch(() => {});
@@ -232,9 +246,14 @@ export function ModelPicker({
     const renderModelOption = (group: ModelPickerGroup, modelGroup: DisplayModelGroup) => {
         const selected = modelGroup.models.includes(current);
         const usable = modelDisabledReason ? modelGroup.models.filter((item) => !modelDisabledReason(item)) : modelGroup.models;
-        const model = usable.length ? compatibleModelInGroup(config, usable, selectionRequirements, selected ? current : undefined) : undefined;
+        const compatible = usable.length ? compatibleModelInGroup(config, usable, selectionRequirements, selected ? current : undefined) : undefined;
+        const model = compatible || (allowReferenceMismatch && selectionRequirements?.input ? compatibleModelInGroup(config, usable, { ...selectionRequirements, input: undefined }, selected ? current : undefined) : undefined);
         const displayModel = model || (selected ? current : modelGroup.models[0]);
-        const disabledReason = model ? "" : usable.length ? modelCompatibilityError(config, usable[0], selectionRequirements) || "当前输入不符合该模型能力" : modelDisabledReason?.(modelGroup.models[0]) || "该模型不可用";
+        const disabledReason = model
+            ? ""
+            : usable.length
+              ? modelCompatibilityError(config, usable[0], selectionRequirements) || translate("create.modelMenu.incompatible")
+              : modelDisabledReason?.(modelGroup.models[0]) || translate("create.modelMenu.unavailableModel");
         const baseOptionLabel = group.kind === "product" ? modelGroup.label : undefined;
         const regularSelected = selected && !selectedVideoDraft;
         const regularOption = (
@@ -334,14 +353,14 @@ export function ModelPicker({
                     <span>{catalogMessage}</span>
                     {catalogStatus !== "loading" ? (
                         <button type="button" onClick={retryCatalog}>
-                            重新加载
+                            {translate("account.layout.state.reload")}
                         </button>
                     ) : null}
                 </div>
             ) : null}
             {optionGroups.length ? (
                 activeGroupKey === null ? (
-                    <div className="canvas-model-picker-brands" aria-label="选择产品模型">
+                    <div className="canvas-model-picker-brands" aria-label={translate("create.modelMenu.selectProduct")}>
                         {optionGroups.map((group) => {
                             const groupCurrent = group.models.find((item) => item.models.includes(current));
                             return (
@@ -362,13 +381,15 @@ export function ModelPicker({
                                     <span className="canvas-model-picker-brand-copy">
                                         <span className="flex items-center gap-2 min-w-0">
                                             <strong className="truncate">{group.label}</strong>
-                                            {group.scope === "我的模型" ? (
-                                                <span className="shrink-0 rounded px-2 py-0.5 text-[var(--fs-label)] font-medium leading-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25">个人渠道</span>
+                                            {group.kind === "channel" && group.scope ? (
+                                                <span className="shrink-0 rounded px-2 py-0.5 text-[var(--fs-label)] font-medium leading-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25">
+                                                    {translate("settings.sections.channels.label")}
+                                                </span>
                                             ) : null}
                                         </span>
                                         <small className="canvas-model-picker-brand-meta">
                                             <span className="canvas-model-picker-brand-subtext">
-                                                {group.models.length} 个{group.kind === "product" ? "渠道" : "模型"}
+                                                {translate(group.kind === "product" ? "create.modelMenu.channels" : "account.settings.modelConfig.modelCount", { count: group.models.length })}
                                                 {group.scope ? ` · ${group.scope}` : ""}
                                             </span>
                                             <ModelRecentHealthTrack availability={groupAvailability(config, group)} />
@@ -381,7 +402,7 @@ export function ModelPicker({
                     </div>
                 ) : (
                     <div className="canvas-model-picker-two-pane">
-                        <div className="canvas-model-picker-brand-rail" aria-label="产品模型">
+                        <div className="canvas-model-picker-brand-rail" aria-label={translate("create.modelMenu.product")}>
                             {optionGroups.map((group) => {
                                 return (
                                     <button key={group.key} type="button" className={cn("canvas-model-picker-brand", activeGroupKey === group.key && "is-active")} aria-pressed={activeGroupKey === group.key} onClick={() => setActiveGroupKey(group.key)}>
@@ -391,13 +412,15 @@ export function ModelPicker({
                                         <span className="canvas-model-picker-brand-copy">
                                             <span className="flex items-center gap-2 min-w-0">
                                                 <strong className="truncate">{group.label}</strong>
-                                                {group.scope === "我的模型" ? (
-                                                    <span className="shrink-0 rounded px-2 py-0.5 text-[var(--fs-label)] font-medium leading-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25">个人渠道</span>
+                                                {group.kind === "channel" && group.scope ? (
+                                                    <span className="shrink-0 rounded px-2 py-0.5 text-[var(--fs-label)] font-medium leading-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25">
+                                                        {translate("settings.sections.channels.label")}
+                                                    </span>
                                                 ) : null}
                                             </span>
                                             <small className="canvas-model-picker-brand-meta">
                                                 <span className="canvas-model-picker-brand-subtext">
-                                                    {group.models.length} 个{group.kind === "product" ? "渠道" : "模型"}
+                                                    {translate(group.kind === "product" ? "create.modelMenu.channels" : "account.settings.modelConfig.modelCount", { count: group.models.length })}
                                                     {group.scope ? ` · ${group.scope}` : ""}
                                                 </span>
                                                 <ModelRecentHealthTrack availability={groupAvailability(config, group)} />
@@ -415,7 +438,7 @@ export function ModelPicker({
                                     <div>
                                         <button type="button" className="canvas-model-picker-return" onClick={showModelGroups}>
                                             <ChevronLeft aria-hidden="true" />
-                                            返回模型列表
+                                            {translate("create.modelMenu.back")}
                                         </button>
                                     </div>
                                     <div className="grid min-w-0 gap-1">{group.models.map((modelGroup) => renderModelOption(group, modelGroup))}</div>
@@ -428,7 +451,7 @@ export function ModelPicker({
                     <span role={catalogPending ? "status" : undefined}>{catalogPending ? catalogMessage : emptyModelLabel(config, capability)}</span>
                     {catalogPending && catalogStatus !== "loading" ? (
                         <button type="button" className="canvas-model-picker-recovery" onClick={retryCatalog}>
-                            重新加载
+                            {translate("account.layout.state.reload")}
                         </button>
                     ) : null}
                 </div>
@@ -503,7 +526,9 @@ export function ModelPicker({
                                 placeholder
                             )}
                         </span>
-                        {isCurrentCustomChannel ? <span className="shrink-0 rounded px-2 py-0.5 text-[var(--fs-label)] font-medium leading-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25">个人</span> : null}
+                        {isCurrentCustomChannel ? (
+                            <span className="shrink-0 rounded px-2 py-0.5 text-[var(--fs-label)] font-medium leading-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25">{translate("create.modelMenu.personal")}</span>
+                        ) : null}
                         {showSelectedPrice && creditsEnabled ? <ModelPrice price={currentPrice} quote={routeQuote} compact /> : null}
                     </span>
                     <ChevronDown className={cn("canvas-model-picker-chevron", open && "is-open")} aria-hidden="true" />
@@ -527,9 +552,10 @@ function focusPickerOption(target: HTMLButtonElement | null | undefined) {
 }
 
 function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
-    const label = capability === "image" ? "生图" : capability === "video" ? "视频" : capability === "text" ? "Agent" : capability === "audio" ? "音频" : capability === "model" ? "3D 模型" : "";
-    if (capability && config.models.length) return `暂无支持当前输入的${label}模型`;
-    return config.models.length ? `暂无匹配的${label}模型` : "当前没有可用模型，请联系管理员或检查模型配置";
+    if (!config.models.length) return translate("create.modelMenu.empty");
+    if (!capability) return translate("create.modelMenu.noMatch");
+    const kind = capability === "image" ? translate("create.modelMenu.imageModel") : translate(`create.mode.${capability}`);
+    return translate("create.modelMenu.noneSupporting", { kind });
 }
 
 export function ModelLabel({
@@ -579,7 +605,9 @@ export function ModelLabel({
                         <span className="canvas-model-picker-option-name text-[var(--fs-label)] font-medium leading-none truncate !flex-initial max-w-full" title={label || pickerModelDisplayName(config, model, showConfiguredModelName)}>
                             {label || pickerModelDisplayName(config, model, showConfiguredModelName)}
                         </span>
-                        {channel.scope !== "system" ? <span className="shrink-0 rounded px-2 py-0.5 text-[var(--fs-label)] font-medium leading-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25">个人</span> : null}
+                        {channel.scope !== "system" ? (
+                            <span className="shrink-0 rounded px-2 py-0.5 text-[var(--fs-label)] font-medium leading-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25">{translate("create.modelMenu.personal")}</span>
+                        ) : null}
                         {showPrice ? (
                             <span className="canvas-model-picker-option-price">
                                 {/* 候选模型展示自身价目；当前参数的精确报价只在选中后的触发器显示。 */}
@@ -604,63 +632,54 @@ export function ModelLabel({
 }
 
 function logicalCapabilitySummary(spec: NonNullable<NonNullable<AiConfig["channels"][number]["modelCosts"]>[number]["logicalCapabilitySpec"]>) {
-    const operationLabels: Record<string, string> = {
-        text_to_video: "文生视频",
-        image_to_video: "图生视频",
-        reference_to_video: "全模态参考",
-        audio_to_video: "音频生视频",
-        extend: "视频续写",
-        inpaint: "局部修改",
-        replace_element: "元素替换",
-        camera_motion: "运镜调整",
-        style_transfer: "风格迁移",
-    };
-    const inputLabels: Record<string, { label: string; unit: string }> = {
-        image: { label: spec.capability === "text" ? "图片理解" : "参考图片", unit: "张" },
-        video: { label: spec.capability === "text" ? "视频理解" : "参考视频", unit: "个" },
-        audio: { label: "参考音频", unit: "个" },
-        mask: { label: "蒙版", unit: "张" },
+    const inputLabels: Record<string, string> = {
+        image: "create.modelMenu.maxImages",
+        video: "create.modelMenu.maxVideos",
+        audio: "create.modelMenu.maxAudios",
+        mask: "create.modelMenu.maxMasks",
     };
     const optionLabels: Record<string, string> = {
-        size: "画面比例",
-        aspectRatio: "画面比例",
-        quality: "生成质量",
-        count: "输出数量",
-        videoSeconds: "视频时长",
-        duration: "视频时长",
-        vquality: "输出分辨率",
-        resolution: "输出分辨率",
-        audioVoice: "音色",
-        audioFormat: "音频格式",
-        audioSpeed: "语速",
+        size: "create.modelMenu.ratio",
+        aspectRatio: "create.modelMenu.ratio",
+        quality: "create.modelMenu.generationQuality",
+        count: "create.modelMenu.outputCount",
+        videoSeconds: "create.videoOptions.videoDuration",
+        duration: "create.videoOptions.videoDuration",
+        vquality: "create.modelMenu.resolution",
+        resolution: "create.modelMenu.resolution",
+        audioVoice: "create.audioSettings.fields.voice",
+        audioFormat: "create.audioSettings.fields.response_format",
+        audioSpeed: "create.audioSettings.fields.speed",
     };
     const values: string[] = [];
-    values.push(...(spec.operations || []).map((operation) => (spec.capability === "model" ? modelPriceSpecLabel({ operation }) : operationLabels[operation] || operation)));
+    values.push(...(spec.operations || []).map((operation) => (spec.capability === "model" ? modelPriceSpecLabel({ operation }) : modelOperationDisplayLabel(operation))));
     for (const [name, constraint] of Object.entries(spec.inputs || {})) {
-        if (constraint.max <= 0) continue;
-        const definition = inputLabels[name];
-        if (!definition) continue;
-        values.push(spec.capability === "text" ? `支持${definition.label}` : `${definition.label}最多 ${constraint.max}${definition.unit}`);
+        if (constraint.max <= 0 || !inputLabels[name]) continue;
+        if (spec.capability !== "text") values.push(translate(inputLabels[name], { limit: constraint.max }));
+        else if (name === "image" || name === "video") values.push(translate(name === "image" ? "create.modelMenu.imageUnderstanding" : "create.modelMenu.videoUnderstanding"));
+        else values.push(translate("create.modelMenu.support", { input: translate(name === "audio" ? "library.tasks.params.referenceAudios" : "library.tasks.params.maskItem") }));
     }
     for (const [name, constraint] of Object.entries(spec.options || {})) {
-        const label = optionLabels[name];
-        if (!label) continue;
+        if (!optionLabels[name]) continue;
+        const label = translate(optionLabels[name]);
         if (constraint.values?.length) values.push(`${label} ${constraint.values.map(publicScalarLabel).join("/")}`);
         else if (constraint.min !== undefined && constraint.max !== undefined) values.push(`${label} ${constraint.min}-${constraint.max}`);
     }
-    return values.slice(0, 2).join(" · ") || "智能匹配当前输入";
+    return values.slice(0, 2).join(" · ") || translate("create.modelMenu.smartMatch");
 }
 
 function publicScalarLabel(value: unknown) {
-    if (value === true) return "支持";
-    if (value === false) return "关闭";
+    if (value === true) return translate("create.modelMenu.supported");
+    if (value === false) return translate("create.modelSettings.choices.false");
+    if (typeof value === "number") return value.toLocaleString(currentLocale());
     return String(value);
 }
 
 function formatDurationSummary(profile: NonNullable<ReturnType<typeof modelCapabilityConfigFor>["video"]>) {
     const values = videoDurationOptions(profile);
-    if (profile.duration.selection === "enum") return values.map((item) => `${item}s`).join("/");
-    return `${profile.duration.min || values[0]}-${profile.duration.max || values[values.length - 1]}s`;
+    const unit = translate("account.settings.models.unitSecond");
+    if (profile.duration.selection === "enum") return values.map((item) => `${item} ${unit}`).join("/");
+    return `${profile.duration.min || values[0]}-${profile.duration.max || values[values.length - 1]} ${unit}`;
 }
 
 type ModelMenuPrice = { kind: "tiers"; label: string; compactLabel: string; title: string } | { kind: "estimate"; label?: string; title?: string } | { kind: "fixed"; value: number; unit: string };
@@ -675,16 +694,20 @@ function modelMenuPrice(config: AiConfig, model: string, capability?: ModelCapab
         if (!tiers.length) return null;
         if (!summary && capability === "model" && hasModelSpecPricing(tiers)) return null;
         const matched = summary ? tiers : priceTiersForCurrentSelection(tiers, capability, config, requirements);
-        if (!summary && !matched.length) return { kind: "tiers", label: "当前规格无报价", compactLabel: "当前规格无报价", title: "请调整参数，或选择支持当前规格的渠道" };
+        if (!summary && !matched.length) return { kind: "tiers", label: translate("create.modelMenu.pricing.unquoted"), compactLabel: translate("create.modelMenu.pricing.unquoted"), title: translate("create.modelMenu.pricing.adjust") };
         return channelTierPriceSummary(matched.length ? matched : tiers, tiers, capability, cost.capabilityConfig?.audio || cost.logicalCapabilitySpec?.audio);
     }
     if (cost.billingMode === "token") {
         const rate = cost.outputTokenPriceMicrocredits;
         return capability === "video" && typeof rate === "number" && Number.isFinite(rate) && rate >= 0
-            ? { kind: "estimate", label: formatPriceRange([rate / 1_000_000], "/M Token"), title: `${formatPriceRange([rate / 1_000_000], "积分/百万视频 Token")}；按视频 Token 单价预估，优先按有效上游用量结算；未返回用量时按视频公式结算` }
+            ? {
+                  kind: "estimate",
+                  label: formatPriceRange([rate / 1_000_000], translate("create.modelMenu.pricing.compactToken")),
+                  title: translate("create.modelMenu.pricing.videoRate", { price: formatPriceRange([rate / 1_000_000], translate("create.modelMenu.pricing.perVideo")) }),
+              }
             : { kind: "estimate" };
     }
-    return { kind: "fixed", value: cost.unitPriceMicrocredits / 1_000_000, unit: audioBillingUnit(cost.billingMode) || (cost.billingMode === "per_second" ? "秒" : "次") };
+    return { kind: "fixed", value: cost.unitPriceMicrocredits / 1_000_000, unit: audioBillingUnit(cost.billingMode) || translate(cost.billingMode === "per_second" ? "account.settings.models.unitSecond" : "account.settings.models.unitCall") };
 }
 
 function pickerModelDisplayName(config: AiConfig, model: string, showConfiguredModelName: boolean) {
@@ -695,7 +718,7 @@ function pickerModelDisplayName(config: AiConfig, model: string, showConfiguredM
 function pickerModelOptionLabel(config: AiConfig, model: string, showConfiguredModelName: boolean) {
     const displayName = showConfiguredModelName ? configuredModelDisplayName(config, model) : modelDisplayName(config, model);
     const channel = resolveModelChannel(config, model);
-    return channel.scope === "system" ? pickerModelDisplayName(config, model, showConfiguredModelName) : `${displayName}（${channel.name}）`;
+    return channel.scope === "system" ? pickerModelDisplayName(config, model, showConfiguredModelName) : translate("library.tasks.params.itemWithDetails", { name: displayName, details: channel.name });
 }
 
 // 触发器文案两段拆分，与 pickerModelDisplayName / pickerModelOptionLabel 一一对应（default 变体
@@ -708,7 +731,7 @@ function triggerLabelParts(config: AiConfig, model: string, creationVariant: boo
         secondary = modelChannelLabel(config, model);
     } else if (!creationVariant) {
         const channel = resolveModelChannel(config, model);
-        if (channel.scope !== "system") secondary = `（${channel.name}）`;
+        if (channel.scope !== "system") secondary = translate("library.tasks.params.itemWithDetails", { name: "", details: channel.name }).trim();
     }
     return { primary: displayName, secondary: secondary && secondary !== displayName ? secondary : "" };
 }
@@ -722,41 +745,34 @@ function channelTierPriceSummary(
     const label = priceTierSummaryLabel(visibleTiers, capability, true);
     const ruleNotes = allTiers.flatMap((tier) => (tier.tokenPriceRules || []).filter((rule) => rule.enabled).map((rule) => tokenPriceRuleDescription(rule, tier.billingMode)));
     const hasTokenRules = allTiers.some((tier) => tier.billingMode === "token" && tier.tokenPriceRules?.some((rule) => rule.enabled));
-    return {
-        kind: "tiers",
-        label,
-        compactLabel: label,
-        title: `系统规格价格：${allTiers.map((tier) => `${tierSpecificationLabel(tier, capability, audio)} ${priceTierSummaryLabel([tier], capability)}`).join("；")}${allTiers.some((tier) => tier.billingMode === "token") ? (capability === "video" ? "；优先按有效上游用量结算，未返回用量时按视频公式结算" : "；Token 费用为预估，最终按成功任务的实际用量结算") : ""}${ruleNotes.length ? `。星期与时段价格（北京时间，任务创建时锁定，按顺序取首条命中${hasTokenRules ? "，Token 档还按实际输入 Token 选档" : ""}，未命中按价格档基础价）：${ruleNotes.join("；")}` : ""}`,
-    };
+    const separator = translate("account.settings.channels.separator");
+    const rates = allTiers.map((tier) => `${tierSpecificationLabel(tier, capability, audio)} ${priceTierSummaryLabel([tier], capability)}`).join(separator);
+    const notes = [translate("create.modelMenu.pricing.tiers", { rates })];
+    if (allTiers.some((tier) => tier.billingMode === "token")) notes.push(translate(capability === "video" ? "create.modelMenu.pricing.videoRule" : "create.modelMenu.pricing.tokenRule"));
+    if (ruleNotes.length) notes.push(translate("create.modelMenu.pricing.rules", { extra: hasTokenRules ? translate("create.modelMenu.pricing.extra") : "", rules: ruleNotes.join(separator) }));
+    return { kind: "tiers", label, compactLabel: label, title: notes.join(separator) };
 }
 
 function tierResolutionLabel(value: string) {
     const normalized = normalizeTierResolution(value);
-    return normalized === "*" ? "全部分辨率" : normalized.toUpperCase();
+    return normalized === "*" ? translate("create.modelMenu.pricing.allResolutions") : normalized.toUpperCase();
 }
 
 function tierDurationLabel(seconds: number) {
-    return seconds > 0 ? `${seconds} 秒` : "全部时长";
+    return seconds > 0 ? translate("library.tasks.params.seconds", { seconds }) : translate("create.modelMenu.pricing.allDurations");
 }
 
 function tierSpecificationLabel(tier: NonNullable<NonNullable<AiConfig["channels"][number]["modelCosts"]>[number]["logicalPriceTiers"]>[number], capability?: ModelCapability, audio?: AudioCapabilityConfig) {
     const selector = tier.selector || {};
-    if (capability === "model") return modelPriceSpecLabel(selector) || "默认规格";
+    if (capability === "model") return modelPriceSpecLabel(selector) || translate("create.modelMenu.pricing.defaultTier");
     if (audio) {
-        const parts = (audio.parameters || []).filter((field) => selector[field.name] && selector[field.name] !== "*").map((field) => audioParameterLabel(field) + "：" + audioOptionLabel(field, selector[field.name]));
+        const parts = (audio.parameters || [])
+            .filter((field) => selector[field.name] && selector[field.name] !== "*")
+            .map((field) => translate("create.modelMenu.pricing.label", { name: audioParameterLabel(field), value: audioOptionLabel(field, selector[field.name]) }));
         if (selector.hasReferenceVideo === "true" || selector.hasReferenceVideo === "false") parts.push(translate(selector.hasReferenceVideo === "true" ? "create.audioSettings.withVideo" : "create.audioSettings.withoutVideo"));
-        return parts.join(" / ") || "默认规格";
+        return parts.join(" / ") || translate("create.modelMenu.pricing.defaultTier");
     }
-    const operationLabels: Record<string, string> = {
-        text_to_image: "文生图",
-        image_to_image: "图生图",
-        layered_generation: "分层生成",
-        layer_decomposition: "拆分已有图",
-        text_to_video: "文生视频",
-        image_to_video: "图生视频",
-        video_to_video: "视频生视频",
-    };
-    const operation = selector.operation && selector.operation !== "*" ? operationLabels[selector.operation] || selector.operation : "";
+    const operation = selector.operation && selector.operation !== "*" ? modelOperationDisplayLabel(selector.operation) : "";
     const details = [
         operation,
         selector.quality && selector.quality !== "*" ? imageQualityLabel(selector.quality) : "",
@@ -764,27 +780,27 @@ function tierSpecificationLabel(tier: NonNullable<NonNullable<AiConfig["channels
         selector.size && selector.size !== "*" ? selector.size : "",
         tier.resolution !== "*" ? tierResolutionLabel(tier.resolution) : "",
         tier.videoSeconds ? tierDurationLabel(tier.videoSeconds) : "",
-        selector.imageCount && selector.imageCount !== "*" ? `${selector.imageCount} 张参考图` : "",
-        selector.videoGenerateAudio === "true" ? "有声" : selector.videoGenerateAudio === "false" ? "无声" : "",
+        selector.imageCount && selector.imageCount !== "*" ? translate("create.modelMenu.pricing.refImages", { count: selector.imageCount }) : "",
+        selector.videoGenerateAudio === "true" ? translate("create.modelMenu.pricing.sound") : selector.videoGenerateAudio === "false" ? translate("create.modelMenu.pricing.silent") : "",
     ].filter(Boolean);
-    return details.length ? details.join(" / ") : "默认规格";
+    return details.length ? details.join(" / ") : translate("create.modelMenu.pricing.defaultTier");
 }
 
 function ModelPrice({ price, quote, compact = false }: { price: ModelMenuPrice | null | undefined; quote?: LogicalModelQuote; compact?: boolean }) {
     if (quote) {
-        const amount = (quote.amountMicrocredits / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 6 });
-        const label = quote.estimated ? `预估:${amount}` : `${amount}`;
+        const amount = (quote.amountMicrocredits / 1_000_000).toLocaleString(currentLocale(), { maximumFractionDigits: 6 });
+        const label = quote.estimated ? translate("create.composer.estimate", { amount }) : amount;
         const description = modelQuoteDescription(quote);
         return (
             <span className="model-picker-price inline-flex shrink-0 items-center gap-1 text-[var(--fs-tiny)] font-semibold tabular-nums" aria-label={description} title={description}>
                 <CreditStar className="model-picker-price-icon" aria-hidden="true" />
-                {compact ? label : `${label} 积分`}
-                {quote.timeBased ? " · 分时" : null}
+                {compact ? label : translate("account.wallet.topup.creditsValue", { amount: label })}
+                {quote.timeBased ? ` · ${translate("create.modelMenu.pricing.scheduled")}` : null}
             </span>
         );
     }
     if (price === undefined) return null;
-    if (price === null) return compact ? null : <span className="shrink-0 text-[var(--fs-tiny)] text-foreground/40">未配置</span>;
+    if (price === null) return compact ? null : <span className="shrink-0 text-[var(--fs-tiny)] text-foreground/40">{translate("create.modelMenu.pricing.unset")}</span>;
     if (price.kind === "tiers") {
         return (
             <span className="model-picker-price inline-flex shrink-0 items-center gap-1 text-[var(--fs-tiny)] font-semibold tabular-nums" title={price.title} aria-label={price.title}>
@@ -797,16 +813,15 @@ function ModelPrice({ price, quote, compact = false }: { price: ModelMenuPrice |
         return (
             <span className="model-picker-price inline-flex shrink-0 items-center text-[var(--fs-tiny)] font-semibold" title={price.title} aria-label={price.title}>
                 <CreditStar className="model-picker-price-icon" aria-hidden="true" />
-                {price.label || "按量预估"}
+                {price.label || translate("create.modelMenu.pricing.usage")}
             </span>
         );
     }
     return (
         <span className="model-picker-price inline-flex shrink-0 items-center gap-1 text-[var(--fs-tiny)] font-semibold tabular-nums">
             <CreditStar className="model-picker-price-icon" aria-hidden="true" />
-            {price.value.toLocaleString("zh-CN", { maximumFractionDigits: compact ? 3 : 6 })}
-            {compact ? "/" : " 积分/"}
-            {price.unit}
+            {price.value.toLocaleString(currentLocale(), { maximumFractionDigits: compact ? 3 : 6 })}
+            {compact ? `/${price.unit}` : ` ${priceUnitLabel(price.unit)}`}
         </span>
     );
 }
@@ -865,7 +880,7 @@ export function ModelRecentHealthTrack({ availability, inPopover = false }: { av
     const successCount = recentResults.filter(Boolean).length;
     const failCount = recentResults.filter((item) => item === false).length;
     const hasRuns = recentResults.length > 0;
-    const title = hasRuns ? `最近 ${recentResults.length} 次调用：${successCount} 成功，${failCount} 失败` : "近期暂无调用记录";
+    const title = hasRuns ? translate("create.modelMenu.health.recent", { total: recentResults.length, success: successCount, failed: failCount }) : translate("create.modelMenu.health.none");
 
     return (
         <span className={cn("model-picker-availability-track", inPopover && "in-popover")} title={title} aria-label={title}>
@@ -874,7 +889,11 @@ export function ModelRecentHealthTrack({ availability, inPopover = false }: { av
                 const isSuccess = hasRun ? recentResults[idx] : null;
                 const stateClass = isSuccess === true ? "is-success" : isSuccess === false ? "is-failed" : "is-empty";
                 return (
-                    <span key={idx} className={cn("model-picker-availability-pill", inPopover && "in-popover", stateClass)} title={inPopover ? (hasRun ? `第 ${idx + 1} 次：${isSuccess ? "成功" : "失败"}` : `槽位 ${idx + 1}：未发生调用`) : undefined} />
+                    <span
+                        key={idx}
+                        className={cn("model-picker-availability-pill", inPopover && "in-popover", stateClass)}
+                        title={inPopover ? translate(hasRun ? (isSuccess ? "create.modelMenu.health.ok" : "create.modelMenu.health.fail") : "create.modelMenu.health.blank", { n: idx + 1 }) : undefined}
+                    />
                 );
             })}
         </span>
@@ -890,41 +909,46 @@ function ModelAvailabilityBadge({ availability, available, showAvailability }: {
     const failCount = recentResults.filter((item) => item === false).length;
     const hasRuns = recentResults.length > 0;
 
-    const label = availability?.dataState === "ready" && availability.rate24h !== null ? `${Math.round(availability.rate24h * 100)}%` : availability?.dataState === "insufficient" ? "数据不足" : "暂无数据";
+    const formatRate = (rate: number) => rate.toLocaleString(currentLocale(), { style: "percent", maximumFractionDigits: 0 });
+    const label = availability?.dataState === "ready" && availability.rate24h !== null ? formatRate(availability.rate24h) : translate(availability?.dataState === "insufficient" ? "create.modelMenu.health.insufficient" : "create.modelMenu.health.noData");
     const trend = availability?.trend7d || [];
     const trendSamples = trend.reduce((total, item) => total + item.sampleCount, 0);
+    const state = translate(available ? "account.settings.channels.ready" : "create.modelMenu.health.unavailable");
     const summary = hasRuns
-        ? `最近${recentResults.length}次调用：${successCount}成功、${failCount}失败；当前${available ? "可用" : "不可用"}`
+        ? translate("create.modelMenu.health.withRuns", { total: recentResults.length, success: successCount, failed: failCount, state })
         : availability
-          ? `当前${available ? "可用" : "不可用"}；近24小时${label}，暂无近期调用记录`
-          : `当前${available ? "可用" : "不可用"}；历史成功率暂不可用`;
+          ? translate("create.modelMenu.health.withRate", { state, rate: label })
+          : translate("create.modelMenu.health.withoutRate", { state });
 
     const content = availability ? (
         <div className="model-picker-availability-popover">
             <div className="model-picker-availability-popover-head">
-                <strong>最近 10 次调用</strong>
-                <span className={failCount > 0 ? "has-failures" : ""}>{hasRuns ? `${successCount} 成功 / ${failCount} 失败` : "暂无调用记录"}</span>
+                <strong>{translate("create.modelMenu.health.lastTen")}</strong>
+                <span className={failCount > 0 ? "has-failures" : ""}>{hasRuns ? translate("create.modelMenu.health.totals", { success: successCount, failed: failCount }) : translate("create.modelMenu.health.empty")}</span>
             </div>
-            <div className="model-picker-availability-popover-meta">{hasRuns ? `共记录最近 ${recentResults.length} 次执行（绿=成功 红=失败 灰=无记录）` : "该模型近期尚无调用记录，默认展示10个空槽"}</div>
+            <div className="model-picker-availability-popover-meta">{hasRuns ? translate("create.modelMenu.health.legend", { total: recentResults.length }) : translate("create.modelMenu.health.noRuns")}</div>
             <div style={{ margin: "6px 0 8px" }}>
                 <ModelRecentHealthTrack availability={availability} inPopover />
             </div>
             <div className="model-picker-availability-popover-head" style={{ marginTop: 8 }}>
-                <strong>近24小时成功率</strong>
+                <strong>{translate("create.modelMenu.health.rate")}</strong>
                 <span>{label}</span>
             </div>
-            <div className="model-picker-availability-popover-meta">
-                {availability.sampleCount24h} 次 create 尝试 · 7天样本 {trendSamples} 条
-            </div>
-            <div className="model-picker-availability-trend" aria-label="近7天成功率趋势">
+            <div className="model-picker-availability-popover-meta">{translate("create.modelMenu.health.samples", { calls: availability.sampleCount24h.toLocaleString(currentLocale()), samples: trendSamples.toLocaleString(currentLocale()) })}</div>
+            <div className="model-picker-availability-trend" aria-label={translate("create.modelMenu.health.trend")}>
                 {trend.map((item) => {
-                    const dayLabel = item.rate === null ? "暂无数据" : `${Math.round(item.rate * 100)}%`;
+                    const dayLabel = item.rate === null ? translate("create.modelMenu.health.noData") : formatRate(item.rate);
                     return (
-                        <span key={item.day} className={`model-picker-availability-segment is-${item.dataState}`} title={`${item.day}：${dayLabel}，${item.sampleCount} 条`} style={item.rate === null ? undefined : { opacity: 0.35 + item.rate * 0.65 }} />
+                        <span
+                            key={item.day}
+                            className={`model-picker-availability-segment is-${item.dataState}`}
+                            title={translate("create.modelMenu.health.day", { day: item.day, rate: dayLabel, samples: item.sampleCount.toLocaleString(currentLocale()) })}
+                            style={item.rate === null ? undefined : { opacity: 0.35 + item.rate * 0.65 }}
+                        />
                     );
                 })}
             </div>
-            <div className="model-picker-availability-popover-foot">绿点=成功 · 红点=失败 · 灰点=空槽</div>
+            <div className="model-picker-availability-popover-foot">{translate("create.modelMenu.health.dots")}</div>
         </div>
     ) : null;
     return (
@@ -947,23 +971,24 @@ function ModelAvailabilityBadge({ availability, available, showAvailability }: {
 }
 function modelMenuMeta(model: string, capability?: ModelCapability): { description: string; time?: string } {
     const name = modelOptionName(model).toLowerCase();
+    const time = (amount: number, unit: "second" | "minute" = "second") => amount.toLocaleString(currentLocale(), { style: "unit", unit, unitDisplay: "narrow" });
     if (capability === "image") {
-        if (name.includes("nano banana") || name.includes("nanobanana") || name.includes("imagen")) return { description: "Gemini 高质量图片生成，适合角色和商业成片" };
-        if (name.includes("nano") || name.includes("pro")) return { description: "高质量图片生成，适合角色和商业成片" };
-        if (name.includes("seedream")) return { description: "快速出图，适合批量探索风格" };
-        if (name.includes("gpt") || name.includes("image")) return { description: "通用图片模型，提示词理解稳定" };
-        return { description: "图片生成模型" };
+        if (name.includes("nano banana") || name.includes("nanobanana") || name.includes("imagen")) return { description: translate("create.modelMenu.meta.geminiImage") };
+        if (name.includes("nano") || name.includes("pro")) return { description: translate("create.modelMenu.meta.imageQuality") };
+        if (name.includes("seedream")) return { description: translate("create.modelMenu.meta.fast") };
+        if (name.includes("gpt") || name.includes("image")) return { description: translate("create.modelMenu.meta.general") };
+        return { description: translate("create.modelMenu.meta.image") };
     }
     if (capability === "video") {
-        if (name.includes("veo") || name.includes("omni flash") || name.includes("omni-flash")) return { description: "Gemini 镜头生成与图生视频，适合成片流程", time: "3m" };
-        if (name.includes("seedance") || name.includes("sora")) return { description: "镜头生成与图生视频，适合成片流程", time: "3m" };
-        return { description: "视频生成模型", time: "3m" };
+        if (name.includes("veo") || name.includes("omni flash") || name.includes("omni-flash")) return { description: translate("create.modelMenu.meta.geminiVideo"), time: time(3, "minute") };
+        if (name.includes("seedance") || name.includes("sora")) return { description: translate("create.modelMenu.meta.shot"), time: time(3, "minute") };
+        return { description: translate("create.modelMenu.meta.video"), time: time(3, "minute") };
     }
-    if (capability === "audio") return { description: "语音、音效或音乐生成", time: "20s" };
-    if (name.includes("claude")) return { description: "长文本、推理与创意写作", time: "10s" };
-    if (name.includes("gemini")) return { description: "多模态理解与快速文本生成", time: "10s" };
-    if (name.includes("deepseek")) return { description: "推理、代码和结构化文本", time: "10s" };
-    return { description: capability === "text" ? "Agent 模型" : "当前模型", time: "10s" };
+    if (capability === "audio") return { description: translate("create.modelMenu.meta.audio"), time: time(20) };
+    if (name.includes("claude")) return { description: translate("create.modelMenu.meta.long"), time: time(10) };
+    if (name.includes("gemini")) return { description: translate("create.modelMenu.meta.multi"), time: time(10) };
+    if (name.includes("deepseek")) return { description: translate("create.modelMenu.meta.reason"), time: time(10) };
+    return { description: capability === "text" ? translate("create.modelMenu.meta.agent") : translate("create.modelMenu.meta.current"), time: time(10) };
 }
 
 export function ModelIcon({ config, model, icon, capability }: { config?: AiConfig; model?: string; icon?: string; capability?: ModelCapability }) {

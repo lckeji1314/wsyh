@@ -34,7 +34,7 @@ export function buildImageRemakeDraft(sourceId: string, nodes: CanvasNodeData[],
         title: `图片复刻 · ${source.title || "图片"}`,
         position: findAvailableGenerationGroupPosition(nodes, preferred, size),
         ...size,
-        metadata: { generationType: "edit", generationMode: "image", imageSizeSource: "reference", model, count: 1, composerContent: prompt, prompt },
+        metadata: { generationType: "edit", generationMode: "image", imageRemake: true, imageSizeSource: "reference", model, count: 1, composerContent: prompt, prompt },
     };
     const target = model ? withReferenceImageSize(config, draft, model, dimensions) : draft;
     return { nodes: [...nodes, target], connections: [...connections, { id: nanoid(), fromNodeId: source.id, toNodeId: target.id }], target };

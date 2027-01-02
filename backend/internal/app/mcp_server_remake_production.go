@@ -13,6 +13,9 @@ import (
 )
 
 type mcpRemakeSettings struct {
+	VideoReference *struct {
+		Scope string `json:"scope"`
+	} `json:"videoReference,omitempty"`
 	Model      string `json:"model"`
 	Range      string `json:"range"`
 	Mode       string `json:"mode"`
@@ -36,17 +39,18 @@ type mcpRemakeRow struct {
 }
 
 type mcpRemakeJob struct {
-	Kind       string   `json:"kind"`
-	Model      string   `json:"model"`
-	Prompt     string   `json:"prompt"`
-	Ratio      string   `json:"ratio,omitempty"`
-	Resolution string   `json:"resolution,omitempty"`
-	Seconds    string   `json:"seconds,omitempty"`
-	Images     []string `json:"imageResourceIds,omitempty"`
-	First      string   `json:"firstResourceId,omitempty"`
-	Last       string   `json:"lastResourceId,omitempty"`
-	Video      string   `json:"videoResourceId,omitempty"`
-	Audio      string   `json:"audioResourceId,omitempty"`
+	RegionRepair *struct{} `json:"regionRepair,omitempty"`
+	Kind         string    `json:"kind"`
+	Model        string    `json:"model"`
+	Prompt       string    `json:"prompt"`
+	Ratio        string    `json:"ratio,omitempty"`
+	Resolution   string    `json:"resolution,omitempty"`
+	Seconds      string    `json:"seconds,omitempty"`
+	Images       []string  `json:"imageResourceIds,omitempty"`
+	First        string    `json:"firstResourceId,omitempty"`
+	Last         string    `json:"lastResourceId,omitempty"`
+	Video        string    `json:"videoResourceId,omitempty"`
+	Audio        string    `json:"audioResourceId,omitempty"`
 }
 
 func (t *mcpRemakeShot) text() string {
@@ -563,6 +567,12 @@ func (s *Service) remakeProductionJobs(ctx context.Context, userID string, data 
 		job := row.Job
 		if row.State == "done" || row.ResourceID != "" || row.Text != "" {
 			return nil, BadAuthRequest("所选行已有作品，请只选择未完成的行")
+		}
+		if job.RegionRepair != nil {
+			return nil, BadAuthRequest("局部返修需要核对选区和合成预览，请回到复刻页面提交")
+		}
+		if ref := data.Settings.VideoReference; ref != nil && ref.Scope == "shot" && data.Settings.Mode == "source" && row.ShotID != "" && (job.Video == "" || job.Video == data.Draft.Source.ResourceID) {
+			return nil, BadAuthRequest("请回到复刻页面准备并核对本镜参考片段")
 		}
 		if strings.TrimSpace(job.Prompt) == "" || strings.Contains(job.Prompt, "{{") || strings.Contains(job.Prompt, "}}") {
 			return nil, BadAuthRequest("提示词为空或仍有未填写的模板字段")

@@ -2,11 +2,12 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObj
 
 import { observeCanvasGestureActive, subscribeCanvasGraphicsViewportPreview, subscribeCanvasNodeDragPreview, type CanvasNodeDragPreview } from "@/lib/canvas/canvas-live-viewport";
 import { canvasNodeRenderPadding } from "@/lib/canvas/canvas-render-budget";
+import { inCanvasPaintOrder } from "@/lib/canvas/canvas-node-stack-order";
 import type { CanvasSpatialBounds } from "@/lib/canvas/canvas-spatial-index";
 import type { CanvasViewportSize } from "@/lib/canvas/canvas-viewport";
 import type { CanvasConnection, CanvasDisplayConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
 
-type Preview = { nodes: CanvasNodeData[]; connections: CanvasDisplayConnection[] };
+type Preview = { complete?: boolean; nodes: CanvasNodeData[]; connections: CanvasDisplayConnection[] };
 type Query = (view: CanvasSpatialBounds, bounds: CanvasSpatialBounds, scale: number, movingIds?: ReadonlySet<string>) => Preview;
 const EMPTY: Preview = { nodes: [], connections: [] };
 
@@ -24,6 +25,7 @@ export function CanvasGestureRenderWindow({
     size,
     query,
     connections,
+    sourceConnections,
     filterConnections,
     selectableConnectionsRef,
     children,
@@ -33,6 +35,7 @@ export function CanvasGestureRenderWindow({
     size: CanvasViewportSize;
     query: Query;
     connections: CanvasDisplayConnection[];
+    sourceConnections: CanvasConnection[];
     filterConnections: (entries: CanvasDisplayConnection[]) => CanvasDisplayConnection[];
     selectableConnectionsRef?: RefObject<CanvasConnection[]>;
     children: (nodes: CanvasNodeData[], connections: CanvasDisplayConnection[], zoomOutViewport?: ViewportTransform) => ReactNode;
@@ -46,7 +49,8 @@ export function CanvasGestureRenderWindow({
         const container = containerRef.current;
         if (!container) return;
         const padding = canvasNodeRenderPadding(false);
-        let covered = screenBounds(viewport, size, padding);
+        // 预取区可能尚未挂载，先用真实视口作为安全范围。后续只复用没有截断的补入窗口。
+        let covered = screenBounds(viewport, size, 0);
         let movedArea = covered;
         let previous = EMPTY;
         const update = () => {
@@ -59,9 +63,11 @@ export function CanvasGestureRenderWindow({
             if (contains(covered, view) && (!movedView || contains(movedArea, movedView))) return;
             covered = screenBounds(next, size, padding);
             let result = latest.current ? query(view, covered, next.k) : EMPTY;
+            if (!latest.current || result.complete === false) covered = view;
             if (movement && shifted && movedView) {
                 movedArea = screenBounds(shifted, size, padding);
                 const incoming = query(movedView, movedArea, next.k, movement.nodeIds);
+                if (incoming.complete === false) movedArea = movedView;
                 result =
                     result === EMPTY
                         ? incoming
@@ -95,7 +101,7 @@ export function CanvasGestureRenderWindow({
             if (container.dataset.canvasViewportInteracting || container.dataset.canvasNodeDragging) return;
             latest.current = null;
             drag.current = null;
-            movedArea = covered = screenBounds(viewport, size, padding);
+            movedArea = covered = screenBounds(viewport, size, 0);
             previous = EMPTY;
             setSnapshot(null);
         });
@@ -106,7 +112,11 @@ export function CanvasGestureRenderWindow({
             stopGesture();
         };
     }, [containerRef, query, size, viewport]);
-    const visibleConnections = useMemo(() => filterConnections(preview.connections.length ? [...connections, ...preview.connections] : connections), [connections, filterConnections, preview.connections]);
+    const connectionRank = useMemo(() => new Map(sourceConnections.map(({ id }, i) => [id, i])), [sourceConnections]);
+    const visibleConnections = useMemo(() => {
+        if (!preview.connections.length) return filterConnections(connections);
+        return filterConnections(inCanvasPaintOrder([...connections, ...preview.connections], connectionRank, (entry) => entry.connection.id));
+    }, [connectionRank, connections, filterConnections, preview.connections]);
     useLayoutEffect(() => {
         // 框选只命中已绘制的连线，包括边缘平移补入的部分，排除隐藏连线和滚出批量表的单元格。
         if (selectableConnectionsRef) selectableConnectionsRef.current = visibleConnections.map(({ connection }) => connection);

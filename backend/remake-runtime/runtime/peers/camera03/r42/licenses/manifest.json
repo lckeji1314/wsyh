@@ -1,0 +1,126 @@
+[
+  {
+    "repository": "JuneYaooo/rea-video",
+    "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+    "path": "rea_video/camera_track.py",
+    "blob": "3681c17d55303c9f021a88170c253a312ef680c2",
+    "source_sha256": "f3d3383560f3c31a87e796188969851b9be01fe15abf5c61834dd750179c5dfc",
+    "target": "camera03_r42/upstream/rea.py",
+    "target_sha256": "04d5db276cbc24eedc02db7f098d199a7a4239b04039718decb0e9fb0208138a",
+    "changes": "Selected numerical definitions only. Replaced imports. Removed CLI and unrelated logic.",
+    "license": "Apache-2.0",
+    "notices": {
+      "LICENSE": "2beb280b855389587b12dfda5f61a7baf09d1c4a20aac833b1c96f9569c5e458",
+      "NOTICE": "abffceeef67cb20d0fd6cf997eec7c7ac4b2de19f389a08b67a1f75bc7dd025b"
+    },
+    "parts": {
+      "GRID": [
+        22,
+        22,
+        "702a443fcf89945272cfce5f2a8a942497cec729357ead00a2ab77fa2aa72661"
+      ],
+      "PER_CELL": [
+        23,
+        23,
+        "50dacc2c564047eb50142e90d24584ebc2d1f30d815102c9871744137905bf3c"
+      ],
+      "FIT_PX": [
+        24,
+        24,
+        "876029b97aa314749ba1db97ba00dac10cdd028dddc4e00249b85d1744545b37"
+      ],
+      "MIN_POINTS": [
+        25,
+        25,
+        "c32708d5119399a2149a568164bad8844f89fec8497bcbbad5f99f6b86191b4b"
+      ],
+      "MIN_CELLS": [
+        26,
+        26,
+        "d3adea80861ce146641889538894b3e34f865d1a08cff743993fa28c3b66c18f"
+      ],
+      "MIN_SPAN": [
+        27,
+        27,
+        "61c64e46d1d6b4e6080a49f831ed3772a0bb54e8f71bfefc7cf79144a84d5251"
+      ],
+      "CLEAR": [
+        28,
+        28,
+        "e4452fec11a37deb99f84cb6a541bf0e869c45132a60e08ba1dd631ddd4b22d9"
+      ],
+      "_corners": [
+        50,
+        64,
+        "9bbf03cf698e3e09b577cb93a3d5e3a97ee04925e4aa6a846fb9375a11689391"
+      ],
+      "_picture": [
+        67,
+        80,
+        "26527042da39c2fe6838fd85baeeed4ba77b3553a317cf0d3147269f625938da"
+      ],
+      "_follow": [
+        83,
+        90,
+        "5ba537d2dc99b27618c81a7ea60233601cf344acf418e9bd5fe13792bb5a4575"
+      ],
+      "_spread": [
+        93,
+        106,
+        "57ed8d36f357cccb20aa9bd5505fe6612a102e2066527d5a36c24ea65987e472"
+      ],
+      "read_step": [
+        109,
+        150,
+        "b7b821b6462eedab2596a43458a6e2c06fc01349b73a0e30e8a2816e99312ecc"
+      ]
+    }
+  },
+  {
+    "repository": "Pranav-Conova/video-reverse-engineer",
+    "commit": "13a692b932a5be16bb2cf5608b3844366a281d91",
+    "path": "editast/analyzers/motion.py",
+    "blob": "6b72921346e169fe4a9d10886a6abf055ff8d29c",
+    "source_sha256": "2b87beba4fb2214c92dded0551970d3c09e6a98b11125a30c36afb43bac869c4",
+    "target": "camera03_r42/upstream/editast.py",
+    "target_sha256": "a5ede04d0b8a7c8c3c14ec38319b076c355f86dfee7dea7139bebfb165e9e0de",
+    "changes": "Selected numerical definitions only. Replaced imports. Removed CLI and unrelated logic. Unindented _zoom_center as an unbound function. Annotations are postponed.",
+    "license": "MIT",
+    "notices": {
+      "LICENSE": "0df6c673e8420a035289ff5046f687af5a0ad5ff8c511cb01bb562670dfeee3d"
+    },
+    "parts": {
+      "_lstsq": [
+        692,
+        702,
+        "1268c9ec220dd3ce2493a2abd8e352508c2f606e9234c5def80b4c51cf84c3bd"
+      ],
+      "_zoom_center": [
+        1012,
+        1067,
+        "775dca0c796e30231640a24449a52c6a7de6496e1ab16116c728fb4fec89ac06"
+      ]
+    }
+  },
+  {
+    "repository": "nikolasfaria/video-sharingan",
+    "commit": "c7c2458335042eddc38b23777e13807ac627e3d1",
+    "path": "scripts/camera_track.py",
+    "blob": "b4c4fc9e73f721b08e4cd48030253a76ec4e284f",
+    "source_sha256": "4c98ffee858b06df8089a1e3af76689d9ead3b177946513bdc6fb95172b148ef",
+    "target": "camera03_r42/upstream/sharingan.py",
+    "target_sha256": "3218d497b9b8e6f3881ca027998c193990909082660ef655b242f77c861ace38",
+    "changes": "Selected numerical definitions only. Replaced imports. Removed CLI and unrelated logic.",
+    "license": "MIT",
+    "notices": {
+      "LICENSE": "424e091fa39012cc1666da1619578d9605d70c87b54159e6f528afa780f23354"
+    },
+    "parts": {
+      "Estimator": [
+        61,
+        94,
+        "4a3be6bfe6337712b4f3601ea48f973d66c052dfa4d0d1c0dcea461f6201f3e4"
+      ]
+    }
+  }
+]

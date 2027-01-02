@@ -274,7 +274,7 @@
     }
 }
 
-:root:not([data-skin="longying-ink"]) .eagle-library-page .eagle-folder-tree .ant-tree-node-content-wrapper.ant-tree-node-selected {
+:root .app-user-workspace .eagle-library-page .eagle-folder-tree .ant-tree-node-content-wrapper.ant-tree-node-selected {
     background: var(--user-surface-muted);
     color: var(--user-ink);
     box-shadow: none;

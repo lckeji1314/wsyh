@@ -82,13 +82,6 @@ func (r *Repository) DeleteUserGroup(id string, code string) error {
 		if count > 0 {
 			return ErrUserGroupInUse
 		}
-		used, err := membershipReferencesGroup(tx, code)
-		if err != nil {
-			return err
-		}
-		if used {
-			return ErrUserGroupInUse
-		}
 		if err := tx.Where("group_id = ?", id).Delete(&model.UserGroupChannel{}).Error; err != nil {
 			return err
 		}

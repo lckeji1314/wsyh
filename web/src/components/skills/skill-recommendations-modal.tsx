@@ -1,13 +1,25 @@
 import { useUserStore } from "@/stores/use-user-store";
-import { useSkillLibraryAccess } from "@/lib/skill-access";
+import { useSkillAdministrationAccess, useSkillLibraryAccess } from "@/lib/skill-access";
 import { App, Button } from "antd";
-import { Check, Film, Landmark, LoaderCircle, Megaphone, Palette, Plus, Shapes, ShoppingBag, Users, Wrench, type LucideIcon } from "lucide-react";
+import { Check, Film, Landmark, LoaderCircle, Lock, Megaphone, Palette, Plus, Shapes, ShoppingBag, Users, Wrench, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { WorkspaceErrorState } from "@/components/layout/workspace-state";
+import { SkillUnlockModal } from "@/components/skills/skill-unlock-modal";
 import { AppModal } from "@/components/ui/product/app-modal";
+import { formatCredits } from "@/constant/credits";
 import { cn } from "@/lib/utils";
-import { installSkillRecommendations, listSkillRecommendations, type SkillRecommendationIndustry, type SkillRecommendationList } from "@/services/api/skills";
+import { ApiError } from "@/services/api/request";
+import {
+    SKILL_PURCHASE_REQUIRED_REASON,
+    installSkillRecommendations,
+    isSkillPaid,
+    listSkillRecommendations,
+    skillPriceMicrocredits,
+    type SkillRecommendationIndustry,
+    type SkillRecommendationItem,
+    type SkillRecommendationList,
+} from "@/services/api/skills";
 
 const INDUSTRY_ICONS: Record<string, LucideIcon> = { shapes: Shapes, film: Film, "shopping-bag": ShoppingBag, megaphone: Megaphone, landmark: Landmark, palette: Palette, users: Users, wrench: Wrench };
 
@@ -16,16 +28,23 @@ type SkillRecommendationsModalProps = {
     onClose: () => void;
     /** 本次实际新装的技能 ID；调用方据此刷新自己的技能列表。 */
     onInstalled?: (skillIds: string[]) => void;
+    /** 外部接管解锁弹窗（可选，未传时由本弹窗内部挂载 SkillUnlockModal）。 */
+    onRequestUnlock?: (skill: SkillRecommendationItem) => void;
 };
 
 /** 把新装结果合进推荐列表，避免每次安装后整表重读。 */
-function markInstalled(list: SkillRecommendationList, installed: string[]): SkillRecommendationList {
-    if (!installed.length) return list;
+function markInstalled(list: SkillRecommendationList, installed: string[], unlockedIds: string[] = []): SkillRecommendationList {
+    if (!installed.length && !unlockedIds.length) return list;
     const ids = new Set(installed);
+    const unlocked = new Set(unlockedIds);
     return {
         installedTotal: list.installedTotal + installed.length,
         industries: list.industries.map((industry) => {
-            const skills = industry.skills.map((skill) => (ids.has(skill.skillId) ? { ...skill, isAdded: true } : skill));
+            const skills = industry.skills.map((skill) => ({
+                ...skill,
+                ...(ids.has(skill.skillId) ? { isAdded: true } : {}),
+                ...(unlocked.has(skill.skillId) ? { isUnlocked: true } : {}),
+            }));
             return { ...industry, skills, installedCount: skills.filter((skill) => skill.isAdded).length };
         }),
     };
@@ -41,8 +60,9 @@ export function SkillRecommendationsModal(props: SkillRecommendationsModalProps)
     return allowed ? <AdminSkillRecommendationsModal key={userId} {...props} /> : null;
 }
 
-function AdminSkillRecommendationsModal({ open, onClose, onInstalled }: SkillRecommendationsModalProps) {
+function AdminSkillRecommendationsModal({ open, onClose, onInstalled, onRequestUnlock }: SkillRecommendationsModalProps) {
     const { message } = App.useApp();
+    const isAdmin = useSkillAdministrationAccess();
     const [data, setData] = useState<SkillRecommendationList | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
@@ -50,6 +70,9 @@ function AdminSkillRecommendationsModal({ open, onClose, onInstalled }: SkillRec
     const [industryId, setIndustryId] = useState("");
     // 正在安装的目标：单个技能为 skillId，整组为 all:<industryId>；同一时间只允许一个安装请求。
     const [installing, setInstalling] = useState("");
+    const [unlockItem, setUnlockItem] = useState<SkillRecommendationItem | null>(null);
+
+    const isLockedPaidItem = (item: SkillRecommendationItem) => isSkillPaid(item) && !item.isAdded && !item.isUnlocked && !isAdmin;
 
     useEffect(() => {
         if (!open) return;
@@ -75,21 +98,49 @@ function AdminSkillRecommendationsModal({ open, onClose, onInstalled }: SkillRec
 
     const install = async (target: SkillRecommendationIndustry, skillIds: string[]) => {
         if (installing) return;
+        const isBatch = skillIds.length === 0;
+        const freeInstallableIds = isBatch ? target.skills.filter((item) => !item.isAdded && !isLockedPaidItem(item)).map((item) => item.skillId) : skillIds;
+        const localSkippedPaidCount = isBatch ? target.skills.filter((item) => !item.isAdded && isLockedPaidItem(item)).length : 0;
+        if (isBatch && !freeInstallableIds.length) {
+            if (localSkippedPaidCount > 0) {
+                message.info(`剩余 ${localSkippedPaidCount} 个精品付费技能需单独确认解锁，不会自动扣费`);
+            }
+            return;
+        }
         setInstalling(skillIds.length === 1 ? skillIds[0] : `all:${target.industryId}`);
         try {
-            const result = await installSkillRecommendations(target.industryId, skillIds);
+            // 若行业内含有未购付费技能，显式只传免费/已解锁 ID，彻底杜绝自动扣费；若无付费技能仍保持传 [] 兼容原接口契约。
+            const requestIds = isBatch && localSkippedPaidCount > 0 ? freeInstallableIds : skillIds;
+            const result = await installSkillRecommendations(target.industryId, requestIds);
+            const skippedPaidCount = Math.max(localSkippedPaidCount, result.skippedPaid?.length ?? 0);
             setData((current) => (current ? markInstalled(current, result.installed) : current));
-            if (result.installed.length) message.success(`已安装 ${result.installed.length} 个技能，Agent 会按任务自动选用`);
-            else message.info("这些技能已经在你的技能库里");
+            if (result.installed.length && skippedPaidCount > 0) {
+                message.success(`已安装 ${result.installed.length} 个技能，已跳过 ${skippedPaidCount} 个付费技能（需单独确认解锁）`);
+            } else if (result.installed.length) {
+                message.success(`已安装 ${result.installed.length} 个技能，Agent 会按任务自动选用`);
+            } else if (skippedPaidCount > 0) {
+                message.info(`已跳过 ${skippedPaidCount} 个付费技能，请点击对应技能单独确认解锁`);
+            } else {
+                message.info("这些技能已经在你的技能库里");
+            }
             onInstalled?.(result.installed);
         } catch (cause) {
+            if (cause instanceof ApiError && cause.reason === SKILL_PURCHASE_REQUIRED_REASON && skillIds.length === 1) {
+                const targetItem = target.skills.find((item) => item.skillId === skillIds[0]);
+                if (targetItem) {
+                    if (onRequestUnlock) onRequestUnlock(targetItem);
+                    else setUnlockItem(targetItem);
+                    return;
+                }
+            }
             message.error(cause instanceof Error ? cause.message : "安装推荐技能失败");
         } finally {
             setInstalling("");
         }
     };
 
-    const pendingIds = industry ? industry.skills.filter((skill) => !skill.isAdded).map((skill) => skill.skillId) : [];
+    const pendingFreeIds = industry ? industry.skills.filter((skill) => !skill.isAdded && !isLockedPaidItem(skill)).map((skill) => skill.skillId) : [];
+    const pendingLockedCount = industry ? industry.skills.filter((skill) => !skill.isAdded && isLockedPaidItem(skill)).length : 0;
 
     return (
         <AppModal open={open} width={760} title="按行业推荐技能" className="library-modal skill-recommendations-modal" footer={null} onCancel={onClose} mask={{ closable: !installing }}>
@@ -130,8 +181,8 @@ function AdminSkillRecommendationsModal({ open, onClose, onInstalled }: SkillRec
                     </div>
                     <div className="flex flex-wrap items-start justify-between gap-3">
                         <p className="min-w-0 flex-1 text-sm leading-6 text-foreground/65">{industry.description}</p>
-                        <Button type="primary" icon={<Plus className="size-4" />} disabled={!pendingIds.length || Boolean(installing)} loading={installing === `all:${industry.industryId}`} onClick={() => void install(industry, [])}>
-                            {pendingIds.length ? `全部安装（${pendingIds.length}）` : "已全部安装"}
+                        <Button type="primary" icon={<Plus className="size-4" />} disabled={!pendingFreeIds.length || Boolean(installing)} loading={installing === `all:${industry.industryId}`} onClick={() => void install(industry, [])}>
+                            {pendingFreeIds.length ? `全部安装免费项（${pendingFreeIds.length}）`.replace("免费项", pendingLockedCount > 0 ? "免费项" : "") : pendingLockedCount > 0 ? "免费项已装完" : "已全部安装"}
                         </Button>
                     </div>
                     <ul className="thin-scrollbar max-h-[52vh] space-y-2 overflow-y-auto pr-1" aria-label={`${industry.name}推荐技能`}>
@@ -151,6 +202,16 @@ function AdminSkillRecommendationsModal({ open, onClose, onInstalled }: SkillRec
                                         <Check className="size-3.5" aria-hidden="true" />
                                         已安装
                                     </span>
+                                ) : isLockedPaidItem(skill) ? (
+                                    <Button
+                                        size="small"
+                                        icon={<Lock className="size-3.5 text-[var(--user-studio-accent)]" />}
+                                        disabled={Boolean(installing)}
+                                        onClick={() => (onRequestUnlock ? onRequestUnlock(skill) : setUnlockItem(skill))}
+                                        aria-label={`使用积分解锁技能 ${skill.skillName}`}
+                                    >
+                                        <span className="tabular-nums">{formatCredits(skillPriceMicrocredits(skill), 2)} 积分解锁</span>
+                                    </Button>
                                 ) : (
                                     <Button
                                         size="small"
@@ -160,15 +221,25 @@ function AdminSkillRecommendationsModal({ open, onClose, onInstalled }: SkillRec
                                         onClick={() => void install(industry, [skill.skillId])}
                                         aria-label={`安装技能 ${skill.skillName}`}
                                     >
-                                        安装
+                                        {isSkillPaid(skill) ? "免费安装" : "安装"}
                                     </Button>
                                 )}
                             </li>
                         ))}
                     </ul>
-                    <p className="text-xs leading-5 text-muted-foreground">不想让某个技能被自动使用，可以在 Agent 设置的 Skills 里把它改成「仅手动」。</p>
+                    <p className="text-xs leading-5 text-muted-foreground">不想让某个技能被自动使用，可以在 Agent 设置的 Skills 里把它改成「仅手动」。付费技能需单独确认购买，不会自动扣费。</p>
                 </div>
             ) : null}
+            <SkillUnlockModal
+                skill={unlockItem}
+                onClose={() => setUnlockItem(null)}
+                onUnlocked={(result) => {
+                    const unlockedId = result.skill.skillId;
+                    const autoAdded = Boolean(result.skill.isAdded);
+                    setData((current) => (current ? markInstalled(current, autoAdded ? [unlockedId] : [], [unlockedId]) : current));
+                    if (autoAdded) onInstalled?.([unlockedId]);
+                }}
+            />
         </AppModal>
     );
 }

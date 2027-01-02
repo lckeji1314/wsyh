@@ -78,17 +78,35 @@
   },
   {
     "function": {
-      "description": "按最新要求整表替换多步计划。取消项移除，全取消传 []；只按真实回执标完成。计划不是授权，简单任务无需建计划。",
+      "description": "按最新要求整表替换计划，取消传 []。已有计划回传 planRevision 为 baseRevision。dependsOn 填前置 ID。绑定 toolName 的步骤先标 doing，成功回执自动完成。需要独立分析才设 delegate=true，role 选 planner/visual/research/specialist/reviewer，title 写具体任务，不能绑定工具。最多两项 doing，用户确认后按本轮预算计费。",
       "name": "plan_update",
       "parameters": {
         "additionalProperties": false,
         "properties": {
+          "baseRevision": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "items": {
             "items": {
               "additionalProperties": false,
               "properties": {
+                "delegate": {
+                  "type": "boolean"
+                },
+                "dependsOn": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 19,
+                  "type": "array"
+                },
                 "id": {
-                  "description": "短标识，如 1",
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "role": {
+                  "maxLength": 40,
                   "type": "string"
                 },
                 "status": {
@@ -100,7 +118,13 @@
                   "type": "string"
                 },
                 "title": {
-                  "description": "这一项要做什么",
+                  "maxLength": 240,
+                  "type": "string"
+                },
+                "toolName": {
+                  "enum": [
+                    "drama_project_create"
+                  ],
                   "type": "string"
                 }
               },
@@ -351,6 +375,26 @@
         "required": [
           "taskId"
         ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "核验本轮已有交付，不提交新任务。选填 callId 或 taskId。",
+      "name": "delivery_verify",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "callId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": [],
         "type": "object"
       }
     },

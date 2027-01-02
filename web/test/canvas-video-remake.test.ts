@@ -10,6 +10,7 @@ import { prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { createModelChannel, defaultConfig, encodeChannelModel } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeMetadata } from "@/types/canvas";
 
+const adopted = { resourceId: "original", prompt: "0–2.4 秒｜固定机位\n2.4–6 秒｜运镜线索 · 向前推进，候选运动 · 杯把转向镜头" };
 const seedance = "doubao-seedance-2-0-260128";
 const channel = createModelChannel({
     id: "remake",
@@ -54,7 +55,7 @@ describe("视频复刻草稿", () => {
         const source = { ...video, metadata: { ...video.metadata, taskId: "old-task", status: "success" as const, videoReferenceMode: "frames" as const, videoStartFrameNodeId: image.id, videoPreview: { content: "poster.jpg" }, prompt: "旧提示词" } };
         const original = [source, scene, image];
         const originalLinks = [link(image.id, source.id), link(scene.id, source.id), { ...link(image.id, source.id), id: "duplicate" }];
-        const draft = buildVideoRemakeDraft(source.id, original, originalLinks, config);
+        const draft = buildVideoRemakeDraft(source.id, original, originalLinks, config, adopted);
         expect(draft.nodes).toEqual([...original, draft.target]);
         expect(draft.connections.slice(0, originalLinks.length)).toEqual(originalLinks);
         expect(draft.connections.slice(originalLinks.length).map((edge) => [edge.fromNodeId, edge.toNodeId])).toEqual([video, image, scene].map((input) => [input.id, draft.target.id]));
@@ -74,7 +75,7 @@ describe("视频复刻草稿", () => {
     });
 
     test("上传视频没有参考图时预连空位；补图前不提交，不选取无关画布图片", async () => {
-        const draft = buildVideoRemakeDraft(video.id, [video, scene], [], config);
+        const draft = buildVideoRemakeDraft(video.id, [video, scene], [], config, adopted);
         const slot = draft.nodes.find((node) => node.title === "复刻参考图")!;
         expect(slot.type).toBe(CanvasNodeType.Image);
         expect(draft.connections.map((edge) => [edge.fromNodeId, edge.toNodeId])).toEqual([
@@ -117,6 +118,7 @@ describe("视频复刻草稿", () => {
                 link(unrelated.id, otherConfig.id),
             ],
             config,
+            adopted,
         );
         const task = await prepare(draft);
         expect(task.input.referenceImages.map((reference) => reference.id)).toEqual([background.id, character.id, prop.id, style.id]);
@@ -128,7 +130,7 @@ describe("视频复刻草稿", () => {
 
     test("只有场景图时不强制换人；未配置混合参考模型仍能准备草稿", () => {
         const background = { ...scene, metadata: { ...scene.metadata, workflowKind: "scene" as const } };
-        const draft = buildVideoRemakeDraft(video.id, [video, background], [link(background.id, video.id)], { ...config, channels: [] });
+        const draft = buildVideoRemakeDraft(video.id, [video, background], [link(background.id, video.id)], { ...config, channels: [] }, adopted);
         expect(draft.nodes).toHaveLength(3);
         expect(draft.target.metadata?.model).toBeUndefined();
         const prompt = nodeGenerationPrompt(draft.target);
@@ -137,7 +139,7 @@ describe("视频复刻草稿", () => {
         expect(prompt).not.toContain("@图片2");
     });
 
-    test("分镜时间码取自原片的分镜表，按时间顺序使用启用行的最新镜头笔记", async () => {
+    test("复刻只采用本轮分析，同源旧表及其他视频的镜头笔记均不能替换实测", async () => {
         const rows = [
             createStoryboardRow(2, { sourceStartMs: 2400, sourceEndMs: 6000, performanceBlocking: "杯把转向镜头", camera: "旧机位", dialogue: "旧广告词" }),
             createStoryboardRow(1, { sourceStartMs: 0, sourceEndMs: 2400, shotSize: "中景", motion: "固定机位", performanceBlocking: "手指扣住杯把" }),
@@ -160,13 +162,16 @@ describe("视频复刻草稿", () => {
             },
         };
         const edges = [link(image.id, video.id), link(video.id, table.id)];
-        const prompt = (await prepare(buildVideoRemakeDraft(video.id, [video, image, table], edges, config))).prompt;
-        expect(prompt).toContain("0–2.4 秒｜中景，固定机位，手指扣住杯把\n2.4–6 秒｜杯沿高度侧拍，杯把转向镜头");
+        const prompt = (await prepare(buildVideoRemakeDraft(video.id, [video, image, table], edges, config, adopted))).prompt;
+        expect(prompt).toContain(adopted.prompt);
+        expect(prompt).not.toContain("杯沿高度侧拍");
+        expect(() => buildVideoRemakeDraft(video.id, [video], [], config, { ...adopted, prompt: "" })).toThrow("确认采用");
         expect(prompt).not.toMatch(/旧广告词|未标时间的设想|停用的机位|旧机位/u);
         const secondVideo = { ...video, id: "second" };
         const mixed = { ...table, metadata: { batchTable: { ...table.metadata!.batchTable!, storyboardSourceNodeIds: [video.id, secondVideo.id] } } };
-        for (const draft of [buildVideoRemakeDraft(video.id, [video, image, table], edges.slice(0, 1), config), buildVideoRemakeDraft(video.id, [video, image, mixed, secondVideo], [...edges, link(secondVideo.id, mixed.id)], config)]) {
-            expect(nodeGenerationPrompt(draft.target)).not.toContain("原片镜头笔记");
+        for (const draft of [buildVideoRemakeDraft(video.id, [video, image, table], edges.slice(0, 1), config, adopted), buildVideoRemakeDraft(video.id, [video, image, mixed, secondVideo], [...edges, link(secondVideo.id, mixed.id)], config, adopted)]) {
+            expect(nodeGenerationPrompt(draft.target)).toContain(adopted.prompt);
+            expect(nodeGenerationPrompt(draft.target)).not.toContain("杯沿高度侧拍");
         }
     });
 
@@ -177,10 +182,10 @@ describe("视频复刻草稿", () => {
             { content: "old.mp4", taskId: "queued-job", taskStatus: "queued" },
             { storageKey: "resource:old", fileUpload: "uploading" },
         ] satisfies CanvasNodeMetadata[]) {
-            expect(() => buildVideoRemakeDraft(video.id, [{ ...video, metadata }], [], config)).toThrow("原视频尚不可用");
+            expect(() => buildVideoRemakeDraft(video.id, [{ ...video, metadata }], [], config, adopted)).toThrow("原视频尚不可用");
         }
-        const first = buildVideoRemakeDraft(video.id, [video], [], config);
-        const second = buildVideoRemakeDraft(video.id, first.nodes, first.connections, config);
+        const first = buildVideoRemakeDraft(video.id, [video], [], config, adopted);
+        const second = buildVideoRemakeDraft(video.id, first.nodes, first.connections, config, adopted);
         expect(second.target.position).not.toEqual(first.target.position);
         expect(second.target.id).not.toBe(first.target.id);
     });

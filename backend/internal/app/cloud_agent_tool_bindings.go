@@ -38,6 +38,12 @@ func cloudAgentToolHandlers() map[string]cloudAgentToolHandler {
 		agenttool.SkillMarketSearch:      {Read: cloudAgentHandleSkillMarketSearch},
 		agenttool.SkillRecommend:         {Read: cloudAgentHandleSkillRecommend},
 		agenttool.TaskGet:                {Read: cloudAgentHandleTaskGet},
+		agenttool.DeliveryVerify:         {Read: cloudAgentHandleDeliveryVerify},
+		agenttool.PersonaGetProfile:      {Read: cloudAgentReadProfessional},
+		agenttool.EcommerceGetProduct:    {Read: cloudAgentReadProfessional},
+		agenttool.EcommerceGetDelivery:   {Read: cloudAgentReadProfessional},
+		agenttool.EcommerceQualityCheck:  {Read: cloudAgentReadProfessional, Write: cloudAgentProfessionalWriteAdapter, Preview: previewCloudAgentProfessionalQuality},
+		agenttool.RemakeGetAnalysis:      {Read: cloudAgentReadProfessional},
 		agenttool.CanvasInspectImage:     {Pipeline: cloudAgentToolVision},
 		agenttool.MemoryUpdate:           {Read: cloudAgentHandleMemoryUpdate},
 		agenttool.ImageLayerSplit:        {Pipeline: cloudAgentToolMedia},
@@ -72,6 +78,11 @@ func cloudAgentToolHandlers() map[string]cloudAgentToolHandler {
 		agenttool.WorkspaceCanvasCreate:  {PagePreview: previewAgentCanvasCreate, PageWrite: applyAgentCanvasCreate},
 		agenttool.AdminChannelRead:       {Read: cloudAgentAdminChannelRead},
 		agenttool.AdminChannelUpdate:     {PagePreview: previewAgentChannelUpdate, PageWrite: applyAgentChannelUpdate},
+		agenttool.ProductionRead:         {Read: cloudAgentHandleProduction},
+		agenttool.ProductionPrepare:      {Read: cloudAgentHandleProduction},
+		// Like quality checks, controls have a dedicated approval preparation
+		// path. The ordinary preview and canvas write adapters fail closed.
+		agenttool.ProductionControl: {Read: cloudAgentHandleProduction, Write: cloudAgentProfessionalWriteAdapter, Preview: previewCloudAgentProfessionalQuality},
 	}
 }
 

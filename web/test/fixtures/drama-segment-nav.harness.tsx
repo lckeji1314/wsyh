@@ -266,6 +266,7 @@ test("流水线润色按制作设置选择文本模型，空覆盖继承默认�
 function shotForSegment(segment: DramaSegment): DramaEpisodeDetail["shots"][number] {
     return {
         id: `shot-${segment.index}`,
+        updatedAt: "2026-01-01T00:00:00Z",
         projectId: "p1",
         episodeId: "ep1",
         position: segment.index,
@@ -287,6 +288,77 @@ function shotForSegment(segment: DramaSegment): DramaEpisodeDetail["shots"][numb
         sourceQuote: "",
     };
 }
+
+test("流水线按需预检，放行绑定原版本，硬性限制不可放行，撤回后重新检查", async () => {
+    const source = { ...detail.segments[0], videoResourceId: undefined, videoStatus: "queued" as const };
+    const episode = { ...detail, segments: [source], shots: [shotForSegment(source)] };
+    const open = mock(() => {});
+    const resolveTimeline = mock((_ids: string[]) => {});
+    const decisions: unknown[] = [];
+    let checked = 0;
+    let waived = true;
+    spyOn(http, "post").mockImplementation(async (path, body) => {
+        if (path === "/dramas/p1/preflight/review") {
+            decisions.push(body);
+            waived = false;
+        } else {
+            expect(path).toBe("/dramas/p1/preflight");
+            expect(body).toEqual({ episodeId: "ep1" });
+            checked++;
+        }
+        const issue = { code: "look", shotId: "shot-0", message: "本段换装", evidence: "镜头前后服装不同", suggestion: "核对原文", blocking: true, waivable: true, waived, reason: waived ? "剧本明确换装" : "" };
+        const hard = { ...issue, code: "capacity", message: "参考超限", waivable: false, waived: false, reason: "" };
+        const timeline = { ...hard, code: "story_timeline_conflict_pair", message: "本段时序冲突", factIds: ["past", "now"], evidence: "故事序 1 · 回忆，故事序 3 · 现实" };
+        return { segments: [{ segmentId: source.id, index: 0, revision: 1, status: "blocked", wait: "", fingerprint: "review-v1", issues: [issue, hard, timeline] }] } as never;
+    });
+    await act(async () =>
+        root.render(
+            <QueryClientProvider client={client}>
+                <App>
+                    <StudioSegmentFocus episodeId="ep1">
+                        <PipelineBoard
+                            detail={episode}
+                            settings={{ aspectRatio: "9:16", models: { text: { modelKey: "text" } } } as DramaSettings}
+                            castById={new Map()}
+                            busy={false}
+                            actions={{ onOpen: open, onResolveTimeline: resolveTimeline } as never}
+                            onSettings={() => {}}
+                            viewControl={null}
+                        />
+                    </StudioSegmentFocus>
+                </App>
+            </QueryClientProvider>,
+        ),
+    );
+    expect(checked).toBe(0);
+    const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === text);
+    await act(async () => button("本集预检")!.click());
+    const waitForButton = async (text: string) => {
+        const deadline = Date.now() + 2000;
+        while ((!button(text) || button(text)!.disabled) && Date.now() < deadline) await act(async () => Bun.sleep(10));
+        expect(button(text)?.disabled).toBe(false);
+    };
+    await waitForButton("撤回放行");
+    const panel = document.querySelector(".drama-preflight")!;
+    expect(panel.textContent).toContain("剧本明确换装");
+    expect(panel.textContent).toContain("镜头前后服装不同");
+    expect(panel.textContent).toContain("核对原文");
+    expect(panel.textContent).toContain("故事序 1 · 回忆，故事序 3 · 现实");
+    expect(button("填写放行理由")).toBeUndefined();
+    await act(async () => button("撤回放行")!.click());
+    await waitForButton("填写放行理由");
+    expect(decisions).toEqual([{ episodeId: "ep1", segmentId: "seg-0", fingerprint: "review-v1", code: "look", shotId: "shot-0", reason: "", waive: false }]);
+    expect(checked).toBeGreaterThan(1);
+    await act(async () => button("填写放行理由")!.click());
+    expect(button("确认放行")?.disabled).toBe(true);
+    await act(async () => button("定位镜 1")!.click());
+    expect(open).toHaveBeenCalledWith(0, "shot-0");
+    await act(async () => button("本集预检")!.click());
+    await waitForButton("核对冲突标注");
+    await act(async () => button("核对冲突标注")!.click());
+    expect(resolveTimeline).toHaveBeenCalledWith(["past", "now"]);
+    expect(decisions).toHaveLength(1);
+});
 
 function showStoryboard(segments: DramaSegment[], options: { openIndex?: number; keyboardEnabled?: boolean; onOpen?: (index: number) => void; onGenerate?: (indexes: number[]) => void; inspector?: boolean } = {}) {
     const shots = segments.map(shotForSegment);
@@ -537,6 +609,48 @@ test("有素材可剪辑及按分镜合成，无素材只显示导入与片场�
     expect(onOpenStudio).toHaveBeenCalledTimes(1);
 });
 
+test("后台合成按需读取，过期候选不能采用，合成和保存分别绑定当前快照", async () => {
+    const path = "/dramas/p1/episodes/ep1/render";
+    const revision = detail.episode.revision;
+    const stale = { status: "stale", resourceId: "old", ready: true, auto: false, revision, snapshot: "a".repeat(64), voiceCount: 0 };
+    const fresh = { ...stale, status: "succeeded", taskId: "task", resourceId: "new", ready: false, snapshot: "b".repeat(64) };
+    const saved = mock(() => {});
+    spyOn(cutMedia, "readCutDraft").mockResolvedValue(null);
+    const read = spyOn(http, "get").mockResolvedValue(stale as never);
+    const submit = spyOn(http, "post").mockResolvedValue(fresh as never);
+    await act(async () =>
+        root.render(
+            <QueryClientProvider client={client}>
+                <App>
+                    <FinalView projectId="p1" title="短剧" detail={{ ...detail, segments: [] }} aspectRatio="9:16" onOpenStudio={() => {}} onOpenSegment={() => {}} onFinalSaved={saved} />
+                </App>
+            </QueryClientProvider>,
+        ),
+    );
+    expect(read).not.toHaveBeenCalled();
+    const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === label);
+    const click = async (label: string) => {
+        const deadline = Date.now() + 2000;
+        while ((!button(label) || button(label)!.disabled) && Date.now() < deadline) await act(async () => Bun.sleep(10));
+        expect(button(label)?.disabled).toBe(false);
+        await act(async () => button(label)!.click());
+    };
+    await click("后台合成");
+    expect(button("保存为本集成片")).toBeUndefined();
+    await click("生成候选片");
+    expect(read.mock.calls[0][0]).toBe(path);
+    expect(submit.mock.calls[0][0]).toBe(path);
+    expect(submit.mock.calls[0][1]).toMatchObject({ action: "start", expectedRevision: revision, snapshot: stale.snapshot });
+    expect(saved).not.toHaveBeenCalled();
+    await click("保存为本集成片");
+    expect(submit.mock.calls[1][1]).toMatchObject({ action: "adopt", expectedRevision: revision, snapshot: fresh.snapshot });
+    const ids = submit.mock.calls.map(([, body]) => (body as { operationId: string }).operationId);
+    expect(ids.every((id) => id.length > 0)).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(renderCut).not.toHaveBeenCalled();
+});
+
 test("成片导出在工具栏下显示实时阶段，取消或失败后恢复操作", async () => {
     const editor = await import("../../src/pages/projects/studio/use-episode-cut");
     const readEditor = spyOn(editor, "useEpisodeCut");
@@ -640,6 +754,9 @@ test("成片批注可单独保存恢复；仅有成片也能从原片剪辑，�
     await show(false);
     await click("审阅批注");
     expect(host.textContent).toContain("片尾字幕错字");
+    await click("下载成片");
+    expect(document.body.textContent).toContain("这版成片还有 1 条本机批注待处理");
+    await act(async () => [...document.querySelectorAll("button")].find((button) => button.textContent === "暂不下载")!.click());
     await click("跳转到 00:00:01:15");
     expect(host.querySelector("video")!.currentTime).toBe(1.5);
     await click("标记完成");

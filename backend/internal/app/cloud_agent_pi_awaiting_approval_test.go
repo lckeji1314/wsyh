@@ -31,6 +31,260 @@ func approvalPauseRoot(t *testing.T) (*Service, *gorm.DB, *CloudAgentRun) {
 	return s, db, root
 }
 
+// 仅供构造不含模型声明的工具单测读取回执；生产桥接必须核对原始声明。
+func cloudAgentToolMessage(state *cloudAgentRuntime, callID string) (string, bool) {
+	for index := len(state.Canonical.Messages) - 1; index >= 0; index-- {
+		message := state.Canonical.Messages[index]
+		if stringField(message, "role") == "tool" && stringField(message, "tool_call_id") == callID {
+			return stringField(message, "content"), true
+		}
+	}
+	return "", false
+}
+
+// A retried /tool must match the latest declaration, including the original
+// arguments. A reused ID in a later model step does not identify the old result.
+func TestCloudAgentPiToolReplayMatchesLatestDeclaration(t *testing.T) {
+	s, db, root := approvalPauseRoot(t)
+	run, state := agentInterjectionState(t, s, root.ID)
+	call := cloudAgentCall{ID: "reused"}
+	call.Function.Name, call.Function.Arguments = "canvas_get_state", "{}"
+	const receipt = `{"revision":42}`
+	run.Status = "running"
+	state.Calls, state.CallIndex = []cloudAgentCall{call}, 1
+	state.Canonical.Messages = append(state.Canonical.Messages,
+		map[string]any{"role": "assistant", "tool_calls": []cloudAgentCall{call}},
+		map[string]any{"role": "tool", "tool_call_id": call.ID, "content": receipt},
+	)
+	approvalPauseSaveState(t, s, db, run, &state)
+	otherArgs, otherTool := call, call
+	otherArgs.Function.Arguments = `{"depth":1}`
+	otherTool.Function.Name = "canvas_list_node_types"
+	for _, wrong := range []cloudAgentCall{otherArgs, otherTool} {
+		if result, err := s.executeCloudAgentRuntimeTool(t.Context(), "user", root.ID, wrong); err == nil {
+			t.Errorf("replayed receipt for another call: %+v", result)
+		}
+	}
+	result, err := s.executeCloudAgentRuntimeTool(t.Context(), "user", root.ID, call)
+	if err != nil || result.(map[string]any)["content"] != receipt {
+		t.Fatalf("lost committed result: %+v, %v", result, err)
+	}
+	run, state = agentInterjectionState(t, s, root.ID)
+	state.Calls, state.CallIndex = []cloudAgentCall{otherTool}, 0
+	state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "assistant", "tool_calls": state.Calls})
+	approvalPauseSaveState(t, s, db, run, &state)
+	if _, err := s.executeCloudAgentRuntimeTool(t.Context(), "user", root.ID, call); err == nil {
+		t.Error("replayed old result after a newer declaration of the same ID")
+	}
+	result, err = s.executeCloudAgentRuntimeTool(t.Context(), "user", root.ID, otherTool)
+	_, state = agentInterjectionState(t, s, root.ID)
+	if err != nil || result.(map[string]any)["content"] == receipt || state.CallIndex != 1 {
+		t.Fatalf("new declaration skipped: cursor=%d err=%v", state.CallIndex, err)
+	}
+}
+
+func TestCloudAgentPiToolCallbacksBoundToModelTask(t *testing.T) {
+	s, db, root := approvalPauseRoot(t)
+	run, state := agentInterjectionState(t, s, root.ID)
+	call := cloudAgentCall{ID: "same-call"}
+	call.Function.Name, call.Function.Arguments = "canvas_get_state", "{}"
+	run.Status = "running"
+	state.Calls, state.CallIndex = []cloudAgentCall{call}, 0
+	state.TaskIDs = append(state.TaskIDs, "step-1", "step-2")
+	state.PiModelTaskID = "step-2"
+	old := call
+	old.ID = "old-call"
+	state.Canonical.Messages = append(state.Canonical.Messages,
+		map[string]any{"role": "assistant", "tool_calls": []cloudAgentCall{old, call}},
+		map[string]any{"role": "tool", "tool_call_id": old.ID, "content": "unrelated"},
+		map[string]any{"role": "tool", "tool_call_id": call.ID, "content": "old"},
+		map[string]any{"role": "assistant", "tool_calls": state.Calls},
+	)
+	if result := cloudAgentPiRecordedToolResult(&state, old); result != nil {
+		t.Fatal("a current task ID replayed an unrelated older receipt")
+	}
+	approvalPauseSaveState(t, s, db, run, &state)
+	before, _ := agentInterjectionState(t, s, root.ID)
+	payload := map[string]json.RawMessage{
+		"callId": json.RawMessage(`"same-call"`), "name": json.RawMessage(`"canvas_get_state"`), "arguments": json.RawMessage(`{}`),
+	}
+	event := map[string]any{"callId": call.ID, "toolName": call.Function.Name, "error": "invalid", "arguments": map[string]any{}}
+	for _, task := range []string{"", "step-1"} {
+		if task != "" {
+			payload["modelTaskId"] = json.RawMessage(`"step-1"`)
+			event["modelTaskId"] = task
+		}
+		if _, err := s.cloudAgentPiTool(t.Context(), "user", root.ID, payload); err == nil {
+			t.Fatalf("accepted stale /tool for %q", task)
+		}
+		if _, err := s.handlePiToolValidationFailure("user", root.ID, event); err == nil {
+			t.Fatalf("accepted stale validation for %q", task)
+		}
+	}
+	event["modelTaskId"], event["arguments"] = "step-2", map[string]any{"depth": 1}
+	if _, err := s.handlePiToolValidationFailure("user", root.ID, event); err == nil {
+		t.Fatal("accepted validation with different arguments")
+	}
+	after, _ := agentInterjectionState(t, s, root.ID)
+	if before.Revision != after.Revision {
+		t.Fatal("stale callback changed checkpoint")
+	}
+	event["arguments"] = map[string]any{}
+	for i := 0; i < 2; i++ {
+		if _, err := s.handlePiToolValidationFailure("user", root.ID, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, state = agentInterjectionState(t, s, root.ID)
+	if state.CallIndex != 1 || after.Revision != before.Revision+1 {
+		t.Fatal("validation did not advance the cursor exactly once")
+	}
+	payload["modelTaskId"] = json.RawMessage(`"step-2"`)
+	result, err := s.cloudAgentPiTool(t.Context(), "user", root.ID, payload)
+	if err != nil || result.(map[string]any)["isError"] != true {
+		t.Fatalf("missing current validation receipt: %v, %v", result, err)
+	}
+}
+
+// A lease transfer leaves the public revision unchanged. A late bridge callback
+// cannot be rejected by revision checks alone, including after a CAS retry.
+func TestCloudAgentPiRunnerEventFence(t *testing.T) {
+	s, db, root := approvalPauseRoot(t)
+	run, state := agentInterjectionState(t, s, root.ID)
+	run.Status = "running"
+	call := cloudAgentCall{ID: "test-rejected"}
+	call.Function.Name, call.Function.Arguments = "canvas_get_state", "{}"
+	state.Calls, state.CallIndex = []cloudAgentCall{call}, 0
+	state.TaskIDs = append(state.TaskIDs, "step-1")
+	state.PiModelTaskID = "step-1"
+	state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "assistant", "tool_calls": state.Calls})
+	approvalPauseSaveState(t, s, db, run, &state)
+	claim := func(token string) context.Context {
+		t.Helper()
+		if ok, err := s.repo.ClaimCloudAgentRunner("user", root.ID, token, time.Minute); err != nil || !ok {
+			t.Fatalf("runner claim failed: held=%v err=%v", ok, err)
+		}
+		return repository.WithCloudAgentRunner(t.Context(), root.ID, token)
+	}
+	stale := claim("first")
+	if err := s.repo.ReleaseCloudAgentRunner("user", root.ID, "first"); err != nil {
+		t.Fatal(err)
+	}
+	active := claim("replacement")
+	before, _ := agentInterjectionState(t, s, root.ID)
+	send := func(ctx context.Context, kind string) error {
+		payload := map[string]json.RawMessage{
+			"type": json.RawMessage(fmt.Sprintf("%q", kind)), "role": json.RawMessage(`"assistant"`),
+			"modelTaskId": json.RawMessage(`"step-1"`), "callId": json.RawMessage(`"test-rejected"`),
+			"toolName": json.RawMessage(`"canvas_get_state"`), "arguments": json.RawMessage(`{}`),
+			"error": json.RawMessage(`"invalid"`), "delta": json.RawMessage(`"late"`),
+		}
+		_, err := s.cloudAgentPiEvent(ctx, "user", root.ID, payload)
+		return err
+	}
+	for _, kind := range []string{"message_start", "message_delta", "message_end", "error", "compaction_start", "compaction_end", "tool_validation_failed"} {
+		if err := send(stale, kind); !errors.Is(err, repository.ErrCloudAgentRunnerLost) {
+			t.Fatalf("%s accepted stale owner: %v", kind, err)
+		}
+	}
+	after, state := agentInterjectionState(t, s, root.ID)
+	if after.Revision != before.Revision || after.EventCount != before.EventCount || state.CallIndex != 0 || state.PiAssistantResponses != 0 || state.LastError != "" {
+		t.Fatal("late event changed the successor's checkpoint")
+	}
+	for _, kind := range []string{"message_start", "message_end", "tool_validation_failed", "tool_validation_failed"} {
+		if err := send(active, kind); err != nil {
+			t.Fatalf("%s rejected successor: %v", kind, err)
+		}
+	}
+	after, state = agentInterjectionState(t, s, root.ID)
+	if after.Revision != before.Revision+3 || state.CallIndex != 1 || state.PiAssistantResponses != 1 || state.IsGenerating {
+		t.Fatalf("incorrect committed controls: revision=%d call=%d responses=%d", after.Revision, state.CallIndex, state.PiAssistantResponses)
+	}
+	state.Canonical.Messages = []map[string]any{{"role": "user", "content": "问题"}, {"role": "assistant", "content": "已回复"}}
+	state.Calls, state.CallIndex = nil, 0
+	approvalPauseSaveState(t, s, db, after, &state)
+	before, _ = agentInterjectionState(t, s, root.ID)
+	s.settleCloudAgentPiFinalAnswerContext(stale, "user", root.ID)
+	after, _ = agentInterjectionState(t, s, root.ID)
+	if after.Revision != before.Revision || after.Status != "running" {
+		t.Fatal("late owner closed the successor's turn")
+	}
+	s.settleCloudAgentPiFinalAnswerContext(active, "user", root.ID)
+	after, _ = agentInterjectionState(t, s, root.ID)
+	if after.Status != "completed" {
+		t.Fatal("successor failed to complete the turn")
+	}
+}
+
+func TestCloudAgentPiRetryYieldsToDurableWaiters(t *testing.T) {
+	run := &model.CloudAgentExecution{Status: "waiting_approval"}
+	call := cloudAgentCall{ID: "media"}
+	call.Function.Name, call.Function.Arguments = "generate_media", `{"size":"1:1"}`
+	edited := call
+	edited.Function.Arguments = `{"size":"16:9"}`
+	state := cloudAgentRuntime{Calls: []cloudAgentCall{edited}, Approval: &cloudAgentApproval{ID: "approved", Call: edited}}
+	state.Canonical.Messages = []map[string]any{{"role": "assistant", "tool_calls": []cloudAgentCall{call}}}
+	if cloudAgentPiCanStartTool(run, &state) || cloudAgentPiToolPause(run, &state, call)["reason"] != "awaiting_approval" {
+		t.Fatal("original callback bypassed edited approval")
+	}
+	run.Status, state.Approval.Decision, state.MediaTaskID = "running", "approve", "paid"
+	if cloudAgentPiCanStartTool(run, &state) || cloudAgentPiToolPause(run, &state, call)["reason"] != "awaiting_media" {
+		t.Fatal("original callback bypassed an already submitted task")
+	}
+	automatic := cloudAgentRuntime{Calls: []cloudAgentCall{call}, MediaTaskID: state.MediaTaskID}
+	run.ID, run.UserID = "auto-run", "user"
+	s := &Service{approvedMediaClosed: true} // inspect the bridge response without starting a background waiter
+	ctx := repository.WithCloudAgentRunner(context.Background(), run.ID, "holder")
+	if pause := s.pauseCloudAgentPiTool(ctx, run, &automatic, call); pause["reason"] != "awaiting_media" || pause["approvalId"] != nil {
+		t.Fatalf("automatic media should yield without inventing an approval: %v", pause)
+	}
+	if s.pauseCloudAgentPiTool(ctx, run, &automatic, edited) != nil || s.pauseCloudAgentPiTool(context.Background(), run, &automatic, call) != nil {
+		t.Fatal("automatic handoff needs a matching call and runner")
+	}
+	state.MediaTaskID = ""
+	state.MediaBatch = &cloudAgentMediaBatch{ID: "batch", CallID: call.ID, Phase: cloudAgentMediaBatchPhaseRunning}
+	if cloudAgentPiCanStartTool(run, &state) || cloudAgentPiToolPause(run, &state, call)["reason"] != "awaiting_media_batch" {
+		t.Fatal("original callback bypassed an active batch")
+	}
+	run.Status = "waiting_user"
+	call.Function.Name, call.Function.Arguments = "workspace_open", "{}"
+	state = cloudAgentRuntime{Calls: []cloudAgentCall{call}, CallIndex: 1, PendingPageObservation: &cloudAgentPageObservation{CallID: call.ID}}
+	state.Canonical.Messages = []map[string]any{
+		{"role": "assistant", "tool_calls": state.Calls},
+		{"role": "tool", "tool_call_id": call.ID, "content": `{"status":"requested"}`},
+	}
+	if cloudAgentPiCanStartTool(run, &state) || cloudAgentPiRecordedToolResult(&state, call)["reason"] != "awaiting_browser" {
+		t.Fatal("a page request receipt was treated as a browser confirmation")
+	}
+}
+
+func TestCloudAgentPiLateCallbacksCannotConsumeApprovedCall(t *testing.T) {
+	s, runID, approvalID := approvalFollowUpFixture(t)
+	key := cloudAgentApprovalFollowUpKey(runID, approvalID)
+	if !s.claimCloudAgentApprovalFollowUp(key) {
+		t.Fatal("cannot claim approval")
+	}
+	defer s.releaseCloudAgentApprovalFollowUp(key)
+	if err := s.DecideCloudAgentApproval("user", runID, approvalID, "approve", ""); err != nil {
+		t.Fatal(err)
+	}
+	before, state := agentInterjectionState(t, s, runID)
+	call := state.Approval.Call
+	result, err := s.executeCloudAgentRuntimeTool(t.Context(), "user", runID, call)
+	if err != nil || result.(map[string]any)["pause"] != true {
+		t.Errorf("late /tool should yield to the approval owner: %+v, %v", result, err)
+	}
+	if _, err := s.handlePiToolValidationFailure("user", runID, map[string]any{
+		"callId": call.ID, "toolName": call.Function.Name, "error": "stale validation",
+	}); err == nil {
+		t.Error("late validation was accepted for an approved call")
+	}
+	after, state := agentInterjectionState(t, s, runID)
+	if before.Revision != after.Revision || !cloudAgentApprovedCallPending(after, &state, approvalID) {
+		t.Fatalf("approval changed after stale callbacks: revision %d -> %d, approval=%+v", before.Revision, after.Revision, state.Approval)
+	}
+}
+
 func TestCloudAgentPiSessionModelApprovalPause(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -44,8 +298,11 @@ func TestCloudAgentPiSessionModelApprovalPause(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, db, root := approvalPauseRoot(t)
 			run, state := agentInterjectionState(t, s, root.ID)
-			approvalPauseStage(t, s, db, run, &state)
-			before, _ := agentInterjectionState(t, s, root.ID)
+			// A run already waiting before admission must not start Node.
+			// Exercise the separate in-flight race by pausing after the
+			// runtime received its request but before the bridge callback.
+			dispatched := make(chan struct{}, 1)
+			staged := make(chan struct{})
 			payload := approvalPauseModelPayload(t, []map[string]any{{"role": "user", "content": "继续"}})
 			if tc.invalidPurpose {
 				payload["purpose"] = json.RawMessage(`"invalid-purpose"`)
@@ -61,6 +318,12 @@ func TestCloudAgentPiSessionModelApprovalPause(t *testing.T) {
 				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 					callback <- callbackResult{err: err}
 					http.Error(w, "invalid fixture request", 500)
+					return
+				}
+				dispatched <- struct{}{}
+				select {
+				case <-staged:
+				case <-r.Context().Done():
 					return
 				}
 				raw, _ := json.Marshal(payload)
@@ -91,7 +354,19 @@ func TestCloudAgentPiSessionModelApprovalPause(t *testing.T) {
 			t.Setenv("YINGCE_AGENT_BRIDGE_HOST", "127.0.0.1")
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			err := s.runCloudAgentPiSession(ctx, "user", root.ID)
+			done := make(chan error, 1)
+			go func() { done <- s.runCloudAgentPiSession(ctx, "user", root.ID) }()
+			select {
+			case <-dispatched:
+			case err := <-done:
+				t.Fatalf("runtime ended before dispatch: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			approvalPauseStage(t, s, db, run, &state)
+			before, _ := agentInterjectionState(t, s, root.ID)
+			close(staged)
+			err := <-done
 			select {
 			case got := <-callback:
 				if got.err != nil {

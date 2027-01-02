@@ -1,0 +1,321 @@
+/* 电商影棚资产槽位统一规范（唯一真相源）：
+   统一单槽位 / 双槽位的高度节奏、取景框表面分层与主次双按钮横排，
+   避免双层嵌套框、按钮竖向堆叠、宽度错位与亮色发灰。 */
+
+:root {
+    --ecs-slot-radius: var(--r-xl, 14px);
+    --ecs-slot-padding: clamp(20px, 2.5vw, 28px);
+    --ecs-slot-min-h: clamp(216px, 25dvh, 264px);
+    --ecs-slot-dual-min-h: clamp(168px, 20dvh, 200px);
+    --ecs-slot-corner-color: color-mix(in srgb, var(--user-ink) 20%, transparent);
+    --ecs-slot-corner-hover: color-mix(in srgb, var(--user-ink) 42%, transparent);
+    --ecs-slot-corner-active: color-mix(in srgb, var(--user-ink) 78%, transparent);
+}
+
+/* 空态上传外框统一收口，交由内部资产槽位卡承载边框与底色 */
+.commerce-reference-dropzone.is-empty .commerce-reference-list {
+    display: block !important;
+    width: 100% !important;
+    max-width: 740px !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+/* 双槽位页面（参考案例 / 参考视频 + 当前商品素材）上下左右严格对齐 */
+.ecs-remake-section .commerce-reference-dropzone,
+.ecs-remake-section .commerce-reference-dropzone.is-empty,
+.ecs-remake-section .commerce-reference-dropzone.is-empty .commerce-reference-list,
+.ecs-remake-section .ecommerce-reference-upload,
+.ecs-remake-section .ecs-remake-video {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    box-sizing: border-box;
+}
+
+.ecs-remake-section .ecommerce-reference-mode {
+    margin: 0 !important;
+}
+
+.ecs-remake .ecommerce-reference-upload:not(.has-media),
+.ecs-remake-video:not(.has-media) {
+    display: block !important;
+    width: 100% !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+.commerce-reference-dropzone.is-empty .ecs-upload-hero,
+.ecs-remake .ecommerce-reference-upload:not(.has-media) .ecs-upload-hero,
+.ecs-remake-video:not(.has-media) .ecs-upload-hero {
+    position: relative;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 12px !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-height: var(--ecs-slot-min-h) !important;
+    padding: var(--ecs-slot-padding) !important;
+    box-sizing: border-box;
+    border: 1px solid color-mix(in srgb, var(--user-border) 72%, var(--user-border-strong) 28%) !important;
+    border-radius: var(--ecs-slot-radius) !important;
+    background: var(--user-surface) !important;
+    box-shadow: none !important;
+    text-align: center;
+    transition:
+        border-color var(--ecs-motion, 180ms ease),
+        background-color var(--ecs-motion, 180ms ease);
+}
+
+.dark .commerce-reference-dropzone.is-empty .ecs-upload-hero,
+.dark .ecs-remake .ecommerce-reference-upload:not(.has-media) .ecs-upload-hero,
+.dark .ecs-remake-video:not(.has-media) .ecs-upload-hero {
+    background: radial-gradient(92% 72% at 50% 0%, rgb(255 255 255 / 0.042), transparent 66%), var(--user-surface) !important;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06) !important;
+}
+
+/* 影棚四角取景标线：克制几何细节，不产生框套框视觉噪音 */
+.commerce-reference-dropzone.is-empty .ecs-upload-hero::before,
+.ecs-remake .ecommerce-reference-upload:not(.has-media) .ecs-upload-hero::before,
+.ecs-remake-video:not(.has-media) .ecs-upload-hero::before {
+    content: "";
+    position: absolute;
+    inset: 12px;
+    border-radius: 0;
+    border: 0;
+    pointer-events: none;
+    opacity: 0.72;
+    background:
+        linear-gradient(var(--ecs-slot-corner-color), var(--ecs-slot-corner-color)) left top / 12px 1px no-repeat,
+        linear-gradient(var(--ecs-slot-corner-color), var(--ecs-slot-corner-color)) left top / 1px 12px no-repeat,
+        linear-gradient(var(--ecs-slot-corner-color), var(--ecs-slot-corner-color)) right top / 12px 1px no-repeat,
+        linear-gradient(var(--ecs-slot-corner-color), var(--ecs-slot-corner-color)) right top / 1px 12px no-repeat,
+        linear-gradient(var(--ecs-slot-corner-color), var(--ecs-slot-corner-color)) left bottom / 12px 1px no-repeat,
+        linear-gradient(var(--ecs-slot-corner-color), var(--ecs-slot-corner-color)) left bottom / 1px 12px no-repeat,
+        linear-gradient(var(--ecs-slot-corner-color), var(--ecs-slot-corner-color)) right bottom / 12px 1px no-repeat,
+        linear-gradient(var(--ecs-slot-corner-color), var(--ecs-slot-corner-color)) right bottom / 1px 12px no-repeat;
+    transition: opacity var(--ecs-motion, 180ms ease);
+}
+
+.commerce-reference-dropzone.is-empty .ecs-upload-hero:hover,
+.ecs-remake .ecommerce-reference-upload:not(.has-media) .ecs-upload-hero:hover,
+.ecs-remake-video:not(.has-media) .ecs-upload-hero:hover {
+    border-color: var(--user-border-strong) !important;
+}
+
+.commerce-reference-dropzone.is-empty .ecs-upload-hero:hover::before,
+.ecs-remake .ecommerce-reference-upload:not(.has-media) .ecs-upload-hero:hover::before,
+.ecs-remake-video:not(.has-media) .ecs-upload-hero:hover::before {
+    --ecs-slot-corner-color: var(--ecs-slot-corner-hover);
+    opacity: 1;
+}
+
+/* 双槽位页面（参考案例 / 参考视频 + 当前商品素材）严格同高、同节奏 */
+.ecs-remake-section .commerce-reference-dropzone.is-empty .ecs-upload-hero,
+.ecs-remake-section .ecommerce-reference-upload:not(.has-media) .ecs-upload-hero,
+.ecs-remake-section .ecs-remake-video:not(.has-media) .ecs-upload-hero {
+    min-height: var(--ecs-slot-dual-min-h) !important;
+    padding: 20px 24px !important;
+    gap: 10px !important;
+}
+
+.commerce-reference-dropzone.is-dragging .ecs-upload-hero,
+.ecs-remake .ecommerce-reference-upload.is-dragging:not(.has-media) .ecs-upload-hero,
+.ecs-remake-video.is-dragging:not(.has-media) .ecs-upload-hero {
+    border-style: dashed !important;
+    border-color: var(--user-ink) !important;
+    background: var(--user-surface-hover) !important;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--user-ink) 16%, transparent) !important;
+}
+
+.commerce-reference-dropzone.is-dragging .ecs-upload-hero::before,
+.ecs-remake .ecommerce-reference-upload.is-dragging:not(.has-media) .ecs-upload-hero::before,
+.ecs-remake-video.is-dragging:not(.has-media) .ecs-upload-hero::before {
+    --ecs-slot-corner-color: var(--ecs-slot-corner-active);
+    opacity: 1;
+}
+
+.ecs-upload-symbol {
+    position: relative;
+    z-index: 1;
+    display: grid !important;
+    place-items: center !important;
+    flex: none;
+    width: 44px !important;
+    height: 44px !important;
+    margin: 0 !important;
+    border-radius: 12px !important;
+    border: 1px solid color-mix(in srgb, var(--user-border) 60%, var(--user-border-strong) 40%) !important;
+    background: var(--user-surface-muted) !important;
+    color: var(--user-ink) !important;
+    box-shadow: none !important;
+}
+
+.dark .ecs-upload-symbol {
+    background: rgb(255 255 255 / 0.045) !important;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08) !important;
+}
+
+.ecs-upload-copy {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    gap: 4px;
+    max-width: 38ch;
+}
+
+.ecs-upload-copy strong,
+.ecs-upload-hero > strong {
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.01em;
+    line-height: 1.35;
+    color: var(--user-ink) !important;
+}
+
+.ecs-upload-copy small,
+.ecs-upload-hero > small {
+    font-size: 12px !important;
+    font-weight: 400 !important;
+    line-height: 1.5;
+    color: var(--user-ink-muted) !important;
+    word-break: keep-all;
+}
+
+.ecs-upload-roles {
+    position: relative;
+    z-index: 1;
+    margin: 2px 0 0 !important;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--user-ink) 4.5%, transparent);
+    font-size: 11px !important;
+    line-height: 1.4;
+    color: var(--user-ink-muted) !important;
+    white-space: nowrap;
+}
+
+/* 统一横排双按钮：主次分明、同高且不被全局 width: 100% 拉满断行 */
+.ecs-upload-actions {
+    position: relative;
+    z-index: 1;
+    display: inline-flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex-wrap: wrap;
+    gap: 8px !important;
+    margin-top: 2px;
+}
+
+.ecs-upload-actions .ecommerce-reference-upload-button,
+.ecs-upload-actions .commerce-reference-add,
+.ecs-remake .ecs-reference-sources .ecommerce-reference-upload-button {
+    display: inline-flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex: 0 0 auto !important;
+    width: auto !important;
+    gap: 6px !important;
+    min-width: 112px !important;
+    min-height: 0 !important;
+    height: 36px !important;
+    padding: 0 16px !important;
+    border-radius: var(--r-md, 8px) !important;
+    font-size: 12.5px !important;
+    font-weight: 500 !important;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background-color var(--button-motion, 150ms cubic-bezier(0.2, 0, 0, 1)),
+        border-color var(--button-motion, 150ms cubic-bezier(0.2, 0, 0, 1)),
+        color var(--button-motion, 150ms cubic-bezier(0.2, 0, 0, 1)),
+        box-shadow var(--button-motion, 150ms cubic-bezier(0.2, 0, 0, 1));
+}
+
+.ecs-upload-actions .ecommerce-reference-upload-button:focus-visible,
+.ecs-upload-actions .commerce-reference-add:focus-visible,
+.ecs-upload-actions .commerce-reference-add:focus-within,
+.ecs-remake .ecs-reference-sources .ecommerce-reference-upload-button:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 2px;
+}
+
+.ecs-upload-actions .ecommerce-reference-upload-button.is-primary:not(:disabled),
+.ecs-upload-actions .commerce-reference-add.is-upload-primary:not(:disabled),
+.ecs-remake .ecs-reference-sources .ecommerce-reference-upload-button.is-primary:not(:disabled) {
+    border: 1px solid transparent !important;
+    background: var(--button-primary-bg) !important;
+    color: var(--button-primary-fg) !important;
+    box-shadow: var(--button-primary-shadow) !important;
+}
+
+.ecs-upload-actions .ecommerce-reference-upload-button.is-primary:hover:not(:disabled),
+.ecs-upload-actions .commerce-reference-add.is-upload-primary:hover:not(:disabled),
+.ecs-remake .ecs-reference-sources .ecommerce-reference-upload-button.is-primary:hover:not(:disabled) {
+    background: var(--button-primary-hover-bg) !important;
+    color: var(--button-primary-fg) !important;
+}
+
+.ecs-upload-actions .ecommerce-reference-upload-button.is-primary:active:not(:disabled),
+.ecs-upload-actions .commerce-reference-add.is-upload-primary:active:not(:disabled),
+.ecs-remake .ecs-reference-sources .ecommerce-reference-upload-button.is-primary:active:not(:disabled) {
+    background: var(--button-primary-active-bg) !important;
+    box-shadow: var(--button-primary-active-shadow) !important;
+}
+
+.ecs-upload-actions .ecommerce-reference-upload-button:not(.is-primary):not(:disabled),
+.ecs-upload-actions .commerce-reference-add:not(.is-upload-primary):not(:disabled),
+.ecs-remake .ecs-reference-sources .ecommerce-reference-upload-button:not(.is-primary):not(:disabled) {
+    border: 1px solid var(--button-secondary-border) !important;
+    background: var(--button-secondary-bg) !important;
+    color: var(--button-secondary-fg) !important;
+    box-shadow: var(--button-secondary-shadow) !important;
+}
+
+.ecs-upload-actions .ecommerce-reference-upload-button:not(.is-primary):hover:not(:disabled),
+.ecs-upload-actions .commerce-reference-add:not(.is-upload-primary):hover:not(:disabled),
+.ecs-remake .ecs-reference-sources .ecommerce-reference-upload-button:not(.is-primary):hover:not(:disabled) {
+    border-color: var(--button-secondary-hover-border) !important;
+    background: var(--button-secondary-hover-bg) !important;
+    color: var(--button-secondary-fg) !important;
+}
+
+.ecs-upload-actions .ecommerce-reference-upload-button:not(.is-primary):active:not(:disabled),
+.ecs-upload-actions .commerce-reference-add:not(.is-upload-primary):active:not(:disabled),
+.ecs-remake .ecs-reference-sources .ecommerce-reference-upload-button:not(.is-primary):active:not(:disabled) {
+    background: var(--button-secondary-active-bg) !important;
+}
+
+.ecs-upload-actions .ecommerce-reference-upload-button:disabled,
+.ecs-upload-actions .commerce-reference-add:disabled,
+.ecs-remake .ecs-reference-sources .ecommerce-reference-upload-button:disabled {
+    opacity: var(--button-disabled-opacity, 0.42);
+    cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .commerce-reference-dropzone.is-empty .ecs-upload-hero,
+    .ecs-remake .ecommerce-reference-upload:not(.has-media) .ecs-upload-hero,
+    .ecs-remake-video:not(.has-media) .ecs-upload-hero,
+    .commerce-reference-dropzone.is-empty .ecs-upload-hero::before,
+    .ecs-remake .ecommerce-reference-upload:not(.has-media) .ecs-upload-hero::before,
+    .ecs-remake-video:not(.has-media) .ecs-upload-hero::before,
+    .ecs-upload-actions .ecommerce-reference-upload-button,
+    .ecs-upload-actions .commerce-reference-add,
+    .ecs-remake .ecs-reference-sources .ecommerce-reference-upload-button {
+        transition: none !important;
+    }
+}

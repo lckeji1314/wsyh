@@ -53,8 +53,13 @@ func agentMemoryRecallText(raw string, limit int) string {
 	return truncateRunes(agentMemoryNormalizeText(text), limit)
 }
 
-func (s *Service) agentMemoryRecallWork(userID, excludeRunID, query string, limit int) ([]agentMemoryWorkRecall, error) {
-	rows, err := s.repo.AgentMemoryRecallRuns(userID, excludeRunID, query, limit*3)
+func (s *Service) agentMemoryRecallWork(userID, memoryScope, excludeRunID, query string, limit int) ([]agentMemoryWorkRecall, error) {
+	// Legacy checkpoints do not distinguish personal, canvas and page history.
+	// New personal conversations also have an explicit server-derived scope.
+	if memoryScope == "" {
+		return []agentMemoryWorkRecall{}, nil
+	}
+	rows, err := s.repo.AgentMemoryRecallRuns(userID, memoryScope, excludeRunID, query, limit*3)
 	if err != nil {
 		return nil, err
 	}
@@ -137,6 +142,9 @@ func cloudAgentHandleMemorySearch(repo *repository.Repository, userID string, st
 	if state.Request.MemoryMode != model.AgentMemoryDocumentModeAuto && state.Request.MemoryMode != model.AgentMemoryDocumentModeReview {
 		return nil, BadAuthRequest("本轮没有开启长期记忆，不能查询历史记忆")
 	}
+	if state.Request.BranchID != "" && state.Request.MemoryScope == "" {
+		return nil, BadAuthRequest("分支记忆范围缺失，不能查询历史记忆")
+	}
 	var args struct {
 		Query string `json:"query"`
 		Limit int    `json:"limit"`
@@ -186,12 +194,13 @@ func cloudAgentHandleMemorySearch(repo *repository.Repository, userID string, st
 			break
 		}
 	}
-	work, err := service.agentMemoryRecallWork(userID, cloudAgentRuntimeRunID(state), args.Query, args.Limit)
+	work, err := service.agentMemoryRecallWork(userID, state.Request.MemoryScope, cloudAgentRuntimeRunID(state), args.Query, args.Limit)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
-		"memories": memories, "work": work,
-		"guidance": "仅包含当前用户的记忆和已结束会话。assistantReply 是当时回复的摘录，不证明当前状态；没有命中时如实说明，不要编造记忆。",
-	}, nil
+	guidance := "仅包含当前用户的个人记忆和同一范围内已结束会话。assistantReply 是当时回复的摘录，不证明当前状态；没有命中时如实说明，不要编造记忆。"
+	if state.Request.MemoryScope == "" {
+		guidance = "此旧会话缺少创作范围，仅检索个人记忆。未检索历史工作。"
+	}
+	return map[string]any{"memories": memories, "work": work, "guidance": guidance}, nil
 }

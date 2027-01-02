@@ -129,51 +129,49 @@
 
     .creation-model-picker.canvas-composer-model-picker {
         display: inline-flex;
-        height: 48px;
+        width: min(240px, 30vw);
+        height: 34px;
         min-width: 0;
         align-items: center;
-        justify-content: center;
+        justify-content: flex-start;
         gap: 8px;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 12px;
-        background: #202329;
-        color: #f1f3f5;
-        padding: 0 16px;
-        font-size: 14px;
+        border: 1px solid var(--user-border, rgba(255, 255, 255, 0.08));
+        border-radius: 8px;
+        background: var(--user-surface, #18191c);
+        color: var(--user-ink, #f4f4f5);
+        padding: 0 10px;
+        font-size: 12.5px;
         font-weight: 600;
         white-space: nowrap;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
-        transition: none;
+        box-shadow: none;
+        transition:
+            background-color 150ms ease,
+            border-color 150ms ease;
     }
 
     html:not(.dark) .creation-model-picker.canvas-composer-model-picker {
-        border-color: rgba(32, 37, 45, 0.12);
-        background: #f0f2f5;
-        color: #20242a;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+        border-color: var(--user-border, rgba(24, 24, 27, 0.1));
+        background: var(--user-surface, #ffffff);
+        color: var(--user-ink, #18181b);
+        box-shadow: none;
     }
 
     .creation-model-picker.canvas-composer-model-picker:hover,
     .creation-model-picker.canvas-composer-model-picker[aria-expanded="true"] {
-        border-color: rgba(255, 255, 255, 0.25);
-        background: #292d34;
+        border-color: var(--user-border-strong, rgba(255, 255, 255, 0.18));
+        background: var(--user-surface-hover, #24262b);
     }
 
     html:not(.dark) .creation-model-picker.canvas-composer-model-picker:hover,
     html:not(.dark) .creation-model-picker.canvas-composer-model-picker[aria-expanded="true"] {
-        background: #e7eaee;
-        border-color: rgba(32, 37, 45, 0.22);
+        background: var(--user-surface-muted, #f1f2f4);
+        border-color: var(--user-border-strong, rgba(24, 24, 27, 0.18));
     }
 
-    .creation-model-picker.canvas-composer-model-picker {
-        width: min(328px, 30vw);
-        justify-content: flex-start;
-        font-size: 14px;
-    }
     .creation-model-picker .canvas-model-picker-trigger-icon {
-        width: 25px;
-        height: 25px;
-        border-radius: 8px;
+        width: 20px;
+        height: 20px;
+        border-radius: 6px;
     }
     .creation-chat-composer .creation-model-picker.canvas-composer-model-picker {
         display: inline-flex;
@@ -228,18 +226,11 @@
         }
 
         .creation-model-picker.canvas-composer-model-picker {
-            width: min(194px, 62vw);
+            width: min(168px, 48vw);
             height: 34px;
-        }
-
-        .creation-model-picker.canvas-composer-model-picker {
-            height: 42px;
-            border-radius: 12px;
-            padding: 0 12px;
+            border-radius: 8px;
+            padding: 0 10px;
             font-size: 12px;
-        }
-        .creation-model-picker.canvas-composer-model-picker {
-            width: min(150px, 44vw);
         }
     }
 
@@ -798,7 +789,7 @@ html:not(.dark) .creation-home .creation-chat-composer .creation-model-picker.ca
         margin-bottom: var(--space-2);
         padding-inline: var(--space-3);
         border: 0;
-        border-radius: var(--r-full);
+        border-radius: var(--r-md);
         background: var(--button-tonal-bg);
         color: var(--text-primary);
         font-size: var(--button-font-size);
@@ -1105,8 +1096,8 @@ html:not(.dark) .creation-home .creation-chat-composer .creation-model-picker.ca
     font-weight: 500;
 }
 .app-user-workspace .creation-model-picker-menu .canvas-model-picker-option {
-    min-height: 55px;
-    border-radius: 12px;
+    min-height: 52px;
+    border-radius: 8px;
     padding: 8px 8px;
 }
 .app-user-workspace .creation-model-picker-menu .canvas-model-picker-option > span:first-child > span:first-child {

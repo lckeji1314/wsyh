@@ -1,21 +1,25 @@
 import { App, Button, Grid } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import dayjs from "dayjs";
-import { ArchiveRestore, ArchiveX, Code2, Eye, Pencil, RefreshCw, Search, Trash2 } from "lucide-react";
+import { ArchiveRestore, ArchiveX, Code2, Eye, Gift, History, Pencil, Plus, ReceiptText, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { Select } from "@/components/ui/base/select";
+import { CreditStar } from "@/components/ui/credit-star";
 import { GitHubSkillSource } from "@/components/skills/github-skill-source";
+import { formatCredits } from "@/constant/credits";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { SkillEditorDrawer } from "@/pages/skills/skill-editor-drawer";
+import { SkillInstallModal } from "@/pages/skills/skill-install-modal";
 import { fallbackSkillCategories, skillCategoryLabel } from "@/pages/skills/skill-catalog";
-import { deleteAdminSkill, listAdminSkills, setAdminSkillEnabled, updateAdminSkillInfo, type AdminSkill, type AdminSkillSourceFilter, type AdminSkillStatusFilter } from "@/services/api/admin-skills";
-import { SKILL_STATUS_RETIRED, type SkillCategory } from "@/services/api/skills";
+import { deleteAdminSkill, listAdminSkills, setAdminSkillEnabled, updateAdminSkillInfo, type AdminSkill, type AdminSkillPricingFilter, type AdminSkillSourceFilter, type AdminSkillStatusFilter } from "@/services/api/admin-skills";
+import { SKILL_STATUS_RETIRED, isSkillPaid, skillPriceMicrocredits, type SkillCategory } from "@/services/api/skills";
 import { AdminPageFrame } from "../components/admin-shell";
 import { AdminSearchInput } from "../components/admin-search-input";
 import { AdminDataTable, AdminRowActions, AdminStatusBadge, AdminTableEmpty, PaginationBar, type AdminRowAction } from "../components/admin-ui";
 import { AdminFieldTag, AdminRecordCell, AdminRecordTime } from "../ui/record";
+import { AdminSkillPurchasesDrawer } from "./skill-purchases-drawer";
 
 const sourceLabels: Record<string, string> = { builtin: "内置", markdown: "Markdown", zip: "技能包", github: "GitHub" };
 const statusOptions: Array<{ value: AdminSkillStatusFilter; label: string }> = [
@@ -31,9 +35,14 @@ const sourceOptions: Array<{ value: AdminSkillSourceFilter; label: string }> = [
     { value: "zip", label: "技能包" },
     { value: "github", label: "GitHub" },
 ];
+const pricingOptions: Array<{ value: AdminSkillPricingFilter; label: string }> = [
+    { value: "", label: "全部收费" },
+    { value: "free", label: "免费技能" },
+    { value: "paid", label: "付费买断" },
+];
 const pageSizes = [20, 50, 100];
 
-function sourceLabel(sourceType: string) {
+function sourceLabel(sourceType = "") {
     return sourceLabels[sourceType] || "Markdown";
 }
 
@@ -46,6 +55,7 @@ export default function AdminSkillsPage() {
     const keyword = searchParams.get("keyword") || "";
     const status = (searchParams.get("status") || "") as AdminSkillStatusFilter;
     const sourceType = (searchParams.get("sourceType") || "") as AdminSkillSourceFilter;
+    const pricing = (searchParams.get("pricing") || "") as AdminSkillPricingFilter;
     const tag = searchParams.get("tag") || "";
     const rawPage = Number(searchParams.get("page") || 1);
     const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
@@ -59,8 +69,10 @@ export default function AdminSkillsPage() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [reloadKey, setReloadKey] = useState(0);
-    const [editing, setEditing] = useState<AdminSkill | null>(null);
-    const filtered = Boolean(keyword || status || sourceType || tag);
+    const [installOpen, setInstallOpen] = useState(false);
+    const [editing, setEditing] = useState<AdminSkill | "create" | null>(null);
+    const [purchasesTarget, setPurchasesTarget] = useState<{ skill: AdminSkill; grant: boolean } | null>(null);
+    const filtered = Boolean(keyword || status || sourceType || pricing || tag);
 
     const update = useCallback(
         (patch: Record<string, string | number>, replace = false) => {
@@ -83,7 +95,18 @@ export default function AdminSkillsPage() {
         const controller = new AbortController();
         setLoading(true);
         setError("");
-        listAdminSkills({ keyword: debouncedKeyword || undefined, status: status || undefined, sourceType: sourceType || undefined, tag: tag || undefined, page, pageSize }, controller.signal)
+        listAdminSkills(
+            {
+                keyword: debouncedKeyword || undefined,
+                status: status || undefined,
+                sourceType: sourceType || undefined,
+                pricing: pricing || undefined,
+                tag: tag || undefined,
+                page,
+                pageSize,
+            },
+            controller.signal,
+        )
             .then((data) => {
                 if (controller.signal.aborted) return;
                 setSkills(data.skills);
@@ -101,7 +124,7 @@ export default function AdminSkillsPage() {
                 if (!controller.signal.aborted) setLoading(false);
             });
         return () => controller.abort();
-    }, [debouncedKeyword, status, sourceType, tag, page, pageSize, reloadKey, update]);
+    }, [debouncedKeyword, status, sourceType, pricing, tag, page, pageSize, reloadKey, update]);
 
     const replaceSkill = useCallback((next: AdminSkill) => setSkills((items) => items.map((item) => (item.skillId === next.skillId ? next : item))), []);
 
@@ -169,14 +192,59 @@ export default function AdminSkillsPage() {
                 render: (_, skill) => <AdminRecordCell primary={sourceLabel(skill.sourceType)} secondary={skill.sourceType === "github" && skill.sourceUrl ? <GitHubSkillSource skill={skill} /> : null} />,
             },
             { key: "author", title: "作者", width: 140, render: (_, skill) => <span className="truncate">{skill.effectiveUser.name || "—"}</span> },
-            { key: "tag", title: "分类", width: 110, render: (_, skill) => <AdminFieldTag>{skillCategoryLabel(skill.tag, categories)}</AdminFieldTag> },
-            { key: "version", title: "版本", width: 130, render: (_, skill) => <span className="text-xs tabular-nums" title={skill.versionId}>{`v${skill.version || "1"} · ${skill.fileCount || 1} 个文件`}</span> },
-            { key: "added", title: "加入数", width: 80, align: "center", render: (_, skill) => <span className="tabular-nums">{skill.addedCount}</span> },
+            { key: "tag", title: "分类", width: 108, render: (_, skill) => <AdminFieldTag>{skillCategoryLabel(skill.tag, categories)}</AdminFieldTag> },
+            {
+                key: "pricing",
+                title: "收费",
+                width: 116,
+                render: (_, skill) =>
+                    isSkillPaid(skill) ? (
+                        <span className="inline-flex items-center gap-1 font-medium tabular-nums">
+                            <CreditStar className="size-3.5 text-[var(--user-studio-accent)]" aria-hidden="true" />
+                            {formatCredits(skillPriceMicrocredits(skill), 2)} 积分
+                        </span>
+                    ) : (
+                        <span className="text-foreground/50">免费</span>
+                    ),
+            },
+            {
+                key: "sales",
+                title: "销售与授权",
+                width: 164,
+                render: (_, skill) => {
+                    const purchases = skill.purchaseCount || 0;
+                    const initialPurchases = skill.initialPurchaseCount ?? 0;
+                    const grants = skill.grantCount || 0;
+                    const revenue = skill.revenueMicrocredits || 0;
+                    const hasActivity = isSkillPaid(skill) || initialPurchases > 0 || purchases > 0 || grants > 0 || revenue > 0;
+                    return (
+                        <button type="button" className="group flex min-w-0 flex-col items-start text-left" title={`查看「${skill.skillName}」购买记录与手动授权`} onClick={() => setPurchasesTarget({ skill, grant: false })}>
+                            {hasActivity ? (
+                                <>
+                                    <span className="admin-table-primary-link text-xs tabular-nums">
+                                        实付 {purchases} 人{grants > 0 ? ` · 赠 ${grants}` : ""}
+                                    </span>
+                                    {initialPurchases > 0 ? (
+                                        <span className="text-xs tabular-nums text-foreground/60">
+                                            展示 {skill.displayPurchaseCount} 人（含初始 {initialPurchases}）
+                                        </span>
+                                    ) : null}
+                                    <span className="text-xs tabular-nums text-foreground/50">收入 {formatCredits(revenue, 2)} 积分</span>
+                                </>
+                            ) : (
+                                <span className="text-xs text-foreground/45 group-hover:text-foreground/75">授权 / 记录</span>
+                            )}
+                        </button>
+                    );
+                },
+            },
+            { key: "version", title: "版本", width: 126, render: (_, skill) => <span className="text-xs tabular-nums" title={skill.versionId}>{`v${skill.version || "1"} · ${skill.fileCount || 1} 个文件`}</span> },
+            { key: "added", title: "加入数", width: 76, align: "center", render: (_, skill) => <span className="tabular-nums">{skill.addedCount}</span> },
             { key: "updatedAt", title: "更新时间", width: 116, render: (_, skill) => <AdminRecordTime value={skill.updatedAt} /> },
             {
                 key: "actions",
                 title: "操作",
-                width: 228,
+                width: 240,
                 align: "right",
                 fixed: screens.md ? "right" : undefined,
                 render: (_, skill) => {
@@ -186,6 +254,24 @@ export default function AdminSkillsPage() {
                             label: skill.contentEditable ? "编辑内容" : "查看文件",
                             icon: skill.contentEditable ? <Code2 className="size-3.5" /> : <Eye className="size-3.5" />,
                             onClick: () => navigate(`/admin/skills/${encodeURIComponent(skill.skillId)}/edit`),
+                        },
+                        {
+                            key: "history",
+                            label: "版本管理",
+                            icon: <History className="size-3.5" />,
+                            onClick: () => navigate(`/admin/skill-updates?skillId=${encodeURIComponent(skill.skillId)}`),
+                        },
+                        {
+                            key: "purchases",
+                            label: "购买记录",
+                            icon: <ReceiptText className="size-3.5" />,
+                            onClick: () => setPurchasesTarget({ skill, grant: false }),
+                        },
+                        {
+                            key: "grant",
+                            label: "手动授权",
+                            icon: <Gift className="size-3.5" />,
+                            onClick: () => setPurchasesTarget({ skill, grant: true }),
                         },
                     ];
                     if (!skill.enabled) {
@@ -227,9 +313,14 @@ export default function AdminSkillsPage() {
             title="技能管理"
             description="全站技能（含私有和已下架）· GitHub 同步的技能只能编辑基本信息"
             actions={
-                <Button icon={<RefreshCw className="size-4" />} loading={loading} onClick={() => setReloadKey((value) => value + 1)}>
-                    刷新
-                </Button>
+                <>
+                    <Button icon={<RefreshCw className="size-4" />} loading={loading} onClick={() => setReloadKey((value) => value + 1)}>
+                        刷新
+                    </Button>
+                    <Button type="primary" icon={<Plus className="size-4" />} onClick={() => setInstallOpen(true)}>
+                        安装技能
+                    </Button>
+                </>
             }
         >
             <AdminDataTable<AdminSkill>
@@ -245,10 +336,11 @@ export default function AdminSkillsPage() {
                     />
                 }
                 toolbarActive={filtered}
-                onReset={() => update({ keyword: "", status: "", sourceType: "", tag: "", page: 1 })}
+                onReset={() => update({ keyword: "", status: "", sourceType: "", pricing: "", tag: "", page: 1 })}
                 toolbarFilters={
                     <>
                         <Select className="w-32" ariaLabel="上架状态" value={status} options={statusOptions} onChange={(value) => update({ status: value, page: 1 })} />
+                        <Select className="w-32" ariaLabel="收费方式" value={pricing} options={pricingOptions} onChange={(value) => update({ pricing: value, page: 1 })} />
                         <Select className="w-32" ariaLabel="技能来源" value={sourceType} options={sourceOptions} onChange={(value) => update({ sourceType: value, page: 1 })} />
                         <Select className="w-32" ariaLabel="技能分类" value={tag} options={[{ value: "", label: "全部分类" }, ...categories.map(({ value, label }) => ({ value, label }))]} onChange={(value) => update({ tag: value, page: 1 })} />
                     </>
@@ -267,17 +359,37 @@ export default function AdminSkillsPage() {
                 }
                 footer={<PaginationBar alwaysShow current={page} pageSize={pageSize} total={total} pageSizeOptions={pageSizes} onChange={(next, size) => update({ page: next, pageSize: size })} />}
                 skeletonColumns={columns.length}
-                table={{ className: "app-data-table", size: "small", rowKey: "skillId", loading, columns, dataSource: skills, pagination: false, scroll: { x: 1280 } }}
+                table={{ className: "app-data-table", size: "small", rowKey: "skillId", loading, columns, dataSource: skills, pagination: false, scroll: { x: 1480 } }}
+            />
+            <SkillInstallModal
+                open={installOpen}
+                onClose={() => setInstallOpen(false)}
+                onInstalled={() => {
+                    setInstallOpen(false);
+                    setReloadKey((value) => value + 1);
+                }}
+                onManualCreate={() => {
+                    setInstallOpen(false);
+                    setEditing("create");
+                }}
             />
             <SkillEditorDrawer
                 open={Boolean(editing)}
-                skill={editing}
-                admin={{ save: updateAdminSkillInfo }}
+                skill={editing === "create" ? null : editing}
+                admin={editing === "create" ? undefined : { save: updateAdminSkillInfo }}
                 onClose={() => setEditing(null)}
                 onSaved={(next) => {
-                    replaceSkill(next as AdminSkill);
+                    if (editing === "create") setReloadKey((value) => value + 1);
+                    else replaceSkill(next as AdminSkill);
                     setEditing(null);
                 }}
+            />
+            <AdminSkillPurchasesDrawer
+                open={Boolean(purchasesTarget)}
+                skill={purchasesTarget?.skill ?? null}
+                defaultGrantOpen={purchasesTarget?.grant ?? false}
+                onClose={() => setPurchasesTarget(null)}
+                onChanged={() => setReloadKey((value) => value + 1)}
             />
         </AdminPageFrame>
     );

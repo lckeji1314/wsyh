@@ -364,6 +364,16 @@ func TestEcommerceWorkbenchPlanningUsesSharedTaskAndSingleOrder(t *testing.T) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		raw, _ := json.Marshal(body)
+		if strings.Contains(string(raw), "电商技能选择") {
+			if !strings.Contains(string(raw), "蓝色耳机") || strings.Contains(string(raw), "later-edit") {
+				t.Error("selector lost the admitted product")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "selection-only", "choices": []any{map[string]any{"message": map[string]any{"content": `{"choices":[]}`}}}})
+			return
+		}
+		if strings.Contains(string(raw), "【本轮商品图创作方法】") {
+			t.Error("unused methods injected")
+		}
 		if !strings.Contains(string(raw), "工作台输出合同") || !strings.Contains(string(raw), "服务端已确认方向") || !strings.Contains(string(raw), "productSummary") || strings.Contains(string(raw), "later-edit") {
 			t.Error("worker did not use Agent snapshot/schema")
 		}
@@ -446,7 +456,7 @@ func TestEcommerceWorkbenchPlanningUsesSharedTaskAndSingleOrder(t *testing.T) {
 	var orders, runs int64
 	db.Model(&model.BillingOrder{}).Where("task_id = ?", task.ID).Count(&orders)
 	db.Model(&model.EcommerceAgentRun{}).Count(&runs)
-	if calls != 1 || orders != 1 || runs != 0 {
+	if calls != 2 || orders != 1 || runs != 0 {
 		t.Fatalf("nested generation/billing: calls=%d orders=%d runs=%d", calls, orders, runs)
 	}
 	metadata := map[string]any{"source": "ecommerce-agent", "stage": "planning", "ecommerceProjectId": project.ID}
@@ -913,7 +923,125 @@ func TestEcommerceSkillModelBudgetPreservesOrderAndRelevantText(t *testing.T) {
 	}
 }
 
+func TestEcommerceSkillVideoSelectionAndFallback(t *testing.T) {
+	allowLoopbackProviderTest(t)
+	s, db, _, _ := ecommerceCreationTestService(t)
+	skillAdministratorFixture(t, db, "user")
+	admin := &model.User{ID: "user", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	for _, name := range []string{"咖啡开场", "杯子特写"} {
+		body := "---\nname: " + name + "\ndescription: 饮品商品广告镜头设计\n---\n拍摄动作：" + name + "独有指引"
+		if err := s.InstallEcommerceSkillUpload(admin, ecommerceTestUpload(t, name+".md", body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project, err := s.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := EcommerceDraft{ProductName: "手冲咖啡", Platform: "taobao", ImageType: "main"}
+	if err := db.Model(project).Update("draft_json", mustJSON(draft)).Error; err != nil {
+		t.Fatal(err)
+	}
+	request := "制作广告脚本\n" + mustJSON(map[string]string{"描述": strings.Repeat("包装", 1200), "成片需求": "镜头从杯口移至手柄"})
+	// Quality review uses the same stage but must never acquire the selector.
+	for _, source := range []map[string]any{
+		{"source": "ecommerce-agent", "stage": "video-script", "ecommerceVideoReview": "check", "ecommerceSkillMode": "auto"},
+		{"source": "workbench", "stage": "planning"},
+	} {
+		in := map[string]any{"mode": "text", "metadata": source, "ECOMMERCESKILLSELECTION": true}
+		if _, err := s.prepareEcommerceWorkbenchTask("user", in, request); err != nil || in[ecommerceSelectionField] != nil || in["ECOMMERCESKILLSELECTION"] != nil {
+			t.Fatal("unexpected selection path", err)
+		}
+	}
+	for _, mode := range []string{"multiple", "none", "unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			metadata := map[string]any{"source": "ecommerce-agent", "stage": "video-script", "ecommerceProjectId": project.ID, "ecommerceSkillMode": "auto", "ecommerceManagedSkills": []string{"untrusted"}}
+			submitted := map[string]any{"mode": "text", "metadata": metadata}
+			if _, err := s.prepareEcommerceWorkbenchTask("user", submitted, request); err != nil {
+				t.Fatal(err)
+			}
+			sel, ok := submitted[ecommerceSelectionField].(*ecommerceSkillSelection)
+			if !ok || !sel.Match.Video || metadata["ecommerceManagedSkills"] != nil {
+				t.Fatal("missing private video selection")
+			}
+			sel.MaxTokens, sel.MaxChars = 16000, 32000
+			queries, plans := 0, 0
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					return
+				}
+				var buf strings.Builder
+				collectStrings(body, &buf)
+				prompt := buf.String()
+				reply := "script done"
+				if strings.Contains(prompt, "电商技能选择") {
+					queries++
+					if !strings.Contains(prompt, "镜头从杯口移至手柄") || strings.Contains(prompt, "独有指引") {
+						t.Error("wrong video brief")
+					}
+					if mode == "unavailable" {
+						http.Error(w, "unavailable", http.StatusBadRequest)
+						return
+					}
+					_, catalog, _ := strings.Cut(prompt, "\n【候选】\n")
+					var options []ecommerceMethodOption
+					if err := json.NewDecoder(strings.NewReader(catalog)).Decode(&options); err != nil {
+						t.Error(err)
+						return
+					}
+					indices := []int{}
+					for _, option := range options {
+						if mode == "multiple" && (option.Name == "咖啡开场" || option.Name == "杯子特写") {
+							indices = append(indices, option.Number)
+						}
+					}
+					reply = mustJSON(map[string]any{"choices": indices})
+				} else {
+					plans++
+					if !strings.Contains(prompt, "制作广告脚本") || strings.Count(prompt, "独有指引") != map[string]int{"multiple": 2}[mode] {
+						t.Error("unexpected video method selection")
+					}
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": reply}}}})
+			}))
+			defer upstream.Close()
+			in := canvasGenerationInput{Mode: "text", Prompt: request, Metadata: metadata, EcommerceSelection: sel, Config: providerConfig{InterfaceType: "chat-completion", BaseURL: upstream.URL + "/v1", Model: "test", APIKey: "fixture-key"}}
+			result, err := s.dispatchCanvasTextGenerationTask(t.Context(), "user", "", in)
+			if err != nil || result["text"] != "script done" || queries != 1 || plans != 1 {
+				t.Fatalf("selector=%d plans=%d err=%v", queries, plans, err)
+			}
+		})
+	}
+}
+
 func TestEcommerceSkillLongMethodsAtAdmission(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	selector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		var message strings.Builder
+		collectStrings(body, &message)
+		_, catalog, ok := strings.Cut(message.String(), "\n【候选】\n")
+		var options []ecommerceMethodOption
+		if !ok || strings.Contains(message.String(), "保留原始标记") || json.NewDecoder(strings.NewReader(catalog)).Decode(&options) != nil {
+			t.Error("expected candidate summaries only")
+			return
+		}
+		var numbers []int
+		for _, option := range options {
+			if strings.Contains(option.Name, "咖啡") {
+				numbers = append(numbers, option.Number)
+			}
+		}
+		reply, _ := json.Marshal(map[string]any{"choices": numbers})
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": string(reply)}}}})
+	}))
+	defer selector.Close()
 	t.Setenv("AI_MODE", "disabled")
 	svc, db, _, _ := ecommerceCreationTestService(t)
 	admin := &model.User{ID: "user", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
@@ -959,14 +1087,20 @@ func TestEcommerceSkillLongMethodsAtAdmission(t *testing.T) {
 		if err := json.Unmarshal([]byte(stored.InputJSON), &in); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(task.Prompt, ids[0]) || strings.Contains(task.Prompt, ids[1]) || !strings.Contains(stored.InputJSON, "ecommerceManagedSkills") {
-			t.Fatal("expected automatic matching without old choices", mode)
+		if strings.Contains(task.Prompt, ids[0]) || strings.Contains(task.Prompt, ids[1]) || in.EcommerceSelection == nil ||
+			strings.Contains(task.InputJSON, ecommerceSelectionField) || strings.Contains(stored.InputJSON, "保留原始标记") ||
+			strings.Contains(stored.InputJSON, "ecommerceManagedSkills") || in.Prompt != task.Prompt || stored.Prompt != task.Prompt {
+			t.Fatal("admission should only freeze product facts", mode)
 		}
-		if in.Prompt != task.Prompt || stored.Prompt != task.Prompt || strings.Contains(stored.InputJSON, "[[ecommerce-skill-") || utf8.RuneCountInString(task.Prompt) > 32000 || !strings.Contains(task.InputJSON, ecommerceSkillExcerptWarning) {
-			t.Fatal("inconsistent prompt", mode, utf8.RuneCountInString(task.Prompt))
+		in.Config.BaseURL, in.Config.APIKey, in.Config.InterfaceType = selector.URL+"/v1", "fixture-key", "chat-completion"
+		if err := svc.applyEcommerceSkillSelection(t.Context(), &in); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(in.Prompt, "[[ecommerce-skill-") || utf8.RuneCountInString(in.Prompt) > 32000 {
+			t.Fatal("inconsistent prompt", mode, utf8.RuneCountInString(in.Prompt))
 		}
 		for _, item := range list {
-			if !strings.Contains(task.Prompt, item.Name+"保留原始标记。") {
+			if !strings.Contains(in.Prompt, item.Name+"保留原始标记。") {
 				t.Fatal(mode, "lost method", item.Name)
 			}
 		}

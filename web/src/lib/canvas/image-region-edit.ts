@@ -119,6 +119,13 @@ export function renderRegionAnnotatedImage(source: CanvasImageSource, size: Pixe
     const context = surface.getContext("2d");
     if (!context) throw new Error("无法创建标注画布");
     context.drawImage(source, 0, 0, size.width, size.height);
+    paintRegionBoxes(context, size, regions);
+    const dataUrl = surface.toDataURL("image/jpeg", 0.92);
+    if (!dataUrl.startsWith("data:image/jpeg")) throw new Error("标注参考图导出失败");
+    return dataUrl;
+}
+
+export function paintRegionBoxes(context: CanvasRenderingContext2D, size: PixelSize, regions: readonly ImageEditRegion[]) {
     const line = Math.max(2, Math.round(Math.min(size.width, size.height) * 0.004));
     const radius = badgeRadius(size);
     for (const region of regions) {
@@ -137,9 +144,6 @@ export function renderRegionAnnotatedImage(source: CanvasImageSource, size: Pixe
         context.textBaseline = "middle";
         context.fillText(String(region.index), cx, cy + radius * 0.05);
     }
-    const dataUrl = surface.toDataURL("image/jpeg", 0.92);
-    if (!dataUrl.startsWith("data:image/jpeg")) throw new Error("标注参考图导出失败");
-    return dataUrl;
 }
 
 /** 与 exportEditMask 相同合同：透明像素表示可编辑，其余保持不透明。 */

@@ -1,7 +1,8 @@
 import { ModelPicker } from "@/components/model-picker";
 import type { ModelRequirements } from "@/lib/model-selection";
 import type { AiConfig } from "@/stores/use-config-store";
-import { modeLabels, type CreationMode } from "./creation-types";
+import { useTranslation } from "react-i18next";
+import type { CreationMode } from "./creation-types";
 
 interface CreationModelPickerProps {
     config: AiConfig;
@@ -16,6 +17,7 @@ interface CreationModelPickerProps {
 }
 
 export function CreationModelPicker({ config, value, onChange, mode, requirements, fullWidth, popoverClassName, placeholder, onOpenChange }: CreationModelPickerProps) {
+    const { t } = useTranslation();
     return (
         <ModelPicker
             config={config}
@@ -23,11 +25,12 @@ export function CreationModelPicker({ config, value, onChange, mode, requirement
             onChange={onChange}
             capability={mode}
             requirements={requirements}
+            allowReferenceMismatch={mode === "image" || mode === "video"}
             className="creation-model-picker"
             fullWidth={fullWidth}
             popoverClassName={popoverClassName}
             onOpenChange={onOpenChange}
-            placeholder={placeholder ?? `选择${modeLabels[mode]}模型`}
+            placeholder={placeholder ?? t(`create.composer.selectModel.${mode}`)}
             showSelectedPrice={false}
             showOptionPrices
             variant="creation"

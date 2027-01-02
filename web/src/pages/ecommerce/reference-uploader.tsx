@@ -192,20 +192,13 @@ export function ReferenceUploader({
             ))}
         </>
     );
-    const addTiles = (
-        <>
-            {empty && (
-                <>
-                    <span className="ecs-upload-symbol" aria-hidden>
-                        <Images size={30} strokeWidth={1.5} />
-                    </span>
-                    <strong>添加商品素材</strong>
-                </>
-            )}
+    const uploadPrimaryLabel = busy ? "上传中…" : full ? "参考图已满" : dragging ? "松开添加" : "本地上传";
+    const actions = (
+        <div className="ecs-upload-actions">
             <CommerceHint text="上传本地商品主图或细节图，支持一次添加多张，也可直接拖入或粘贴。">
-                <label className={`commerce-reference-add ${busy ? "is-uploading" : ""}`}>
-                    {busy ? <span className="commerce-reference-spinner" aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
-                    <span>{busy ? "上传中…" : full ? "参考图已满" : dragging ? "松开添加" : "本地上传"}</span>
+                <label className={`commerce-reference-add is-upload-primary${busy ? " is-uploading" : ""}`}>
+                    {busy ? <span className="commerce-reference-spinner" aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
+                    <span>{uploadPrimaryLabel}</span>
                     <input
                         type="file"
                         aria-label="添加商品参考图"
@@ -230,10 +223,32 @@ export function ReferenceUploader({
                     onOpenLibrary();
                 }}
             >
-                <FolderOpen size={18} aria-hidden="true" />
+                <FolderOpen size={16} aria-hidden="true" />
                 <span>素材库</span>
             </button>
-            {empty && !full && !busy && <small>支持多张图片，可拖入或粘贴主图、细节图和包装图</small>}
+        </div>
+    );
+    const addTiles = (
+        <>
+            {empty ? (
+                <div className="ecs-upload-hero">
+                    <span className="ecs-upload-symbol" aria-hidden>
+                        <Images size={22} strokeWidth={1.65} />
+                    </span>
+                    <div className="ecs-upload-copy">
+                        <strong>添加商品素材</strong>
+                        {!full && !busy && <small>支持多张图片，可拖入或粘贴主图、细节与包装</small>}
+                    </div>
+                    {actions}
+                    {empty && !full && !busy && (
+                        <p className="ecs-upload-roles" aria-hidden="true">
+                            主图 · 细节 · SKU · 包装与 Logo
+                        </p>
+                    )}
+                </div>
+            ) : (
+                actions
+            )}
         </>
     );
     return (

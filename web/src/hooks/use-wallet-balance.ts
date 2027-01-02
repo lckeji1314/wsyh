@@ -8,7 +8,7 @@ import { workspaceTeamId } from "@/lib/workspace-routes";
 // 余额不是页面心跳数据。工作区内多个位置共享同一个 Query，只在首次进入、显式
 // wallet:updated 事件或用户主动刷新时访问服务端，避免常驻布局产生永久轮询。
 const WALLET_STALE_TIME_MS = 5 * 60_000;
-const walletBalanceQueryKey = (userId: string) => (workspaceTeamId ? (["wallet-balance", userId, workspaceTeamId] as const) : (["wallet-balance", userId] as const));
+export const walletBalanceQueryKey = (userId: string) => (workspaceTeamId ? (["wallet-balance", userId, workspaceTeamId] as const) : (["wallet-balance", userId] as const));
 
 export type WalletSnapshot = {
     availableMicrocredits: number;

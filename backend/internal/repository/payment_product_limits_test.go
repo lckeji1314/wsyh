@@ -11,7 +11,7 @@ import (
 func paymentLimitTestOrder(id, productID string) *model.PaymentOrder {
 	return &model.PaymentOrder{
 		ID: id, UserID: "user-1", IdempotencyKey: "idem-" + id, MerchantOrderNo: "merchant-" + id,
-		ProductID: productID, ProductRevision: 1, ProductName: "周卡", ProviderID: "wechat-native", PluginID: "plugin-1",
+		ProductID: productID, ProductKind: model.TopupProductKindCredits, ProductRevision: 1, ProductName: "每周积分包", ProviderID: "wechat-native", PluginID: "plugin-1",
 		ProviderConfigID: "config-1", ProviderConfigVersion: 1, AmountFen: 100, Currency: "CNY", ChargeAmountFen: 100, ChargeCurrency: "CNY",
 		CreditsMicrocredits: 100_000_000, Status: model.PaymentOrderCreated, ExpiresAt: time.Now().Add(time.Hour),
 	}
@@ -21,7 +21,7 @@ func paymentLimitTestOrder(id, productID string) *model.PaymentOrder {
 func TestPeriodicPurchaseLimitCountsUnpaidOrders(t *testing.T) {
 	db := openPaymentTestDB(t)
 	repo := New(db)
-	product := model.TopupProduct{ID: "weekly", Name: "周卡", AmountFen: 100, CreditsMicrocredits: 100_000_000, Enabled: true, SaleStrategy: model.TopupSaleStrategyPeriodic, PeriodDays: 7, PeriodPurchaseLimit: 1}
+	product := model.TopupProduct{ID: "weekly", Name: "每周积分包", AmountFen: 100, CreditsMicrocredits: 100_000_000, Enabled: true, SaleStrategy: model.TopupSaleStrategyPeriodic, PeriodDays: 7, PeriodPurchaseLimit: 1}
 	if err := db.Create(&product).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -100,16 +100,55 @@ func TestUpdateTopupProductKeepsConcurrentStockReservation(t *testing.T) {
 	}
 }
 
+func TestTopupProductFeaturedSwitchIsAtomicAndScopedByKind(t *testing.T) {
+	db := openPaymentTestDB(t)
+	repo := New(db)
+	for _, product := range []model.TopupProduct{
+		{ID: "basic", Kind: model.TopupProductKindCredits, Featured: true},
+		{ID: "space", Kind: model.TopupProductKindStorage, Featured: true},
+		{ID: "pro", Kind: model.TopupProductKindCredits, Featured: true},
+	} {
+		if err := repo.CreateTopupProduct(&product); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(id string, featured bool, revision int64) {
+		t.Helper()
+		product, err := repo.TopupProduct(id)
+		if err != nil || product.Featured != featured || product.Revision != revision {
+			t.Fatalf("product %s: got %+v, %v, want featured=%v revision=%d", id, product, err, featured, revision)
+		}
+	}
+	check("basic", false, 2)
+	check("pro", true, 1)
+	check("space", true, 1)
+
+	// 插入失败时，同一事务内对原主推的修改也必须回滚。
+	if err := repo.CreateTopupProduct(&model.TopupProduct{ID: "basic", Kind: model.TopupProductKindCredits, Featured: true}); err == nil {
+		t.Fatal("duplicate product accepted")
+	}
+	check("pro", true, 1)
+	if err := repo.UpdateTopupProduct("basic", func(existing *model.TopupProduct) (*model.TopupProduct, error) {
+		existing.Featured = true
+		return existing, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("basic", true, 3)
+	check("pro", false, 2)
+	check("space", true, 1)
+}
+
 func TestTimedProductKeepsExistingOrderAfterSaleEnds(t *testing.T) {
 	db := openPaymentTestDB(t)
 	repo := New(db)
 	start, end := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
-	product := model.TopupProduct{ID: "timed", Name: "Offer", Kind: model.TopupProductKindCredits, AmountFen: 100, CreditsMicrocredits: 100_000_000, BonusCreditsMicrocredits: 20_000_000, ReferenceAmountFen: 200, PromotionDisplay: model.TopupPromotionAmount, Enabled: true, SaleStrategy: model.TopupSaleStrategyTimed, SaleStartAt: &start, SaleEndAt: &end}
+	product := model.TopupProduct{ID: "timed", Name: "Offer", Kind: model.TopupProductKindCredits, AmountFen: 100, CreditsMicrocredits: 100_000_000, BonusCreditsMicrocredits: 20_000_000, ReferenceAmountFen: 200, Enabled: true, SaleStrategy: model.TopupSaleStrategyTimed, SaleStartAt: &start, SaleEndAt: &end}
 	if err := repo.CreateTopupProduct(&product); err != nil {
 		t.Fatal(err)
 	}
 	order := paymentLimitTestOrder("reserved-offer", product.ID)
-	order.ReferenceAmountFen, order.PromotionDisplay, order.BonusCreditsMicrocredits = product.ReferenceAmountFen, product.PromotionDisplay, product.BonusCreditsMicrocredits
+	order.ReferenceAmountFen, order.BonusCreditsMicrocredits = product.ReferenceAmountFen, product.BonusCreditsMicrocredits
 	if _, created, err := repo.CreatePaymentOrderWithProductReservation(order); err != nil || !created {
 		t.Fatalf("offer order: %v %v", created, err)
 	}

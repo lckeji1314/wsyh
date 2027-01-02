@@ -12,20 +12,36 @@ import (
 	"time"
 
 	"yingce/backend/internal/ecommerceskills"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/repository"
 )
 
 const ecommerceCuratedPrefix = "ecommerce_curated_source."
 
 type ecommerceCuratedState struct {
-	Seed          string    `json:"seed"`
-	Commit        string    `json:"commit,omitempty"`
-	Manifest      string    `json:"manifest,omitempty"`
-	LastCheckedAt time.Time `json:"lastCheckedAt"`
-	SyncError     string    `json:"syncError,omitempty"`
+	Seed          string                           `json:"seed"`
+	Commit        string                           `json:"commit,omitempty"`
+	Manifest      string                           `json:"manifest,omitempty"`
+	Adopted       *ecommerceskills.ManagedSnapshot `json:"adopted,omitempty"`
+	Revision      string                           `json:"revision,omitempty"`
+	AdoptedAt     time.Time                        `json:"adoptedAt,omitempty"`
+	LastCheckedAt time.Time                        `json:"lastCheckedAt"`
+	SyncError     string                           `json:"syncError,omitempty"`
 	previous      string
 }
 
 func (s *Service) ecommerceCuratedStates() (map[string]ecommerceCuratedState, error) {
+	return s.ecommerceCuratedStatesFor(ecommerceskills.ManagedCatalog(), false)
+}
+
+func (s *Service) ensureEcommerceCuratedBaselines() error {
+	_, err := s.ecommerceCuratedStatesFor(ecommerceskills.ManagedCatalog(), true)
+	return err
+}
+
+// 只有新装的首批方法可以直接使用。旧版只有提交号和方法摘要时，
+// 仅在旧基线仍与随包版本匹配时可重建；没有可核验正文的条目先停用。
+func (s *Service) ecommerceCuratedStatesFor(catalog []ecommerceskills.ManagedSkill, bootstrap bool) (map[string]ecommerceCuratedState, error) {
 	rows, err := s.repo.SystemSettingsWithPrefix(ecommerceCuratedPrefix, 1000)
 	if err != nil {
 		return nil, err
@@ -39,15 +55,78 @@ func (s *Service) ecommerceCuratedStates() (map[string]ecommerceCuratedState, er
 		state.previous = row.ValueJSON
 		states[strings.TrimPrefix(row.Key, ecommerceCuratedPrefix)] = state
 	}
-	return states, nil
+	fresh := len(rows) == 0
+	if fresh && bootstrap {
+		used, err := s.repo.EcommerceCatalogPreviouslyUsed(ecommerceBuiltinSourceID("KB15"), ecommerceInstalledPrefix)
+		if err != nil {
+			return nil, err
+		}
+		fresh = !used
+	}
+	baselines := make(map[string]ecommerceCuratedState)
+	for _, seed := range catalog {
+		state := states[seed.ID]
+		if state.Revision != "" {
+			continue
+		}
+		state.AdoptedAt, state.Revision = time.Now().UTC(), kernel.NewID()
+		if fresh || !seed.Offline && state.Seed == seed.SourceCommit+":"+seed.ContentHash {
+			method := seed
+			if state.Manifest != "" {
+				method, err = seed.WithSource([]byte(state.Manifest), state.Commit)
+				if err != nil {
+					return nil, err
+				}
+			}
+			snapshot := method.Snapshot()
+			state.Adopted, state.Commit = &snapshot, method.SourceCommit
+			state.Seed, state.Manifest = creationHash(seed.Snapshot()), ""
+			state.Revision = creationHash(snapshot)[:32]
+		}
+		baselines[seed.ID] = state
+		states[seed.ID] = state
+	}
+	if bootstrap && len(baselines) != 0 {
+		err = s.repo.Transaction(func(tx *repository.Repository) error {
+			for _, seed := range catalog {
+				state, ok := baselines[seed.ID]
+				if !ok {
+					continue
+				}
+				key := ecommerceCuratedPrefix + seed.ID
+				raw, err := json.Marshal(state)
+				if err != nil {
+					return err
+				}
+				saved, err := tx.CompareAndSwapEcommerceSkill(key, state.previous, string(raw))
+				if err != nil {
+					return err
+				}
+				if !saved {
+					row, err := tx.SystemSetting(key)
+					if err != nil {
+						return err
+					}
+					state = ecommerceCuratedState{}
+					if err := json.Unmarshal([]byte(row.ValueJSON), &state); err != nil {
+						return err
+					}
+					raw = []byte(row.ValueJSON)
+				}
+				state.previous = string(raw)
+				states[seed.ID] = state
+			}
+			return nil
+		})
+	}
+	return states, err
 }
 
-func (state ecommerceCuratedState) forSeed(seed ecommerceskills.ManagedSkill) ecommerceCuratedState {
-	key := seed.SourceCommit + ":" + seed.ContentHash
-	if state.Seed != key {
-		return ecommerceCuratedState{Seed: key, previous: state.previous}
+func (state ecommerceCuratedState) currentHash() string {
+	if state.Adopted == nil {
+		return creationHash(state.Seed)
 	}
-	return state
+	return creationHash(state.Adopted)
 }
 
 func (s *Service) ecommerceCuratedSkills() ([]EcommerceManagedSkill, error) {
@@ -58,16 +137,16 @@ func (s *Service) ecommerceCuratedSkills() ([]EcommerceManagedSkill, error) {
 	catalog := ecommerceskills.ManagedCatalog()
 	items := make([]EcommerceManagedSkill, 0, len(catalog))
 	for _, seed := range catalog {
-		state := states[seed.ID].forSeed(seed)
-		skill := seed
-		if state.Manifest != "" {
-			skill, err = seed.WithSource([]byte(state.Manifest), state.Commit)
-			if err != nil {
-				return nil, err
-			}
+		state := states[seed.ID]
+		if state.Adopted == nil {
+			continue
 		}
-		item := EcommerceManagedSkill{ManagedSkill: skill, AutoUpdate: true, SyncError: state.SyncError}
-		if !state.LastCheckedAt.IsZero() {
+		skill, err := state.Adopted.Restore(seed.ID)
+		if err != nil {
+			return nil, err
+		}
+		item := EcommerceManagedSkill{ManagedSkill: skill, AutoUpdate: !seed.Offline, SyncError: state.SyncError, CurrentVersionID: state.Revision}
+		if item.AutoUpdate && !state.LastCheckedAt.IsZero() {
 			item.LastCheckedAt = state.LastCheckedAt.UTC().Format("2006-01-02 15:04 UTC")
 		}
 		items = append(items, item)
@@ -123,7 +202,7 @@ func ecommerceBranchRevision(ctx context.Context, client *http.Client, api, ref 
 	return ecommerceBranchHead{commit: commit}
 }
 
-func (batch ecommerceSourceBatch) refresh(ctx context.Context, seed ecommerceskills.ManagedSkill, state *ecommerceCuratedState) error {
+func (batch ecommerceSourceBatch) refresh(ctx context.Context, seed ecommerceskills.ManagedSkill, state *ecommerceCuratedState) (ecommerceCuratedUpdate, error) {
 	api := "https://api.github.com/repos/" + strings.TrimPrefix(seed.SourceURL, "https://github.com/")
 	branch := api + "@" + seed.SourceRef
 	head, seen := batch.heads[branch]
@@ -132,10 +211,10 @@ func (batch ecommerceSourceBatch) refresh(ctx context.Context, seed ecommerceski
 		batch.heads[branch] = head
 	}
 	if head.err != nil {
-		return head.err
+		return ecommerceCuratedUpdate{}, head.err
 	}
 	if head.commit == state.Commit || state.Commit == "" && head.commit == seed.SourceCommit {
-		return nil
+		return ecommerceCuratedUpdate{}, nil
 	}
 	licenseURL := api + "/contents/LICENSE?ref=" + head.commit
 	licenseErr, checked := batch.licenses[licenseURL]
@@ -148,21 +227,24 @@ func (batch ecommerceSourceBatch) refresh(ctx context.Context, seed ecommerceski
 		batch.licenses[licenseURL] = licenseErr
 	}
 	if licenseErr != nil {
-		return licenseErr
+		return ecommerceCuratedUpdate{}, licenseErr
 	}
 	manifest, err := ecommerceSourceFile(ctx, batch.client, api+"/contents/"+seed.SourcePath+"?ref="+head.commit, "application/vnd.github.raw+json", ecommerceskills.MaxPlanningTextBytes)
 	if err != nil {
-		return err
+		return ecommerceCuratedUpdate{}, err
 	}
 	if _, err := seed.WithSource(manifest, head.commit); err != nil {
-		return err
+		return ecommerceCuratedUpdate{}, err
 	}
-	state.Manifest, state.Commit = string(manifest), head.commit
-	return nil
+	return ecommerceCuratedUpdate{Commit: head.commit, Manifest: string(manifest)}, nil
 }
 
 func (s *Service) syncEcommerceCuratedSkills(ctx context.Context, client *http.Client, now time.Time) error {
-	states, err := s.ecommerceCuratedStates()
+	return s.syncEcommerceCuratedCatalog(ctx, client, now, ecommerceskills.ManagedCatalog())
+}
+
+func (s *Service) syncEcommerceCuratedCatalog(ctx context.Context, client *http.Client, now time.Time, catalog []ecommerceskills.ManagedSkill) error {
+	states, err := s.ecommerceCuratedStatesFor(catalog, true)
 	if err != nil {
 		return err
 	}
@@ -171,20 +253,40 @@ func (s *Service) syncEcommerceCuratedSkills(ctx context.Context, client *http.C
 		return err
 	}
 	batch := ecommerceSourceBatch{client: client, heads: map[string]ecommerceBranchHead{}, licenses: map[string]error{}}
-	for _, seed := range ecommerceskills.ManagedCatalog() {
-		state := states[seed.ID].forSeed(seed)
+	for _, seed := range catalog {
+		state := states[seed.ID]
+		if state.Adopted == nil || state.Seed != creationHash(seed.Snapshot()) {
+			// 随版更新待审期间不抓取远端，避免新选章或新许可覆盖已有候选。
+			if err := s.stageEcommerceCuratedCandidate(ctx, seed, state, ecommerceCuratedUpdate{Commit: seed.SourceCommit, Release: true}); err != nil {
+				return err
+			}
+			continue
+		}
+		if seed.Offline {
+			continue
+		}
 		if enabled, set := policy[seed.ID]; set && !enabled || now.Sub(state.LastCheckedAt) < ecommerceSkillSyncInterval {
 			continue
 		}
-		syncErr := batch.refresh(ctx, seed, &state)
+		update, syncErr := batch.refresh(ctx, seed, &state)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		state.SyncError = ""
-		if syncErr != nil {
-			state.SyncError = syncErr.Error()
+		var stageErr error
+		if syncErr == nil && update.Commit != "" {
+			stageErr = s.stageEcommerceCuratedCandidate(ctx, seed, state, update)
 		}
-		state.LastCheckedAt = now
+		switch {
+		case stageErr != nil:
+			// 暂存失败不记录检查时间，下一轮继续重试。
+			state.SyncError = stageErr.Error()
+		case syncErr != nil:
+			state.SyncError = syncErr.Error()
+			state.LastCheckedAt = now
+		default:
+			state.SyncError = ""
+			state.LastCheckedAt = now
+		}
 		raw, err := json.Marshal(state)
 		if err != nil {
 			return err

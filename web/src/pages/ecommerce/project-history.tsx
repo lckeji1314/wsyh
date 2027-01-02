@@ -1,7 +1,9 @@
-import { App, Modal } from "antd";
-import { ArrowUpRight, Check, ChevronLeft, ChevronRight, FolderOpen, Images, Trash2, X } from "lucide-react";
+import { App, Input, Modal } from "antd";
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, FolderOpen, Images, Search, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppModal } from "@/components/ui/product/app-modal";
+import { EmptyState } from "@/components/ui/product/empty-state";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { deleteEcommerceProjects, listEcommerceProjectPage, projectDraft, projectPlan, type EcommerceProject } from "@/services/api/ecommerce";
 import { parseBackendGenerationResult } from "@/services/api/generation-task";
 import { resourceStorageKey, resolveResourceVariantUrl } from "@/services/api/resources";
@@ -66,7 +68,8 @@ function ProjectCard({
     const [failed, setFailed] = useState<string[]>([]);
     const candidates = useMemo(() => ecommerceHistoryCovers(project, tasks), [project, tasks]);
     const cover = candidates.find((candidate) => !failed.includes(candidate));
-    const title = project.name?.trim() || projectDraft(project, "preview")?.productName?.trim() || "未命名商品";
+    const draft = useMemo(() => projectDraft(project, "preview"), [project]);
+    const title = [project.name?.trim() || draft?.productName?.trim() || "未命名商品", draft?.productCode].filter(Boolean).join(" · ");
     const date = new Date(project.updatedAt);
     const updated = Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
     return (
@@ -145,6 +148,9 @@ export function EcommerceProjectHistory({
     const [total, setTotal] = useState(0);
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState<20 | 50 | 100>(20);
+    const [search, setSearch] = useState("");
+    const keyword = useDebouncedValue(search.trim(), 250);
+    const waiting = keyword !== search.trim();
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
     const [retry, setRetry] = useState(0);
@@ -157,6 +163,10 @@ export function EcommerceProjectHistory({
 
     useEffect(() => {
         if (!open) {
+            setSearch("");
+            setPage(1);
+            setProjects([]);
+            setTotal(0);
             setSelecting(false);
             setSelected(new Set());
             setDeleteTarget(null);
@@ -164,28 +174,39 @@ export function EcommerceProjectHistory({
     }, [open]);
 
     useEffect(() => {
-        if (!open) return;
-        let cancelled = false;
+        if (!open || waiting) return;
+        const controller = new AbortController();
         setLoading(true);
         setError("");
-        void listEcommerceProjectPage(page, pageSize)
+        void listEcommerceProjectPage(page, pageSize, keyword, controller.signal)
             .then((result) => {
-                if (cancelled) return;
+                if (controller.signal.aborted) return;
                 setProjects(result.projects || []);
                 setTotal(result.total || 0);
                 if (scrollRef.current) scrollRef.current.scrollTop = 0;
-                if (result.total > 0 && page > Math.ceil(result.total / pageSize)) setPage(Math.ceil(result.total / pageSize));
+                const lastPage = Math.max(1, Math.ceil(result.total / pageSize));
+                if (page > lastPage) setPage(lastPage);
             })
             .catch((cause) => {
-                if (!cancelled) setError(cause instanceof Error ? cause.message : "项目加载失败，请重试");
+                if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "项目加载失败，请重试");
             })
             .finally(() => {
-                if (!cancelled) setLoading(false);
+                if (!controller.signal.aborted) setLoading(false);
             });
-        return () => {
-            cancelled = true;
-        };
-    }, [open, page, pageSize, retry]);
+        return () => controller.abort();
+    }, [open, page, pageSize, retry, keyword, waiting]);
+
+    const changeSearch = (value: string) => {
+        setSearch(value);
+        if (search.trim() === value.trim()) return;
+        setPage(1);
+        setProjects([]);
+        setTotal(0);
+        setLoading(true);
+        setSelected(new Set());
+        setSelecting(false);
+        setDeleteTarget(null);
+    };
 
     const first = total ? (page - 1) * pageSize + 1 : 0;
     const last = Math.min(page * pageSize, total);
@@ -208,7 +229,7 @@ export function EcommerceProjectHistory({
             return next;
         });
     const confirmDelete = async () => {
-        if (!deleteTarget || deleting) return;
+        if (!deleteTarget || deleting || deletionDisabled || loading || waiting || (deleteTarget.kind === "all" && keyword)) return;
         setDeleting(true);
         try {
             const all = deleteTarget.kind === "all";
@@ -249,10 +270,19 @@ export function EcommerceProjectHistory({
                         <FolderOpen size={23} strokeWidth={1.55} />
                     </div>
                     <div className="ecommerce-history-heading-copy">
-                        <span>COMMERCE / PROJECT LIBRARY</span>
                         <h2>我的电商项目</h2>
-                        <p>选择一个项目，继续上次的创作。</p>
+                        <p>选择一个项目，继续上次的商品主图、套图或详情页创作。</p>
                     </div>
+                    <Input
+                        className="ecommerce-history-search"
+                        aria-label="搜索历史商品"
+                        placeholder="搜索项目、商品名、货号或 SKU"
+                        prefix={<Search size={15} aria-hidden />}
+                        allowClear
+                        value={search}
+                        disabled={deleting || !!deleteTarget}
+                        onChange={(event) => changeSearch(event.target.value)}
+                    />
                     <button type="button" className="ecommerce-history-close" aria-label="关闭历史项目" disabled={deleting} onClick={onClose}>
                         <X size={19} />
                     </button>
@@ -260,7 +290,7 @@ export function EcommerceProjectHistory({
                 <div className="ecommerce-history-controls">
                     <div className="ecommerce-history-actions">
                         <span className="ecommerce-history-count">
-                            <strong>{total}</strong> 个项目
+                            <strong>{total}</strong> 个{keyword ? "匹配" : ""}项目
                         </span>
                         {total > 0 ? (
                             <button
@@ -281,7 +311,12 @@ export function EcommerceProjectHistory({
                                 <button type="button" className="ecommerce-history-action" disabled={loading || deleting || !projects.length} onClick={togglePage}>
                                     {pageSelected ? "取消本页" : "全选本页"}
                                 </button>
-                                <button type="button" className="ecommerce-history-action ecommerce-history-danger" disabled={deleting || !selected.size} onClick={() => setDeleteTarget({ kind: "selected", ids: [...selected], count: selected.size })}>
+                                <button
+                                    type="button"
+                                    className="ecommerce-history-action ecommerce-history-danger"
+                                    disabled={deleting || loading || deletionDisabled || !selected.size}
+                                    onClick={() => setDeleteTarget({ kind: "selected", ids: [...selected], count: selected.size })}
+                                >
                                     删除所选
                                 </button>
                             </>
@@ -305,7 +340,7 @@ export function EcommerceProjectHistory({
                             </select>{" "}
                             个
                         </label>
-                        {total > 0 ? (
+                        {total > 0 && !keyword && !waiting && !error ? (
                             <button type="button" className="ecommerce-history-action ecommerce-history-danger" disabled={loading || deleting || deletionDisabled} onClick={() => setDeleteTarget({ kind: "all", ids: [], count: total })}>
                                 删除全部
                             </button>
@@ -346,9 +381,12 @@ export function EcommerceProjectHistory({
                         </div>
                     ) : (
                         <div className="ecommerce-history-message">
-                            <FolderOpen size={32} strokeWidth={1.3} />
-                            <strong>还没有历史项目</strong>
-                            <span>保存商品资料或开始策划后，项目会显示在这里。</span>
+                            <EmptyState
+                                size="compact"
+                                icon={FolderOpen}
+                                title={keyword ? "未找到匹配的项目" : "还没有历史项目"}
+                                description={keyword ? "试试商品名称、货号或 SKU 编码，也可以清空搜索查看全部项目。" : "保存商品资料或开始策划后，项目会显示在这里。"}
+                            />
                         </div>
                     )}
                 </div>

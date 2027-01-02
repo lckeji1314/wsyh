@@ -16,7 +16,8 @@ func TestRenderSiteMetadataDefaults(t *testing.T) {
 		`<title>万世映画</title>`,
 		`<meta name="description" content="万世映画，面向 AI 影视与短剧创作的工作台。" />`,
 		`<link rel="canonical" href="https://canvas.example/" />`,
-		`<link rel="icon" href="/logo.webp" />`,
+		`<link rel="icon" href="/logo.webp" media="(prefers-color-scheme: light)" />`,
+		`<link rel="icon" href="/logo-dark.webp" media="(prefers-color-scheme: dark)" />`,
 		`<link rel="apple-touch-icon" href="/logo.webp" />`,
 	} {
 		if !strings.Contains(block, want) {
@@ -40,14 +41,13 @@ func TestRenderSiteMetadataUsesConfiguredAppearance(t *testing.T) {
 		LogoConfigured: true,
 		Revision:       "rev1",
 	}
-	appearance.ActiveSkin.Tokens.Light.Canvas = "#0f0f11"
 
 	block := renderSiteMetadata("https://antflows.com", "/login", appearance)
 	for _, want := range []string{
 		`<title>蚁流工作台</title>`,
 		`<meta property="og:site_name" content="蚁流" data-public-home />`,
 		`<meta name="keywords" content="短剧, 影视" />`,
-		`<meta name="theme-color" content="#0f0f11" />`,
+		`<meta name="theme-color" content="#0a0a0a" />`,
 		`<link rel="canonical" href="https://antflows.com/login" />`,
 		`<link rel="icon" href="/brand-icon?v=rev1" />`,
 		`<link rel="apple-touch-icon" href="/brand-icon?v=rev1" />`,
@@ -59,7 +59,7 @@ func TestRenderSiteMetadataUsesConfiguredAppearance(t *testing.T) {
 			t.Fatalf("configured metadata missing %q in:\n%s", want, block)
 		}
 	}
-	if strings.Contains(block, "影策") || strings.Contains(block, "万世映画") || strings.Contains(block, "/logo.webp") {
+	if strings.Contains(block, "影策") || strings.Contains(block, "万世映画") || strings.Contains(block, "/logo.webp") || strings.Contains(block, "/logo-dark.webp") {
 		t.Fatalf("configured metadata leaked the built-in brand:\n%s", block)
 	}
 }
@@ -122,21 +122,11 @@ func TestSiteCanonicalPath(t *testing.T) {
 	}
 }
 
-func TestJoinSiteOriginAndColorGuard(t *testing.T) {
+func TestJoinSiteOrigin(t *testing.T) {
 	if got := joinSiteOrigin("", "/login"); got != "/login" {
 		t.Fatalf("empty origin should keep relative path, got %q", got)
 	}
 	if got := joinSiteOrigin("https://canvas.example", "/"); got != "https://canvas.example/" {
 		t.Fatalf("unexpected canonical %q", got)
-	}
-	for _, valid := range []string{"#fff", "#0f0f11", "#0f0f11ff"} {
-		if !isSiteColor(valid) {
-			t.Fatalf("expected %q to be a valid color", valid)
-		}
-	}
-	for _, invalid := range []string{"", "red", "#12", "#gggggg", "rgb(0,0,0)"} {
-		if isSiteColor(invalid) {
-			t.Fatalf("expected %q to be rejected", invalid)
-		}
 	}
 }

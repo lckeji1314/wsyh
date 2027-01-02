@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
@@ -229,5 +230,199 @@ func TestCloudAgentCanvasApprovalPreviewTreatsMissingPatchAsArgumentError(t *tes
 	}
 	if errors.As(err, &argumentErr) {
 		t.Fatalf("未知画布写操作不能被当成可恢复的参数错误：%v", err)
+	}
+}
+
+func TestCloudAgentTargetRemoveRequiresExactEndpointsAndApproval(t *testing.T) {
+	const raw = `{"nodes":[{"id":"a","type":"text","title":"A"},{"id":"b","type":"text","title":"B"},{"id":"outside","type":"text","title":"C"}],"connections":[{"id":"line","fromNodeId":"a","toNodeId":"b"}]}`
+	scope := &CloudAgentTargetScope{Kind: "nodes", Mode: "edit", NodeIDs: []string{"a", "b"}, Digest: "guard", Binding: "owner"}
+	disconnect := agentCanvasOp{Type: "disconnect_nodes", ID: "line"}
+	remove := agentCanvasOp{Type: "remove_node", ID: "a"}
+	call := cloudAgentCall{ID: "remove-call"}
+	call.Function.Name = "canvas_apply_ops"
+	for _, op := range []agentCanvasOp{disconnect, remove} {
+		payload, _ := json.Marshal(agentCanvasArgs{SnapshotHash: "current", Ops: []agentCanvasOp{op}})
+		call.Function.Arguments = string(payload)
+		if !forceAgentCanvasApproval(call, scope) || !forceAgentCanvasApproval(call) {
+			t.Fatal("destructive changes must await approval")
+		}
+	}
+	for _, scenario := range []string{"no-scope", "outside", "cross-edge", "read-only", "locked", "running", "linked", "handle", "frame", "mention", "operation-mix", "extra-field", "allow"} {
+		t.Run(scenario, func(t *testing.T) {
+			doc, err := creationDocument(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := copyAgentTarget(scope)
+			ops := []agentCanvasOp{disconnect, remove}
+			nodes := creationMaps(doc["nodes"])
+			switch scenario {
+			case "no-scope":
+				target = nil
+			case "outside":
+				ops = []agentCanvasOp{{Type: "remove_node", ID: "outside"}}
+			case "cross-edge":
+				target.NodeIDs = []string{"a"}
+			case "read-only":
+				target.Mode = "analyze"
+			case "locked":
+				nodes[1]["metadata"] = map[string]any{"locked": true}
+			case "running":
+				nodes[0]["metadata"] = map[string]any{"taskStatus": "running"}
+			case "linked":
+				ops = []agentCanvasOp{remove}
+			case "handle":
+				creationMaps(doc["connections"])[0]["toHandleId"] = "row:1"
+			case "frame":
+				nodes[1]["metadata"] = map[string]any{"generationSpec": map[string]any{"videoStartFrameNodeId": "a"}}
+			case "mention":
+				nodes[2]["metadata"] = map[string]any{"content": "前图 @[node:a]"}
+			case "operation-mix":
+				ops = append(ops, agentCanvasOp{ID: "a", Type: "add_node", NodeType: "text"})
+			case "extra-field":
+				ops[1].NodeType = "image"
+			}
+			items, err := applyCloudAgentCanvasPlan(doc, ops, target)
+			if scenario != "allow" {
+				if err == nil {
+					t.Fatal("unsafe removal succeeded")
+				}
+				return
+			}
+			if err != nil || len(items) != 2 || len(creationMaps(doc["nodes"])) != 2 || len(creationMaps(doc["connections"])) != 0 {
+				t.Fatalf("remove: %+v %v", items, err)
+			}
+			if items[0].Operation != "disconnect_nodes" || items[0].NodeID != "a" || items[0].TargetNodeID != "b" || !strings.Contains(items[1].Summary, "保留原始素材") {
+				t.Fatalf("missing impact preview: %+v", items)
+			}
+		})
+	}
+}
+
+func TestCloudAgentTargetRebasesOnlyFrozenApprovedGraph(t *testing.T) {
+	s, db, _ := agentMediaFixture(t)
+	project, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := creationDocument(project.PayloadJSON)
+	doc["connections"] = []any{map[string]any{"id": "line", "fromNodeId": "cat", "toNodeId": "hero"}}
+	save := func() {
+		t.Helper()
+		body, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		project.PayloadJSON = string(body)
+		project.Revision++
+		if err := db.Model(&model.CanvasProject{}).Where("id = ?", project.ID).Updates(map[string]any{"revision": project.Revision, "payload_json": project.PayloadJSON}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	req := agentTestRequest()
+	req.PermissionMode = "request_approval"
+	req.TargetScope = &CloudAgentTargetScope{Kind: "nodes", Mode: "edit", NodeIDs: []string{"cat", "hero"}, CanvasRevision: project.Revision}
+	if err := s.freezeAgentTarget("user", &req, project); err != nil {
+		t.Fatal(err)
+	}
+	repo := repoForAgentTarget(s.repo, &cloudAgentRuntime{Request: req})
+	makeCall := func(ops []map[string]any) cloudAgentCall {
+		raw, _ := json.Marshal(map[string]any{"snapshotHash": req.TargetScope.SnapshotHash, "ops": ops})
+		call := cloudAgentCall{ID: "target-batch"}
+		call.Function.Name = "canvas_apply_ops"
+		call.Function.Arguments = string(raw)
+		return call
+	}
+	calls := []cloudAgentCall{
+		makeCall([]map[string]any{{"type": "update_node", "id": "cat", "patch": map[string]any{"title": "新版一"}}, {"type": "update_node", "id": "hero", "patch": map[string]any{"title": "新版二"}}}),
+		makeCall([]map[string]any{{"type": "disconnect_nodes", "id": "line"}}),
+	}
+	var previews []string
+	for _, call := range calls {
+		plan, err := prepareCloudAgentCanvasMutation(repo, "user", project.ID, call)
+		if err != nil {
+			t.Fatal(err)
+		}
+		previews = append(previews, creationHash(plan.Preview))
+	}
+	cloudAgentNodeByID(creationMaps(doc["nodes"]), "shot-1")["title"] = "范围外独立编辑"
+	save()
+	for i, call := range calls {
+		if _, err := prepareCloudAgentCanvasMutation(s.repo, "user", project.ID, call); err == nil {
+			t.Fatal("unscoped call accepted stale approval")
+		}
+		plan, err := prepareCloudAgentCanvasMutation(repo, "user", project.ID, call)
+		if err != nil || creationHash(plan.Preview) != previews[i] || cloudAgentNodeByID(creationMaps(plan.Document["nodes"]), "shot-1")["title"] != "范围外独立编辑" {
+			t.Fatalf("rebase changed the approved operation: %v", err)
+		}
+		forged := call
+		forged.Function.Arguments = strings.ReplaceAll(call.Function.Arguments, req.TargetScope.SnapshotHash, strings.Repeat("1", 64))
+		if _, err := prepareCloudAgentCanvasMutation(repo, "user", project.ID, forged); err == nil {
+			t.Fatal("unrecognized hash accepted")
+		}
+	}
+	cloudAgentNodeByID(creationMaps(doc["nodes"]), "cat")["title"] = "目标已变更"
+	save()
+	for _, call := range calls {
+		if _, err := prepareCloudAgentCanvasMutation(repo, "user", project.ID, call); err == nil {
+			t.Fatal("stale target accepted")
+		}
+	}
+}
+
+func TestCloudAgentTargetComplexWritesRequireFreshApproval(t *testing.T) {
+	scope := &CloudAgentTargetScope{Mode: "edit"}
+	for _, test := range []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"canvas_arrange_nodes", `{}`, true},
+		{"canvas_edit_storyboard", `{"action":"update","patch":{"dialogue":"kept private","durationSeconds":3}}`, true},
+		{"canvas_edit_storyboard", `{"action":"remove","rowId":"row-1"}`, true},
+		{"canvas_edit_storyboard", `{"action":"update","patch":{"dialogue":"kept private"}}`, false},
+		{"canvas_edit_batch_table", `{"action":"update","patch":{"inputNodeIds":["x"]}}`, true},
+		{"canvas_edit_batch_table", `{"action":"update","patch":{"prompt":"kept private","enabled":false}}`, true},
+		{"canvas_edit_batch_table", `{"action":"remove_reference_column"}`, true},
+		{"canvas_apply_ops", `{"snapshotHash":"current","ops":[{"id":"e","type":"connect_nodes","fromNodeId":"x","toNodeId":"y"}]}`, true},
+	} {
+		call := cloudAgentCall{ID: "scoped-write"}
+		call.Function.Name, call.Function.Arguments = test.name, test.raw
+		if got := forceAgentCanvasApproval(call, scope); got != test.want || forceAgentCanvasApproval(call) {
+			t.Fatalf("%s forced=%v, want %v", test.name, got, test.want)
+		}
+		preview := cloudAgentApprovalPreview{Items: []cloudAgentApprovalPreviewItem{{}}}
+		enrichTargetApprovalPreview(&preview, scope, call)
+		if test.want && strings.HasPrefix(test.name, "canvas_edit_") && len(preview.Items[0].Details) == 0 {
+			t.Fatalf("missing details for %s", test.raw)
+		}
+		body, _ := json.Marshal(preview)
+		if strings.Contains(string(body), "kept private") {
+			t.Fatal("preview included private content")
+		}
+	}
+}
+
+func TestCloudAgentTargetCompoundDiffKeepsSensitiveContentPrivate(t *testing.T) {
+	doc, err := creationDocument(`{"nodes":[{"id":"lead","type":"text","position":{"x":4,"y":5},"metadata":{"content":"private"}}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := agentCanvasOp{Type: "update_node", ID: "lead", Patch: map[string]any{"x": 17.0, "content": "private prompt"}}
+	call := cloudAgentCall{ID: "move"}
+	call.Function.Name = "canvas_apply_ops"
+	payload, _ := json.Marshal(agentCanvasArgs{SnapshotHash: "x", Ops: []agentCanvasOp{op}})
+	call.Function.Arguments = string(payload)
+	if forceAgentCanvasApproval(call) || !forceAgentCanvasApproval(call, &CloudAgentTargetScope{Mode: "edit"}) {
+		t.Fatal("compound preview did not respect the precise edit boundary")
+	}
+	items, err := applyCloudAgentCanvasPlan(doc, []agentCanvasOp{op})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(items)
+	if strings.Contains(string(raw), "private") || !strings.Contains(string(raw), "4 → 17") {
+		t.Fatalf("unexpected diff %s", raw)
 	}
 }

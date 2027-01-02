@@ -1,20 +1,21 @@
 import localforage from "localforage";
 import { audioCapabilityForConfig, audioParameterValuesForConfig, isDoubaoAudioConfig, isEvoLinkSeedAudioConfig, isMiniMaxSpeechConfig, normalizeAudioVoiceForConfig, doubaoDefaultAudioVoice } from "@/lib/audio-generation";
 import { audioParameterIssue } from "@/lib/audio-parameters";
-import type { VoiceDraft, VoiceLine, VoiceOrder, VoiceSettings, VoiceVersion } from "@/lib/drama/voice-room";
+import { adoptedVoiceChanged, voiceScript, type VoiceDraft, type VoiceLine, type VoiceOrder, type VoiceSettings, type VoiceVersion } from "@/lib/drama/voice-room";
+import { cutDubTrack, type CutClip } from "@/lib/drama/episode-cut";
 import { probeMediaUrlDurationMs } from "@/lib/media-metadata";
 import { configuredModelMatchesCapability, type AiConfig } from "@/stores/use-config-store";
 import { generationResultAudios, parseBackendGenerationResult, prepareBackendGenerationTask } from "./api/generation-task";
 import { resourceIdFromStorageKey, resourceStorageKey } from "./api/resources";
 import { waitForGenerationTask } from "./api/task-center";
-import { findDramaVoiceTask } from "./api/drama";
+import { findDramaVoiceTask, type DramaCast, type DramaEpisodeDetail } from "./api/drama";
 import { ApiError } from "./api/request";
 import { cutAssetUrl, importCutFile } from "./drama-cut-media";
 import { createVoiceConfig, voiceQuoteSummary } from "./voice-generation";
 
 const drafts = localforage.createInstance({ name: "yingce", storeName: "episode_voices" });
 const writes = new Map<string, Promise<VoiceDraft>>();
-export async function readVoices(key: string) {
+export async function readVoices(key: string): Promise<VoiceDraft> {
     await writes.get(key);
     return (await drafts.getItem<VoiceDraft>(key)) ?? { people: {}, lines: {} };
 }
@@ -69,6 +70,29 @@ export function voicePlan(base: AiConfig, line: VoiceLine & { text: string }, ro
     return { line, config, prompt, text, capability, sample, supportsSample, canDirect, signature, issue };
 }
 export type VoicePlan = ReturnType<typeof voicePlan>;
+
+export async function outdatedDubIds(key: string, detail: DramaEpisodeDetail, cast: DramaCast[], clips: CutClip[], config: AiConfig): Promise<Set<string>> {
+    const draft = await readVoices(key);
+    const lines = new Map(voiceScript(detail, cast).lines.map((line) => [line.id, line]));
+    const outdated = new Set<string>();
+    const signatures = new Map<string, string>();
+    for (const { dub } of cutDubTrack(clips)) {
+        const line = lines.get(dub.lineId);
+        const state = draft.lines[dub.lineId];
+        if (!line || !state?.versions?.length) {
+            outdated.add(dub.lineId);
+            continue;
+        }
+        let signature = signatures.get(line.id);
+        if (!signature) {
+            const text = state.edit?.original === line.original ? state.edit.text : line.original;
+            signature = voicePlan(config, { ...line, text }, draft.model ?? config.audioModel, draft.people[line.actor]).signature;
+            signatures.set(line.id, signature);
+        }
+        if (adoptedVoiceChanged(dub, state.versions, signature)) outdated.add(line.id);
+    }
+    return outdated;
+}
 
 export function prepareVoiceTask(plan: VoicePlan, projectId: string, episodeId: string, operationId: string, signal: AbortSignal) {
     const { sample, line, config, prompt } = plan;

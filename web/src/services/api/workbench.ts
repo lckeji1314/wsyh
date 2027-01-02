@@ -1,6 +1,6 @@
 import { http } from "@/services/api/request";
 import { getResourceAccess, resolveResourceAccessURL, resourceStorageKey } from "@/services/api/resources";
-import type { GenerationTask } from "@/services/api/task-center";
+import type { EcommerceVideoBinding, GenerationTask } from "@/services/api/task-center";
 import { observeGenerationTaskStatus, observeGenerationTaskStatuses } from "@/services/generation-completion-tracker";
 
 export type WorkbenchKind = "image" | "video";
@@ -108,7 +108,12 @@ export type WorkbenchToolDirectory = {
 
 export type CreateWorkbenchTaskInput = WorkbenchTemplateSelection & {
     ecommerceProjectId?: string;
+    ecommerceVideoBinding?: EcommerceVideoBinding;
+    ecommerceRoundId?: string;
+    ecommerceImageId?: string;
+    ecommerceSourceTaskId?: string;
     ecommerceSampleTaskId?: string;
+    ecommerceSampleTextOnly?: boolean;
     kind: WorkbenchKind;
     toolId?: string;
     presetId?: string;

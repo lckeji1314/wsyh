@@ -24,10 +24,6 @@ const renderFfmpegEnv = "CANVAS_FFMPEG_PATH"
 // 渲染是本地重编码，不经模型路由与计费；失败一律落明确终态。
 func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx context.Context) error {
 	s := w.service
-	ffmpegBin, err := renderFfmpegBinary()
-	if err != nil {
-		return w.failTimelineTask(task, "合成环境不可用", err.Error())
-	}
 	var input timelineRenderInput
 	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
 		return w.failTimelineTask(task, "合成输入无效", "任务缺少有效的时间线快照")
@@ -36,7 +32,37 @@ func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx cont
 	if !plan.HasMedia {
 		return w.failTimelineTask(task, "合成输入无效", "时间线没有可渲染的媒体片段")
 	}
+	if task.Operation == agentRenderOperation && input.Timeline.Narration != nil {
+		return w.failTimelineTask(task, "合成输入无效", "数字人配音须通过原制作计划提交")
+	}
+	if clock := input.Timeline.Narration; clock != nil {
+		ffmpegBin, err := renderFfmpegBinary()
+		if err != nil {
+			return w.failTimelineTask(task, "合成环境不可用", err.Error())
+		}
+		return w.processNarrationRender(ctx, task, plan, clock, ffmpegBin)
+	}
 
+	// 镜内补片与整集渲染共享 CPU 预算，避免两个编码器同时占满宿主机。
+	key := dramaRenderOutputKey(task)
+	if key != nil {
+		if task.ID == "" || task.UserID == "" || task.ProjectID == "" || task.ProjectID != input.ProjectID ||
+			task.Type != model.TaskTypeTimelineRender || task.Provider != "local" || task.BillingOrderID != "" {
+			return w.failTimelineTask(task, "合成输入无效", "合成任务身份或作品不匹配")
+		}
+		select {
+		case dramaRenderSlots <- struct{}{}:
+			defer func() { <-dramaRenderSlots }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	if task.Operation == agentRenderOperation {
+		if err := validateProductionRender(s.repo.WithContext(ctx), s, task); err != nil {
+			return w.failTimelineTask(task, "制作来源已变化", renderFailureReason(err))
+		}
+	}
 	if err := w.progress(task, "准备媒体…", 10); err != nil {
 		return err
 	}
@@ -48,6 +74,30 @@ func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx cont
 		return w.failTimelineTask(task, "准备合成素材失败", "准备合成素材失败："+renderFailureReason(err))
 	}
 	plan.PropagateID = task.ID
+	if key != nil {
+		// 在建好来源和字幕信息后查回原资源，不重复转码、不重新占用容量。
+		resource, err := s.storedDramaRender(ctx, task, plan, key)
+		if err != nil {
+			return w.failTimelineTask(task, "核对已存成片失败", renderFailureReason(err))
+		}
+		if resource != nil {
+			return w.registerTimelineRender(task, plan, resource)
+		}
+	}
+	ffmpegBin, err := renderFfmpegBinary()
+	if err != nil {
+		return w.failTimelineTask(task, "合成环境不可用", err.Error())
+	}
+	if task.Operation == dramaRenderOperation {
+		if err := checkDramaRenderTiming(ctx, plan); err != nil {
+			return w.failTimelineTask(task, "合成时长不匹配", err.Error())
+		}
+	}
+	if task.Operation == agentRenderOperation {
+		if err := checkProductionRenderSources(plan); err != nil {
+			return w.failTimelineTask(task, "合成时长不匹配", err.Error())
+		}
+	}
 	for _, seg := range plan.Segments {
 		if seg.Source == nil || seg.Kind == "image" {
 			continue
@@ -62,6 +112,9 @@ func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx cont
 	args := buildRenderFFmpegArgs(plan, filepath.Join(workDir, "render-output.mp4"))
 	if len(args) == 0 {
 		return w.failTimelineTask(task, "渲染失败", "无法生成渲染命令")
+	}
+	if key != nil {
+		args = limitDramaRenderThreads(args)
 	}
 	if err := w.progress(task, "正在渲染…", 30); err != nil {
 		return err
@@ -78,6 +131,16 @@ func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx cont
 		return w.failTimelineTask(task, "渲染失败", fmt.Sprintf("ffmpeg 渲染失败：%s", detail))
 	}
 
+	if task.Operation == agentRenderOperation {
+		if err := verifyProductionRenderFile(ctx, plan, filepath.Join(workDir, "render-output.mp4")); err != nil {
+			return w.failTimelineTask(task, "成片核验失败", err.Error())
+		}
+	}
+	return w.saveTimelineRender(task, plan, workDir, planDurationMs(plan))
+}
+
+func (w *taskWorkerCoordinator) saveTimelineRender(task *model.Task, plan renderPlan, workDir string, durationMs int64) error {
+	s := w.service
 	if err := w.progress(task, "写入资源…", 85); err != nil {
 		return err
 	}
@@ -94,7 +157,6 @@ func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx cont
 	if stat.Size() == 0 {
 		return w.failTimelineTask(task, "合成产物为空", "合成输出文件为空，请重试合成")
 	}
-	durationMs := planDurationMs(plan)
 	fileName := fmt.Sprintf("timeline-render-%s.mp4", time.Now().Format("20060102-150405"))
 	outWidth, outHeight := plan.size()
 	reservationID, err := s.reserveGeneratedResourceQuota(task.UserID, stat.Size())
@@ -107,18 +169,31 @@ func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx cont
 			s.releaseUserUploadQuota(task.UserID, reservationID, stat.Size())
 		}
 	}()
-	resource, _, err := s.storeResource(task.UserID, "media", fileName, "video/mp4", stat.Size(), outWidth, outHeight, durationMs, file, nil, false, reservationID)
+	key := dramaRenderOutputKey(task)
+	resource, created, err := s.storeResource(task.UserID, "media", fileName, "video/mp4", stat.Size(), outWidth, outHeight, durationMs, file, key, false, reservationID)
 	if err != nil || resource == nil {
 		return w.failTimelineTask(task, "保存成片失败", renderSaveFailureMessage(err))
 	}
-	committed = true
+	committed = created
+	if !created && key != nil {
+		// 原执行者刚完成写入。当前预留未被消费，由上面的 defer 释放。
+		resource, err = s.storedDramaRender(context.Background(), task, plan, key)
+		if err != nil || resource == nil {
+			return w.failTimelineTask(task, "核对已存成片失败", renderFailureReasonWithFallback(err, "无法核对原合成视频"))
+		}
+	}
+	return w.registerTimelineRender(task, plan, resource)
+}
 
+func (w *taskWorkerCoordinator) registerTimelineRender(task *model.Task, plan renderPlan, resource *model.Resource) error {
+	s := w.service
+	outWidth, outHeight := plan.size()
 	result := timelineRenderOutput{
 		timelineRenderResult: timelineRenderResult{
 			ResourceID:  resource.ID,
-			FileName:    fileName,
-			Size:        stat.Size(),
-			DurationMs:  durationMs,
+			FileName:    fmt.Sprintf("timeline-render-%s.mp4", resource.CreatedAt.Local().Format("20060102-150405")),
+			Size:        resource.Size,
+			DurationMs:  resource.DurationMs,
 			SubtitleSRT: plan.SubtitleSRT,
 		},
 		Width:   outWidth,
@@ -137,10 +212,10 @@ func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx cont
 	task.ResultJSON = string(payload)
 	completedAt := time.Now()
 	task.CompletedAt = &completedAt
-	if err := s.repo.SaveTaskCompletion(task, model.TaskStatusRunning, nil); err != nil {
+	if err := s.repo.SaveTaskCompletionWithRegistration(task, model.TaskStatusRunning, nil, dramaRenderRegistration(task, result.timelineRenderResult)); err != nil {
 		return fmt.Errorf("写入渲染完成态失败: %w", err)
 	}
-	s.logInfo(task.UserID, task.ID, fmt.Sprintf("时间线渲染完成，时长 %.1fs", float64(durationMs)/1000), "")
+	s.logInfo(task.UserID, task.ID, fmt.Sprintf("时间线渲染完成，时长 %.1fs", float64(resource.DurationMs)/1000), "")
 	return nil
 }
 
@@ -226,6 +301,7 @@ func renderFfmpegBinary() (string, error) {
 
 // renderSourceFile 是落盘后的一份来源媒体及其探测结果，同资源的多个片段共用。
 type renderSourceFile struct {
+	durationMs    int64
 	path          string
 	width, height int
 	aigc          string
@@ -283,6 +359,7 @@ func materializeRenderSources(ctx context.Context, s *Service, userID string, pl
 			reader.Close()
 			entry = renderSourceFile{path: path, width: max(resource.Width, 0), height: max(resource.Height, 0)}
 			if info, probeErr := probeMediaFile(ctx, path); probeErr == nil {
+				entry.durationMs = info.DurationMs
 				if info.Width > 0 && info.Height > 0 {
 					entry.width, entry.height = info.Width, info.Height
 				}
@@ -292,7 +369,7 @@ func materializeRenderSources(ctx context.Context, s *Service, userID string, pl
 			}
 			cache[resourceID] = entry
 		}
-		seg.Source = &renderSource{ResourceID: resourceID, Clip: seg.Clip, Path: entry.path, Ext: filepath.Ext(entry.path), Width: entry.width, Height: entry.height, AIGC: entry.aigc}
+		seg.Source = &renderSource{ResourceID: resourceID, Clip: seg.Clip, Path: entry.path, Ext: filepath.Ext(entry.path), Width: entry.width, Height: entry.height, AIGC: entry.aigc, DurationMs: entry.durationMs}
 	}
 	return tmpDir, cleanup, nil
 }

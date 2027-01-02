@@ -1,0 +1,16 @@
+万世映画内部离线复刻分析
+Copyright (c) 2026 图片可编辑项目贡献者（The 图片可编辑 project contributors）
+
+本目录取自内部 5.1 交付包，源包 SHA-256
+9f68552b8d9c8e61f9b9659b0e1572845e64da8dce19cdd3213f0b1c6e492d1b
+仅供内部使用。整体未获外部分发批准。第三方摘编分别按其原许可使用。
+请保留 rights/ATTRIBUTION.md、rights42/ATTRIBUTION.md、CHANGES43.md、
+CHANGES51.md、相应来源清单、原许可和 NOTICE。清单描述原始来源，未安装的
+分支、开发命令、评分、示例和素材不因列在清单中而可用。
+
+宿主采用经核对的时钟、分镜、采样、运镜、运动、节奏和商品图文运行子集。
+runtime 下的源文件和来源凭据保留原字节。main42.py 和 pipeline4.py 仅摘取所需
+调用段，shared.py 在采集阶段执行帧数上限，vision42/host.py 的平台入口改由宿主监督。
+guard.py、worker.py 和视频适配器使用独立宿主版本，不冒充原开发包。
+商品图文扩展另行核对。
+Python、NumPy、OpenCV 和 FFmpeg 由受控主机提供。未附加模型、字典或字体。

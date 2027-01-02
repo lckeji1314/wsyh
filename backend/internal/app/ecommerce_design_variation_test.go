@@ -3,11 +3,15 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"yingce/backend/internal/ecommerceagent"
+	"yingce/backend/internal/model"
 )
 
 func TestEcommerceDesignVariationAvoidsTheLastRunOfADirection(t *testing.T) {
@@ -150,6 +154,61 @@ func TestEcommercePlanningBatchPromptSharesTheDrawnOutline(t *testing.T) {
 	}
 	if !strings.HasPrefix(prompt, "base prompt") || !strings.Contains(prompt, "整套共 9 张") || !strings.Contains(prompt, "本次只输出第 4–6 张") || strings.Count(prompt, "（本次撰写）") != 3 {
 		t.Fatalf("batch prompt = %s", prompt)
+	}
+}
+
+func TestEcommercePlanningBatchesShareOnePrivateSkillSelection(t *testing.T) {
+	allowLoopbackProviderTest(t)
+	svc, _ := mockEcommerceAgentService(t)
+	draft := EcommerceDraft{ProductName: "蓝牙耳机", ImageType: "detail", Count: 6, Platform: "taobao", Language: "zh-CN", NoText: true, ImageModel: "image-model", Ratio: "3:4", Resolution: "2K"}
+	selection := newEcommerceSkillSelection(draft, nil, "分屏展示耳机外观", false)
+	selection.MaxTokens, selection.MaxChars = 16000, 32000
+	const method = "先列购买者要确认的问题，按问题分屏"
+	var choices, batches atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		var text strings.Builder
+		collectStrings(body, &text)
+		prompt := text.String()
+		if body["stream"] == true {
+			t.Error("selection and parallel batches must not open a public text stream")
+		}
+		var reply string
+		if strings.Contains(prompt, "电商技能选择") {
+			choices.Add(1)
+			if !strings.Contains(prompt, "中文商品详情逐屏策划") || strings.Contains(prompt, method) {
+				t.Error("expected the detail method description without its body")
+			}
+			reply = `{"choices":[1]}`
+		} else {
+			batches.Add(1)
+			if !strings.Contains(prompt, "本次只输出第") || strings.Count(prompt, method) != 1 {
+				t.Error("each planning batch must receive the selected method exactly once")
+			}
+			page := ecommerceWorkbenchTestPage("detail", "detail", "可见设计｜展示耳机轮廓", "标题导语｜左上标题与短说明，采用两级字号和安全边距", "")
+			reply = mustJSON(model.EcommercePlan{ProductSummary: "蓝牙耳机", VisualStrategy: "自然光", ConfirmedFacts: []string{"耳机"}, UncertainFacts: []string{}, QualityChecks: []string{"核对商品外观"}, Images: []model.EcommercePlanTask{page, page}})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": reply}}}})
+	}))
+	defer upstream.Close()
+	noDelta := func(string) { t.Error("internal model output reached a user stream") }
+	input := canvasGenerationInput{
+		Mode: "text", Prompt: "分屏展示耳机外观", EcommerceSelection: selection,
+		Config:     providerConfig{InterfaceType: "chat-completion", BaseURL: upstream.URL + "/v1", Model: "text-test", APIKey: "fixture-key"},
+		Metadata:   map[string]any{"source": "ecommerce-agent", "stage": "planning", "ecommerceAgentAdapter": ecommerceWorkbenchAdapter, "ecommerceDraft": draft},
+		StreamText: true, OnTextDelta: noDelta, OnReasoningDelta: noDelta,
+	}
+	result, err := svc.dispatchCanvasTextGenerationTask(t.Context(), "owner", "", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan model.EcommercePlan
+	if err := json.Unmarshal([]byte(stringValue(result["text"])), &plan); err != nil || len(plan.Images) != draft.Count || choices.Load() != 1 || batches.Load() != 3 {
+		t.Fatalf("selection=%d batches=%d pages=%d err=%v", choices.Load(), batches.Load(), len(plan.Images), err)
 	}
 }
 

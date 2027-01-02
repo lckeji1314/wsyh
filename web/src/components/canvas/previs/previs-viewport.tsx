@@ -1,6 +1,5 @@
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Grid, Html, Line, OrbitControls, TransformControls } from "@react-three/drei";
-import { previsClipSampleTime } from "@/lib/canvas/previs/previs-shot-tools";
 import { previsPilotCameraAt } from "@/lib/canvas/previs/previs-pilot";
 import { Component, forwardRef, memo, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import {
@@ -12,11 +11,8 @@ import {
     Euler,
     EquirectangularReflectionMapping,
     Group,
-    LoopOnce,
-    LoopRepeat,
     Mesh,
     MeshBasicMaterial,
-    MeshDepthMaterial,
     MeshNormalMaterial,
     MeshStandardMaterial,
     BoxGeometry,
@@ -38,7 +34,8 @@ import {
     Vector3,
     WebGLRenderer,
 } from "three";
-import { GLTFLoader, SkeletonUtils } from "three-stdlib";
+import { acquirePrevisModel, previsModelSourceKey, type PrevisModelLease } from "@/lib/canvas/previs/previs-model-cache";
+import { clonePrevisModel } from "@/lib/canvas/previs/previs-model-loader";
 
 import { applyClaySceneMaterials } from "@/lib/canvas/previs/previs-clay-materials";
 import { createPrevisTransaction, installPrevisTerminalListeners } from "@/lib/canvas/previs/previs-gesture-transaction";
@@ -61,8 +58,7 @@ import {
     type PrevisFailedLoads,
     type PrevisLoadSignal,
 } from "@/lib/canvas/previs/previs-recovery";
-import { disposePrevisAdoptionFailure, disposePrevisHelper, disposePrevisModelResources, disposePrevisObject3D, resolvePrevisLoadOwnership } from "@/lib/canvas/previs/previs-resources";
-import { previsLibraryModelUrl } from "@/lib/canvas/previs/previs-model-paths";
+import { disposePrevisHelper, disposePrevisInstanceData, disposePrevisMixer, disposePrevisObject3D, resolvePrevisLoadOwnership } from "@/lib/canvas/previs/previs-resources";
 import { resolvePrevisActorColor, previsTransformPathLength, finitePrevisTransformKeyframes, interpolatePrevisKeyframeLift, interpolatePrevisTransform } from "@/lib/canvas/previs/previs-scene";
 import { previsMotionPathDisplayPoints } from "@/lib/canvas/previs/previs-motion-path";
 import {
@@ -78,31 +74,43 @@ import {
 } from "@/lib/canvas/previs/previs-view-modes";
 import { PrevisViewToolbar } from "@/components/canvas/previs/previs-view-toolbar";
 import type { PrevisToolMode } from "@/lib/canvas/previs/previs-shortcuts";
-import { resolveMediaUrl } from "@/services/file-storage";
-import type { PrevisAspectRatio, PrevisCamera, PrevisEnvironment, PrevisHumanoidBone, PrevisLight, PrevisMotionPath, PrevisObject, PrevisQuat, PrevisRenderMode, PrevisRig, PrevisScene, PrevisTransform, PrevisVec3 } from "@/types/previs";
-import { applyActorReferenceMaterial, applyPrevisBoneTracks, previsFingerGroup, inferPrevisRig, normalizeModel, readRigRestRotations, screenPixelsToWorldRadius, updateActorReferenceColor } from "./previs-viewport-rig";
-import { captureFrame, createPrevisShotSurface, recordCanvas, type PrevisCaptureOptions } from "./previs-viewport-capture";
-import { previsAspectValue, resolvePrevisSafeFrame } from "@/lib/canvas/previs/previs-optics";
+import type { PrevisAspectRatio, PrevisCamera, PrevisEnvironment, PrevisHumanoidBone, PrevisLight, PrevisMotionPath, PrevisObject, PrevisQuat, PrevisRenderMode, PrevisRig, PrevisScene, PrevisShot, PrevisTransform, PrevisVec3 } from "@/types/previs";
+import { applyActorReferenceMaterial, applyPrevisBoneTracks, previsFingerGroup, inferPrevisRig, normalizeModel, readRigRestRotations, samplePrevisModelAnimation, screenPixelsToWorldRadius, updateActorReferenceColor } from "./previs-viewport-rig";
+import { captureFrame, createPrevisDepthMaterial, createPrevisShotSurface, recordCanvas, resolvePrevisShotDepthRange, waitForPrevisAssets, type PrevisCaptureOptions } from "./previs-viewport-capture";
+import { drawPrevisPoseFrame } from "@/lib/canvas/previs/previs-pose-output";
+import { previsAspectValue, resolvePrevisSafeFrame, resolvePrevisShotFov } from "@/lib/canvas/previs/previs-optics";
 import { resolvePrevisActiveShot } from "@/lib/canvas/previs/previs-view-modes";
 import { buildPrevisMannequin, isPrevisStandardActor, loadPrevisMannequinTemplate, previsMannequinProfileKey, resolvePrevisMannequinProfile } from "@/lib/canvas/previs/previs-mannequin";
 import { PrevisActorSilhouette } from "./previs-actor-silhouette";
 import { isPrevisUprightObject } from "@/lib/canvas/previs/previs-grounding";
 import { createPrevisObjectSnap } from "@/lib/canvas/previs/previs-object-snap";
+import { registerPrevisStaticMeshes } from "@/lib/canvas/previs/previs-mesh-bvh";
 import { evaluatePrevisActorPose, PREVIS_MANNEQUIN_BONES } from "@/lib/canvas/previs/previs-motion";
 import { PREVIS_WORLD_CAMERA_FAR, resolvePrevisWorldLighting } from "@/lib/canvas/previs/previs-world";
+import { PREVIS_RENDER_PROFILES, type PrevisRenderQuality } from "@/lib/canvas/previs/previs-render-quality";
 import { evaluatePrevisTravel } from "@/lib/canvas/previs/previs-travel";
 import { evaluatePrevisCamera, samplePrevisCameraPath } from "@/lib/canvas/previs/previs-camera-moves";
-import { PrevisLayoutVisual, PrevisPropVisual } from "./previs-prop-view";
+import { PrevisLayoutVisual, PrevisPropVisual, PrevisInstanceBatches } from "./previs-prop-view";
+import { PrevisBindings } from "./previs-binding-panel";
+import { resolvePrevisBoundDrag } from "@/lib/canvas/previs/previs-object-bindings";
+import { previsOptimizationEnabled, profilePrevisViewport } from "@/lib/canvas/previs/previs-performance";
 import { PrevisWorldView } from "./previs-world-view";
+import { HalfFloatType, WebGLRenderTarget } from "three";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { PrevisDepthOfField } from "@/lib/canvas/previs/previs-depth-of-field";
+import { resolvePrevisRenderLens } from "@/lib/canvas/previs/previs-camera-focus";
 
 export type PrevisOrbitControls = ComponentRef<typeof OrbitControls>;
 
 export type PrevisViewportHandle = {
+    waitForAssets?: (signal?: AbortSignal, shots?: readonly Pick<PrevisShot, "duration" | "fps">[]) => Promise<void>;
+    deferThumbnail?: () => boolean;
     /** 始终从当前镜头摄影机、按镜头画幅渲染，与编辑视口的观察相机无关。 */
     capture: (mode: PrevisRenderMode, options?: PrevisCaptureOptions) => Promise<Blob>;
     recordVideo: (duration: number, fps: number, mode?: PrevisRenderMode, options?: PrevisCaptureOptions) => Promise<Blob>;
     /** 第二屏监看等持续输出使用；调用方负责 dispose。 */
     createShotSurface: (options?: PrevisCaptureOptions) => ReturnType<typeof createPrevisShotSurface>;
+    readScene: () => Scene | null;
     readCameraTransform: () => PrevisTransform | null;
     focusSelected: () => void;
     frameScene: () => void;
@@ -120,6 +128,7 @@ type PrevisViewportProps = {
     selectedBone: string | null;
     transformMode: PrevisToolMode;
     renderMode: PrevisRenderMode;
+    renderQuality?: PrevisRenderQuality;
     playhead: number;
     playing: boolean;
     /** 动画模式下显示演员与摄影机 Transform 关键帧形成的空间路径。 */
@@ -174,7 +183,7 @@ export type PrevisPathMenuTarget = { kind: "object" | "camera"; id: string; inde
 /** Canvas 内部登记的渲染器上下文。 */
 export type PrevisRendererContext = { gl: WebGLRenderer; scene: Scene; camera: Camera; suspendDisplayMaterialOverride: () => () => void };
 /** 捕捉时附带当前场景文档与播放头，镜头取景由文档解算而不是读视口相机。 */
-export type CaptureContext = PrevisRendererContext & { document: PrevisScene; playhead: number };
+export type CaptureContext = PrevisRendererContext & { document: PrevisScene; playhead: number; assetStates: ReadonlyMap<string, PrevisLoadSignal> };
 
 // 稳定空值：identity 不匹配时返回同一引用，避免下游 effect 依赖每次 render 都变化。
 const emptyAnimations: AnimationClip[] = [];
@@ -186,7 +195,6 @@ const emptyRestRotations: Partial<Record<PrevisHumanoidBone, PrevisQuat>> = {};
 const previsCanvasGl = { antialias: true, preserveDrawingBuffer: true, alpha: false } as const;
 // 默认位置 = 环绕目标 (0,1,0) + PREVIS_DEFAULT_VIEW_DIRECTION × ~5.4m：全身人偶约占画面高度一半。
 const previsCanvasCamera = { position: [2.69, 2.76, 4.4] as [number, number, number], fov: 50, near: 0.05, far: 500 } as const;
-const previsCanvasDpr: [number, number] = [1, 1.5];
 // 自由视角固定环绕焦点：free 是独立观察相机，不跟随 shot 摄影机的 target 走，
 // 否则切换镜头/摄影机会连带把用户正在环绕的焦点也悄悄挪走。
 const PREVIS_FREE_ORBIT_TARGET: PrevisVec3 = [0, 1, 0];
@@ -211,6 +219,7 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
     captureRef.current = capture;
     // 加载失败的对象 id -> 该对象自己的 retry；Canvas 内部无法呈现可操作提示，统一提到 DOM 层。
     const [failedLoads, setFailedLoads] = useState<PrevisFailedLoads>({});
+    const assetStates = useRef(new Map<string, PrevisLoadSignal>());
     const onCaptureContext = useCallback((context: PrevisRendererContext) => {
         captureContext.current = context;
         dispatchCapture("register");
@@ -220,6 +229,7 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
         releasePrevisCapture({
             clearContext: () => {
                 captureContext.current = null;
+                assetStates.current.clear();
             },
             onAvailability: dispatchCapture,
         });
@@ -236,6 +246,8 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
     }, [canPreview, onPreviewReady]);
     const onLoadStateChange = useCallback(
         (id: string, signal: PrevisLoadSignal, retryLoad: () => void) => {
+            if (signal === "unmounted") assetStates.current.delete(id);
+            else assetStates.current.set(id, signal);
             setFailedLoads((current) => upsertPrevisFailedLoad(current, id, signal, retryLoad));
             if (signal === "ready") onPreviewReady?.();
         },
@@ -254,7 +266,7 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
     // 上下文失效时 renderer 不可用：capture/record/readCamera 必须明确失败而不是画出脏帧。
     const usableContext = (): CaptureContext | null => {
         if (!previsCaptureUsable(captureRef.current) || !captureContext.current) return null;
-        return { ...captureContext.current, document: sceneRef.current, playhead: playheadRef.current };
+        return { ...captureContext.current, document: sceneRef.current, playhead: playheadRef.current, assetStates: assetStates.current };
     };
     const navigationRef = useRef<PrevisNavigation | null>(null);
     const [navigation, setNavigation] = useState<PrevisNavigation | null>(null);
@@ -266,8 +278,14 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
         ref,
         () => ({
             capture: (mode, options) => captureFrame(usableContext, mode, options),
+            waitForAssets: (signal, shots) => waitForPrevisAssets(usableContext, signal, shots),
+            deferThumbnail: () => {
+                const context = usableContext();
+                return !!context && (context.scene.userData.previsOrbiting || Array.from(context.assetStates.values()).includes("loading"));
+            },
             recordVideo: (duration, fps, mode, options) => recordCanvas(usableContext, duration, fps, mode, options),
             createShotSurface: (options) => createPrevisShotSurface(usableContext, options),
+            readScene: () => usableContext()?.scene ?? null,
             readCameraTransform: () => {
                 const camera = usableContext()?.camera;
                 return camera ? { position: camera.position.toArray() as PrevisTransform["position"], rotation: [camera.rotation.x, camera.rotation.y, camera.rotation.z], scale: [1, 1, 1] } : null;
@@ -293,6 +311,7 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
                     selectedBone={props.selectedBone}
                     transformMode={props.transformMode}
                     renderMode={props.renderMode}
+                    renderQuality={props.renderQuality}
                     playhead={props.playhead}
                     playing={props.playing}
                     showMotionPaths={props.showMotionPaths}
@@ -373,7 +392,7 @@ const PrevisCanvasSurface = memo(function PrevisCanvasSurface(props: PrevisCanva
     const onPointerMissed = useCallback(() => onSelectObject(null), [onSelectObject]);
 
     return (
-        <Canvas shadows frameloop="demand" dpr={previsCanvasDpr} camera={previsCanvasCamera} gl={previsCanvasGl} onPointerMissed={onPointerMissed}>
+        <Canvas shadows frameloop="demand" dpr={PREVIS_RENDER_PROFILES[props.renderQuality ?? "full"].dpr} camera={previsCanvasCamera} gl={previsCanvasGl} onPointerMissed={onPointerMissed}>
             <Suspense fallback={null}>
                 <PrevisSceneContent
                     scene={props.scene}
@@ -381,6 +400,7 @@ const PrevisCanvasSurface = memo(function PrevisCanvasSurface(props: PrevisCanva
                     selectedBone={props.selectedBone}
                     transformMode={props.transformMode}
                     renderMode={props.renderMode}
+                    renderQuality={props.renderQuality}
                     playhead={props.playhead}
                     playing={props.playing}
                     showMotionPaths={props.showMotionPaths}
@@ -493,6 +513,7 @@ function PrevisSceneContent({
     selectedBone,
     transformMode: requestedTransformMode,
     renderMode,
+    renderQuality = "full",
     playhead,
     playing,
     showMotionPaths = false,
@@ -529,6 +550,8 @@ function PrevisSceneContent({
     const transformMode = trajectoryDrawing ? "select" : requestedTransformMode;
     const onMovePathWaypoint = trajectoryDrawing ? undefined : requestedMovePathWaypoint;
     const { gl, camera, scene: threeScene, invalidate, set, size } = useThree();
+    const eventRaycaster = useThree((state) => state.raycaster);
+    useEffect(() => profilePrevisViewport(gl, eventRaycaster), [gl, eventRaycaster]);
     const orbitRef = useRef<PrevisOrbitControls>(null);
     const [transforming, setTransforming] = useState(false);
     const [draftPath, setDraftPath] = useState<PrevisVec3[]>([]);
@@ -562,21 +585,37 @@ function PrevisSceneContent({
     const effectiveViewport = resolvePrevisEffectiveViewport({ mode: viewMode, framing: camFraming });
     const lockedTarget = useRef<PrevisVec3 | undefined>(undefined);
     lockedTarget.current = camFraming?.target ?? orthoFraming?.target;
-    // 只有观察相机在移动时，固定太阳和静止物体的阴影可复用。第一帧和任何场景变化都重新计算。
+    // 环绕期间仍可能有网格异步挂载、替换或卸载。只补画变化的那一帧，静态 GLB 也能复用阴影。
+    const handleShadowLoadChange = useCallback<PrevisCanvasSurfaceProps["onLoadStateChange"]>(
+        (id, signal, retry) => {
+            if (!gl.shadowMap.autoUpdate) {
+                gl.shadowMap.needsUpdate = true;
+                invalidate();
+            }
+            onLoadStateChange(id, signal, retry);
+        },
+        [gl, invalidate, onLoadStateChange],
+    );
+    // 只有观察相机在移动时，固定灯光和静止物体的阴影可复用。第一帧和任何场景变化都重新计算。
     useLayoutEffect(() => {
         const controls = orbitRef.current;
-        if (!controls || !effectiveViewport.orbit || !scene.world || playing || transforming || !gl.shadowMap.enabled || !gl.shadowMap.autoUpdate || scene.objects.some((item) => item.url || item.kind === "model")) return;
+        if (!controls || !effectiveViewport.orbit || playing || transforming) return;
+        const cacheShadows = gl.shadowMap.enabled && gl.shadowMap.autoUpdate && previsOptimizationEnabled("shadow");
         let pending = 0;
         const restore = () => {
             if (!pending) return;
             window.clearTimeout(pending);
             pending = 0;
-            gl.shadowMap.autoUpdate = true;
-            invalidate();
+            delete threeScene.userData.previsOrbiting;
+            if (cacheShadows) {
+                gl.shadowMap.autoUpdate = true;
+                invalidate();
+            }
         };
         const change = () => {
             if (!controls.enabled) return;
-            if (!pending) {
+            threeScene.userData.previsOrbiting = true;
+            if (cacheShadows && !pending) {
                 gl.shadowMap.needsUpdate = true;
                 gl.shadowMap.autoUpdate = false;
             }
@@ -590,7 +629,7 @@ function PrevisSceneContent({
             window.removeEventListener("blur", restore);
             restore();
         };
-    }, [effectiveViewport.orbit, gl, invalidate, scene, playing, playhead, transforming, renderMode]);
+    }, [effectiveViewport.orbit, gl, threeScene, invalidate, scene, playing, playhead, transforming, renderMode, renderQuality]);
     const setTransformingState = useCallback(
         (active: boolean) => {
             setTransforming(active);
@@ -981,7 +1020,8 @@ function PrevisSceneContent({
     }, [camCamera, freeCamera, invalidate, worldFar]);
 
     useEffect(() => {
-        const material = renderMode === "depth" ? new MeshDepthMaterial() : renderMode === "normal" ? new MeshNormalMaterial() : renderMode === "pose" ? new MeshBasicMaterial({ color: "#ffffff", wireframe: true }) : null;
+        const range = renderMode === "depth" ? resolvePrevisShotDepthRange(scene) : null;
+        const material = range ? createPrevisDepthMaterial(range.near, range.far) : renderMode === "normal" ? new MeshNormalMaterial() : null;
         if (renderMode === "clay") displayClayRestoreRef.current = applyClaySceneMaterials(threeScene);
         threeScene.overrideMaterial = material;
         invalidate();
@@ -991,7 +1031,7 @@ function PrevisSceneContent({
             displayClayRestoreRef.current = null;
             material?.dispose();
         };
-    }, [invalidate, renderMode, scene.objects, threeScene]);
+    }, [invalidate, renderMode, scene, threeScene]);
 
     // 透视相机（free/CAM）的宽高比随容器尺寸变化；正交相机的半范围在自己的同步 effect 里
     // 按水平/竖直跨度与 aspect 同时拟合，这里只负责两台透视相机的 aspect + 投影矩阵。
@@ -1018,9 +1058,10 @@ function PrevisSceneContent({
             {/* CAM 与正交轴向的取景各自独立同步到专属相机对象，互不干扰；free 完全交给
                 下面的 OrbitControls，这里不对它做任何写入。 */}
             <PrevisShotCameraSync camera={camCamera} framing={camFraming} />
+            {renderMode === "beauty" && effectiveViewport.camera === "camera" && camFraming?.lens?.depthOfField ? <PrevisDepthPreview framing={camFraming} data={scene} aspect={shotAspect} /> : null}
             <PrevisOrthoCameraSync camera={orthoCamera} framing={orthoFraming} aspect={size.width / Math.max(size.height, 1)} />
             <PrevisEnvironmentView environment={scene.environment} fallbackColor={backgroundColor} />
-            {world ? <PrevisWorldView world={world} renderMode={renderMode} /> : <ambientLight intensity={scene.environmentIntensity * 0.35} />}
+            {world ? <PrevisWorldView world={world} renderMode={renderMode} renderQuality={renderQuality} playhead={playhead} /> : <ambientLight intensity={scene.environmentIntensity * 0.35} />}
             {/* 世界环境由太阳与天光照明：场景里的方向光、环境光暂停，点光与聚光保留。 */}
             {scene.lights
                 .filter((light) => !world || (light.type !== "directional" && light.type !== "ambient"))
@@ -1126,10 +1167,10 @@ function PrevisSceneContent({
                             onSelectBone(bone);
                         }}
                         onTransforming={setTransformingState}
-                        onTransform={(from, to) => onObjectTransform(object.id, from, to)}
+                        onTransform={(from, to) => onObjectTransform(object.id, ...resolvePrevisBoundDrag(threeScene, scene.objects, object, from, to))}
                         onBoneTransform={(bone, rotation) => onBoneTransform(object.id, bone, rotation)}
                         onActorRigReady={(rig, animations, modelSize) => onActorRigReady(object.id, rig, animations, modelSize)}
-                        onLoadStateChange={onLoadStateChange}
+                        onLoadStateChange={handleShadowLoadChange}
                         onPickLayoutInstance={
                             onPickLayoutInstance
                                 ? (index) => {
@@ -1147,6 +1188,12 @@ function PrevisSceneContent({
                       <PrevisCameraView
                           key={cam.id}
                           camera={previsPilotCameraAt(cam, playhead)}
+                          verticalFov={
+                              cam.lensKeys?.length || cam.subjectHeightRatio || cam.moves?.length
+                                  ? (resolvePrevisViewFraming({ scene, mode: "camera", playhead, cameraId: cam.id, viewportAspect: containerAspect })?.fov ?? cam.fov)
+                                  : resolvePrevisShotFov(cam, resolvePrevisActiveShot(scene), containerAspect)
+                          }
+                          aspect={shotAspect}
                           selected={selectedCameraId === cam.id}
                           transformMode={transformMode}
                           onSelect={() => {
@@ -1161,6 +1208,9 @@ function PrevisSceneContent({
                 真正的锁定，不会有 controls 每帧把相机拽回自己 target 的回写竞争。
                 camera 显式绑定 freeCamera：即使 state.camera 当前指向别的相机，也绝不会
                 被这份环绕状态误伤。CAM 取景失败时 orbit 打开，用已有的自由视角，不改场景。 */}
+            <PrevisInstanceBatches objects={scene.objects} selectedId={selectedObjectId} renderMode={renderMode} renderQuality={renderQuality} />
+            <PrevisBindings scene={scene} playhead={playhead} />
+            {renderMode === "pose" ? <PrevisPosePreview data={scene} playhead={playhead} /> : null}
             <OrbitControls
                 ref={orbitRef}
                 makeDefault
@@ -1182,14 +1232,79 @@ function PrevisSceneContent({
     );
 }
 
+/** 显式开启景深时才接管最后一次绘制。安全框外的面积不参与弥散圈计算。 */
+function PrevisDepthPreview({ framing, data, aspect }: { framing: PrevisViewFraming; data: PrevisScene; aspect: number }) {
+    const surface = useMemo(() => {
+        const output = new OutputPass();
+        output.renderToScreen = true;
+        return { source: new WebGLRenderTarget(2, 2, { type: HalfFloatType }), dof: new PrevisDepthOfField(), output };
+    }, []);
+    useEffect(
+        () => () => {
+            surface.source.dispose();
+            surface.dof.dispose();
+            surface.output.dispose();
+        },
+        [surface],
+    );
+    useFrame(({ gl, scene, camera }) => {
+        const { source, dof, output } = surface;
+        const lens = resolvePrevisRenderLens(framing, data, scene, aspect);
+        const { width, height } = gl.domElement;
+        if (width <= 0 || height <= 0) return;
+        source.setSize(width, height);
+        if (!(camera instanceof PerspectiveCamera) || !dof.prepare(gl, source, lens)) {
+            gl.render(scene, camera);
+            return;
+        }
+        const prior = gl.getRenderTarget();
+        try {
+            gl.setRenderTarget(source);
+            gl.render(scene, camera);
+            const blurred = dof.apply(gl, source, camera, lens, Math.min(width, height * aspect));
+            output.render(gl, source, blurred, 0, false);
+        } finally {
+            gl.setRenderTarget(prior);
+        }
+    }, 1);
+    return null;
+}
+
+/** 使用相同投影的黑底骨架图，保留主视口的指针操作和取景遮幅。 */
+function PrevisPosePreview({ data, playhead }: { data: PrevisScene; playhead: number }) {
+    const canvas = useRef<HTMLCanvasElement>(null);
+    useFrame(({ gl, scene, camera }) => {
+        const element = canvas.current;
+        const ctx = element?.getContext("2d");
+        if (!element || !ctx) return;
+        const { width, height } = gl.domElement;
+        if (element.width !== width) element.width = width;
+        if (element.height !== height) element.height = height;
+        scene.updateMatrixWorld();
+        camera.updateMatrixWorld();
+        if (!drawPrevisPoseFrame(ctx, scene, data, camera, playhead)) {
+            ctx.fillStyle = "white";
+            ctx.textAlign = "center";
+            ctx.font = `${14 * gl.getPixelRatio()}px sans-serif`;
+            ctx.fillText("请添加带有可识别骨骼的演员", width / 2, height / 2);
+        }
+    });
+    return (
+        <Html fullscreen style={{ pointerEvents: "none" }} zIndexRange={[0, 0]}>
+            <canvas ref={canvas} style={{ width: "100%", height: "100%", pointerEvents: "none" }} />
+        </Html>
+    );
+}
+
 function PrevisEnvironmentView({ environment, fallbackColor }: { environment?: PrevisEnvironment; fallbackColor: string }) {
-    const { scene } = useThree();
+    const { scene, invalidate } = useThree();
     const textureRef = useRef<Texture | null>(null);
     useEffect(() => {
         scene.background = new Color(fallbackColor);
         const activeEnvironment = environment;
         const url = activeEnvironment?.mode === "panorama" ? activeEnvironment.url : undefined;
         if (!url) return;
+        scene.userData.previsPanorama = { url, status: "loading" };
         const loader = new TextureLoader();
         let disposed = false;
         loader.load(
@@ -1205,19 +1320,26 @@ function PrevisEnvironmentView({ environment, fallbackColor }: { environment?: P
                 texture.rotation = activeEnvironment?.rotationY || 0;
                 textureRef.current = texture;
                 scene.background = texture;
+                scene.userData.previsPanorama = { url, status: "ready" };
+                invalidate();
             },
             undefined,
             () => {
-                if (!disposed) scene.background = new Color(fallbackColor);
+                if (!disposed) {
+                    scene.background = new Color(fallbackColor);
+                    scene.userData.previsPanorama = { url, status: "error" };
+                    invalidate();
+                }
             },
         );
         return () => {
             disposed = true;
             if (scene.background === textureRef.current) scene.background = new Color(fallbackColor);
+            delete scene.userData.previsPanorama;
             textureRef.current?.dispose();
             textureRef.current = null;
         };
-    }, [environment?.mode, environment?.rotationY, environment?.url, fallbackColor, scene]);
+    }, [environment?.mode, environment?.rotationY, environment?.url, fallbackColor, invalidate, scene]);
     return null;
 }
 
@@ -1429,7 +1551,7 @@ function PrevisMotionPathEditor({
     const { camera } = useThree();
     const [drag, setDrag] = useState<{ index: number; point: PrevisVec3; plane: Plane; vertical: boolean; moved: boolean } | null>(null);
     const points = useMemo(() => path.points.map((point, index) => (drag?.index === index ? drag.point : point)), [drag, path.points]);
-    const line = useMemo(() => previsMotionPathDisplayPoints({ points, curve: path.curve }).filter((point) => point.every(Number.isFinite)), [path.curve, points]);
+    const line = useMemo(() => previsMotionPathDisplayPoints({ points, curve: path.curve, bezierHandles: path.bezierHandles }).filter((point) => point.every(Number.isFinite)), [path.curve, path.bezierHandles, points]);
     const editable = Boolean(onMoveWaypoint);
     const flat = previsPathFlatHeight(points);
     if (line.length < 2) return null;
@@ -1616,6 +1738,16 @@ function PrevisOrthoCameraSync({ camera, framing, aspect }: { camera: Orthograph
     return null;
 }
 
+/** 只有正在直接拖动的对象或机位订阅全局指针，结束、取消和卸载均由同一信号解绑。 */
+function listenToPrevisDrag(pointerId: number, signal: AbortSignal, move: (event: PointerEvent) => void, finish: (cancel: boolean) => void) {
+    const cancel = () => finish(true);
+    window.addEventListener("pointermove", move, { passive: false, signal });
+    window.addEventListener("pointerup", (event) => event.pointerId === pointerId && finish(false), { signal });
+    window.addEventListener("pointercancel", (event) => event.pointerId === pointerId && cancel(), { signal });
+    window.addEventListener("blur", cancel, { signal });
+    window.addEventListener("keydown", (event) => event.key === "Escape" && cancel(), { signal });
+}
+
 function PrevisObjectView({
     object,
     selected,
@@ -1657,6 +1789,8 @@ function PrevisObjectView({
     useEffect(() => {
         if (!target) return;
         target.userData.previsObjectId = object.id;
+        target.userData.previsTransforming = () => Boolean(frozenRef.current);
+        target.parent?.userData.previsBatchesDirty?.();
         target.userData.previsSupport = !object.modelScene && !isPrevisUprightObject(object) && (object.kind === "prop" || object.kind === "primitive" || object.kind === "model");
         target.userData.previsEvaluate = (time: number) => {
             if (frozenRef.current) return;
@@ -1666,8 +1800,13 @@ function PrevisObjectView({
             delete target.userData.previsEvaluate;
             delete target.userData.previsSupport;
             delete target.userData.previsObjectId;
+            delete target.userData.previsTransforming;
+            target.parent?.userData.previsBatchesDirty?.();
         };
     }, [object.id, object.keyframes, object.kind, object.modelScene, object.primitive, object.transform, target]);
+    useEffect(() => {
+        if (target && object.kind === "prop") return registerPrevisStaticMeshes(target);
+    }, [object.kind, object.params, object.propId, object.variant, target]);
     const groundPlane = useMemo(() => new Plane(new Vector3(0, 1, 0), 0), []);
     const raycaster = useMemo(() => new Raycaster(), []);
     const ndc = useMemo(() => new Vector2(), []);
@@ -1730,8 +1869,8 @@ function PrevisObjectView({
     );
 
     // 命中对象后由视口级 Pointer Events 接管整段拖动，指针离开模型仍能持续更新。
-    useEffect(() => {
-        const onPointerMove = (event: PointerEvent) => {
+    const onPointerMove = useCallback(
+        (event: PointerEvent) => {
             const drag = dragRef.current;
             if (!drag || drag.pointerId !== event.pointerId) return;
             event.preventDefault();
@@ -1748,19 +1887,15 @@ function PrevisObjectView({
             drag.to = next;
             setFrozen(next);
             invalidate();
-        };
-        const onPointerUp = (event: PointerEvent) => finishDirectDrag(event.pointerId);
-        const onPointerCancel = (event: PointerEvent) => finishDirectDrag(event.pointerId, true);
-        window.addEventListener("pointermove", onPointerMove, { passive: false });
-        window.addEventListener("pointerup", onPointerUp);
-        window.addEventListener("pointercancel", onPointerCancel);
-        return () => {
-            window.removeEventListener("pointermove", onPointerMove);
-            window.removeEventListener("pointerup", onPointerUp);
-            window.removeEventListener("pointercancel", onPointerCancel);
+        },
+        [invalidate, object, raycaster, resolveGroundPoint, target],
+    );
+    useEffect(
+        () => () => {
             if (dragRef.current) finishDirectDrag(dragRef.current.pointerId, true);
-        };
-    }, [finishDirectDrag, invalidate, object, raycaster, resolveGroundPoint, target]);
+        },
+        [finishDirectDrag, onPointerMove],
+    );
 
     return (
         <>
@@ -1772,26 +1907,19 @@ function PrevisObjectView({
                 onPointerDown={(event) => {
                     // 整片布景是背景：按下不选中、不拖动，留给视角旋转；点击单栋建筑由布景自己拆出。
                     // 需要整体移动时从对象列表选中，用坐标轴拖动。
-                    if (object.kind === "layout" || object.modelScene) return;
+                    if (object.kind === "layout" || object.modelScene || (target && !target.visible)) return;
                     event.stopPropagation();
                     onSelect();
                     // 白膜对象摆位接受主鼠标或触摸指针；点击对象仍然会选中对象。
                     const nativeEvent = event.nativeEvent;
                     if (nativeEvent.isPrimary === false || nativeEvent.button !== 0 || transformMode !== "translate") return;
                     nativeEvent.preventDefault();
+                    if (dragRef.current) return;
                     const startGround = event.ray.intersectPlane(groundPlane, new Vector3());
                     if (!startGround) return;
                     const from = target ? readObject3DTransform(target) : readObject3DTransform(event.object.parent || event.object);
                     const terminal = new AbortController();
-                    const cancel = () => finishDirectDrag(nativeEvent.pointerId, true);
-                    window.addEventListener("blur", cancel, { signal: terminal.signal });
-                    window.addEventListener(
-                        "keydown",
-                        (key) => {
-                            if (key.key === "Escape") cancel();
-                        },
-                        { signal: terminal.signal },
-                    );
+                    listenToPrevisDrag(nativeEvent.pointerId, terminal.signal, onPointerMove, (cancel) => finishDirectDrag(nativeEvent.pointerId, cancel));
                     dragRef.current = { pointerId: nativeEvent.pointerId, startGround: startGround.clone(), from, to: from, moved: false, terminal };
                     capturePointer(nativeEvent.pointerId);
                     setFrozen(from);
@@ -1840,6 +1968,8 @@ function resolvePrevisCameraPalette(camera: PrevisCamera) {
  */
 function PrevisCameraView({
     camera,
+    verticalFov,
+    aspect,
     selected,
     transformMode,
     onSelect,
@@ -1847,6 +1977,8 @@ function PrevisCameraView({
     onTransform,
 }: {
     camera: PrevisCamera;
+    verticalFov: number;
+    aspect: number;
     selected: boolean;
     transformMode: PrevisViewportProps["transformMode"];
     onSelect: () => void;
@@ -1860,12 +1992,14 @@ function PrevisCameraView({
     useEffect(() => {
         // frozen != null 时 TransformControls 正在拖动，不覆盖 group 的实时位置
         if (frozen !== null || !target) return;
+        // 编辑器机身始终对应可写的基础机位，避免把运镜叠加位移通过 gizmo 二次写回。
         const [x, y, z] = camera.transform.position;
         target.position.set(x, y, z);
         // CAM 取景看向 camera.target，机位模型也必须朝向同一点，否则画面与模型方向不一致。
         const eye = new Vector3(x, y, z);
         const look = new Vector3(...camera.target);
-        if (look.distanceToSquared(eye) > 1e-6) target.quaternion.setFromRotationMatrix(new Matrix4().lookAt(eye, look, new Vector3(0, 1, 0)));
+        const up = new Vector3(0, 1, 0).applyEuler(new Euler(...camera.transform.rotation));
+        if (look.distanceToSquared(eye) > 1e-6) target.quaternion.setFromRotationMatrix(new Matrix4().lookAt(eye, look, up));
         else target.rotation.set(...(camera.transform.rotation as [number, number, number]));
         target.scale.set(1, 1, 1);
         target.updateMatrixWorld(true);
@@ -1873,10 +2007,10 @@ function PrevisCameraView({
     }, [camera.target, camera.transform, frozen, invalidate, target]);
 
     const frustumLines = useMemo(() => {
-        const fovRad = (camera.fov * Math.PI) / 180;
+        const fovRad = (verticalFov * Math.PI) / 180;
         const dist = 2.15;
         const h = Math.tan(fovRad / 2) * dist;
-        const w = h * 1.78;
+        const w = h * aspect;
         const origin: [number, number, number] = [0, 0.2, -0.2];
         const corners: [number, number, number][] = [
             [w, 0.2 + h, -0.2 - dist],
@@ -1887,24 +2021,26 @@ function PrevisCameraView({
         const rays = corners.map((corner) => [origin, corner] as [[number, number, number], [number, number, number]]);
         const farRect = [corners[0], corners[1], corners[1], corners[2], corners[2], corners[3], corners[3], corners[0]] as [number, number, number][];
         return { rays, farRect };
-    }, [camera.fov]);
+    }, [verticalFov, aspect]);
 
     // 直接拖动机身：沿地面平移、保持高度与焦点（提交走 onTransform，未旋转时 target 不变，镜头继续盯住原焦点）。
     const { camera: viewCamera, gl } = useThree();
-    const dragRef = useRef<{ pointerId: number; start: Vector3; from: PrevisTransform; to: PrevisTransform; moved: boolean } | null>(null);
+    const cancelDrag = useRef<(() => void) | null>(null);
     const dragHandlers = useRef({ onTransform, onTransforming });
     dragHandlers.current = { onTransform, onTransforming };
-    useEffect(() => {
+    useEffect(() => () => cancelDrag.current?.(), [target, viewCamera]);
+    const startCameraDrag = (pointerId: number, start: Vector3, from: PrevisTransform) => {
+        const terminal = new AbortController();
+        const drag = { start, from, to: from, moved: false };
         const groundPlane = new Plane(new Vector3(0, 1, 0), 0);
         const raycaster = new Raycaster();
         const ndc = new Vector2();
         const hit = new Vector3();
-        const finish = (event: PointerEvent, cancel: boolean) => {
-            const drag = dragRef.current;
-            if (!drag || drag.pointerId !== event.pointerId) return;
-            dragRef.current = null;
+        const finish = (cancel: boolean) => {
+            cancelDrag.current = null;
+            terminal.abort();
             try {
-                if (gl.domElement.hasPointerCapture(event.pointerId)) gl.domElement.releasePointerCapture(event.pointerId);
+                if (gl.domElement.hasPointerCapture(pointerId)) gl.domElement.releasePointerCapture(pointerId);
             } catch {
                 /* pointer capture may already be gone */
             }
@@ -1913,9 +2049,9 @@ function PrevisCameraView({
             setFrozen(null);
         };
         const onMove = (event: PointerEvent) => {
-            const drag = dragRef.current;
-            if (!drag || drag.pointerId !== event.pointerId || !target) return;
+            if (pointerId !== event.pointerId || !target) return;
             const bounds = gl.domElement.getBoundingClientRect();
+            if (bounds.width <= 0 || bounds.height <= 0) return;
             ndc.set(((event.clientX - bounds.left) / bounds.width) * 2 - 1, -((event.clientY - bounds.top) / bounds.height) * 2 + 1);
             raycaster.setFromCamera(ndc, viewCamera);
             if (!raycaster.ray.intersectPlane(groundPlane, hit) || !Number.isFinite(hit.x) || !Number.isFinite(hit.z)) return;
@@ -1926,17 +2062,9 @@ function PrevisCameraView({
             target.updateMatrixWorld(true);
             invalidate();
         };
-        const onUp = (event: PointerEvent) => finish(event, false);
-        const onCancel = (event: PointerEvent) => finish(event, true);
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onUp);
-        window.addEventListener("pointercancel", onCancel);
-        return () => {
-            window.removeEventListener("pointermove", onMove);
-            window.removeEventListener("pointerup", onUp);
-            window.removeEventListener("pointercancel", onCancel);
-        };
-    }, [gl, invalidate, target, viewCamera]);
+        cancelDrag.current = () => finish(true);
+        listenToPrevisDrag(pointerId, terminal.signal, onMove, finish);
+    };
 
     const palette = useMemo(() => resolvePrevisCameraPalette(camera), [camera.id, camera.name]);
     const label = camera.name.trim() || "摄影机";
@@ -1960,7 +2088,8 @@ function PrevisCameraView({
                     if (!start) return;
                     nativeEvent.preventDefault();
                     const from: PrevisTransform = { position: [...camera.transform.position] as PrevisVec3, rotation: [...camera.transform.rotation] as PrevisVec3, scale: [1, 1, 1] };
-                    dragRef.current = { pointerId: nativeEvent.pointerId, start, from, to: from, moved: false };
+                    if (cancelDrag.current) return;
+                    startCameraDrag(nativeEvent.pointerId, start, from);
                     try {
                         gl.domElement.setPointerCapture(nativeEvent.pointerId);
                     } catch {
@@ -2244,12 +2373,21 @@ function PrevisObjectVisual({
         return (
             <PrevisMannequinActor object={object} selected={selected} selectedBone={selectedBone} playhead={playhead} onSelectBone={onSelectBone} onBoneTransform={onBoneTransform} onActorRigReady={onActorRigReady} onLoadStateChange={onLoadStateChange} />
         );
-    if ((object.kind === "model" && (object.libraryId || object.url)) || (object.kind === "actor" && object.url))
+    if ((object.kind === "model" && (object.libraryId || object.storageKey || object.url)) || (object.kind === "actor" && (object.storageKey || object.url)))
         return <PrevisModel object={object} selected={selected} selectedBone={selectedBone} playhead={playhead} onSelectBone={onSelectBone} onBoneTransform={onBoneTransform} onActorRigReady={onActorRigReady} onLoadStateChange={onLoadStateChange} />;
-    if (object.kind === "billboard" && object.url) return <PrevisBillboard object={object} selected={selected} />;
+    if (object.kind === "billboard" && object.url) return <PrevisBillboard object={object} selected={selected} onLoadStateChange={onLoadStateChange} />;
     if (object.kind === "prop" && object.propId) return <PrevisPropVisual object={object} selected={selected} />;
     if (object.kind === "layout" && object.layout) return <PrevisLayoutVisual object={object} selected={selected} playhead={playhead} onPickInstance={onPickLayoutInstance} />;
-    const material = <meshStandardMaterial color={selected ? "#ffcc00" : object.color} roughness={0.68} metalness={0.05} emissive={selected ? "#ffaa00" : "#000000"} emissiveIntensity={selected ? 0.4 : 0} />;
+    const material = (
+        <meshStandardMaterial
+            userData={{ previsBaseColor: selected ? object.color : undefined }}
+            color={selected ? "#ffcc00" : object.color}
+            roughness={0.68}
+            metalness={0.05}
+            emissive={selected ? "#ffaa00" : "#000000"}
+            emissiveIntensity={selected ? 0.4 : 0}
+        />
+    );
     return (
         <mesh castShadow={object.castShadow} receiveShadow={object.receiveShadow}>
             {object.primitive === "sphere" ? (
@@ -2290,13 +2428,10 @@ function PrevisModel({
     const loadRef = useRef(load);
     loadRef.current = load;
     const loadGeneration = load.generation;
-    const modelUrl = object.libraryId ? previsLibraryModelUrl(object.libraryId) : object.url;
-    const storageKey = object.libraryId ? undefined : object.storageKey;
     const preserveMeters = Boolean(object.libraryId || object.modelScene);
-    // 展示身份 = generation + 解析输入。render 阶段用它屏蔽旧资源，
-    // 因此 prop/retry 变化的第一次 render 就已卸下上一代 model，随后 cleanup 才 dispose。
-    const identity = previsLoadIdentity({ generation: loadGeneration, url: modelUrl, storageKey, kind: object.kind }) + (preserveMeters ? ":meters" : ":fitted");
-    type LoadedModel = { model: Object3D; rig: PrevisRig; animations: AnimationClip[]; restRotations: Partial<Record<PrevisHumanoidBone, PrevisQuat>> };
+    const asActor = object.kind === "actor" || object.primitive === "character";
+    const identity = previsLoadIdentity({ generation: loadGeneration, storageKey: previsModelSourceKey(object), kind: object.kind }) + (preserveMeters ? ":meters" : ":fitted") + (asActor ? ":actor" : "");
+    type LoadedModel = { model: Object3D; mixer: AnimationMixer | null; rig: PrevisRig; animations: AnimationClip[]; restRotations: Partial<Record<PrevisHumanoidBone, PrevisQuat>> };
     const [loaded, setLoaded] = useState<{ identity: string; value: LoadedModel } | null>(null);
     const display = resolvePrevisDisplay(loaded, identity);
     const model = display?.model ?? null;
@@ -2307,13 +2442,23 @@ function PrevisModel({
         if (phase === "loading") dispatchLoad({ type: "start" });
         else dispatchLoad({ type: phase === "ready" ? "loaded" : "failed", generation: loadRef.current.generation });
     }, []);
-    const mixerRef = useRef<AnimationMixer | null>(null);
-    const ownedRef = useRef<{ model: Object3D | null; mixer: AnimationMixer | null }>({ model: null, mixer: null });
+    const mixer = display?.mixer;
     const onActorRigReadyRef = useRef(onActorRigReady);
+    const currentIdentity = useRef(identity);
     const invalidate = useThree((state) => state.invalidate);
-    // helper 只跟随「当前 identity 下真正要展示的 model」，不会挂在已卸下的旧 model 上。
-    const helper = useMemo(() => (model ? new SkeletonHelper(model) : null), [model]);
+    const scene = useThree((state) => state.scene);
+    const showSkeleton = selected && Boolean(selectedBone);
+    const helper = useMemo(() => (model && showSkeleton ? new SkeletonHelper(model) : null), [model, showSkeleton]);
     useEffect(() => () => disposePrevisHelper(helper), [helper]);
+
+    useLayoutEffect(() => {
+        if (!model?.userData.previsStaticModel) return;
+        scene.userData.previsBatchesDirty?.();
+        return () => {
+            scene.userData.previsBatchesDirty?.();
+        };
+    }, [model, scene]);
+    useEffect(() => (model?.userData.previsStaticModel && !animations.length ? registerPrevisStaticMeshes(model) : undefined), [model, animations.length]);
 
     // 把 loading/error/ready 报到 DOM 层，Canvas 内部无法呈现可操作提示。
     // 依赖必须收敛到稳定原始值：object 每次场景编辑都是新引用，
@@ -2362,89 +2507,65 @@ function PrevisModel({
         [model, onSelectBone, rig, selected],
     );
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         onActorRigReadyRef.current = onActorRigReady;
     }, [onActorRigReady]);
+    // 同一对象替换模型时，在旧异步回调有机会提交前先使身份失效。
+    useLayoutEffect(() => {
+        currentIdentity.current = identity;
+        return () => {
+            currentIdentity.current = "";
+        };
+    }, [identity]);
 
     useEffect(() => {
         const generation = loadRef.current.generation;
         let active = true;
-        // render 阶段已由 identity 屏蔽旧资源；这里再清一次作为防御，不作为安全性依据。
+        let lease: PrevisModelLease | undefined;
+        let instance: Object3D | null = null;
+        let instanceMixer: AnimationMixer | null = null;
+        let referenceMaterial: ReturnType<typeof applyActorReferenceMaterial> | undefined;
+        const isCurrent = () => resolvePrevisLoadOwnership({ active: active && currentIdentity.current === identity, generation, currentGeneration: loadRef.current.generation }).adopt;
+        const release = () => {
+            disposePrevisMixer(instanceMixer, instance);
+            if (instance) disposePrevisInstanceData(instance);
+            referenceMaterial?.dispose();
+            instance = null;
+            instanceMixer = null;
+            referenceMaterial = undefined;
+            lease?.release();
+        };
         setLoaded(null);
         setLoadPhase("loading");
-        const failLoad = () => {
-            if (!active || generation !== loadRef.current.generation) return;
-            // 只记录稳定码与安全枚举：URL / storageKey / 原始 error 都不落日志。
-            recordPrevisDiagnostic("PREVIS_MODEL_LOAD_FAILED", { objectId: object.id, objectKind: previsDiagnosticObjectKind(object), attempt: generation });
+        async function loadModel() {
+            lease = acquirePrevisModel({ libraryId: object.libraryId, storageKey: object.storageKey, url: object.url });
+            const template = await lease.promise;
+            if (!isCurrent()) return;
+            instance = clonePrevisModel(template);
+            const size = normalizeModel(instance, object.castShadow, object.receiveShadow, preserveMeters, template.bounds);
+            const nextRig = inferPrevisRig(
+                instance,
+                template.animations.map((clip) => clip.name),
+            );
+            if (asActor) referenceMaterial = applyActorReferenceMaterial(instance, actorColor, true);
+            if (template.animations.length) instanceMixer = new AnimationMixer(instance);
+            const rest = readRigRestRotations(instance, nextRig);
+            onActorRigReadyRef.current(nextRig, template.animations, size);
+            setLoaded({ identity, value: { model: instance, mixer: instanceMixer, rig: nextRig, animations: template.animations, restRotations: rest } });
+            setLoadPhase("ready");
+        }
+        void loadModel().catch(() => {
+            if (!isCurrent()) return;
+            recordPrevisDiagnostic(instance ? "PREVIS_MODEL_ADOPT_FAILED" : "PREVIS_MODEL_LOAD_FAILED", { objectId, objectKind, attempt: generation });
+            release();
+            setLoaded(null);
             setLoadPhase("error");
-        };
-        const loader = new GLTFLoader();
-        void resolveMediaUrl(storageKey, modelUrl)
-            .then((url) => {
-                // 解析完成时已失效：不再发起无意义的网络加载。
-                if (!active || generation !== loadRef.current.generation) return;
-                if (!url) return failLoad();
-                loader.load(
-                    url,
-                    (gltf) => {
-                        const ownership = resolvePrevisLoadOwnership({ active, generation, currentGeneration: loadRef.current.generation });
-                        if (!ownership.adopt) {
-                            // 未被采纳的晚到 source 必须释放，否则孤儿泄漏。
-                            if (ownership.disposeSource) disposePrevisObject3D(gltf.scene);
-                            return;
-                        }
-                        // 采纳流程整体包裹：clone / normalize / rig 推断 / 材质替换 / mixer /
-                        // setLoaded / onActorRigReady 任一步抛错都不得逃出，也不得留下半采纳资源。
-                        let clone: Object3D | null = null;
-                        let mixer: AnimationMixer | null = null;
-                        try {
-                            // clone 与 source 共享 geometry/material/texture。
-                            // 采纳后 source 的 Object3D 层级可被 GC，共享 GPU 资源由 owned clone 持有，
-                            // 最终只在 clone 的 cleanup 里释放一次；这里绝不 dispose source。
-                            clone = SkeletonUtils.clone(gltf.scene);
-                            const size = normalizeModel(clone, object.castShadow, object.receiveShadow, preserveMeters);
-                            const nextRig = inferPrevisRig(
-                                clone,
-                                gltf.animations.map((clip) => clip.name),
-                            );
-                            if (object.kind === "actor" || object.primitive === "character") applyActorReferenceMaterial(clone, actorColor);
-                            mixer = new AnimationMixer(clone);
-                            mixerRef.current = mixer;
-                            ownedRef.current = { model: clone, mixer };
-                            // 一次性写入带 identity 的展示记录，避免 model/rig/animations 之间出现中间态。
-                            setLoaded({
-                                identity,
-                                value: { model: clone, rig: nextRig, animations: gltf.animations, restRotations: readRigRestRotations(clone, nextRig) },
-                            });
-                            setLoadPhase("ready");
-                            onActorRigReadyRef.current(nextRig, gltf.animations, size);
-                        } catch {
-                            // 只记录稳定错误码：原始 error / URL / 素材正文都不落日志。
-                            recordPrevisDiagnostic("PREVIS_MODEL_ADOPT_FAILED", { objectId: object.id, objectKind: previsDiagnosticObjectKind(object) });
-                            // 先摘掉 owned 记录，避免 effect cleanup 二次释放同一批资源。
-                            ownedRef.current = { model: null, mixer: null };
-                            mixerRef.current = null;
-                            setLoaded(null);
-                            disposePrevisAdoptionFailure({ clone, mixer, source: gltf.scene });
-                            // 回到既有 error/retry/占位人偶路径。
-                            failLoad();
-                        }
-                    },
-                    undefined,
-                    failLoad,
-                );
-            })
-            // 地址解析失败与 GLTFLoader onError 走同一条 error/retry 通道。
-            .catch(failLoad);
+        });
         return () => {
             active = false;
-            // 替换/重试/卸载：释放本 generation 拥有的 clone 与 mixer（共享资源随之恰好释放一次）。
-            const owned = ownedRef.current;
-            ownedRef.current = { model: null, mixer: null };
-            mixerRef.current = null;
-            disposePrevisModelResources({ model: owned.model, mixer: owned.mixer });
+            release();
         };
-    }, [identity, modelUrl, storageKey, preserveMeters]);
+    }, [identity, objectId, objectKind, preserveMeters, asActor, setLoadPhase]);
 
     useEffect(() => {
         if (!model) return;
@@ -2463,43 +2584,36 @@ function PrevisModel({
         invalidate();
     }, [invalidate, model, object.color, object.kind]);
 
-    useEffect(() => {
-        if (!model || !mixerRef.current) return;
-        const mixer = mixerRef.current;
-        mixer.stopAllAction();
-        if (!activeAnimation) return;
-        mixer
-            .clipAction(activeAnimation)
-            .setLoop(motion?.loop ? LoopRepeat : LoopOnce, motion?.loop ? Infinity : 1)
-            .play();
+    useLayoutEffect(() => {
+        if (!mixer) return;
         return () => {
             mixer.stopAllAction();
         };
-    }, [activeAnimation, model, motion?.loop]);
+    }, [activeAnimation, mixer]);
 
-    useEffect(() => {
-        if (!model || !mixerRef.current) return;
-        if (activeAnimation && motion) {
-            mixerRef.current.setTime(previsClipSampleTime(motion, playhead, activeAnimation.duration));
-        }
-        applyPrevisBoneTracks(model, object, playhead, rig, restRotations, Boolean(activeAnimation && motion));
-        helper?.updateMatrixWorld(true);
-        invalidate();
-    }, [activeAnimation, helper, invalidate, model, motion, object.boneOverrides, object.boneTracks, object.pose, playhead, restRotations, rig]);
-
-    useEffect(() => {
-        if (!model) return;
-        model.userData.previsEvaluate = (time: number) => {
-            const mixer = mixerRef.current;
-            if (activeAnimation && motion && mixer) {
-                mixer.setTime(previsClipSampleTime(motion, time, activeAnimation.duration));
-            }
+    // 主视口、监看和离屏导出共用绝对时间采样，静态模型不挂逐帧求值器。
+    const evaluate = useCallback(
+        (time: number) => {
+            if (!model) return;
+            if (activeAnimation && motion && mixer) samplePrevisModelAnimation(mixer, activeAnimation, motion, time);
             applyPrevisBoneTracks(model, object, time, rig, restRotations, Boolean(activeAnimation && motion));
-        };
+        },
+        [activeAnimation, mixer, model, motion, object.boneOverrides, object.boneTracks, object.pose, restRotations, rig],
+    );
+
+    useLayoutEffect(() => {
+        if (!model || model.userData.previsStaticModel) return;
+        model.userData.previsEvaluate = evaluate;
         return () => {
             delete model.userData.previsEvaluate;
         };
-    }, [activeAnimation, model, motion, object, restRotations, rig]);
+    }, [evaluate, model]);
+    useLayoutEffect(() => {
+        if (!model || model.userData.previsStaticModel) return;
+        evaluate(playhead);
+        helper?.updateMatrixWorld(true);
+        invalidate();
+    }, [evaluate, helper, invalidate, model, playhead]);
 
     useFrame(() => {
         if (selectedBoneObject && selected) selectedBoneObject.updateMatrixWorld(true);
@@ -2666,8 +2780,10 @@ function PrevisMannequinBody({
     useEffect(() => {
         const root = mannequin.root;
         root.userData.previsEvaluate = applyActorPose;
+        root.userData.previsPoseJoints = () => mannequin.joints;
         return () => {
             delete root.userData.previsEvaluate;
+            delete root.userData.previsPoseJoints;
         };
     }, [applyActorPose, mannequin]);
 
@@ -2809,16 +2925,25 @@ function BoneController({ bone, selected, dimmed, onSelect }: { bone: Object3D |
     );
 }
 
-function PrevisBillboard({ object, selected }: { object: PrevisObject; selected: boolean }) {
+function PrevisBillboard({ object, selected, onLoadStateChange }: { object: PrevisObject; selected: boolean; onLoadStateChange: PrevisCanvasSurfaceProps["onLoadStateChange"] }) {
     // 展示状态带 url 身份：只有与当前 object.url 匹配才交给 material，
     // 这样换 URL 的第一次 render 就卸下旧纹理，随后 cleanup 才 dispose。
     const [loaded, setLoaded] = useState<{ identity: string; value: Texture } | null>(null);
     const identity = object.url || "";
     const texture = resolvePrevisDisplay(loaded, identity);
+    const [attempt, reload] = useReducer((n) => n + 1, 0);
+    const [failed, setFailed] = useState(false);
+    const report = useRef(onLoadStateChange);
+    report.current = onLoadStateChange;
+    useEffect(() => {
+        report.current(object.id, texture ? "ready" : failed ? "error" : "loading", reload);
+    }, [object.id, texture, failed, identity]);
+    useEffect(() => () => report.current(object.id, "unmounted", reload), [object.id]);
     useEffect(() => {
         let active = true;
         let owned: Texture | null = null;
         setLoaded(null);
+        setFailed(false);
         const loader = new TextureLoader();
         loader.crossOrigin = "anonymous";
         loader.load(
@@ -2833,14 +2958,14 @@ function PrevisBillboard({ object, selected }: { object: PrevisObject; selected:
                 setLoaded({ identity, value: next });
             },
             undefined,
-            () => active && setLoaded(null),
+            () => active && setFailed(true),
         );
         return () => {
             active = false;
             owned?.dispose();
             owned = null;
         };
-    }, [identity, object.url]);
+    }, [attempt, identity, object.url]);
     return (
         <mesh castShadow={object.castShadow}>
             <planeGeometry args={[1.6, 0.9]} />

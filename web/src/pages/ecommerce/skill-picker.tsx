@@ -1,9 +1,13 @@
 import { useUserStore } from "@/stores/use-user-store";
 import { useSkillAdministrationAccess, useSkillLibraryAccess } from "@/lib/skill-access";
 import { App, Button, Checkbox, Input, Modal, Segmented } from "antd";
-import { BookOpen, RefreshCw, Search, Upload } from "lucide-react";
+import { BookOpen, Lock, RefreshCw, Search, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { addSkill, installSkillUpload, listAddedSkills, listSkills, type Skill } from "@/services/api/skills";
+import { SkillUnlockModal } from "@/components/skills/skill-unlock-modal";
+import { CreditStar } from "@/components/ui/credit-star";
+import { formatCredits } from "@/constant/credits";
+import { ApiError } from "@/services/api/request";
+import { SKILL_PURCHASE_REQUIRED_REASON, addSkill, installSkillUpload, isSkillPaid, listAddedSkills, listSkills, resolveSkillInstallState, skillPriceMicrocredits, type Skill } from "@/services/api/skills";
 import { curationQuery, matchesCuration, useSkillCuration } from "@/components/skills/skill-curation-browser";
 import { fallbackSkillCategories } from "@/pages/skills/skill-catalog";
 import { getActiveUserScope } from "@/lib/user-scope";
@@ -35,6 +39,7 @@ function AuthorizedEcommerceSkillPicker({ selected, onChange, disabled }: Props)
     const [loading, setLoading] = useState(false);
     const [installing, setInstalling] = useState("");
     const [uploading, setUploading] = useState(false);
+    const [unlockingSkill, setUnlockingSkill] = useState<Skill | null>(null);
     const fileInput = useRef<HTMLInputElement>(null);
     const uploadLock = useRef(false);
     const selection = useRef(selected);
@@ -104,6 +109,10 @@ function AuthorizedEcommerceSkillPicker({ selected, onChange, disabled }: Props)
     };
     const install = async (skill: Skill) => {
         if (!isCurrent()) return;
+        if (resolveSkillInstallState(skill, canManage) === "paid_locked") {
+            setUnlockingSkill(skill);
+            return;
+        }
         setInstalling(skill.skillId);
         try {
             await addSkill(skill.skillId);
@@ -113,7 +122,12 @@ function AuthorizedEcommerceSkillPicker({ selected, onChange, disabled }: Props)
             toggle(skill.skillId);
             message.success(`已加入并选择 ${skill.skillName}`);
         } catch (cause) {
-            if (isCurrent()) message.error(cause instanceof Error ? cause.message : "安装技能失败");
+            if (!isCurrent()) return;
+            if (cause instanceof ApiError && cause.reason === SKILL_PURCHASE_REQUIRED_REASON) {
+                setUnlockingSkill(skill);
+                return;
+            }
+            message.error(cause instanceof Error ? cause.message : "安装技能失败");
         } finally {
             if (isCurrent()) setInstalling("");
         }
@@ -261,23 +275,41 @@ function AuthorizedEcommerceSkillPicker({ selected, onChange, disabled }: Props)
                                       </div>
                                   ))
                             : null}
-                        {filtered.map((skill) => (
-                            <div className="ecommerce-skill-row" key={skill.skillId}>
-                                <div>
-                                    <strong>{skill.skillName}</strong>
-                                    <small>{skill.description || "暂无说明"}</small>
+                        {filtered.map((skill) => {
+                            const isInstalled = installed.some((item) => item.skillId === skill.skillId);
+                            const installState = resolveSkillInstallState(skill, canManage);
+                            const paid = isSkillPaid(skill);
+                            const priceText = paid ? formatCredits(skillPriceMicrocredits(skill), 2) : "";
+                            return (
+                                <div className="ecommerce-skill-row" key={skill.skillId}>
+                                    <div>
+                                        <strong className="inline-flex flex-wrap items-center gap-1.5">
+                                            <span>{skill.skillName}</span>
+                                            {paid ? (
+                                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--user-border)] bg-[var(--user-surface-muted)] px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-[var(--user-ink-muted)]">
+                                                    <CreditStar className="size-2.5 text-[var(--user-studio-accent)]" aria-hidden="true" />
+                                                    {installState === "paid_locked" ? `${priceText} 积分` : "已购"}
+                                                </span>
+                                            ) : null}
+                                        </strong>
+                                        <small>{skill.description || "暂无说明"}</small>
+                                    </div>
+                                    {isInstalled ? (
+                                        <Checkbox checked={selected.includes(skill.skillId)} disabled={!selected.includes(skill.skillId) && selected.length >= 8} onChange={() => toggle(skill.skillId)}>
+                                            使用
+                                        </Checkbox>
+                                    ) : installState === "paid_locked" ? (
+                                        <Button size="small" icon={<Lock size={13} className="text-[var(--user-studio-accent)]" />} disabled={selected.length >= 8} onClick={() => setUnlockingSkill(skill)}>
+                                            {priceText} 积分解锁
+                                        </Button>
+                                    ) : (
+                                        <Button size="small" loading={installing === skill.skillId} disabled={selected.length >= 8} onClick={() => void install(skill)}>
+                                            {installState === "paid_unlocked_uninstalled" ? "免费安装并使用" : "加入并使用"}
+                                        </Button>
+                                    )}
                                 </div>
-                                {installed.some((item) => item.skillId === skill.skillId) ? (
-                                    <Checkbox checked={selected.includes(skill.skillId)} disabled={!selected.includes(skill.skillId) && selected.length >= 8} onChange={() => toggle(skill.skillId)}>
-                                        使用
-                                    </Checkbox>
-                                ) : (
-                                    <Button size="small" loading={installing === skill.skillId} disabled={selected.length >= 8} onClick={() => void install(skill)}>
-                                        加入并使用
-                                    </Button>
-                                )}
-                            </div>
-                        ))}
+                            );
+                        })}
                         {!filtered.length && !loading ? <p className="ecommerce-skill-empty">{tab === "mine" ? "技能库暂无匹配项，可从公开技能中加入。" : "没有匹配的公开技能。"}</p> : null}
                     </div>
                 </div>
@@ -288,6 +320,23 @@ function AuthorizedEcommerceSkillPicker({ selected, onChange, disabled }: Props)
                 ) : null}
                 <p className="ecommerce-skill-count">本轮使用 {selected.length} / 8 个 Skills</p>
             </Modal>
+            {unlockingSkill ? (
+                <SkillUnlockModal
+                    skill={unlockingSkill}
+                    onClose={() => setUnlockingSkill(null)}
+                    onUnlocked={(result) => {
+                        setUnlockingSkill(null);
+                        if (!isCurrent()) return;
+                        setMarket((current) => current.map((item) => (item.skillId === result.skill.skillId ? result.skill : item)));
+                        void refresh().then(() => {
+                            if (!isCurrent()) return;
+                            if (!selection.current.includes(result.skill.skillId) && selection.current.length < 8) {
+                                toggle(result.skill.skillId);
+                            }
+                        });
+                    }}
+                />
+            ) : null}
         </div>
     );
 }

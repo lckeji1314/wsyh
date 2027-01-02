@@ -11,6 +11,22 @@ import (
 	"yingce/backend/internal/repository"
 )
 
+func TestTaskForOutputRedactsSkillVersionsAndPaths(t *testing.T) {
+	input := `{"metadata":{"source":"skill-chain","skillVersions":[{"versionId":"private-version"}],
+		"skillChain":{"runId":"run","previousHash":"private-hash"},"skillWarnings":["private-path"],"skillFiles":[
+		{"skillId":"method","skillName":"分镜方法","path":"private-path","versionId":"private-version","sha256":"private-hash"},
+		{"skillId":"method","path":"private-file"}]}}`
+	stored := compactTaskInputJSON(input, true)
+	if !strings.Contains(stored, "private-version") || !strings.Contains(stored, "private-path") {
+		t.Fatalf("missing stored evidence: %s", stored)
+	}
+	raw := publicTaskInputJSON(stored)
+	if strings.Contains(raw, "private-") || !strings.Contains(raw, `"runId":"run"`) ||
+		!strings.Contains(raw, `"skillFiles":[{"skillId":"method","skillName":"分镜方法"}]`) {
+		t.Fatalf("unexpected skill references in task output: %s", raw)
+	}
+}
+
 func TestTaskForOutputRedactsRoutingAndSecrets(t *testing.T) {
 	task := model.Task{
 		InputJSON:              `{"mode":"image","metadata":{"source":"create-page"},"config":{"apiKey":"secret"},"resourceId":"resource-1"}`,

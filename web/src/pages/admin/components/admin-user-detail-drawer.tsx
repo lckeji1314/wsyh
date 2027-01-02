@@ -94,7 +94,7 @@ export function AdminUserDetailDrawer({ userId, onClose, previousUserId, nextUse
     function confirmClearHistory(target: AdminUserDetail) {
         modal.confirm({
             title: `清理 @${target.user.username} 的全部 Agent 历史？`,
-            content: "所有 Agent 会话、消息、事件和撤销快照都将永久删除。已有画布、素材、任务和账务记录保留。若要保留历史，请改为调高运行时策略中的 Agent 历史容量。",
+            content: "将永久删除该账号的全部 Agent 会话、消息、事件、撤销快照，以及这些会话的分支记忆、修订和证据引用。分支外的项目与画布记忆、原始素材、画布、任务和账务记录都会保留。若要保留历史，可调高运行时策略中的 Agent 历史容量。",
             okText: "永久清理",
             cancelText: "取消",
             okButtonProps: { danger: true },

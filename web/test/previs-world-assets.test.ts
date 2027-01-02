@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
-import { BoxGeometry, Group, Mesh } from "three";
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Scene } from "three";
+import { createPrevisInstanceBatches } from "@/lib/canvas/previs/previs-instance-batches";
+import { shouldReducePrevisDetail } from "@/lib/canvas/previs/previs-lod";
+import { mergePrevisModelMetadata } from "@/components/canvas/previs/use-previs-model-metadata";
+import { createPrevisScene } from "@/lib/canvas/previs/previs-scene";
 
 import { normalizeModel } from "@/components/canvas/previs/previs-viewport-rig";
 import { createPrevisLibraryModel, PREVIS_MODEL_GROUPS, PREVIS_MODEL_ITEMS, previsLibraryModelUrl, previsLibraryThumbnailUrl } from "@/lib/canvas/previs/previs-model-library";
@@ -14,6 +18,57 @@ import { buildPrevisPropParts, hasPrevisPropBuilder, previsPropPartsBounds } fro
 import { normalizePrevisWorld, resolvePrevisWorldLighting } from "@/lib/canvas/previs/previs-world";
 
 const HALF_BURIED = new Set(["rock", "boulder", "bush", "hill"]);
+
+test("静态实例批次保留拾取代理，选中、显隐轨和独立材质不串组", () => {
+    const world = new Scene();
+    const geom = new BoxGeometry(),
+        material = new MeshStandardMaterial();
+    const template = PREVIS_MODEL_ITEMS.find((item) => item.id === "a17843")!;
+    const objects = Array.from({ length: 5 }, () => createPrevisLibraryModel(template));
+    const meshes = objects.map((item, i) => {
+        const root = new Group(),
+            content = new Group(),
+            mesh = new Mesh(geom, i === 4 ? material.clone() : material);
+        root.userData.previsObjectId = item.id;
+        content.userData.previsStaticModel = true;
+        root.position.x = i;
+        world.add(root.add(content.add(mesh)));
+        return mesh;
+    });
+    objects[3].visibleRange = { start: 0, end: 1 };
+    const batch = createPrevisInstanceBatches(world, objects, objects[2].id);
+    expect(batch.visuals).toHaveLength(1);
+    expect(batch.visuals[0].count).toBe(2);
+    expect(batch.visuals[0].userData.previsBatchObjectIds).toEqual(objects.slice(0, 2).map((item) => item.id));
+    expect(meshes.map((m) => m.visible)).toEqual([false, false, true, true, true]);
+    expect(meshes[1].userData.previsBatchedProxy).toBe(true);
+    const restore = batch.individual();
+    expect(meshes.every((m) => m.visible)).toBe(true);
+    restore();
+    expect(meshes[1].visible).toBe(false);
+    batch.dispose();
+    expect(meshes.every((m) => m.visible && !m.userData.previsBatchedProxy)).toBe(true);
+    expect(world.children).toHaveLength(5);
+    geom.dispose();
+    meshes[4].material.dispose();
+    material.dispose();
+    expect(shouldReducePrevisDetail("balanced", 85, false)).toBe(false);
+    expect(shouldReducePrevisDetail("balanced", 85, true)).toBe(true);
+    expect(shouldReducePrevisDetail("full", 15, true)).toBe(false);
+});
+
+test("同批加载只合并有效模型，不变数据及过期回调不发布", () => {
+    const scene = createPrevisScene();
+    const item = createPrevisLibraryModel(PREVIS_MODEL_ITEMS.find((entry) => entry.id === "a17843")!);
+    scene.objects = [item];
+    const metadata = { source: item, animations: [], rig: { status: "unmapped" as const, boneMap: {}, animationNames: [] } };
+    const batch = new Map([[item.id, metadata]]);
+    const next = mergePrevisModelMetadata(scene, batch);
+    expect(next.objects[0].rig).toEqual(metadata.rig);
+    expect(mergePrevisModelMetadata(next, batch)).toBe(next);
+    const replaced = { ...scene, objects: [{ ...item, libraryId: "a32562" }] };
+    expect(mergePrevisModelMetadata(replaced, batch)).toBe(replaced);
+});
 
 describe("内置 3D 素材", () => {
     test("目录编号与本地模型、缩略图一一对应", () => {

@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { buildImageResolutionOptions, type ImageResolutionOption, type ImageResolutionTier } from "./image-resolution-tiers";
 import type { ImageCapabilityConfig } from "./model-capabilities";
 
@@ -48,7 +49,7 @@ export function isExtendedImageRatio(ratio: string) {
 export function imageConfigPresetForRatio(tier: ImageResolutionTier, ratio: string): ImageResolutionOption {
     if (!isExtendedImageRatio(ratio)) return imagePresetForRatio(tier, ratio);
     const pixels = tierPixels[tier.toLowerCase() || "1k"];
-    if (!Number.isFinite(pixels)) throw new Error("该分辨率请手动填写像素尺寸");
+    if (!Number.isFinite(pixels)) throw new Error(translate("create.imageOptions.manualPixels"));
     const [w, h] = ratio.split(":").map(Number);
     const unit = Math.floor(Math.sqrt(pixels / (w * h)) / 16) * 16;
     const width = w * unit;
@@ -58,10 +59,10 @@ export function imageConfigPresetForRatio(tier: ImageResolutionTier, ratio: stri
 
 export function imagePresetForRatio(tier: ImageResolutionTier, input: string): ImageResolutionOption {
     const match = input.trim().match(/^(\d{1,5})\s*[:：]\s*(\d{1,5})$/);
-    if (!match) throw new Error("请输入宽高比，例如 16:9");
+    if (!match) throw new Error(translate("create.imageOptions.enterRatio"));
     let w = Number(match[1]),
         h = Number(match[2]);
-    if (!w || !h || Math.max(w, h) / Math.min(w, h) > 3) throw new Error("宽高比必须为正数，且不超过 3:1");
+    if (!w || !h || Math.max(w, h) / Math.min(w, h) > 3) throw new Error(translate("create.imageOptions.validRatio"));
     let a = w,
         b = h;
     while (b) [a, b] = [b, a % b];
@@ -73,7 +74,7 @@ export function imagePresetForRatio(tier: ImageResolutionTier, input: string): I
             return width * h === height * w;
         }) || `${w}:${h}`;
     const index = IMAGE_RESOLUTIONS.indexOf(tier);
-    if (index < 0 && tier !== "1.5k") throw new Error("分辨率仅支持 1K、1.5K、2K、4K");
+    if (index < 0 && tier !== "1.5k") throw new Error(translate("create.imageOptions.allowedTiers"));
     const standard = tier === "1.5k" ? undefined : standardSizes[ratio]?.[index];
     const pixels = tierPixels[tier];
     let width = Math.round(Math.sqrt((pixels * w) / h) / 16) * 16;

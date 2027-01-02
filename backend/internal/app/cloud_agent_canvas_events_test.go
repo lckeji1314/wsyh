@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/prompts"
 )
@@ -328,5 +329,45 @@ func TestCloudAgentMediaPolicyAllowsDefaultsWithoutBypassingApproval(t *testing.
 	raw, err := json.Marshal(cloudAgentObjectChanges([]any{}, []map[string]any{{"id": "new"}}))
 	if err != nil || !strings.Contains(string(raw), `"before":null`) {
 		t.Fatalf("invalid creation delta: %s %v", raw, err)
+	}
+}
+
+func TestCloudAgentTargetVerifyActualCanvasResults(t *testing.T) {
+	before, err := creationDocument(`{"nodes":[{"id":"a","type":"text","title":"old"},{"id":"b","type":"text"}],"connections":[{"id":"edge","fromNodeId":"b","toNodeId":"a"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const expectedJSON = `{"nodes":[{"id":"a","type":"text","title":"new"},{"id":"c","type":"text"}],"connections":[{"id":"new","fromNodeId":"a","toNodeId":"c","fromHandleId":"port"}]}`
+	expected, _ := creationDocument(expectedJSON)
+	ops := canvas.DiffCanvasDocuments(before, expected)
+	for _, scenario := range []string{"applied", "update-missing", "delete-missing", "add-missing", "edge-missing", "wrong-port", "stale-edge", "duplicate"} {
+		t.Run(scenario, func(t *testing.T) {
+			actual, _ := creationDocument(expectedJSON)
+			nodes := creationMaps(actual["nodes"])
+			edges := creationMaps(actual["connections"])
+			switch scenario {
+			case "applied":
+				actual["nodes"] = append(nodes, map[string]any{"id": "other", "type": "text"})
+				actual["viewport"] = map[string]any{"zoom": 1.75}
+			case "update-missing":
+				nodes[0]["title"] = "old"
+			case "delete-missing":
+				actual["nodes"] = append(nodes, creationMaps(before["nodes"])[1])
+			case "add-missing":
+				actual["nodes"] = nodes[:1]
+			case "edge-missing":
+				actual["connections"] = []any{}
+			case "wrong-port":
+				edges[0]["fromHandleId"] = "different"
+			case "stale-edge":
+				actual["connections"] = append(edges, creationMaps(before["connections"])[0])
+			case "duplicate":
+				actual["nodes"] = append(nodes, nodes[0])
+			}
+			err := verifyAgentCanvasOperations(ops, actual)
+			if (err == nil) != (scenario == "applied") {
+				t.Fatalf("readback: %v", err)
+			}
+		})
 	}
 }

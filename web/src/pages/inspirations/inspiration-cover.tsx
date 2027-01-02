@@ -1,9 +1,11 @@
 import { Image as ImageIcon, ImageOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { CreationInspiration } from "@/lib/inspirations/catalog";
+import { useTranslation } from "react-i18next";
+import { translate } from "@/i18n";
 
 export function resolveInspirationAuthorName(item: CreationInspiration | null | undefined): string {
-    return item?.author?.name?.trim() || "创作者";
+    return item?.author?.name?.trim() || translate("shell.account.creator");
 }
 
 export function isInspirationVideoWork(item: CreationInspiration): boolean {
@@ -13,6 +15,7 @@ export function isInspirationVideoWork(item: CreationInspiration): boolean {
 }
 
 export function InspirationCover({ image, fallbackVideoUrl, defer = false }: { image: string; fallbackVideoUrl?: string; defer?: boolean }) {
+    const { t } = useTranslation();
     const imgRef = useRef<HTMLImageElement>(null);
     const videoHostRef = useRef<HTMLSpanElement>(null);
     const [nearViewport, setNearViewport] = useState(false);
@@ -41,7 +44,7 @@ export function InspirationCover({ image, fallbackVideoUrl, defer = false }: { i
         return (
             <span className="inspiration-cover-placeholder" data-state="failed" aria-hidden="true">
                 <ImageOff className="size-4" strokeWidth={1.6} />
-                <span>封面加载失败</span>
+                <span>{t("account.ui.media.failed")}</span>
             </span>
         );
     }
@@ -58,7 +61,7 @@ export function InspirationCover({ image, fallbackVideoUrl, defer = false }: { i
     return (
         <span className="inspiration-cover-placeholder" data-state="empty" aria-hidden="true">
             <ImageIcon className="size-4" strokeWidth={1.6} />
-            <span>暂无封面</span>
+            <span>{t("library.assets.form.noCover")}</span>
         </span>
     );
 }

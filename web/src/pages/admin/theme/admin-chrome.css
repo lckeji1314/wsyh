@@ -642,8 +642,7 @@
 }
 
 /* 后台页面桌面与移动端统一收口至顶栏图标入口，禁止右下角悬浮立绘遮挡表格操作列 */
-.admin-overlays .canvas-agent-launcher,
-.admin-overlays .canvas-agent-launcher-toggle {
+.admin-overlays .canvas-agent-launcher {
     display: none !important;
 }
 

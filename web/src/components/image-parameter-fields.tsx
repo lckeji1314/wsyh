@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { Input, InputNumber, Switch } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { ImageSizePresetsEditor } from "./image-size-presets-editor";
@@ -5,11 +6,44 @@ import { ImageSizePicker } from "./image-size-picker";
 import { protocolImageSizePresets } from "@/lib/protocol-image-presets";
 import { imageSingleSizeTier, imageSizeConfigWithPresets, imageSizePresets } from "@/lib/image-size-presets";
 import { Select } from "@/components/ui/base/select";
-import { commonImageParameter, imageHostControls, imageParameterAccepts, parseImageParameters, updateImageParameterSchema, updateImageParameterSize, type ImageParameter, type ImageParameterValue } from "@/lib/image-parameters";
+import {
+    commonImageParameter,
+    imageHostControls,
+    imageParameterAccepts,
+    imageParameterLabel,
+    imageParameterDescription,
+    parseImageParameters,
+    updateImageParameterSchema,
+    updateImageParameterSize,
+    type ImageParameter,
+    type ImageParameterValue,
+} from "@/lib/image-parameters";
 import type { ImageCapabilityConfig } from "@/lib/model-capabilities";
 import { cn } from "@/lib/utils";
-import { Check, ChevronDown, ChevronUp, Plus, Star } from "lucide-react";
+import { Check, Minus, Plus, Star } from "lucide-react";
+import { imageQualityLabel } from "@/lib/image-quality";
 import { preserveImageSettings, type ImageSettings } from "@/lib/media-settings";
+
+const imageOptionKeys: Record<string, string> = {
+    "speed.relax": "create.imageOptions.relax",
+    "speed.fast": "create.modelSettings.choices.fast",
+    "reference.image": "create.kind.image",
+    "reference.style": "canvasA.toolPicker.style.short",
+    "reference.edit": "canvasB.common.edit",
+    "reference.moodboard": "create.imageOptions.moodboard",
+    "reference.editor": "create.imageOptions.editor",
+    "background.opaque": "create.imageOptions.opaque",
+    "background.transparent": "canvasB.imageSettings.transparent",
+};
+
+function imageOptionLabel(name: string, value: ImageParameterValue) {
+    if (value === "auto") return translate(name === "size" ? "create.imageOptions.autoSize" : "canvasB.common.auto");
+    if (typeof value === "boolean") return translate(value ? "create.modelSettings.choices.true" : "create.modelSettings.choices.false");
+    if (name === "quality") return imageQualityLabel(String(value));
+    if (name === "imageResolution") return String(value).toUpperCase();
+    const key = imageOptionKeys[name + "." + value];
+    return key ? translate(key) : String(value);
+}
 
 export function ImageParameterInput({
     field,
@@ -17,7 +51,7 @@ export function ImageParameterInput({
     disabled,
     inlineChoices = false,
     optionLabel,
-    placeholder = "跟随模型默认",
+    placeholder = translate("create.modelSettings.defaultValue"),
     onChange,
 }: {
     field: ImageParameter;
@@ -47,31 +81,27 @@ export function ImageParameterInput({
                         {field.values.map((option) => {
                             const dimensions = ratios && typeof option === "string" ? option.split(":").map(Number) : [];
                             const [width, height] = dimensions;
+                            const isInlineAuto = ratios && option === "auto";
                             return (
-                                <button type="button" key={`${typeof option}:${option}`} disabled={disabled} aria-pressed={value === option} onClick={() => onChange(option)}>
-                                    {width > 0 && height > 0 ? <span aria-hidden="true" className="image-size-ratio-icon" style={{ width: 24 * Math.min(1, width / height), height: 24 * Math.min(1, height / width) }} /> : null}
-                                    <span>
-                                        {option === "auto"
-                                            ? field.name === "size"
-                                                ? "自动尺寸"
-                                                : field.name === "quality"
-                                                  ? "自动质量"
-                                                  : "自动"
-                                            : typeof option === "boolean"
-                                              ? option
-                                                  ? "开启"
-                                                  : "关闭"
-                                              : field.name === "imageResolution"
-                                                ? String(option).toUpperCase()
-                                                : String(option)}
-                                    </span>
+                                <button type="button" key={`${typeof option}:${option}`} className={isInlineAuto ? "image-size-auto is-inline-auto" : undefined} disabled={disabled} aria-pressed={value === option} onClick={() => onChange(option)}>
+                                    {width > 0 && height > 0 ? (
+                                        <span
+                                            aria-hidden="true"
+                                            className="image-size-ratio-icon"
+                                            style={{
+                                                width: Math.max(7, Math.round(20 * Math.min(1, width / height))),
+                                                height: Math.max(7, Math.round(20 * Math.min(1, height / width))),
+                                            }}
+                                        />
+                                    ) : null}
+                                    <span>{imageOptionLabel(field.name, option)}</span>
                                 </button>
                             );
                         })}
                     </div>
                     {!field.required && field.default === undefined ? (
                         <button type="button" className="image-size-auto" disabled={disabled} aria-pressed={value === undefined} onClick={() => onChange(undefined)}>
-                            跟随模型默认
+                            {translate("create.modelSettings.defaultValue")}
                         </button>
                     ) : null}
                 </div>
@@ -85,7 +115,7 @@ export function ImageParameterInput({
                 allowClear={!field.required}
                 value={value === undefined ? undefined : String(value)}
                 placeholder={placeholder}
-                options={field.values.map((v) => ({ value: String(v), label: optionLabel ? optionLabel(v) : typeof v === "boolean" ? (v ? "开启" : "关闭") : String(v) }))}
+                options={field.values.map((v) => ({ value: String(v), label: optionLabel ? optionLabel(v) : typeof v === "boolean" ? translate(v ? "create.modelSettings.choices.true" : "create.modelSettings.choices.false") : String(v) }))}
                 onChange={(next) => onChange(field.values!.find((v) => String(v) === next))}
             />
         );
@@ -197,35 +227,38 @@ export function ImageParameterFields({
                     // 传了 countLimit 时 config.count 才是拆单数，参数里的 count 固定为每单 1 张。
                     const countVal = countLimit === undefined ? Number(values.count ?? config.count ?? 1) : Math.max(1, Math.min(max, Math.floor(Number(config.count ?? 1)) || 1));
                     return (
-                        <div className="space-y-2" key="count">
-                            <div className="text-xs font-medium">生成张数</div>
-                            <div className="grid grid-cols-4 gap-2">
-                                {Array.from({ length: Math.min(3, max) }, (_, i) => i + 1).map((val) => (
-                                    <button
-                                        key={val}
-                                        type="button"
-                                        aria-pressed={countVal === val}
-                                        onClick={() => onChange("count", String(val))}
-                                        className={cn(
-                                            "media-option-card flex h-8 items-center justify-center rounded-full text-xs font-medium transition-colors duration-150 select-none",
-                                            countVal === val ? "bg-primary/20 text-primary border border-primary/40 font-semibold" : "bg-muted/40 hover:bg-muted/70 text-muted-foreground hover:text-foreground border border-border/40",
-                                        )}
-                                    >
-                                        {val}
-                                    </button>
-                                ))}
+                        <div className="image-param-section" key="count">
+                            <div className="image-param-header">
+                                <span className="image-param-title">{translate("create.composer.imageCount")}</span>
+                                <span className="image-param-current">{translate("create.page.imageCount", { count: countVal })}</span>
+                            </div>
+                            <div className="image-count-control-row">
+                                <div className="image-size-tiers image-count-presets" role="group" aria-label={translate("create.composer.imageCount")}>
+                                    {Array.from({ length: Math.min(3, max) }, (_, i) => i + 1).map((val) => (
+                                        <button key={val} type="button" aria-pressed={countVal === val} onClick={() => onChange("count", String(val))}>
+                                            {val}
+                                        </button>
+                                    ))}
+                                </div>
                                 {max >= 4 ? <ImageCountStepper value={countVal} max={max} onChange={(next) => onChange("count", String(next))} /> : null}
                             </div>
-                            {field.description && countLimit === undefined ? <p className="text-xs leading-relaxed text-foreground/55">{field.description}</p> : null}
+                            {field.description && countLimit === undefined ? <p className="text-xs leading-relaxed text-foreground/55">{imageParameterDescription(field)}</p> : null}
                         </div>
                     );
                 }
 
+                const label = imageParameterLabel(field);
+                const activeValue = values[field.name];
+                const activeSummary = activeValue === undefined || activeValue === "" ? undefined : imageOptionLabel(field.name, activeValue);
+
                 return (
-                    <div className="space-y-2" key={field.name}>
-                        <div className="text-xs font-medium">{field.label}</div>
+                    <div className="image-param-section" key={field.name}>
+                        <div className="image-param-header">
+                            <span className="image-param-title">{label}</span>
+                            {activeSummary ? <span className="image-param-current">{activeSummary}</span> : null}
+                        </div>
                         <ImageParameterInput
-                            field={field}
+                            field={{ ...field, label }}
                             inlineChoices
                             value={values[field.name]}
                             onChange={(next) => {
@@ -239,7 +272,7 @@ export function ImageParameterFields({
                                 onChange("imageParameters", JSON.stringify(parameters));
                             }}
                         />
-                        {field.description ? <p className="text-xs leading-relaxed text-foreground/55">{field.description}</p> : null}
+                        {field.description ? <p className="text-xs leading-relaxed text-foreground/55">{imageParameterDescription(field)}</p> : null}
                     </div>
                 );
             })}
@@ -641,17 +674,22 @@ function ImageCountStepper({ value, max, onChange }: { value: number; max: numbe
     };
 
     return (
-        <div
-            className={cn(
-                "group relative flex h-8 items-center overflow-hidden rounded-full border text-xs transition-colors cursor-pointer select-none",
-                isSelected ? "bg-primary/20 text-primary border-primary/40 font-semibold" : "bg-muted/40 hover:bg-muted/70 text-muted-foreground hover:text-foreground border-border/40",
-            )}
-            onClick={handleSelectThis}
-        >
+        <div className={cn("image-count-stepper", isSelected && "is-selected")} onClick={handleSelectThis}>
+            <button
+                type="button"
+                tabIndex={-1}
+                onClick={handleStepDown}
+                disabled={value <= 1 && isSelected}
+                className="image-count-step-btn"
+                title={translate("create.imageOptions.decreaseCount")}
+                aria-label={translate("create.imageOptions.decreaseCount")}
+            >
+                <Minus className="size-3" />
+            </button>
             <input
                 type="text"
                 inputMode="numeric"
-                aria-label="自定义生成张数"
+                aria-label={translate("create.imageOptions.customCount")}
                 value={draftValue}
                 onChange={handleInputChange}
                 onBlur={handleInputBlur}
@@ -662,32 +700,19 @@ function ImageCountStepper({ value, max, onChange }: { value: number; max: numbe
                         handleSelectThis();
                     }
                 }}
-                className="w-full min-w-0 flex-1 bg-transparent pl-2 pr-0.5 text-center font-medium text-xs outline-none text-foreground"
+                className="image-count-step-input"
             />
-            <div className="flex flex-col h-full w-4.5 shrink-0 border-l justify-center items-center divide-y border-border/60">
-                <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={handleStepUp}
-                    disabled={value >= max && isSelected}
-                    className="flex flex-1 w-full items-center justify-center hover:bg-black/15 dark:hover:bg-white/15 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="增加 1 张"
-                    aria-label="增加 1 张"
-                >
-                    <ChevronUp className="size-2.5 opacity-70" />
-                </button>
-                <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={handleStepDown}
-                    disabled={value <= 1 && isSelected}
-                    className="flex flex-1 w-full items-center justify-center hover:bg-black/15 dark:hover:bg-white/15 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="减少 1 张"
-                    aria-label="减少 1 张"
-                >
-                    <ChevronDown className="size-2.5 opacity-70" />
-                </button>
-            </div>
+            <button
+                type="button"
+                tabIndex={-1}
+                onClick={handleStepUp}
+                disabled={value >= max && isSelected}
+                className="image-count-step-btn"
+                title={translate("create.imageOptions.increaseCount")}
+                aria-label={translate("create.imageOptions.increaseCount")}
+            >
+                <Plus className="size-3" />
+            </button>
         </div>
     );
 }

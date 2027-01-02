@@ -46,6 +46,12 @@ export function transferPrevisPathToActor(
     if (!actor) throw new Error("没有找到这个人物");
     const startDelay = input.startDelay ?? sourcePath.startDelay;
     const actorPath: PrevisMotionPath = { ...sourcePath, startDelay, orientToPath: true, points: sourcePath.points.map(([x, y, z]) => [x, input.keepHeight ? Math.max(0, y) : 0, z] as PrevisVec3) };
+    if (!input.keepHeight && sourcePath.bezierHandles) {
+        actorPath.bezierHandles = sourcePath.bezierHandles.map((handle) => ({
+            in: handle.in ? [handle.in[0], 0, handle.in[2]] : undefined,
+            out: handle.out ? [handle.out[0], 0, handle.out[2]] : undefined,
+        }));
+    }
     const movedActor = applyPrevisMotionPath(actor, actorPath, input.shotDuration, true);
     const plan = planPrevisMotionPath(movedActor.motionPath!, input.shotDuration);
     let next: PrevisScene = { ...scene, objects: scene.objects.map((item) => (item.id === actor.id ? { ...item, keyframes: movedActor.keyframes, motionPath: movedActor.motionPath, travels: undefined } : item)) };

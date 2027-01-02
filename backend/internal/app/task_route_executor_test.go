@@ -3,11 +3,73 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
+
+func TestTaskRouteClaimedProviderGuard(t *testing.T) {
+	s, db, _, _ := creationTestServiceOnDatabase(t, newInspirationReferenceTestDB(t))
+	task := model.Task{ID: "p2-guard", UserID: "user", Type: "canvas_text", InputJSON: "{}", Status: model.TaskStatusQueued}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := s.repo.ClaimNextTask("worker", time.Minute)
+	if err != nil || claimed == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	attempt, err := s.beginTaskRouteAttempt(claimed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.dispatchClaimedRoute(claimed, attempt); err != nil {
+		t.Fatal(err)
+	}
+	req := func() *http.Request {
+		ctx := withProviderAnalytics(withProviderDispatch(t.Context(), claimed, attempt), s, *claimed)
+		return httptest.NewRequestWithContext(ctx, http.MethodPost, "https://example.invalid/v1/chat/completions", nil)
+	}
+	first := req()
+	for _, cause := range []error{io.EOF, io.ErrUnexpectedEOF} {
+		failure := providerDispatchConnectionError(first, "", cause)
+		if !errors.Is(failure, cause) || !isRouteDispatchUncertain(failure) || !billingFailureUncertain(failure) || safeRouteRejection(failure) {
+			t.Fatalf("lost provider reply was classified as refundable: %v", failure)
+		}
+		if isRouteDispatchUncertain(providerDispatchConnectionError(first, "poll", cause)) {
+			t.Fatal("poll failure was classified as a new dispatch")
+		}
+	}
+	if err := checkClaimedProviderCreate(first, ""); err != nil {
+		t.Fatalf("active create denied: %v", err)
+	}
+	log := model.ApiCallLog{Capability: "text", RequestKind: "create", Status: model.ApiCallStatusSucceeded}
+	s.EnrichAPICallLog(&log, []byte(`{"id":"completion-1","choices":[]}`))
+	if log.ProviderRequestID != "completion-1" {
+		t.Fatalf("missing synchronous receipt: %q", log.ProviderRequestID)
+	}
+	claimed.ProviderRequestID = log.ProviderRequestID
+	resumed := req()
+	if err := checkClaimedProviderCreate(resumed, ""); !isRouteDispatchUncertain(err) {
+		t.Fatalf("synchronous response was eligible for repurchase: %v", err)
+	}
+	for _, kind := range []string{"poll", "receipt", "download", "cancel-query"} {
+		if err := checkClaimedProviderCreate(resumed, kind); err != nil {
+			t.Fatalf("%s blocked: %v", kind, err)
+		}
+	}
+	if err := db.Model(&task).Update("lease_owner", "replacement").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := checkClaimedProviderCreate(first, "create"); !errors.Is(err, repository.ErrTaskLeaseLost) {
+		t.Fatalf("stale worker reached create: %v", err)
+	}
+}
 
 type taskRouteExecutionPortStub struct {
 	processCalls   []string
@@ -27,7 +89,7 @@ type taskRouteExecutionStubResult struct {
 	err       error
 }
 
-func (p *taskRouteExecutionPortStub) markRouteAttemptDispatching(attempt *model.RouteAttempt) error {
+func (p *taskRouteExecutionPortStub) dispatchClaimedRoute(_ *model.Task, attempt *model.RouteAttempt) error {
 	p.dispatchCalls = append(p.dispatchCalls, attempt.RouteID)
 	return nil
 }

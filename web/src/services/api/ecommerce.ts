@@ -1,8 +1,8 @@
 import { hasSkillLibraryAccess } from "@/lib/skill-access";
-import { http } from "@/services/api/request";
+import { compactApiParams, http, serializeApiParams } from "@/services/api/request";
 
 export type EcommerceReferenceRole = "primary" | "detail" | "sku" | "style" | "logo" | "package" | "competitor" | "model";
-export type EcommerceReference = { resourceId: string; role: EcommerceReferenceRole; name?: string; catalogId?: string; width?: number; height?: number };
+export type EcommerceReference = { resourceId: string; role: EcommerceReferenceRole; view?: string; name?: string; catalogId?: string; width?: number; height?: number };
 export type EcommerceReferenceMode = "product" | "style" | "detail";
 export type EcommerceReferenceScreen = {
     sourceResourceId: string;
@@ -15,7 +15,7 @@ export type EcommerceReferenceScreen = {
     sourceCopy?: string;
     resourceId?: string;
 };
-export type EcommerceSku = { id: string; name: string; color: string; spec: string; packaging: string; claims: string; price: string; resourceId?: string; count: number };
+export type EcommerceSku = { id: string; skuCode?: string; name: string; color: string; spec: string; modelNumber?: string; expectedQuantity?: number; packaging: string; claims: string; price: string; resourceId?: string; count: number };
 export type EcommerceCreativeOptions = {
     textMode: "auto" | "rich" | "concise" | "none";
     copyTone: "professional" | "brand" | "lifestyle" | "technical" | "editorial" | "campaign";
@@ -46,8 +46,14 @@ export type EcommerceDraft = {
         modelEnabled?: boolean;
     };
     productName: string;
+    productCode?: string;
     category: string;
     brand: string;
+    brandText?: string;
+    modelNumber?: string;
+    forbiddenContent?: string;
+    /** Expected number of physical products visible in one image, independent of the output count. */
+    expectedQuantity?: number;
     description: string;
     claims: string;
     materials: string;
@@ -111,6 +117,7 @@ export type EcommerceImageVersion = {
     createdAt?: string;
 };
 export type EcommercePlanImage = {
+    layoutMode?: "precise";
     /** Omitted means inherit all active product photos from this round. */
     productReferenceIds?: string[];
     groupId?: EcommerceProductionGroupId;
@@ -264,7 +271,7 @@ export function normalizeEcommerceReferenceGroups(draft: EcommerceDraft): Ecomme
     const references = Array.isArray(draft.references) ? draft.references : [];
     const isLayout = (reference: EcommerceReference) => reference.role === "style" || reference.role === "competitor";
     const layoutReferences = Array.isArray(draft.layoutReferences) ? draft.layoutReferences : references.filter(isLayout);
-    return { ...draft, skillIds: hasSkillLibraryAccess() ? draft.skillIds : [], references: references.filter((reference) => !isLayout(reference)), layoutReferences: layoutReferences.filter(isLayout) };
+    return { ...draft, skus: draft.skus ?? [], skillIds: hasSkillLibraryAccess() ? draft.skillIds : [], references: references.filter((reference) => !isLayout(reference)), layoutReferences: layoutReferences.filter(isLayout) };
 }
 
 function validImageList(images: unknown) {
@@ -300,7 +307,21 @@ export function automaticCommerceDraft(draft: EcommerceDraft): EcommerceDraft {
 
 // 与原方案的比较只忽略下线的选项，不重写作品、已提交的提示词或其他输入。
 export function automaticCommercePlan(plan: EcommercePlan | null): EcommercePlan | null {
-    if (!plan?.inputSignature) return plan;
+    if (!plan) return null;
+    // A restored or cached project may contain Go nil slices. Preserve the
+    // original images but never authorize a paid run from an incomplete plan.
+    const validList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
+    if (!validList(plan.confirmedFacts) || !validList(plan.uncertainFacts) || !validList(plan.qualityChecks)) {
+        const warning = "原方案的商品事实或质检清单不完整，请重新策划后再生成。";
+        return {
+            ...plan,
+            inputSignature: "",
+            confirmedFacts: validList(plan.confirmedFacts) ? plan.confirmedFacts : [],
+            uncertainFacts: validList(plan.uncertainFacts) ? plan.uncertainFacts : [],
+            qualityChecks: [...(validList(plan.qualityChecks) ? plan.qualityChecks : []), warning],
+        };
+    }
+    if (!plan.inputSignature) return plan;
     try {
         const signature = JSON.parse(plan.inputSignature);
         if (!Array.isArray(signature?.skillIds) || (!signature.skillIds.length && !signature.skillMode)) return plan;
@@ -341,8 +362,9 @@ export function projectPlan(project: EcommerceProject, mode?: "restore"): Ecomme
 export function listEcommerceProjects() {
     return http.get<{ projects: EcommerceProject[] }>("/ecommerce/projects").then(({ projects }) => projects || []);
 }
-export function listEcommerceProjectPage(page: number, pageSize: 20 | 50 | 100) {
-    return http.get<{ projects: EcommerceProject[]; total: number; page: number; pageSize: number }>(`/ecommerce/projects?page=${page}&pageSize=${pageSize}`);
+export function listEcommerceProjectPage(page: number, pageSize: 20 | 50 | 100, q?: string, signal?: AbortSignal) {
+    const query = serializeApiParams(compactApiParams({ page, pageSize, q: q?.trim() }));
+    return http.get<{ projects: EcommerceProject[]; total: number; page: number; pageSize: number }>(`/ecommerce/projects?${query}`, { signal });
 }
 export function deleteEcommerceProjects(request: { ids?: string[]; all?: boolean; expectedTotal: number }) {
     return http.deleteWithBody<{ deleted: number }>("/ecommerce/projects", request);

@@ -7,6 +7,14 @@ import { AdminPageFrame } from "../components/admin-shell";
 import { AdminStatusBadge, SettingsSectionCard } from "../components/admin-ui";
 
 const refreshIntervalMs = 15_000;
+const sdkStateLabels = {
+    disabled: "使用原始入口",
+    missing: "未包含加速包，使用原始入口",
+    incomplete: "加速包不完整，使用原始入口",
+    invalid: "校验失败，已拒绝加载",
+    ready: "已通过加速包校验",
+    unknown: "尚未确认",
+};
 
 function formatBytes(value?: number) {
     if (value === undefined || !Number.isFinite(value)) return "--";
@@ -339,7 +347,7 @@ export default function SystemPerformancePage() {
                                 <>
                                     <span className="admin-performance-cache-note">
                                         <Gauge className="size-3.5" />
-                                        新安装默认 30，一般不用再改
+                                        {agent.defaultLimit ? `新安装默认 ${agent.defaultLimit}，实际名额受部署与资源限制` : "实际名额受部署与资源限制"}
                                     </span>
                                     <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
                                         <InputNumber min={1} max={64} precision={0} value={draft} onChange={(value) => setAgentLimitDraft(typeof value === "number" ? value : draft)} />
@@ -371,10 +379,18 @@ export default function SystemPerformancePage() {
                                 <Fact label="服务" value={agent.name} />
                                 <Fact label="运行位置" value={agent.mode === "remote" ? "独立服务" : "后端进程"} />
                                 <Fact label="地址" value={agent.endpoint} mono />
-                                <Fact label="进行中 / 上限" value={`${formatNumber(agent.active)} / ${formatNumber(agent.limit)}`} />
-                                <Fact label="排队" value={formatNumber(agent.queued)} />
+                                <Fact label="进行中 / 当前准入上限" value={agent.healthy ? `${formatNumber(agent.active)} / ${formatNumber(agent.effectiveLimit)}` : "--"} />
+                                <Fact label="服务上限" value={agent.healthy ? formatNumber(agent.limit) : "--"} />
+                                <Fact label="排队" value={agent.healthy ? formatNumber(agent.queued) : "--"} />
                                 <Fact label="已保存上限" value={formatNumber(agent.configuredLimit)} />
-                                <Fact label="说明" value={agent.statusMessage || "同一台机器提高上限即可，不需要再启动容器。"} />
+                                <Fact label="SDK 加速" value={agent.sdkBundleState ? (sdkStateLabels[agent.sdkBundleState] ?? "尚未确认") : "未上报"} />
+                                {agent.sdkBundleState && (
+                                    <>
+                                        <Fact label="压力降载" value={agent.adaptiveAdmission ? "已开启" : "未开启"} />
+                                        <Fact label="预热进程" value={agent.warmTarget ? `已就绪 ${formatNumber(agent.warmReady)} / 目标 ${agent.warmTarget}，初始化中 ${formatNumber(agent.warmStarting)}` : "未开启"} />
+                                    </>
+                                )}
+                                {agent.statusMessage && <Fact label="说明" value={agent.statusMessage} />}
                             </FactGrid>
                         </SettingsSectionCard>
                     );

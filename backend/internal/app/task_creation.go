@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"yingce/backend/internal/imagebilling"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
@@ -19,12 +20,26 @@ import (
 // Internal admission constraints are not JSON fields. Callers cannot select a
 // task ID or bypass the quoted-charge ceiling through the public tasks API.
 type taskAdmission struct {
-	ID           string
-	MaxCharge    int64
-	AgentRunID   string
-	GenerationID string
-	ApprovalID   string
-	NonBillable  bool
+	AgentBudget      *model.CloudAgentExecution
+	AgentBudgetState *cloudAgentRuntime
+	ID               string
+	MaxCharge        int64
+	AgentRunID       string
+	GenerationID     string
+	ApprovalID       string
+	NonBillable      bool
+}
+
+// 只有电商图片工作台可根据明确的未受理回执安全等待，保留其他入口的错误合同。
+func taskAdmissionLimitError(req CreateTaskRequest, input map[string]any, limit int) error {
+	message := fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", limit)
+	meta, _ := input["metadata"].(map[string]any)
+	if req.workbenchKind != WorkbenchKindImage || req.ProjectID == "" || stringValue(meta["ecommerceProjectId"]) != req.ProjectID {
+		return BadAuthRequest(message)
+	}
+	err := kernel.RateLimited(message)
+	err.Details = map[string]any{"scope": "active_tasks", "taskCreated": false}
+	return err
 }
 
 // CreateTask 收敛任务进入系统前的 admission 流程：输入标准化、逻辑模型路由、
@@ -48,9 +63,38 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if err != nil {
 		return nil, err
 	}
+	remakeAnalysis := normalizedInput["remakeAnalysis"]
+	delete(normalizedInput, "remakeAnalysis")
+	delete(normalizedInput, remakeSkillSelectionField)
+	if err := s.guardEcommerceVideoQualityTask(userID, req, normalizedInput); err != nil {
+		return nil, err
+	}
+	if err := s.guardEcommerceQualityTask(userID, req, normalizedInput); err != nil {
+		return nil, err
+	}
+	if meta, ok := normalizedInput["metadata"].(map[string]any); ok && meta["source"] == "ecommerce-translation" {
+		if req.admission == nil || req.creationPrepare == nil || req.admission.ID != translationTaskID(userID, stringValue(meta["clientOperationId"])) {
+			return nil, BadAuthRequest("请从图片翻译中核对报价并确认提交")
+		}
+	}
+	var visualID, visualDigest string
 	var audioID, audioDigest string
+	var remakeID, remakeDigest string
 	if meta, ok := normalizedInput["metadata"].(map[string]any); ok {
 		source := stringValue(meta["source"])
+		if source == "remake" && meta["stage"] == "analysis" && req.admission == nil && req.creationPrepare == nil {
+			if req.ProjectID != "" || taskType != "canvas_text" || normalizedInput["mode"] != "text" || isTextReplayTaskRequest(normalizedInput) || meta["clientOperationId"] != req.IdempotencyKey {
+				return nil, BadAuthRequest("请核对本批复刻分析的操作编号和任务类型")
+			}
+			remakeID, err = remakeAnalysisTaskID(userID, req.IdempotencyKey)
+			if err != nil {
+				return nil, err
+			}
+			remakeDigest = creationHash(req)
+			if saved, lookupErr := s.existingRemakeAnalysis(userID, req.IdempotencyKey, remakeDigest); lookupErr != nil || saved != nil {
+				return saved, lookupErr
+			}
+		}
 		scope, _ := ecommerceAudioContract(meta)
 		if source == "drama-voice" || source == "drama-continuity" {
 			if _, _, err := s.dramaForUser(userID, req.ProjectID); err != nil {
@@ -65,11 +109,21 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 				return nil, NotFound("电商项目不存在")
 			}
 		}
+		if source == dramaVisualSource {
+			visualID, visualDigest, err = dramaVisualIdentity(userID, req, stringValue(meta["clientOperationId"]))
+			if err != nil {
+				return nil, err
+			}
+			if saved, lookupErr := s.existingDramaVisualTask(userID, req.ProjectID, visualID, visualDigest); lookupErr != nil || saved != nil {
+				return saved, lookupErr
+			}
+		}
 		if source == "drama-voice" {
 			scope = "drama-voice"
 		}
 		if scope != "" {
-			if taskType != "canvas_audio" || normalizedInput["mode"] != "audio" || req.admission != nil || req.creationPrepare != nil || req.IdempotencyKey != stringValue(meta["clientOperationId"]) {
+			voiceBatch := req.creationPrepare != nil && req.creationPrepare.voiceBatch && source == "drama-voice"
+			if taskType != "canvas_audio" || normalizedInput["mode"] != "audio" || req.admission != nil || (req.creationPrepare != nil && !voiceBatch) || req.IdempotencyKey != stringValue(meta["clientOperationId"]) {
 				return nil, BadAuthRequest("音频提交标识或任务模式不匹配")
 			}
 			audioID, err = voiceTaskID(scope, userID, req.ProjectID, req.IdempotencyKey)
@@ -119,8 +173,7 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if err != nil {
 		return nil, err
 	}
-	var commerceSkills ecommerceSkillPlan
-	prompt, err = s.prepareEcommerceWorkbenchTask(userID, normalizedInput, prompt, &commerceSkills)
+	prompt, err = s.prepareEcommerceWorkbenchTask(userID, normalizedInput, prompt)
 	if err != nil {
 		return nil, err
 	}
@@ -182,14 +235,14 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		}
 	}
 
-	// Resolve the actual channel before fitting skill text. Only the final
-	// prompt enters the order, persisted input and worker.
-	if len(commerceSkills.bodies) > 0 {
-		prompt, err = s.fitEcommerceTaskSkills(userID, &commerceSkills, prompt, normalizedInput, routed)
-		if err != nil {
+	// Quotes and approvals only freeze the product brief and the allowed room.
+	// The model will decide which methods to use inside the admitted task.
+	if selection, ok := normalizedInput[ecommerceSelectionField].(*ecommerceSkillSelection); ok {
+		if workflowProviderTask || taskInputUsesCustomChannel(normalizedInput) || isTextReplayTaskRequest(normalizedInput) {
+			delete(normalizedInput, ecommerceSelectionField)
+		} else if err = s.setEcommerceSkillRoom(userID, selection, normalizedInput, routed); err != nil {
 			return nil, err
 		}
-		normalizedInput["prompt"] = prompt
 	}
 	if strings.HasPrefix(taskType, "video_") && !hasExecutableProviderVideoConfig(normalizedInput) {
 		if mode, _ := normalizedInput["mode"].(string); mode != "video" {
@@ -227,25 +280,25 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		return nil, err
 	}
 	if activeTasks >= int64(policy.Task.ActiveTaskLimit) {
-		return nil, BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", policy.Task.ActiveTaskLimit))
+		return nil, taskAdmissionLimitError(req, normalizedInput, policy.Task.ActiveTaskLimit)
 	}
 	// 媒体任务在扣费和调用上游前确认账号文件容量，避免容量已满仍然计费却无法回存产物。
-	var capacityErr error
-	if req.approvalTx != nil {
-		capacityErr = requireStoredFileCapacityWhileLocked(req.approvalTx, userID, taskType, policy)
-	} else {
-		capacityErr = s.requireStoredFileCapacityForTask(userID, taskType, policy)
-	}
-	if capacityErr != nil {
-		return nil, capacityErr
+	if err := s.requireStoredFileCapacityForTask(userID, taskType, policy); err != nil {
+		return nil, err
 	}
 	workbenchKind := req.workbenchKind
 	if workbenchKind == "" {
 		workbenchKind = workbenchKindFromTaskInput(normalizedInput, taskType)
 	}
 	task := model.Task{ID: newID(), UserID: userID, TraceID: req.TraceID, RequestID: req.RequestID, ProjectID: req.ProjectID, Type: taskType, WorkbenchKind: workbenchKind, Status: model.TaskStatusQueued, Stage: "等待队列调度", Progress: 5, Prompt: prompt, Operation: req.Operation, Provider: req.Provider, Model: req.Model}
+	if visualID != "" {
+		task.ID, task.SubmissionHash = visualID, visualDigest
+	}
 	if audioID != "" {
 		task.ID, task.SubmissionHash = audioID, audioDigest
+	}
+	if remakeID != "" {
+		task.ID, task.SubmissionHash = remakeID, remakeDigest
 	}
 	var selected *model.ChannelModel
 	if routed != nil {
@@ -275,8 +328,15 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		task.Model = routed.LogicalModel.Code
 		task.Provider = "managed"
 	}
-	if err := s.ensureTaskProjectActive(userID, req.ProjectID); err != nil {
+	if err := s.ensureTaskProjectForAdmission(userID, req.ProjectID, &task); err != nil {
 		return nil, err
+	}
+	videoBinding, err := s.prepareEcommerceVideoBinding(&task, normalizedInput, false)
+	if err != nil {
+		return nil, err
+	}
+	if videoBinding != nil && (req.admission != nil || req.creationPrepare != nil) {
+		return nil, BadAuthRequest("成片款式须由商品视频工作台直接提交")
 	}
 	// Agent roots are durable control-plane carriers, not model calls. They
 	// must not reserve credits or enter the worker queue; Pi creates the
@@ -298,8 +358,24 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		}
 		return taskForOutput(task), nil
 	}
-	billingOrder, err := s.taskBillingOrder(userID, &task, normalizedInput)
+	// The private selector brief duplicates the product facts. Keep it out of
+	// token estimates, and do not bill past the original reservation for text
+	// that can only be chosen after admission.
+	billingInput := normalizedInput
+	if normalizedInput[ecommerceSelectionField] != nil {
+		billingInput = maps.Clone(normalizedInput)
+		delete(billingInput, ecommerceSelectionField)
+	}
+	billingOrder, err := s.taskBillingOrder(userID, &task, billingInput)
 	if err != nil {
+		return nil, err
+	}
+	if normalizedInput[ecommerceSelectionField] != nil && billingOrder != nil && billingOrder.BillingMode == "token" {
+		billingOrder.ChargeLimitSet = true
+		billingOrder.ChargeLimitMicrocredits = billingOrder.AmountMicrocredits
+		task.AuthorizedChargeMicrocredits = billingOrder.AmountMicrocredits
+	}
+	if err := checkDigitalHumanQuote(req, normalizedInput, billingOrder); err != nil {
 		return nil, err
 	}
 	if req.admission != nil && billingOrder != nil {
@@ -326,6 +402,11 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		req.creationPrepare.Order = billingOrder
 		return &task, nil
 	}
+	if remakeAnalysis != nil {
+		if err := s.bindRemakeSkillSelection(userID, req, &task, normalizedInput, remakeAnalysis); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.protectTaskSecrets(normalizedInput); err != nil {
 		return nil, err
 	}
@@ -337,14 +418,33 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if billingOrder != nil {
 		task.BillingOrderID = billingOrder.ID
 	}
-	err = s.createTaskWithinStorageQuota(&task, billingOrder, policy)
+	if req.Operation == projectVisionOperation {
+		if req.admission == nil || req.admission.AgentBudget == nil || req.admission.AgentBudgetState == nil {
+			return nil, BadAuthRequest("视觉任务需要有效的原会话预算")
+		}
+		err = s.createBudgetedVisualTask(&task, billingOrder, policy, req.admission)
+	} else if videoBinding != nil {
+		err = s.createBoundEcommerceVideo(&task, billingOrder, policy, videoBinding)
+	} else {
+		err = s.createTaskWithinStorageQuota(&task, billingOrder, policy)
+	}
+	if err != nil && visualID != "" {
+		if saved, lookupErr := s.existingDramaVisualTask(userID, req.ProjectID, visualID, visualDigest); lookupErr != nil || saved != nil {
+			return saved, lookupErr
+		}
+	}
 	if err != nil && audioID != "" {
 		if saved, lookupErr := s.existingVoiceTask(userID, req.ProjectID, audioID, audioDigest); lookupErr != nil || saved != nil {
 			return saved, lookupErr
 		}
 	}
+	if err != nil && remakeID != "" {
+		if saved, lookupErr := s.existingRemakeAnalysis(userID, req.IdempotencyKey, remakeDigest); lookupErr != nil || saved != nil {
+			return saved, lookupErr
+		}
+	}
 	if errors.Is(err, repository.ErrActiveTaskLimit) {
-		return nil, BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", policy.Task.ActiveTaskLimit))
+		return nil, taskAdmissionLimitError(req, normalizedInput, policy.Task.ActiveTaskLimit)
 	}
 	var poolErr *repository.InsufficientPoolCreditsError
 	if errors.As(err, &poolErr) {
@@ -366,6 +466,51 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		s.supersedeCloudAgentApprovalsForNodeTask(userID, &task, normalizedInput)
 	}
 	return taskForOutput(task), nil
+}
+
+// 普通数字人任务的最终账单须与用户看到的单段试算一致。
+// 长视频、MCP 等内部调用由各自的报价快照约束；关闭计费时没有订单。
+func checkDigitalHumanQuote(req CreateTaskRequest, input map[string]any, order *model.BillingOrder) error {
+	if req.admission != nil || req.creationPrepare != nil || order == nil {
+		return nil
+	}
+	meta, _ := input["metadata"].(map[string]any)
+	if meta["source"] != "digital-human" {
+		return nil
+	}
+	changed := NewAppError(409, "本段计费方式、数量或价格已变化，请重新核价。尚未创建任务或扣费。")
+	changed.Reason = "digital_human_quote_changed"
+	matches := func(key string, want int64) bool {
+		if want < 0 || want > 1<<53-1 {
+			return false
+		}
+		switch n := meta[key].(type) {
+		case float64:
+			return n == float64(want)
+		case json.Number:
+			v, err := n.Int64()
+			return err == nil && v == want
+		default:
+			return false
+		}
+	}
+	if order.Capability == "audio" && order.BillingMode == "per_second" {
+		// 按秒合成的时长在拿到声音后才可实测。核对展示费率的分子和分母，
+		// 不将预估时长对应的预占金额当成最终结算上限。
+		if order.Quantity <= 0 || req.MaxChargeMicrocredits != nil ||
+			!matches("digitalHumanRateSeconds", order.Quantity) || !matches("digitalHumanRateMicrocredits", order.AmountMicrocredits) {
+			return changed
+		}
+		return nil
+	}
+	if req.MaxChargeMicrocredits == nil || order.AmountMicrocredits < 0 || order.AmountMicrocredits > 1<<53-1 ||
+		*req.MaxChargeMicrocredits != order.AmountMicrocredits || meta["digitalHumanBillingMode"] != order.BillingMode ||
+		!matches("digitalHumanQuantity", order.Quantity) {
+		return changed
+	}
+	order.ChargeLimitSet = true
+	order.ChargeLimitMicrocredits = order.AmountMicrocredits
+	return nil
 }
 
 // 配乐和配音独立去重，且只能使用对应的音频模式。
@@ -1223,7 +1368,7 @@ func (s *Service) applyEcommerceAgentTaskDefaults(req *CreateTaskRequest, input 
 	}
 	stage := stringValue(metadata["stage"])
 	switch stage {
-	case "planning", "video-script", "creative-directions", "product-understanding":
+	case "planning", "video-script", "creative-directions", "product-understanding", "consistency-review":
 	default:
 		return nil
 	}

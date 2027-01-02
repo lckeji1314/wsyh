@@ -1,0 +1,37 @@
+.ecs-batch-delivery {
+    display: grid;
+    gap: 12px;
+    max-height: 70dvh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    color: var(--user-ink);
+}
+
+.ecs-batch-delivery :is(header, article) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ecs-batch-delivery article {
+    padding-top: 10px;
+    border-top: 1px solid color-mix(in srgb, var(--user-ink) 12%, transparent);
+    font-variant-numeric: tabular-nums;
+}
+
+.ecs-batch-delivery :is(p, ul) {
+    margin: 0;
+    color: color-mix(in srgb, var(--user-ink) 72%, transparent);
+    line-height: 1.65;
+}
+
+.ecs-batch-delivery summary {
+    cursor: pointer;
+}
+
+.ecs-batch-delivery ul {
+    padding-inline-start: 18px;
+    margin-top: 6px;
+}

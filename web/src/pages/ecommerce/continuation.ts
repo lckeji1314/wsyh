@@ -58,16 +58,14 @@ export function commerceImagePositions(plan: EcommercePlan | null) {
     return positions;
 }
 
-/** 计划内的图片编号可能跨轮复用。交付只认选中的任务版本，未选择时仅处理本轮。 */
-export function commerceDeliveryImages(plan: EcommercePlan | null, selectedTaskIds: ReadonlySet<string>): EcommercePlanImage[] {
-    if (!selectedTaskIds.size) return plan?.images || [];
-    const seen = new Set<string>();
-    const active = new Set(plan?.images.map((image) => image.taskId));
-    return [...(plan?.previousImages ?? []).filter((image) => !active.has(image.taskId)), ...(plan?.images ?? [])].filter((image) => {
-        if (!image.taskId || !selectedTaskIds.has(image.taskId) || seen.has(image.taskId)) return false;
-        seen.add(image.taskId);
-        return true;
-    });
+/** 图位和采用的生成版本共同决定选择，资源 ID 只在打包文件时去重。 */
+export function commerceSlotKey(image: Pick<EcommercePlanImage, "roundId" | "id" | "taskId">, activeRoundId = "", outputIndex = 0) {
+    return JSON.stringify([image.roundId || activeRoundId, image.id, image.taskId, outputIndex]);
+}
+
+export function commerceDeliveryImages(plan: EcommercePlan | null, selected: ReadonlySet<string>, keyOf: (image: EcommercePlanImage) => string = commerceSlotKey): EcommercePlanImage[] {
+    if (!selected.size) return plan?.images || [];
+    return commerceCanvasImages(plan).filter((image) => image.taskId && selected.has(keyOf(image)));
 }
 
 /** Archive admitted tasks only. Pending sketches never become historical results. */

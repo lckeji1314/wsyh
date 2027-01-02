@@ -76,3 +76,42 @@ func TestCloudAgentAdvertisedToolsMatchAuthorization(t *testing.T) {
 		}
 	}
 }
+
+func TestCloudAgentProductionCatalogMatchesDispatch(t *testing.T) {
+	service := &Service{}
+	domains := productionToolDomainSchema(false)["enum"].([]string)
+	if len(domains) != len(productionCatalogByDomain) {
+		t.Fatalf("production action catalog and projected domains differ: %v", domains)
+	}
+	read, prepare := 0, 0
+	for _, domain := range domains {
+		catalog := productionCatalog(domain)
+		var c productionActionCatalog
+		if service.productionDomain(domain) == nil || len(catalog) > 4096 || json.Unmarshal([]byte(catalog), &c) != nil || c.Context == "" || len(c.Read) == 0 || len(c.Prepare) == 0 {
+			t.Fatalf("unsupported or invalid production catalog %s (%d bytes)", domain, len(catalog))
+		}
+		for action, description := range c.Read {
+			read++
+			if description == "" || !productionActionAllowed(domain, action, "read") || productionActionAllowed(domain, action, "prepare") || productionActionAllowed(domain, action, "execute") {
+				t.Fatalf("read privileges changed for %s.%s", domain, action)
+			}
+		}
+		for action, description := range c.Prepare {
+			prepare++
+			if description == "" || !productionActionAllowed(domain, action, "prepare") || !productionActionAllowed(domain, action, "execute") || productionActionAllowed(domain, action, "read") || productionActionAllowed(domain, action, "poll") {
+				t.Fatalf("write privileges changed for %s.%s", domain, action)
+			}
+		}
+		for _, mode := range []string{"read", "prepare", "execute"} {
+			for _, action := range []string{"", "catalog", "unknown", "start ", "START"} {
+				if productionActionAllowed(domain, action, mode) {
+					t.Fatalf("unexpected permission for %s.%s (%s)", domain, action, mode)
+				}
+			}
+		}
+	}
+	if read != 29 || prepare != 39 || productionCatalog("unknown") != "" ||
+		productionActionAllowed("unknown", "status", "read") || productionActionAllowed("canvas", "approve_sample", "execute") {
+		t.Fatalf("unexpected production action set: read=%d prepare=%d", read, prepare)
+	}
+}

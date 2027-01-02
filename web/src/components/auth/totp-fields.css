@@ -31,9 +31,9 @@
 .totp-qr {
     justify-self: center;
     max-width: 100%;
-    padding: var(--space-2);
+    padding: var(--space-3);
     border: var(--control-border-width) solid var(--border);
-    border-radius: var(--r-lg);
+    border-radius: var(--r-2xl);
     background: var(--color-neutral-50);
 }
 
@@ -64,10 +64,10 @@
 
 .totp-codes {
     margin: 0;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20ch), 1fr));
-    gap: var(--space-2) var(--space-3);
-    padding: var(--space-4) var(--space-3);
-    background: var(--totp-surface, var(--muted));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22ch), 1fr));
+    gap: var(--space-2);
+    padding: 0;
+    background: transparent;
     font-variant-numeric: tabular-nums;
     list-style: none;
     text-align: center;
@@ -86,8 +86,7 @@
 
 .auth-totp-form {
     --totp-muted: var(--auth-muted);
-    --totp-surface: var(--auth-panel-bg);
-    --totp-input: var(--auth-card-bg);
+    --totp-input: var(--unified-input-surface);
 }
 
 .totp-code-head {
@@ -99,74 +98,47 @@
     font-weight: 500;
 }
 
-.totp-fields > .ant-input {
+.totp-code-head button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--space-6);
+}
+
+.totp-fields .totp-recovery-input input {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+    letter-spacing: 0.04em;
 }
 
-.totp-digits {
-    position: relative;
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: clamp(var(--space-1), 2.25%, var(--space-2));
+.totp-setup,
+.auth-totp-form .auth-panel-description {
+    text-align: center;
+    text-wrap: balance;
 }
 
-.totp-digits > input {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    cursor: text;
-    font-size: var(--fs-heading);
-    opacity: 0;
+.auth-totp-form .auth-field-error {
+    margin-top: 0;
+    text-align: center;
 }
 
-.totp-digits > span {
-    display: grid;
-    min-width: 0;
-    min-height: var(--space-12);
-    max-height: calc(var(--space-12) + var(--space-2));
-    aspect-ratio: 1 / 1.1;
-    width: 100%;
-    place-items: center;
-    border: var(--control-border-width) solid color-mix(in srgb, var(--foreground) 17%, transparent);
-    border-radius: var(--r-lg);
+.totp-setup summary {
+    margin-inline: auto;
+}
+
+.totp-setup summary:hover {
+    color: var(--foreground);
+}
+
+.totp-recovery .totp-codes li {
+    padding: var(--space-2) var(--space-1);
+    border: var(--control-border-width) solid var(--border);
+    border-radius: var(--r-md);
     background: var(--totp-input, var(--card));
-    font: 500 var(--fs-title) / 1 var(--font-mono);
-    pointer-events: none;
+    min-width: 0;
+    user-select: all;
 }
 
-.totp-digits > input:focus ~ [data-active="true"] {
-    border-color: var(--control-focus-ring);
-    box-shadow: var(--focus-ring-soft);
-}
-
-.totp-digits > input:focus ~ [data-active="true"]:empty::before {
-    width: var(--focus-ring-width);
-    height: 1em;
-    background: var(--foreground);
-    content: "";
-}
-
-.totp-digits > input[aria-invalid="true"] ~ span {
-    border-color: var(--palette-status-error);
-}
-
-.totp-digits > input:disabled ~ span {
-    color: var(--control-disabled-fg);
-    background: var(--control-disabled-bg);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-    .totp-digits > span {
-        transition:
-            border-color var(--motion-dur-fast) var(--motion-ease-out),
-            box-shadow var(--motion-dur-fast) var(--motion-ease-out);
-    }
-}
-
-@media (forced-colors: active) {
-    .totp-digits > input:focus ~ [data-active="true"] {
-        outline: var(--focus-ring-width) solid Highlight;
-    }
+.auth-totp-form > .ant-btn-text:not(:hover) {
+    color: var(--auth-muted);
 }

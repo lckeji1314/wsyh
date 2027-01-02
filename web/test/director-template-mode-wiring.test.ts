@@ -165,7 +165,10 @@ describe("模式接线", () => {
         expect(inspectors).toContain("onChange={(moves) => onUpdateCamera({ moves })}");
         expect(workbench).not.toContain("cameraMoveTransform");
         expect(workbench).not.toContain("resolvePrevisCameraMoveKeyframes");
-        expect(workbench).toContain("evaluatePrevisCamera(current, camera, ratio * activeShot.duration)");
+        const capture = readFileSync(resolve(import.meta.dir, "../src/components/canvas/previs/previs-viewport-capture.ts"), "utf8");
+        expect(workbench).toContain("resolvePrevisShotDepthRange(draftRef.current, activeShot?.id)");
+        expect(capture).toContain("evaluatePrevisCamera(doc, camera, ratio * shot.duration)");
+        expect(viewport).toContain("resolvePrevisShotDepthRange(");
     });
 
     test("小屏通过 dock 开合属性检查器，姿态与骨骼入口仍可达", () => {
@@ -202,7 +205,8 @@ describe("模式接线", () => {
         const shortcuts = slice(workbench, "// 世界引擎是全屏浮层", "/** 对象 transform 编辑的唯一入口");
         // 锁住各自的依赖数组，同时允许格式器换行和尾逗号。
         expect(recovery).toMatch(/\},\s*\[message,\s*modal,\s*open,\s*scene,\s*writeDraft\],?\s*\);/);
-        expect(pageHide).toMatch(/\},\s*\[mirrorDraft,\s*stagedTransaction\],?\s*\);/);
+        expect(pageHide).toMatch(/\},\s*\[mirrorDraft,\s*stagedTransaction,\s*flushModelMetadata\],?\s*\);/);
+        expect(pageHide.indexOf("flushModelMetadata();")).toBeLessThan(pageHide.indexOf("handlePageHide();"));
         expect(unmount).toMatch(/\},\s*\[mirrorDraft\],?\s*\);/);
         expect(shortcuts).toMatch(/\},\s*\[open\],?\s*\);/);
     });

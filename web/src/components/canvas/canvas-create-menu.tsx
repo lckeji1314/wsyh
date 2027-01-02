@@ -20,7 +20,7 @@ export type CanvasCreateCommand = {
 };
 
 /** All registry entries remain reachable: the pinned set is a view, never a replacement for it. */
-export const CANVAS_CREATE_DEFAULT_PINNED = ["text", "image", "video", "audio"] as const;
+export const CANVAS_CREATE_DEFAULT_PINNED = ["text", "image", "video", "audio", "script", "project-character", "drawing", "batch-table"] as const;
 
 export function resolveCanvasCreateGroups(commands: readonly CanvasCreateCommand[], pinned: readonly string[] | undefined, query: string) {
     const needle = query.trim().toLocaleLowerCase();
@@ -30,7 +30,7 @@ export function resolveCanvasCreateGroups(commands: readonly CanvasCreateCommand
     const byId = new Map(nodeCommands.map((command) => [command.id, command]));
     const keys = pinned ?? CANVAS_CREATE_DEFAULT_PINNED;
     const preferred = keys.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
-    const primary = (preferred.length ? preferred : nodeCommands.slice(0, 4)).filter(matches);
+    const primary = (preferred.length ? preferred : nodeCommands.slice(0, CANVAS_CREATE_DEFAULT_PINNED.length)).filter(matches);
     const primaryIds = new Set(primary.map((command) => command.id));
     return {
         primary,
@@ -86,12 +86,12 @@ export function CanvasCreateMenu({
     }, [initialFocus]);
 
     const vars = {
-        "--canvas-menu-surface": isDark ? "#1f1f1f" : "#ffffff",
+        "--canvas-menu-surface": isDark ? "#16181f" : "#ffffff",
         "--canvas-menu-text": theme.node.text,
         "--canvas-menu-hover": theme.toolbar.itemHover,
-        "--canvas-menu-border": theme.toolbar.border,
-        "--create-track": theme.toolbar.itemHover,
-        "--create-chip-hover": theme.toolbar.activeBg,
+        "--canvas-menu-border": isDark ? "rgba(255, 255, 255, 0.09)" : "#e4e4e7",
+        "--create-track": isDark ? "rgba(255, 255, 255, 0.05)" : "#f4f4f5",
+        "--create-chip-hover": isDark ? "rgba(255, 255, 255, 0.11)" : "#e9e9ec",
         "--create-track-hover": isDark ? theme.toolbar.activeBg : theme.spatial.elevated,
         "--create-track-hover-shadow": isDark ? "none" : "var(--shadow-xs)",
         color: theme.node.text,
@@ -215,7 +215,7 @@ export function CanvasCreateMenu({
                         onMouseDown={(event) => event.stopPropagation()}
                         onClick={command.onClick}
                     >
-                        <span className="canvas-create-pinned__icon size-9 shrink-0">{command.icon}</span>
+                        <span className="canvas-create-pinned__icon shrink-0">{command.icon}</span>
                         <span className="canvas-create-pinned__label">{command.label}</span>
                     </button>
                 ))}

@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { assertCurrentUserSession, captureUserSession, getActiveUserScope } from "@/lib/user-scope";
 import { workspaceApiPath } from "@/lib/workspace-routes";
 import { localForageStorageForScope, removeScopedStorageByPrefix } from "@/lib/localforage-storage";
@@ -408,7 +409,7 @@ export function clearResourceAccessCache() {
         clearTimeout(resourceAccessBatchTimer);
         resourceAccessBatchTimer = undefined;
     }
-    const abortError = new DOMException("资源访问请求已因账号切换失效", "AbortError");
+    const abortError = resourceAccessAbortError();
     pendingResourceAccess.forEach((entry) => entry.reject(abortError));
     pendingResourceAccess.clear();
     accessCache.clear();
@@ -511,7 +512,7 @@ export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "
                 const state = await http.get<{ status: "pending" | "ready" | "failed"; resource?: RemoteResource }>(path, scopedUploadConfig(uploadMeta, uploadRequestConfig()));
                 if (state.status === "ready" && state.resource) resource = state.resource;
                 else {
-                    if (state.status !== "pending") throw new ResourceUploadError("上传会话已结束，请重新上传", { permanent: true });
+                    if (state.status !== "pending") throw new ResourceUploadError(translate("create.resourceFeedback.sessionEnded"), { permanent: true });
                     const fallback = await http.post<{ transport: "server"; uploadId: string } | { transport: "complete"; resource: RemoteResource }>(`${path}/fallback`, undefined, scopedUploadConfig(uploadMeta, uploadRequestConfig()));
                     resource = fallback.transport === "complete" ? fallback.resource : await uploadResourceViaServer(file, name, kind, uploadMeta, onProgress, fallback.uploadId);
                 }
@@ -526,7 +527,7 @@ export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "
         if (controller.signal.aborted && directUploadId && session.scope === getActiveUserScope() && !session.signal.aborted) {
             await http.delete(`/resources/direct-uploads/${encodeURIComponent(directUploadId)}`, scopedUploadConfig({ ...uploadMeta, signal: undefined }, uploadRequestConfig())).catch(() => undefined);
         }
-        if (controller.signal.aborted) throw new DOMException("上传已取消", "AbortError");
+        if (controller.signal.aborted) throw new DOMException(translate("create.resourceFeedback.cancelled"), "AbortError");
         throw normalizeUploadError(error);
     } finally {
         session.signal.removeEventListener("abort", abort);
@@ -536,7 +537,7 @@ export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "
 
 function putResourceDirectly(ticket: Extract<ResourceUploadTicket, { transport: "direct" }>, file: Blob, signal: AbortSignal, onProgress?: (uploadedBytes: number, totalBytes: number) => void) {
     return new Promise<void>((resolve, reject) => {
-        if (signal.aborted) return reject(new DOMException("上传已取消", "AbortError"));
+        if (signal.aborted) return reject(new DOMException(translate("create.resourceFeedback.cancelled"), "AbortError"));
         const xhr = new XMLHttpRequest();
         const abort = () => xhr.abort();
         const finish = (error?: Error) => {
@@ -551,15 +552,15 @@ function putResourceDirectly(ticket: Extract<ResourceUploadTicket, { transport: 
         xhr.timeout = uploadTimeoutMs(file.size);
         for (const [key, value] of Object.entries(ticket.headers)) xhr.setRequestHeader(key, value);
         xhr.upload.onprogress = ({ loaded }) => onProgress?.(Math.min(loaded, file.size), file.size);
-        xhr.onload = () => finish(xhr.status >= 200 && xhr.status < 300 ? undefined : new Error(`对象存储上传失败（HTTP ${xhr.status}）`));
-        xhr.onerror = () => finish(new Error("无法连接对象存储"));
-        xhr.ontimeout = () => finish(new Error("对象存储上传超时"));
-        xhr.onabort = () => finish(new DOMException("上传已取消", "AbortError"));
+        xhr.onload = () => finish(xhr.status >= 200 && xhr.status < 300 ? undefined : new Error(translate("create.resourceFeedback.storageUploadFailed", { status: xhr.status })));
+        xhr.onerror = () => finish(new Error(translate("create.resourceFeedback.connectionFailed")));
+        xhr.ontimeout = () => finish(new Error(translate("create.resourceFeedback.timedOut")));
+        xhr.onabort = () => finish(new DOMException(translate("create.resourceFeedback.cancelled"), "AbortError"));
         signal.addEventListener("abort", abort, { once: true });
         try {
             xhr.send(file);
         } catch {
-            finish(new Error("无法开始对象存储上传"));
+            finish(new Error(translate("create.resourceFeedback.startFailed")));
         }
     });
 }
@@ -596,7 +597,7 @@ async function uploadFileInChunks(file: Blob, name: string, kind: "image" | "vid
             if (attempt === CHUNK_UPLOAD_RETRIES - 1) throw error;
         }
     }
-    throw new Error("上传失败");
+    throw new Error(translate("library.assets.batch.uploadFailed"));
 }
 
 async function runChunkedUpload(file: Blob, name: string, kind: "image" | "video" | "audio" | "file", meta: ResourceUploadMeta | undefined, onProgress?: (uploadedBytes: number, totalBytes: number) => void, uploadId?: string) {
@@ -634,14 +635,14 @@ function normalizeUploadError(error: unknown): ResourceUploadError {
     if (error instanceof ApiError) {
         const status = error.status;
         const permanent = status !== undefined && !error.retryable && error.reason !== "direct_upload_busy";
-        // 即使误超 50MB multipart 上限（后端 http.MaxBytesError），也给出可读中文而非英文裸错。
+        // 超过 multipart 上限时，按当前界面语言说明文件大小限制。
         if (status === 400 && /body too large|MaxBytes/i.test(error.message)) {
-            return new ResourceUploadError("文件过大，请使用小于 50MB 的文件或稍后重试", { status, permanent: true, cause: error });
+            return new ResourceUploadError(translate("create.resourceFeedback.bodyTooLarge"), { status, permanent: true, cause: error });
         }
-        if (status === 413) return new ResourceUploadError("文件过大，无法上传", { status, permanent: true, cause: error });
-        return new ResourceUploadError(error.message || "上传失败", { status, permanent, cause: error });
+        if (status === 413) return new ResourceUploadError(translate("create.resourceFeedback.tooLarge"), { status, permanent: true, cause: error });
+        return new ResourceUploadError(error.message || translate("library.assets.batch.uploadFailed"), { status, permanent, cause: error });
     }
-    return new ResourceUploadError(error instanceof Error ? error.message : "上传失败", { permanent: false, cause: error });
+    return new ResourceUploadError(error instanceof Error ? error.message : translate("library.assets.batch.uploadFailed"), { permanent: false, cause: error });
 }
 
 export async function importResourceFromUrl(url: string, kind: "image" | "video" | "audio" | "file", meta?: Omit<ResourceUploadMeta, "fileName"> & { timeoutMs?: number }) {
@@ -652,7 +653,7 @@ export async function importResourceFromUrl(url: string, kind: "image" | "video"
     if (session) {
         assertCurrentUserSession(session);
         meta?.signal?.throwIfAborted();
-        if (meta?.expectedUserId && data.resource.userId !== meta.expectedUserId) throw new Error("导入的素材不属于当前工作区");
+        if (meta?.expectedUserId && data.resource.userId !== meta.expectedUserId) throw new Error(translate("create.resourceFeedback.workspaceMismatch"));
     }
     resourceCache.set(resourceCacheKey(data.resource.id), data.resource);
     return data.resource;
@@ -675,7 +676,7 @@ function uploadRequestConfig(idempotencyKey?: string, bytes?: number) {
 }
 
 function scopedUploadConfig(meta?: ResourceUploadMeta, config?: ReturnType<typeof uploadRequestConfig>) {
-    if (meta?.signal?.aborted || (meta?.expectedUserId && meta.expectedUserId !== getActiveUserScope())) throw new DOMException("账号已切换", "AbortError");
+    if (meta?.signal?.aborted || (meta?.expectedUserId && meta.expectedUserId !== getActiveUserScope())) throw new DOMException(translate("create.flow.accountChanged"), "AbortError");
     return { ...config, signal: meta?.signal, headers: { ...config?.headers, ...(meta?.expectedUserId ? { "X-Canvas-Expected-User": meta.expectedUserId } : {}) } };
 }
 
@@ -685,7 +686,7 @@ export function getResource(id: string): Promise<RemoteResource> {
     const cacheKey = resourceCacheKey(id);
     const cached = resourceCache.get(cacheKey);
     if (cached) return Promise.resolve(cached);
-    if (missingResourceIds.has(cacheKey)) return Promise.reject(new Error("资源不存在或已被删除"));
+    if (missingResourceIds.has(cacheKey)) return Promise.reject(new Error(translate("create.resourceFeedback.missing")));
     const pending = resourceRequests.get(cacheKey);
     if (pending) return pending;
     const task = http
@@ -722,7 +723,7 @@ export function refreshResource(id: string): Promise<RemoteResource> {
 
 function assertResourceRequestCurrent(generation: number, scope: string) {
     if (generation !== accessGeneration || scope !== getActiveUserScope()) {
-        throw new DOMException("资源请求已因账号切换失效", "AbortError");
+        throw new DOMException(translate("create.resourceFeedback.requestInvalidated"), "AbortError");
     }
 }
 
@@ -730,7 +731,7 @@ const RESOURCE_ACCESS_BATCH_LIMIT = 100;
 const RESOURCE_ACCESS_BATCH_DELAY_MS = 16;
 
 function resourceAccessAbortError() {
-    return new DOMException("资源访问请求已因账号切换失效", "AbortError");
+    return new DOMException(translate("create.resourceFeedback.accessInvalidated"), "AbortError");
 }
 
 function scheduleResourceAccessBatch() {
@@ -750,7 +751,7 @@ function enqueueResourceAccess(entry: Omit<PendingResourceAccess, "resolve" | "r
 
 async function completeResourceAccessBatchEntry(entry: PendingResourceAccess, item: ResourceAccessBatchItem | undefined) {
     if (entry.generation !== accessGeneration || !accessTokensCurrent(entry.scope, entry.logicalKey, entry.epoch, entry.version)) throw resourceAccessAbortError();
-    if (!item?.access?.url) throw new Error(item?.error?.msg || "后端未返回资源访问地址");
+    if (!item?.access?.url) throw new Error(item?.error?.msg || translate("create.resourceFeedback.noAccessUrl"));
     const value = item.access;
     const cachedEntry = { value, expiresAt: resourceAccessCacheExpiry(value), epoch: entry.epoch, version: entry.version } satisfies CachedResourceAccess;
     if (cachedEntry.expiresAt > Date.now()) {
@@ -813,7 +814,7 @@ async function flushResourceAccessBatch() {
 
 export async function getResourceAccess(storageKey: string | undefined, purpose: ResourceAccessPurpose = "display", variant: ResourceAccessVariant = "original", downloadName = "", fetchOptions: ResourceAccessFetchOptions = {}) {
     const id = resourceIdFromStorageKey(storageKey);
-    if (!id) throw new Error("当前媒体尚未上传到后端资源存储");
+    if (!id) throw new Error(translate("create.resourceFeedback.uploadPending"));
     const scope = getActiveUserScope();
     installResourceAccessInvalidationEvents();
     const generation = accessGeneration;
@@ -878,7 +879,7 @@ export async function getResourceAccess(storageKey: string | undefined, purpose:
             assertCurrent();
             return access;
         } catch (error) {
-            if (error instanceof ApiError) throw new Error(error.message || "获取对象存储地址失败");
+            if (error instanceof ApiError) throw new Error(error.message || translate("create.resourceFeedback.storageUrlFailed"));
             throw error;
         } finally {
             if (accessRequests.get(key) === request) accessRequests.delete(key);
@@ -953,7 +954,7 @@ export async function getResourceBlob(storageKey: string, purpose: ResourceAcces
     const credentials = !isPublicSigned && (access.delivery === "platform-local" || access.delivery === "platform-proxy") ? "include" : "omit";
     const cacheMode: RequestCache = isPublicSigned || credentials === "omit" ? "default" : "no-store";
     const response = await fetch(resolvedUrl, { credentials, mode: "cors", cache: cacheMode, signal: AbortSignal.timeout(60_000) });
-    if (!response.ok) throw new Error(`资源读取失败（${response.status}）`);
+    if (!response.ok) throw new Error(translate("create.resourceFeedback.readFailed", { status: response.status }));
     return response.blob();
 }
 

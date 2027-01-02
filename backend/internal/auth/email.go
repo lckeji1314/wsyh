@@ -363,7 +363,7 @@ func normalizeEmailSetting(value EmailSettingValue) EmailSettingValue {
 }
 
 func (s *Service) publicEmailSetting(setting *model.SystemSetting, value EmailSettingValue) *PublicEmailSetting {
-	inherited := value.FromName == "" || value.FromName == DefaultBrandName
+	inherited := inheritsEmailBrand(value.FromName)
 	value = resolveEmailSender(value, s.host.BrandName())
 	result := &PublicEmailSetting{
 		Enabled: value.Enabled, Host: value.Host, Port: value.Port, Username: value.Username, Encryption: value.Encryption,
@@ -447,8 +447,13 @@ func validateRegistrationEmailDomain(email string, allowedDomains []string) erro
 	return kernel.BadAuthRequest("该邮箱域名不在管理员设置的白名单内")
 }
 
+// 旧版默认发件人也应继续跟随站点名称，独立设置的发件人保持不变。
+func inheritsEmailBrand(name string) bool {
+	return name == "" || name == DefaultBrandName || name == "影策"
+}
+
 func resolveEmailSender(value EmailSettingValue, brandName string) EmailSettingValue {
-	if value.FromName == "" || value.FromName == DefaultBrandName {
+	if inheritsEmailBrand(value.FromName) {
 		value.FromName = brandName
 	}
 	return value

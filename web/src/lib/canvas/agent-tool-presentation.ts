@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import { agentToolRetry, type AgentToolRetry } from "./agent-tool-retry";
 
 /**
@@ -11,6 +12,11 @@ import { agentToolRetry, type AgentToolRetry } from "./agent-tool-retry";
 export const AGENT_TOOL_NAMES = [
     "agent_profile_read",
     "ask_user",
+    "bridge_list_devices",
+    "bridge_list_capabilities",
+    "bridge_submit_job",
+    "bridge_get_job",
+    "bridge_cancel_job",
     "canvas_apply_ops",
     "canvas_arrange_nodes",
     "canvas_build_board",
@@ -24,6 +30,8 @@ export const AGENT_TOOL_NAMES = [
     "canvas_preflight",
     "canvas_read_batch_table",
     "canvas_read_storyboard",
+    "canvas_read_text",
+    "delivery_verify",
     "drama_adopt_canvas_media",
     "drama_get_context",
     "drama_shot_read",
@@ -34,6 +42,18 @@ export const AGENT_TOOL_NAMES = [
     "drama_episode_create",
     "drama_chapter_read",
     "drama_chapter_update",
+    "ecommerce_get_product",
+    "ecommerce_get_delivery",
+    "ecommerce_quality_check",
+    "persona_get_profile",
+    "previs_scene_read",
+    "previs_preview",
+    "previs_scene_create",
+    "previs_apply_patch",
+    "production_read",
+    "production_prepare",
+    "production_control",
+    "remake_get_analysis",
     "workspace_read",
     "workspace_open",
     "workspace_page_control",
@@ -58,6 +78,7 @@ export const AGENT_TOOL_NAMES = [
     "plan_update",
     "skill_market_search",
     "skill_read_file",
+    "skill_script",
     "skill_recommend",
     "skill_search",
     "task_get",
@@ -72,6 +93,26 @@ export type AgentToolMetadataEntry = {
 };
 
 export const AGENT_TOOL_METADATA: Record<string, AgentToolMetadataEntry> = {
+    skill_script: { summary: skillScriptSummary, failureMessage: () => translate("canvasC.skillScript.error") },
+    bridge_list_devices: { summary: ({ pending }) => (pending ? "正在查询本地设备" : "已读取设备目录"), failureMessage: "设备目录读取失败" },
+    bridge_list_capabilities: { summary: ({ pending }) => (pending ? "正在核对设备能力" : "已读取设备能力"), failureMessage: "设备能力读取失败" },
+    bridge_submit_job: { summary: ({ pending }) => (pending ? "正在准备本地任务" : "已收到本地任务回执"), failureMessage: "本地任务提交未确认" },
+    bridge_get_job: { summary: ({ pending }) => (pending ? "正在查询本地任务" : "已查询本地任务状态"), failureMessage: "本地任务状态未知" },
+    bridge_cancel_job: { summary: ({ pending }) => (pending ? "正在请求取消本地任务" : "已收到取消请求回执"), failureMessage: "取消结果待核对" },
+    canvas_read_text: { summary: ({ pending }) => (pending ? "正在读取文本" : "已读取所选文本"), failureMessage: "文本读取失败" },
+    previs_scene_read: { summary: ({ pending }) => (pending ? "正在查询场景资料" : "已读取场景资料"), failureMessage: "场景资料读取失败" },
+    previs_preview: { summary: ({ pending }) => (pending ? "正在请求场景预览" : "已收到场景预览回执"), failureMessage: "场景预览未完成" },
+    previs_scene_create: { summary: ({ pending }) => (pending ? "正在准备场景" : "已收到新场景回执"), failureMessage: "场景创建未完成" },
+    previs_apply_patch: { summary: ({ pending }) => (pending ? "正在核对场景修改" : "已收到场景修改回执"), failureMessage: "场景修改未完成" },
+    persona_get_profile: { summary: ({ pending }) => (pending ? "正在核对数字人档案" : "已读取指定数字人档案"), failureMessage: "数字人档案读取失败" },
+    ecommerce_get_product: { summary: ({ pending }) => (pending ? "正在核对商品款式" : "已读取指定商品资料"), failureMessage: "商品资料读取失败" },
+    ecommerce_get_delivery: { summary: ({ pending }) => (pending ? "正在核对选用成品" : "已读取商品版本记录"), failureMessage: "商品版本读取失败" },
+    ecommerce_quality_check: { summary: ({ pending }) => (pending ? "正在准备商品一致性检查" : "已收到商品检查回执"), failureMessage: "商品检查未完成" },
+    remake_get_analysis: { summary: ({ pending }) => (pending ? "正在读取拆镜记录" : "已读取复刻分析记录"), failureMessage: "复刻分析记录读取失败" },
+    delivery_verify: { summary: ({ pending }) => (pending ? "正在核验交付" : "已收到核验回执"), failureMessage: "交付核验未完成" },
+    production_read: { summary: ({ pending }) => (pending ? "正在读取制作进度" : "已读取制作记录"), failureMessage: "制作进度读取失败" },
+    production_prepare: { summary: ({ pending }) => (pending ? "正在准备制作方案" : "已收到制作方案"), failureMessage: "制作准备未完成" },
+    production_control: { summary: ({ pending }) => (pending ? "正在处理制作步骤" : "已收到制作步骤回执"), failureMessage: "制作步骤未确认" },
     workspace_form_action: { summary: ({ pending }) => (pending ? "准备操作页面控件" : "页面操作已获准"), failureMessage: "页面操作未获准" },
     workspace_page_control: { summary: ({ pending }) => (pending ? "定位页面控件" : "已请求操作当前页面"), failureMessage: "页面操作失败" },
     drama_model_list: { summary: ({ pending }) => (pending ? "查询作品可用模型" : "已读取作品模型目录"), failureMessage: "读取作品模型目录失败" },
@@ -212,6 +253,13 @@ function toolArguments(detail?: unknown) {
  * 未登记的工具落 `other`（"其他操作"）：兜底不能让任何工具看起来像在写画布。
  */
 export function agentToolCategory(toolName: string, detail?: unknown): AgentToolCategory {
+    if (toolName === "production_read" || toolName === "production_prepare") return "read";
+    if (toolName === "skill_script") return "operate";
+    if (toolName === "production_control") return "operate";
+    if (["persona_get_profile", "ecommerce_get_product", "ecommerce_get_delivery", "remake_get_analysis", "delivery_verify"].includes(toolName)) return "read";
+    if (["bridge_list_devices", "bridge_list_capabilities", "bridge_get_job", "previs_scene_read", "previs_preview", "canvas_read_text"].includes(toolName)) return "read";
+    if (["ecommerce_quality_check", "bridge_submit_job", "bridge_cancel_job", "previs_apply_patch"].includes(toolName)) return "operate";
+    if (toolName === "previs_scene_create") return "create";
     if (["workspace_read", "admin_channel_read", "drama_model_list", "drama_chapter_read"].includes(toolName)) return "read";
     if (["workspace_open", "workspace_page_control", "workspace_form_action", "admin_channel_update"].includes(toolName)) return "operate";
     if (toolName === "workspace_canvas_create") return "create";
@@ -238,6 +286,16 @@ export function isAgentCanvasReadTool(toolName: string): boolean {
 }
 
 export function agentToolCategoryLabel(toolName: string, category: AgentToolCategory): string {
+    if (toolName === "production_read") return "查询制作";
+    if (toolName === "production_prepare") return "准备制作";
+    if (toolName === "skill_script") return translate("canvasC.skillScript.skill");
+    if (toolName === "production_control") return "专业制作";
+    if (toolName === "bridge_submit_job" || toolName === "bridge_cancel_job") return "本地任务";
+    if (toolName === "previs_apply_patch") return "修改场景";
+    if (toolName === "previs_scene_create") return "创建场景";
+    if (toolName === "previs_preview") return "场景预览";
+    if (toolName === "delivery_verify") return "核验交付";
+    if (toolName === "ecommerce_quality_check") return "商品检查";
     if (toolName === "workspace_open") return "打开页面";
     if (toolName === "workspace_page_control" || toolName === "workspace_form_action") return "操作页面";
     if (toolName === "workspace_canvas_create") return "新建画布";
@@ -325,6 +383,25 @@ function field(value: unknown, key: string): unknown {
     return value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined;
 }
 
+function skillScriptSummary({ pending, detail }: AgentToolSummaryContext) {
+    if (pending && field(detail, "preview")) return translate("canvasC.skillScript.approvalTitle");
+    if (field(detail, "eventType") !== "tool_completed") return translate("canvasC.skillScript.pending");
+    const result = record(field(detail, "result"));
+    if (result.completed !== true) return translate("canvasC.skillScript.error");
+    switch (result.status) {
+        case "ok":
+            return translate("canvasC.skillScript.ok");
+        case "warning":
+            return translate("canvasC.skillScript.warning");
+        case "failed":
+            return translate("canvasC.skillScript.failed");
+        case undefined:
+            return translate("canvasC.skillScript.legacy");
+        default:
+            return translate("canvasC.skillScript.error");
+    }
+}
+
 export function agentToolStatus(title: string, text: string, detail?: unknown): ToolStatus {
     const event = field(detail, "eventType");
     if ((title === "mcp_call_tool" || field(detail, "toolName") === "mcp_call_tool") && field(field(detail, "result"), "isError") === true) return "failed";
@@ -366,24 +443,22 @@ export function friendlyAgentToolSummary(toolName: string, text: string, detail?
         return count ? `已加载 ${count} 个 Skills 技能` : "已加载 Skills 技能";
     }
     if (toolName === "skill_read_file") {
-        const name = String(field(detail, "skillName") || field(detail, "skillId") || "Skills");
-        const path = field(detail, "path");
-        const files = field(field(detail, "result"), "files");
-        const listing = path === "" || (path === undefined && Array.isArray(files));
-        const target = typeof path === "string" && path ? `${name} · ${path}` : name;
-        if (failed) return `${listing ? "列出参考文件失败" : "读取参考资料失败"} · ${target}`;
-        if (listing && Array.isArray(files)) return files.length ? `${name} · 可读参考文件 ${files.length} 个` : `${name} · 无可读参考文件，使用已加载正文`;
-        return `${pending ? "准备读取参考资料" : "已读取参考资料"} · ${target}`;
+        const skillName = field(detail, "skillName") ?? result.skillName;
+        const name = typeof skillName === "string" && skillName.trim() ? skillName : translate("canvasC.skillScript.skill");
+        const fileCount = typeof result.fileCount === "number" && Number.isSafeInteger(result.fileCount) && result.fileCount >= 0 ? result.fileCount : Array.isArray(result.files) ? result.files.length : undefined;
+        const listing = fileCount !== undefined || field(detail, "path") === "";
+        if (failed) return `${listing ? "列出参考文件失败" : "读取参考资料失败"} · ${name}`;
+        if (fileCount !== undefined) return fileCount ? `${name} · 可读参考文件 ${fileCount} 个` : `${name} · 无可读参考文件，使用已加载正文`;
+        return `${pending ? "准备读取参考资料" : "已读取参考资料"} · ${name}`;
     }
-    const metadata = AGENT_TOOL_METADATA[toolName];
+    const metadata = Object.hasOwn(AGENT_TOOL_METADATA, toolName) ? AGENT_TOOL_METADATA[toolName] : undefined;
     const context: AgentToolSummaryContext = { pending, detail, text };
     const summary = typeof metadata?.summary === "function" ? metadata.summary(context) : metadata?.summary;
     const failure = typeof metadata?.failureMessage === "function" ? metadata.failureMessage(context) : metadata?.failureMessage;
     if (failed) return failure || "操作未完成";
     if (summary) return summary;
-    // 未登记工具的中性兜底：点名工具，别让任何工具都读成"操作画布/已完成"（不变量 ③）。
-    const name = toolName || "工具";
-    return pending ? `准备执行 ${name}` : `已完成：${name}`;
+    const label = pending ? translate("canvasC.skillScript.unknownPending") : translate("canvasC.skillScript.unknownCompleted");
+    return AGENT_TOOL_NAMES.some((name) => name === toolName) ? `${agentToolCategoryLabel(toolName, agentToolCategory(toolName, detail))} · ${label}` : label;
 }
 
 const VISION_QUOTA_PATTERN = /已用\s*(\d+)\s*次、本轮额度\s*(\d+)\s*次/u;
@@ -444,9 +519,44 @@ export const AGENT_TOOL_ERROR_CLASS_LABELS: Record<string, string> = {
 export function agentToolErrorClassLabel(detail?: unknown): string | undefined {
     const payload = record(detail);
     const nested = record(payload.result);
+    const reason = agentRecoveryReasonLabel(record(payload.recovery).reason);
+    if (reason) return reason;
     const label = payload.errorClassLabel ?? nested.errorClassLabel;
     if (typeof label === "string" && label) return label;
     const errorClass = payload.errorClass ?? nested.errorClass;
     if (typeof errorClass !== "string" || !errorClass) return undefined;
-    return AGENT_TOOL_ERROR_CLASS_LABELS[errorClass] ?? "工具执行失败";
+    return Object.hasOwn(AGENT_TOOL_ERROR_CLASS_LABELS, errorClass) ? AGENT_TOOL_ERROR_CLASS_LABELS[errorClass] : "工具执行失败";
+}
+
+const recoveryReasons = new Map<string, string>([
+    ["network_interrupted", "网络中断"],
+    ["model_timeout", "模型响应超时"],
+    ["model_rate_limited", "模型限流"],
+    ["model_unavailable", "模型暂不可用"],
+    ["invalid_arguments", "参数有误"],
+    ["tool_failed", "工具执行失败"],
+    ["resource_missing", "资源不可用"],
+    ["version_conflict", "版本已变化"],
+    ["approval_rejected", "审批已拒绝"],
+    ["user_cancelled", "用户已取消"],
+    ["insufficient_balance", "余额不足"],
+    ["submission_uncertain", "受理结果待核对"],
+]);
+
+export function agentRecoveryReasonLabel(reason: unknown) {
+    return typeof reason === "string" ? recoveryReasons.get(reason) : undefined;
+}
+
+/** 历史事件只描述当时的处理方式。按钮始终来自当前运行的服务端授权。 */
+export function agentToolRecoveryNote(detail: unknown) {
+    const recovery = record(record(detail).recovery);
+    if (!agentRecoveryReasonLabel(recovery.reason)) return undefined;
+    if (recovery.reason === "submission_uncertain") return "仅核对原任务与订单。请勿重新提交，以免重复扣费。";
+    if (recovery.reason === "approval_rejected" || recovery.reason === "user_cancelled") return "已停止，不会自动重新提交。";
+    if (recovery.reason === "version_conflict") return "请先重新读取最新版本，再核对差异。";
+    if (recovery.reason === "resource_missing") return "请核对素材来源和版本。";
+    if (recovery.reason === "insufficient_balance") return "请核对可用积分。增加预算需要重新授权。";
+    if (recovery.action === "query_original" || recovery.action === "reattach") return "可核对原任务，不会另建订单。";
+    if (recovery.automatic === true) return "允许在原授权范围内自动恢复。";
+    return undefined;
 }

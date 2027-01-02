@@ -16,7 +16,7 @@ type cloudAgentActionContract struct {
 
 // 只为明确的落库请求催办；未匹配并不禁止模型按正常审批流程调用工具。
 var (
-	dramaProjectAction   = regexp.MustCompile(`(创建|新建|建立|导入|生成)(一个|一部|个|这部|新的?|为|到)?短剧(项目|作品|制作台)?([，。；！,;!：:《]|$)|做成(一部)?短剧([，。；！,;!：:《]|$)|写入(到)?(影策)?短剧(制作台|制作|项目|作品)`)
+	dramaProjectAction   = regexp.MustCompile(`(创建|新建|建立|导入|生成)(一个|一部|个|这部|新的?|为|到)?短剧(项目|作品|制作台)?([，。；！,;!：:《]|$)|做成(一部)?短剧([，。；！,;!：:《]|$)|写入(到)?(万世映画|影策)?短剧(制作台|制作|项目|作品)`)
 	dramaEpisodeAction   = regexp.MustCompile(`(新增|添加|新建|增加|写入|追加|加)(一个|一|第[零〇一二两三四五六七八九十百0-9]+|下(?:一)?|新)(集|章)(正文|剧本|内容)?([，。；！,;!：:《]|$)|(?:新增|添加|新建|追加)(分集|章节)`)
 	dramaActionCancelled = regexp.MustCompile(
 		`(不要|别|不必|不需要|无需|不用|不再|先不|暂不|暂时不|取消|暂停|停止|暂缓|不)(再|直接|立即|自动|继续|帮我)?(写入|写到|写进|写|新建|建档|建项目|创建|添加|新增|加集|导入|保存|执行|做成短剧|生成短剧)` +
@@ -182,6 +182,21 @@ func (state *cloudAgentRuntime) observeRequiredAction(tool string, result any, e
 	}
 	if ok && receipt["status"] == "applied" && stringValue(receipt["projectId"]) != "" &&
 		(tool != agenttool.DramaEpisodeCreate || (state.Request.PageContext != nil && stringValue(receipt["projectId"]) == state.Request.PageContext.ProjectID && stringValue(receipt["episodeId"]) != "")) {
+		// Old checkpoints had no delivery contract. On current runs distinguish
+		// the persisted episode from its still pending storyboard import.
+		if state.Request.MemoryScope != "" {
+			if state.CallIndex < 0 || state.CallIndex >= len(state.Calls) {
+				state.RequiredActionOutcome = "failed"
+				return
+			}
+			proof := state.deliveryForCall(state.Calls[state.CallIndex])
+			if proof == nil || proof.Tool != tool || (proof.Status != "verified" && proof.Status != "pending") ||
+				proof.ProjectID != stringField(receipt, "projectId") ||
+				(tool == agenttool.DramaEpisodeCreate && proof.EpisodeID != stringField(receipt, "episodeId")) {
+				state.RequiredActionOutcome = "failed"
+				return
+			}
+		}
 		state.RequiredActionOutcome = "applied"
 	}
 }

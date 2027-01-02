@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { AnimationClip, AnimationMixer, BoxGeometry, Group, Mesh, MeshStandardMaterial, Object3D, SkeletonHelper, Texture } from "three";
+import { AnimationClip, AnimationMixer, Box3, BoxGeometry, Group, Mesh, MeshStandardMaterial, NumberKeyframeTrack, Object3D, SkeletonHelper, Texture } from "three";
+import { createPrevisModelCache } from "@/lib/canvas/previs/previs-model-cache";
+import { clonePrevisModel } from "@/lib/canvas/previs/previs-model-loader";
+import { samplePrevisModelAnimation } from "@/components/canvas/previs/previs-viewport-rig";
 import { SkeletonUtils } from "three-stdlib";
 
 import { disposePrevisAdoptionFailure, disposePrevisHelper, disposePrevisMaterials, disposePrevisMixer, disposePrevisModelResources, disposePrevisObject3D, resolvePrevisLoadOwnership } from "../src/lib/canvas/previs/previs-resources";
@@ -18,6 +21,66 @@ function counted<T extends { dispose: () => void }>(target: T) {
 function meshWith(geometry: BoxGeometry, material: MeshStandardMaterial | MeshStandardMaterial[]) {
     return new Mesh(geometry, material as never);
 }
+
+describe("预演模型共用只读模板", () => {
+    test("相同资产在途合并，实例变换独立，最后一个使用者退出后统一释放", async () => {
+        const geometry = counted(new BoxGeometry());
+        const scene = new Group();
+        scene.add(new Mesh(geometry.target, new MeshStandardMaterial()));
+        let calls = 0;
+        const acquire = createPrevisModelCache(async () => {
+            calls++;
+            return { scene, scenes: [scene], animations: [], bounds: new Box3().setFromObject(scene), isStatic: true };
+        });
+        const left = acquire({ storageKey: "resource:shared", url: "old" }, true);
+        const right = acquire({ storageKey: "resource:shared", url: "new" }, true);
+        const a = clonePrevisModel(await left.promise);
+        const b = clonePrevisModel(await right.promise);
+        expect(calls).toBe(1);
+        a.position.x = 42;
+        expect(b.position.x).toBe(0);
+        expect((a.children[0] as Mesh).geometry).toBe((b.children[0] as Mesh).geometry);
+        left.release();
+        left.release();
+        expect(geometry.calls.count).toBe(0);
+        right.release();
+        const reuse = acquire({ storageKey: "resource:shared" }, true);
+        expect(await reuse.promise).toBe(await left.promise);
+        reuse.release();
+        await Bun.sleep(300);
+        expect(geometry.calls.count).toBe(1);
+    });
+    test("排队取消和失败重试不会留下失效模板", async () => {
+        const scene = new Group();
+        const calls: string[] = [];
+        const acquire = createPrevisModelCache(async ({ libraryId }) => {
+            calls.push(libraryId!);
+            if (calls.length === 1) throw new Error("load failed");
+            return { scene, scenes: [scene], animations: [], bounds: new Box3(), isStatic: true };
+        }, 1);
+        const failure = acquire({ libraryId: "first" });
+        const cancelled = acquire({ libraryId: "second" });
+        cancelled.release();
+        const results = await Promise.allSettled([failure.promise, cancelled.promise]);
+        expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+        failure.release();
+        const next = acquire({ libraryId: "first" });
+        await next.promise;
+        next.release();
+        expect(calls).toEqual(["first", "first"]);
+    });
+    test("非循环动画到尾帧后可以倒拖和乱序取帧", () => {
+        const root = new Group();
+        const mixer = new AnimationMixer(root);
+        const clip = new AnimationClip("turn", 1, [new NumberKeyframeTrack(".position[x]", [0, 1], [0, 4])]);
+        const motion = { id: "one", name: "turn", sourceAnimation: "turn", start: 0, duration: 1, playbackRate: 1, loop: false };
+        for (const time of [2, 0.25, 0.9, 0.1, 1, 0.25]) {
+            samplePrevisModelAnimation(mixer, clip, motion, time);
+            expect(root.position.x).toBeCloseTo(4 * Math.min(time, 1));
+        }
+        disposePrevisMixer(mixer, root);
+    });
+});
 
 describe("共享资源只释放一次（C 回归）", () => {
     test("多个 mesh 共享 geometry/material 时各只 dispose 一次", () => {

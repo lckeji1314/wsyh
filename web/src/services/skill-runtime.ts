@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { resolveSkillContext, type getSkillFile, type listSkillFiles, type Skill, type SkillContextEntry, type SkillContextRequest, type SkillContextResult, type SkillPackageFile } from "@/services/api/skills";
 
@@ -18,12 +19,7 @@ export type SkillRuntimeVersion = {
     version: string;
 };
 
-export type SkillRuntimeFile = {
-    skillId: string;
-    path: string;
-    sha256?: string;
-    truncated?: boolean;
-};
+export type SkillRuntimeFile = { skillId: string; skillName: string } | { skillId: string; path: string; sha256?: string; truncated?: boolean };
 
 export type SkillRuntimeProvenance = {
     skillIds: string[];
@@ -117,7 +113,7 @@ export function skillRuntimeMetadata(provenance: SkillRuntimeProvenance): SkillR
     if (!provenance.skillIds.length) return {};
     return {
         skillIds: provenance.skillIds,
-        skillVersions: provenance.skillVersions,
+        ...(provenance.skillVersions.length ? { skillVersions: provenance.skillVersions } : {}),
         skillFiles: provenance.skillFiles,
         ...(provenance.skillWarnings?.length ? { skillWarnings: provenance.skillWarnings } : {}),
     };
@@ -139,19 +135,24 @@ export function createSkillRuntime(dependencies: SkillRuntimeDependencies = { re
             const { maxSkills } = SKILL_RUNTIME_PROFILES[input.profile];
             const selected = resolveSkillMentions(input.prompt, input.skills, input.selectedSkillIds);
             const roots = new Map(selected.map((skill) => [skill.skillId, skill]));
-            if (roots.size > maxSkills) throw new Error(`每次最多选择 ${maxSkills} 个技能，请减少后再试`);
+            if (roots.size > maxSkills) throw new Error(translate("create.entryErrors.skillLimit", { max: maxSkills }));
             const explicit = input.selectedSkillIds ?? Array.from(input.prompt.matchAll(SKILL_REF_PATTERN), (match) => match[1]);
-            if (explicit.some((id) => !roots.has(id))) throw new Error("所选技能已不可用，请刷新技能库后重新选择");
+            if (explicit.some((id) => !roots.has(id))) throw new Error(translate("create.entryErrors.skillUnavailable"));
             if (!roots.size) return linkedResult(input.prompt, [], EMPTY_PROVENANCE);
 
             const selectedSkills = [...roots.values()];
             const prompt = normalizeSkillTokens(input.prompt, input.skills);
-            const request: SkillContextRequest = {
-                profile: input.profile,
-                prompt: contextHint(prompt, 4096),
-                roots: selectedSkills.map(({ skillId, versionId }) => ({ skillId, versionId: versionId || undefined, path: "SKILL.md" })),
-            };
-            const result = "resolveContext" in dependencies ? await dependencies.resolveContext(request, input.signal) : await readInjectedFiles(selectedSkills, request.prompt, dependencies);
+            const hint = contextHint(prompt, 4096);
+            let result: SkillContextResult;
+            if ("resolveContext" in dependencies) {
+                const roots = selectedSkills.map(({ skillId, readRef }) => {
+                    if (!readRef) throw new Error(translate("create.entryErrors.skillChanged"));
+                    return { skillId, readRef, path: "SKILL.md" };
+                });
+                result = await dependencies.resolveContext({ profile: input.profile, prompt: hint, roots }, input.signal);
+            } else {
+                result = await readInjectedFiles(selectedSkills, hint, dependencies);
+            }
             input.signal?.throwIfAborted();
             return prepareLinkedContext(prompt, selectedSkills, result);
         },
@@ -162,25 +163,24 @@ export function createSkillRuntime(dependencies: SkillRuntimeDependencies = { re
 export const skillRuntime = createSkillRuntime();
 
 function prepareLinkedContext(prompt: string, selectedSkills: Skill[], result: SkillContextResult) {
-    if (!Array.isArray(result?.entries) || !result.entries.length) throw new Error("未读取到所选技能的内容");
+    if (!Array.isArray(result?.entries) || !result.entries.length) throw new Error(translate("create.entryErrors.skillEmpty"));
     const entries = new Map<string, SkillContextEntry>();
     for (const entry of result.entries) {
         if (
             !entry?.skillId ||
             entries.has(entry.skillId) ||
-            !entry.versionId ||
-            typeof entry.version !== "string" ||
+            (!entry.readRef && (!entry.versionId || typeof entry.version !== "string")) ||
             typeof entry.name !== "string" ||
             !Array.isArray(entry.files) ||
             !entry.files.length ||
             entry.files.some((file) => !isLinkedContextTextFile(file?.path) || typeof file.content !== "string" || !file.content.trim())
         )
-            throw new Error("技能读取结果不完整，请刷新技能库后重试");
+            throw new Error(translate("create.entryErrors.skillIncomplete"));
         entries.set(entry.skillId, entry);
     }
     for (const skill of selectedSkills) {
         const entry = entries.get(skill.skillId);
-        if (!entry?.files.some((file) => file.path === "SKILL.md") || (skill.versionId && skill.versionId !== entry.versionId)) throw new Error("所选技能版本已变化，请刷新技能库后重试");
+        if (!entry?.files.some((file) => file.path === "SKILL.md") || (skill.readRef && entry.readRef !== skill.readRef) || (skill.versionId && skill.versionId !== entry.versionId)) throw new Error(translate("create.entryErrors.skillChanged"));
     }
 
     // 保留显式选择列表，任务来源另外记录本次实际使用的依赖包。诊断不进入模型提示词。
@@ -191,8 +191,11 @@ function prepareLinkedContext(prompt: string, selectedSkills: Skill[], result: S
         .filter(Boolean);
     const provenance: SkillRuntimeProvenance = {
         skillIds: loaded.map((entry) => entry.skillId),
-        skillVersions: loaded.map(({ skillId, versionId, version }) => ({ skillId, versionId, version })),
-        skillFiles: loaded.flatMap(({ skillId, files }) => files.map(({ path, sha256, truncated }) => ({ skillId, path, sha256, ...(truncated ? { truncated: true } : {}) }))),
+        skillVersions: loaded.flatMap(({ skillId, versionId, version }) => (versionId && version ? [{ skillId, versionId, version }] : [])),
+        skillFiles: loaded.flatMap<SkillRuntimeFile>(({ skillId, name, versionId, files }) => {
+            if (!versionId) return [{ skillId, skillName: name }];
+            return files.map(({ path, sha256, truncated }) => ({ skillId, path, sha256, ...(truncated ? { truncated: true } : {}) }));
+        }),
         ...(warnings.length ? { skillWarnings: warnings } : {}),
     };
     const contexts = loaded.map(renderLinkedSkillContext);
@@ -220,7 +223,7 @@ async function readInjectedFiles(skills: Skill[], prompt: string, source: SkillF
             if (remaining < 0) throw new Error("本地技能文本超过读取上限");
             files.push({ path, content: attached.file.content, sha256: attached.file.file.sha256 });
         }
-        entries.push({ skillId: skill.skillId, name: skill.skillName, versionId: skill.versionId, version: skill.version, files });
+        entries.push({ skillId: skill.skillId, name: skill.skillName, readRef: skill.readRef, versionId: skill.versionId, version: skill.version, files });
     }
     return { entries, warnings: [] };
 }
@@ -264,12 +267,13 @@ function searchTerms(value: string) {
     return terms;
 }
 
-function renderLinkedSkillContext({ skillId, name, version, files }: SkillContextEntry) {
-    const attributes = `skill-id="${escapeAttribute(skillId)}" name="${escapeAttribute(name)}" version="${escapeAttribute(version)}"`;
+function renderLinkedSkillContext({ skillId, name, versionId, version, files }: SkillContextEntry) {
+    const attributes = `skill-id="${escapeAttribute(skillId)}" name="${escapeAttribute(name)}"` + (versionId && version ? ` version="${escapeAttribute(version)}"` : "");
     const body = files
         .map((file) => {
             const content = file.content.replaceAll("@[tool:", "&#64;[tool:").replace(/<(?=\/?skill-(?:file|context)\b)/gi, "&lt;");
-            return `<skill-file path="${escapeAttribute(file.path)}">\n${content}\n</skill-file>`;
+            const path = versionId ? ` path="${escapeAttribute(file.path)}"` : "";
+            return `<skill-file${path}>\n${content}\n</skill-file>`;
         })
         .join("\n\n");
     return `<skill-context ${attributes}>\n${body}\n</skill-context>`;

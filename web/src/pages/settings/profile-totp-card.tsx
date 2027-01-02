@@ -38,7 +38,7 @@ export function ProfileTOTPCard(props: Props) {
         <section className="profile-security-card profile-totp-card" aria-labelledby="profile-totp-title">
             <div className="profile-totp-main">
                 <div className="profile-card-heading">
-                    <span className={status.enabled ? "profile-card-icon is-emerald" : "profile-card-icon is-indigo"}>
+                    <span className={status.enabled ? "profile-card-icon is-emerald" : "profile-card-icon"}>
                         <StatusIcon size={20} strokeWidth={1.75} aria-hidden />
                     </span>
                     <div>

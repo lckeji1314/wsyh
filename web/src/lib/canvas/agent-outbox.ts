@@ -5,7 +5,9 @@
 // 停止、失败、拒绝、Agent 提问、刷新页面后整条队列暂停，必须由用户点「继续发送」恢复：
 // 每条排队消息都是一轮新的计费，不能在用户没看着的时候自动续发。
 
-import type { AgentPermissionMode, AgentReasoningMode, AgentRun } from "@/services/api/agent";
+import type { AgentPermissionMode, AgentReasoningMode, AgentRun, AgentTargetScope } from "@/services/api/agent";
+import type { AgentMemorySource } from "@/services/api/agent-project-memories";
+import { isAgentTargetScope, isProfessionalSources } from "@/lib/canvas/agent-target-scope";
 import { agentPageContextKey, isAgentPageContext, type AgentPageContext } from "@/lib/agent-page-context";
 import { canvasResourceMentionToken, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 
@@ -47,6 +49,10 @@ export type AgentOutboxItem = {
     /** 入队时的选区快照，最多 8 个。 */
     focusNodeIds: string[];
     focusNodeOmittedCount: number;
+    targetScope?: AgentTargetScope;
+    professionalSources?: AgentMemorySource[];
+    productionId?: string;
+    productionRevision?: number;
     settings: AgentRunSettings;
     status: AgentOutboxItemStatus;
     /** 上一次插话或发送失败的原因；条目仍可再次发送。 */
@@ -69,7 +75,14 @@ const ITEM_STATUSES = new Set<AgentOutboxItemStatus>(["queued", "editing", "inte
 const PAUSE_REASONS = new Set<AgentOutboxPauseReason>(["stopped", "failed", "rejected", "question", "conflict", "reloaded", "sync", "user"]);
 const PERMISSION_MODES = new Set<AgentPermissionMode>(["read_only", "request_approval", "auto"]);
 
-type RunState = Pick<AgentRun, "status" | "cleanupPending">;
+type RunState = Pick<AgentRun, "status" | "cleanupPending" | "production">;
+
+export function agentProductionQueueBlock(item: Pick<AgentOutboxItem, "productionId" | "productionRevision">, run?: RunState | null) {
+    const bound = run?.production;
+    if (bound?.stopped) return "作品已停止，请移除原排队消息";
+    if (bound?.paused) return "作品已暂停，请核对作品后继续";
+    if (item.productionId !== bound?.id || item.productionRevision !== bound?.revision) return "作品或授权版本已变化，请移出队列后重新核对";
+}
 
 export function agentRunTerminal(status: AgentRun["status"] | undefined) {
     return Boolean(status && TERMINAL_STATUSES.has(status));
@@ -77,7 +90,7 @@ export function agentRunTerminal(status: AgentRun["status"] | undefined) {
 
 /** 运行还能不能收插话，与后端 cloudAgentAcceptsInterjection 一致；收尾中的已停止运行不再接收。 */
 export function agentRunAcceptsInterjection(run: RunState | null | undefined) {
-    return Boolean(run && (run.status === "running" || run.status === "queued" || run.status === "waiting_approval" || run.status === "waiting_user") && !run.cleanupPending);
+    return Boolean(run && !run.production?.paused && !run.production?.stopped && (run.status === "running" || run.status === "queued" || run.status === "waiting_approval" || run.status === "waiting_user") && !run.cleanupPending);
 }
 
 /** 本轮结束时队列该不该暂停；正常完成且没有提问时返回 null，队列照常续发。 */
@@ -170,7 +183,7 @@ export function clearAgentOutboxPause(outbox: AgentOutbox, reason: AgentOutboxPa
 /** 「在此页面发送」：把条目改绑到当前页面，旧画布的选区不再带上。 */
 export function rebindAgentOutboxItem(outbox: AgentOutbox, id: string, canvasId: string, pageContext?: AgentPageContext): AgentOutbox {
     const item = outbox.items.find((entry) => entry.id === id);
-    if (!item || (item.canvasId === canvasId && agentPageContextKey(item.pageContext) === agentPageContextKey(pageContext))) return outbox;
+    if (!item || item.productionId || item.targetScope || item.professionalSources?.length || (item.canvasId === canvasId && agentPageContextKey(item.pageContext) === agentPageContextKey(pageContext))) return outbox;
     return updateAgentOutboxItem(outbox, id, {
         canvasId,
         pageContext,
@@ -223,7 +236,7 @@ export type AgentOutboxDispatchContext = {
     forceItemId?: string | null;
 };
 
-export type AgentOutboxBlocker = "empty" | "paused" | "item_busy" | "not_ready" | "request" | "run_active" | "offline" | "canvas_busy" | "scope_changed";
+export type AgentOutboxBlocker = "empty" | "paused" | "item_busy" | "not_ready" | "request" | "run_active" | "offline" | "canvas_busy" | "scope_changed" | "production";
 
 /** 队首能不能现在作为新一轮发出；返回 null 表示可以。暂停之外的原因都是「等待」，条件恢复后自动继续。 */
 export function agentOutboxDispatchBlocker(outbox: AgentOutbox, ctx: AgentOutboxDispatchContext): AgentOutboxBlocker | null {
@@ -234,6 +247,7 @@ export function agentOutboxDispatchBlocker(outbox: AgentOutbox, ctx: AgentOutbox
     if (head.status !== "queued") return "item_busy";
     if (!ctx.ready || (ctx.canvasId && !ctx.canvasReady)) return "not_ready";
     if (ctx.requestInFlight) return "request";
+    if (agentProductionQueueBlock(head, ctx.run)) return "production";
     if (ctx.run && (!agentRunTerminal(ctx.run.status) || ctx.run.cleanupPending)) return "run_active";
     if (!ctx.connected) return "offline";
     if (ctx.canvasBusy) return "canvas_busy";
@@ -251,7 +265,13 @@ export type AgentOutboxInterjectContext = {
 };
 
 /** 这一条现在能不能插进当前轮；返回不能的原因，用于按钮提示。 */
-export function agentOutboxInterjectBlocker(item: Pick<AgentOutboxItem, "text" | "status" | "requiresVision"> & { canvasId?: string; pageContext?: AgentPageContext }, ctx: AgentOutboxInterjectContext): string | null {
+export function agentOutboxInterjectBlocker(
+    item: Pick<AgentOutboxItem, "text" | "status" | "requiresVision" | "targetScope" | "professionalSources" | "productionId" | "productionRevision"> & { canvasId?: string; pageContext?: AgentPageContext },
+    ctx: AgentOutboxInterjectContext,
+): string | null {
+    const warning = agentProductionQueueBlock(item, ctx.run);
+    if (warning) return warning;
+    if (item.targetScope || item.professionalSources?.length) return "已指定范围或专业资料，请作为独立轮次发送";
     if (ctx.stopping) return "正在停止本轮";
     if (!agentRunAcceptsInterjection(ctx.run)) return "本轮已结束，可作为下一轮发送";
     // 在画布 B 写的消息不能插进画布 A 正在运行的这一轮，否则会改动另一个画布（#881）。
@@ -344,6 +364,9 @@ function isOutboxItem(value: unknown): value is AgentOutboxItem {
         typeof item.canvasId === "string" &&
         (item.pageContext === undefined || isAgentPageContext(item.pageContext)) &&
         stringArray(item.focusNodeIds) &&
+        (item.targetScope === undefined || (Boolean(item.canvasId) && !item.pageContext && isAgentTargetScope(item.targetScope))) &&
+        (item.professionalSources === undefined || isProfessionalSources(item.professionalSources)) &&
+        ((item.productionId === undefined && item.productionRevision === undefined) || (typeof item.productionId === "string" && !!item.productionId.trim() && Number.isSafeInteger(item.productionRevision) && Number(item.productionRevision) > 0)) &&
         typeof item.focusNodeOmittedCount === "number" &&
         isRunSettings(item.settings) &&
         ITEM_STATUSES.has(item.status as AgentOutboxItemStatus) &&

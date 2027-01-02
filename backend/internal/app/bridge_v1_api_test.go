@@ -135,6 +135,19 @@ func TestBridgeV1CanvasLifecycleAndAutoLayoutOps(t *testing.T) {
 		t.Fatalf("expected revision 2, got %#v", applied)
 	}
 
+	canvases, err := svc.BridgeMCPListCanvases(dev, 10)
+	if err != nil || len(canvases) != 1 || canvases[0].ConnectionCount != 1 {
+		t.Fatalf("unexpected bridge summary: %#v, %v", canvases, err)
+	}
+	listRes, err = svc.BridgeListCanvasesWithQuery(dev, 1, 10, "分镜")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, _ = listRes["canvases"].([]BridgeMCPCanvasSummary)
+	if len(items) != 1 || items[0].ConnectionCount != 1 {
+		t.Fatalf("unexpected connection count: %#v", listRes)
+	}
+
 	// Summary mode truncates long content.
 	summaryRes, err := svc.BridgeGetCanvasWithOptions(dev, canvasID, BridgeGetCanvasOptions{Mode: "summary"})
 	if err != nil {
@@ -163,7 +176,8 @@ func TestBridgeV1CanvasLifecycleAndAutoLayoutOps(t *testing.T) {
 		shot["position"].(map[string]any)["x"].(float64) < script["position"].(map[string]any)["x"].(float64)+script["width"].(float64) {
 		t.Fatalf("invalid persisted editor nodes: %#v", nodes)
 	}
-	if len(edges) != 1 || edges[0]["fromNodeId"] != "n_script" || edges[0]["toNodeId"] != "n_shot_1" || edges[0]["from"] != nil || edges[0]["source"] != nil {
+	if len(edges) != 1 || edges[0]["fromNodeId"] != "n_script" || edges[0]["toNodeId"] != "n_shot_1" || edges[0]["from"] != nil || edges[0]["source"] != nil ||
+		edges[0]["fromAnchorRatio"] != 0.5 || edges[0]["toAnchorRatio"] != 0.5 {
 		t.Fatalf("invalid persisted connections: %#v", edges)
 	}
 
@@ -224,6 +238,8 @@ func TestBridgeV1CanvasProtectedNodesAndResourceBindings(t *testing.T) {
 		{"type": "add_node", "nodeType": "config"},
 		{"type": "add_node", "nodeType": "image", "content": strings.Repeat("字", 16001)},
 		{"type": "add_node", "nodeType": "image", "resourceId": "foreign"},
+		{"type": "add_node", "resourceId": "foreign"},
+		{"type": "add_node", "resourceId": "processing"},
 		{"type": "add_node", "nodeType": "image", "resourceId": "processing"},
 		{"type": "add_node", "nodeType": "audio", "resourceId": "portrait"},
 		{"type": "add_node", "nodeType": "image", "metadata": map[string]any{"storageKey": "resource:foreign"}},
@@ -276,12 +292,13 @@ func TestBridgeV1CanvasProtectedNodesAndResourceBindings(t *testing.T) {
 	if _, err := svc.repo.AssetForUser(userID, stringValue(meta["assetId"])); err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.BridgeMCPApplyCanvasOps(dev, canvasID, BridgeMCPCanvasOpRequest{Ops: []map[string]any{
-		{"type": "add_node", "nodeId": "another", "nodeType": "image", "resourceId": "portrait", "afterNodeId": "script"},
-		{"type": "connect_nodes", "fromNodeId": "still", "toNodeId": "another"},
+	edge := map[string]any{"type": "connect_nodes", "fromNodeId": "still", "toNodeId": "another"}
+	changeSet, err := svc.BridgeMCPApplyCanvasOps(dev, canvasID, BridgeMCPCanvasOpRequest{Ops: []map[string]any{
+		{"type": "add_node", "nodeId": "another", "resourceId": "portrait", "afterNodeId": "script"},
+		edge, edge,
 	}})
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || changeSet["applied"] != 2 || changeSet["revision"] != int64(3) {
+		t.Fatalf("unexpected duplicate in batch: %#v, %v", changeSet, err)
 	}
 	if assets, err := svc.repo.Assets(userID); err != nil || len(assets) != 1 {
 		t.Fatalf("expected one reused asset, got %d, %v", len(assets), err)
@@ -291,18 +308,22 @@ func TestBridgeV1CanvasProtectedNodesAndResourceBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	another := cloudAgentNodeByID(creationMaps(summary["nodes"]), "another")
-	if another["resourceId"] != "portrait" || jsonValuesEqual(another["position"], still["position"]) {
+	if another["type"] != "image" || another["resourceId"] != "portrait" || summary["connectionCount"] != 2 || jsonValuesEqual(another["position"], still["position"]) {
 		t.Fatalf("overlapping nodes or missing resource: %#v", another)
 	}
 	for _, req := range []BridgeMCPCanvasOpRequest{
 		{ExpectedRevision: 1, Ops: []map[string]any{change}},
 		{ExpectedRevision: -1, Ops: []map[string]any{change}},
 		{Ops: []map[string]any{{"type": "connect_nodes", "fromNodeId": "another", "toNodeId": "still"}}},
-		{Ops: []map[string]any{{"type": "connect_nodes", "fromNodeId": "still", "toNodeId": "another"}}},
+		{ExpectedRevision: 2, Ops: []map[string]any{edge}},
 	} {
 		if _, err := svc.BridgeMCPApplyCanvasOps(dev, canvasID, req); err == nil {
-			t.Fatal("accepted stale revision, cycle or duplicate")
+			t.Fatal("accepted stale revision or cycle")
 		}
+	}
+	repeated, err := svc.BridgeMCPApplyCanvasOps(dev, canvasID, BridgeMCPCanvasOpRequest{ExpectedRevision: 3, Ops: []map[string]any{edge}})
+	if err != nil || repeated["applied"] != 0 || repeated["revision"] != int64(3) {
+		t.Fatalf("repeated edge should not save a new revision: %#v, %v", repeated, err)
 	}
 	if _, err := svc.BridgeMCPApplyCanvasOps(dev, canvasID, BridgeMCPCanvasOpRequest{ExpectedRevision: 3, Ops: []map[string]any{{"type": "delete_node", "nodeId": "still"}}}); err != nil {
 		t.Fatal(err)

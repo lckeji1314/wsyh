@@ -139,6 +139,9 @@ func (s *Service) SetSkillLibraryCategory(userID string, skillID string, categor
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireSkillUnlocked(userID, skill); err != nil {
+		return nil, err
+	}
 	if skill.OwnerID != userID {
 		state, err := s.repo.UserSkillState(userID, skill.ID)
 		if err != nil {

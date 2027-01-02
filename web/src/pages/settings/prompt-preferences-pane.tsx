@@ -154,14 +154,31 @@ export function PromptPreferencesPane() {
     const outputLabel = selected.definition.outputType === "json" ? selected.definition.schemaKey || "JSON" : t("account.settings.modelConfig.capabilities.text");
 
     return (
-        <div className="flex min-h-full flex-col">
-            <header className="shrink-0 pb-4">
-                <div className="flex flex-wrap items-end justify-between gap-4">
-                    <div className="min-w-0 flex-1">
-                        <label className="mb-2 block text-xs font-medium text-foreground/55">{t("account.settings.prompts.template")}</label>
+        <div className="flex min-h-full flex-col pb-8">
+            <div className="settings-pane-header shrink-0">
+                <div className="min-w-0">
+                    <h2>{t("settings.sections.prompts.label")}</h2>
+                    <p>{t("settings.sections.prompts.description")}</p>
+                </div>
+                <div className="settings-pane-header-actions">
+                    <Button icon={<Undo2 className="size-4" />} disabled={!dirty || saving} onClick={() => restoreDraft()}>
+                        {t("account.settings.prompts.revert")}
+                    </Button>
+                    <Button icon={<RotateCcw className="size-4" />} disabled={!selected.customization || saving} onClick={reset}>
+                        {t("account.settings.prompts.reset")}
+                    </Button>
+                    <Button type="primary" icon={<Save className="size-4" />} loading={saving} disabled={!dirty} onClick={() => void save()}>
+                        {t("account.settings.prompts.save")}
+                    </Button>
+                </div>
+            </div>
+
+            <section className="settings-surface-card settings-prompt-toolbar shrink-0">
+                <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
                         <Select
                             ariaLabel={t("account.settings.prompts.template")}
-                            className="w-full max-w-md"
+                            className="w-full max-w-sm"
                             value={selectedOperation}
                             onChange={selectOperation}
                             options={preferences.map((item) => ({
@@ -172,33 +189,16 @@ export function PromptPreferencesPane() {
                                         : `${item.definition.category} · ${item.definition.label}`,
                             }))}
                         />
+                        <StatusBadge variant="filled" tone="neutral" label={t("account.settings.prompts.platformVersion", { version: selected.template?.version || "--" })} />
+                        <StatusBadge variant="filled" tone="neutral" label={outputLabel} />
+                        {dirty ? <StatusBadge variant="filled" tone="warning" label={t("account.settings.prompts.unsaved")} /> : null}
                     </div>
-                    <div className="flex shrink-0 flex-wrap gap-2">
-                        <Button icon={<Undo2 className="size-4" />} disabled={!dirty || saving} onClick={() => restoreDraft()}>
-                            {t("account.settings.prompts.revert")}
-                        </Button>
-                        <Button icon={<RotateCcw className="size-4" />} disabled={!selected.customization || saving} onClick={reset}>
-                            {t("account.settings.prompts.reset")}
-                        </Button>
-                        <Button type="primary" icon={<Save className="size-4" />} loading={saving} disabled={!dirty} onClick={() => void save()}>
-                            {t("account.settings.prompts.save")}
-                        </Button>
-                    </div>
+                    <p className="text-xs leading-5 text-foreground/55">{selected.definition.description}</p>
                 </div>
-
-                <div className="mt-4 flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <h2 className="text-base font-semibold">{selected.definition.label}</h2>
-                            <StatusBadge variant="filled" tone="neutral" label={t("account.settings.prompts.platformVersion", { version: selected.template?.version || "--" })} />
-                            <StatusBadge variant="filled" tone="neutral" label={outputLabel} />
-                            {dirty ? <StatusBadge variant="filled" tone="warning" label={t("account.settings.prompts.unsaved")} /> : null}
-                        </div>
-                        <p className="mt-1 text-xs leading-5 text-foreground/55">{selected.definition.description}</p>
-                    </div>
+                <div className="shrink-0">
                     <SegmentedControl value={mode} options={modeOptions} onChange={(value) => setMode(value as CustomizationMode)} />
                 </div>
-            </header>
+            </section>
 
             {selected.outdated ? (
                 <Callout className="mt-4" tone="warning" title={t("account.settings.prompts.outdatedTitle")}>
@@ -206,8 +206,8 @@ export function PromptPreferencesPane() {
                 </Callout>
             ) : null}
 
-            <div className="grid min-h-0 flex-1 gap-4 pt-4 lg:grid-cols-3">
-                <section className="flex min-h-0 flex-col lg:col-span-2">
+            <div className="mt-4 grid min-h-0 flex-1 gap-4 lg:grid-cols-3">
+                <section className="settings-surface-card settings-prompt-panel lg:col-span-2">
                     <div className="mb-3 shrink-0">
                         <h3 className="text-sm font-semibold">{mode === "inherit" ? t("account.settings.prompts.inheritTitle") : mode === "append" ? t("account.settings.prompts.appendTitle") : t("account.settings.prompts.rewriteTitle")}</h3>
                         <p className="mt-1 text-xs leading-5 text-foreground/50">
@@ -215,9 +215,9 @@ export function PromptPreferencesPane() {
                         </p>
                     </div>
                     {mode === "append" ? (
-                        <Input.TextArea className="min-h-96 resize-none" value={appendContent} maxLength={12000} showCount placeholder={t("account.settings.prompts.appendPlaceholder")} onChange={(event) => setAppendContent(event.target.value)} />
+                        <Input.TextArea className="min-h-[320px] resize-none" value={appendContent} maxLength={12000} showCount placeholder={t("account.settings.prompts.appendPlaceholder")} onChange={(event) => setAppendContent(event.target.value)} />
                     ) : (
-                        <div className="min-h-96 flex-1 overflow-hidden rounded-md bg-surface-active">
+                        <div className="settings-prompt-editor-shell flex-1">
                             <PromptCodeEditor
                                 value={mode === "inherit" ? templateContent : rewriteContent}
                                 readOnly={mode === "inherit"}
@@ -228,14 +228,14 @@ export function PromptPreferencesPane() {
                     )}
                 </section>
 
-                <aside className="min-h-0 pt-4 lg:pl-6 lg:pt-0">
+                <aside className="settings-surface-card settings-prompt-panel">
                     <Tabs
                         size="small"
                         items={[
                             {
                                 key: "baseline",
                                 label: t("account.settings.prompts.baseline"),
-                                children: <pre className="thin-scrollbar max-h-96 overflow-auto whitespace-pre-wrap text-xs leading-6 text-foreground/65">{templateContent}</pre>,
+                                children: <pre className="thin-scrollbar max-h-[420px] overflow-auto whitespace-pre-wrap text-xs leading-6 text-foreground/65">{templateContent}</pre>,
                             },
                             {
                                 key: "contract",
@@ -246,7 +246,7 @@ export function PromptPreferencesPane() {
                                             <ShieldCheck className="size-4" />
                                             {t("account.settings.prompts.serverReadOnly")}
                                         </div>
-                                        <pre className="thin-scrollbar max-h-96 overflow-auto whitespace-pre-wrap text-xs leading-6 text-foreground/65">{selected.definition.outputContract}</pre>
+                                        <pre className="thin-scrollbar max-h-[420px] overflow-auto whitespace-pre-wrap text-xs leading-6 text-foreground/65">{selected.definition.outputContract}</pre>
                                     </div>
                                 ),
                             },

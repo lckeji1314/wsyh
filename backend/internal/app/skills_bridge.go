@@ -32,6 +32,8 @@ type (
 	SkillLibraryCategoryAssignmentRequest = skills.SkillLibraryCategoryAssignmentRequest
 	SkillListRequest                      = skills.SkillListRequest
 	SkillList                             = skills.SkillList
+	SkillPurchaseRequest                  = skills.SkillPurchaseRequest
+	SkillPurchaseResult                   = skills.SkillPurchaseResult
 	SkillMutationRequest                  = skills.SkillMutationRequest
 	SkillInstallRequest                   = skills.SkillInstallRequest
 	SkillGitHubInstallRequest             = skills.SkillGitHubInstallRequest
@@ -79,7 +81,23 @@ func (s *Service) ResolveSkillContext(ctx context.Context, userID string, req Sk
 	default:
 		return nil, BadAuthRequest("请选择有效的技能读取场景")
 	}
-	return s.readSelectedSkills(ctx, userID, req)
+	admin, err := s.skillDomain().IsAdministrator(userID)
+	if err != nil {
+		return nil, err
+	}
+	req.PublicOnly = !admin
+	result, err := s.readSelectedSkills(ctx, userID, req)
+	if err != nil || admin {
+		return result, err
+	}
+	for i := range result.Entries {
+		entry := &result.Entries[i]
+		entry.VersionID, entry.Version = "", ""
+		for j := range entry.Files {
+			entry.Files[j].SHA256 = ""
+		}
+	}
+	return result, nil
 }
 
 func (s *Service) readSelectedSkills(ctx context.Context, userID string, req SkillContextRequest) (*SkillContextResult, error) {
@@ -149,6 +167,13 @@ func (s *Service) SkillPresets() ([]SkillPreset, error) {
 
 func (s *Service) SkillDetail(userID string, id string) (*SkillItem, error) {
 	return s.skillDomain().SkillDetail(userID, id)
+}
+
+func (s *Service) PurchaseSkill(userID, id string, req SkillPurchaseRequest) (*SkillPurchaseResult, error) {
+	if err := s.RequireFeature(FeatureCredits); err != nil {
+		return nil, err
+	}
+	return s.skillDomain().PurchaseSkill(userID, id, req)
 }
 
 func (s *Service) CreateSkill(userID string, req SkillMutationRequest) (*SkillItem, error) {

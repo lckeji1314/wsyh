@@ -75,12 +75,22 @@ func (s *Service) runWorkflowProviderTask(ctx context.Context, input canvasGener
 	return nil, errors.New("未知工作流协议")
 }
 
+func (s *Service) persistWorkflowProviderState(ctx context.Context, metadata providerAnalyticsContext, requestID, stage string, nextPollAt *time.Time) error {
+	if dispatch, _ := ctx.Value(providerDispatchKey{}).(*providerDispatch); dispatch != nil {
+		if dispatch.task.ID != metadata.TaskID || dispatch.task.UserID != metadata.UserID || dispatch.task.BillingOrderID != metadata.BillingOrderID {
+			return errors.New("工作流与原任务不匹配")
+		}
+		return s.repo.RecordTaskProviderReceipt(&dispatch.task, dispatch.attemptID, requestID, stage, nextPollAt)
+	}
+	return s.repo.UpdateTaskProviderState(metadata.TaskID, requestID, stage, nextPollAt)
+}
+
 func (s *Service) updateWorkflowProviderState(ctx context.Context, requestID string, stage string, nextPollAt *time.Time) error {
 	metadata, ok := ctx.Value(providerAnalyticsKey{}).(providerAnalyticsContext)
 	if !ok || metadata.TaskID == "" {
 		return nil
 	}
-	return s.repo.UpdateTaskProviderState(metadata.TaskID, requestID, stage, nextPollAt)
+	return s.persistWorkflowProviderState(ctx, metadata, requestID, stage, nextPollAt)
 }
 
 // recordWorkflowProviderRequest 只在供应商生成请求首次建立时调用，同时保存任务和账单关联。
@@ -90,10 +100,10 @@ func (s *Service) recordWorkflowProviderRequest(ctx context.Context, requestID s
 	if !ok || metadata.TaskID == "" {
 		return nil
 	}
-	if err := s.repo.UpdateTaskProviderState(metadata.TaskID, requestID, stage, nextPollAt); err != nil {
+	if err := s.persistWorkflowProviderState(ctx, metadata, requestID, stage, nextPollAt); err != nil {
 		return err
 	}
-	if metadata.BillingOrderID == "" || strings.TrimSpace(requestID) == "" {
+	if ctx.Value(providerDispatchKey{}) != nil || metadata.BillingOrderID == "" || strings.TrimSpace(requestID) == "" {
 		return nil
 	}
 	return s.repo.UpdateBillingProviderRequestID(metadata.BillingOrderID, strings.TrimSpace(requestID))

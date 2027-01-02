@@ -47,6 +47,7 @@ export type CommerceFlowInput = ReturnType<typeof commerceBatchCounts> & {
     planReady: boolean;
     planCount: number;
     submitting?: boolean;
+    deliveryHold?: string;
 };
 
 const labels: Record<CommerceFlowStepKey, string> = {
@@ -89,7 +90,7 @@ function stepDetail(key: CommerceFlowStepKey, input: CommerceFlowInput): string 
             return status.join("，");
         }
         case "deliver":
-            return "全部完成，已保存到素材库，可导出、做成视频或继续下一组";
+            return input.deliveryHold || "全部完成，已保存到素材库，可导出、做成视频或继续下一组";
     }
 }
 

@@ -48,6 +48,17 @@ func (w *taskLifecycleCoordinator) retryTask(userID string, id string) (*model.T
 	if task.MediaRecoveryJSON != "" {
 		return nil, BadAuthRequest("作品已生成，请使用重试保存，不要重复生成")
 	}
+	if managed, lookupErr := s.isNarrationTask(task); lookupErr != nil {
+		return nil, lookupErr
+	} else if managed {
+		return nil, BadAuthRequest("配音片段与合成任务需重新核对授权和费用，请回数字人长视频记录继续")
+	}
+	if isEcommerceVideoQualityTask(task) {
+		return nil, BadAuthRequest("请回到商品视频检查重新确认报价")
+	}
+	if isEcommerceQualityTask(task) {
+		return nil, BadAuthRequest("请返回电商质检重新确认本次报价")
+	}
 	if task.CreationSubmissionID != nil {
 		return nil, creationConflict("智能创作重做需要新的报价批准，请回到创作会话继续")
 	}
@@ -81,7 +92,19 @@ func (w *taskLifecycleCoordinator) retryTask(userID string, id string) (*model.T
 	if err := json.Unmarshal([]byte(decryptedInput), &billingInput); err != nil {
 		return nil, err
 	}
+	if meta, ok := billingInput["metadata"].(map[string]any); ok {
+		if stringValue(meta["ecommerceBatchId"]) != "" {
+			return nil, BadAuthRequest("请在电商批次中确认预算并重试失败项")
+		}
+		if admission, _ := meta["ecommercePlanningAdmission"].(bool); admission {
+			return nil, BadAuthRequest("请回到电商批量生产重新核对策划报价")
+		}
+	}
 	if err := s.requireTaskGenerationFeatures(userID, task.ProjectID, task.Type, task.Operation, task.WorkbenchKind, billingInput); err != nil {
+		return nil, err
+	}
+	videoBinding, err := s.prepareEcommerceVideoBinding(task, billingInput, true)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.prepareLogicalTaskRetry(task, billingInput); err != nil {
@@ -101,15 +124,24 @@ func (w *taskLifecycleCoordinator) retryTask(userID string, id string) (*model.T
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureTaskProjectActive(userID, task.ProjectID); err != nil {
+	frozenDrama := task.DramaBillingProjectID
+	if err := s.ensureTaskProjectForAdmission(userID, task.ProjectID, task); err != nil {
 		return nil, err
+	}
+	// 公共任务重试会改写旧订单关联。短剧应保留原单，回工作台按授权建立独立版本。
+	if (frozenDrama != nil && *frozenDrama != "") || (task.DramaBillingProjectID != nil && *task.DramaBillingProjectID != "") {
+		return nil, BadAuthRequest("请在短剧工作台或关联画布核对原单和费用后重新生成")
 	}
 	// 创建任务时的容量检查不产生预留；排队期间上传可能占满账号容量。
 	// 重试预扣前必须按当前已用和预留容量重新校验，避免扣费后才在产物回存失败。
 	if err := s.requireStoredFileCapacityForTask(userID, task.Type, policy); err != nil {
 		return nil, err
 	}
-	task, err = s.repo.RetryTaskWithBilling(userID, task, billingOrder, policy.Task.ActiveTaskLimit, authorizeRetryBillingRelease)
+	err = s.withEcommerceVideoBinding(task, videoBinding, func(tx *repository.Repository) error {
+		var retryErr error
+		task, retryErr = tx.RetryTaskWithBilling(userID, task, billingOrder, policy.Task.ActiveTaskLimit, authorizeRetryBillingRelease)
+		return retryErr
+	})
 	if errors.Is(err, repository.ErrTaskBillingReview) {
 		return nil, BadAuthRequest("上一次调用费用仍在核对中，处理完成前不能重复提交")
 	}

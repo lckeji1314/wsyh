@@ -27,6 +27,13 @@ const cloudAgentOperation = "cloud_agent"
 // turns reference the previous run, not a mutable in-memory conversation. This
 // reuses transactional billing, worker leases, cancellation and text replay.
 type CloudAgentRequest struct {
+	Production          *AgentProductionIntent `json:"production,omitempty"`
+	TargetScope         *CloudAgentTargetScope `json:"targetScope,omitempty"`
+	ProfessionalSources []AgentMemorySource    `json:"professionalSources,omitempty"`
+	// 客户端只在分支首轮指定来源。BranchID 和 MemoryScope 始终由服务端推导。
+	BranchFrom  *CloudAgentBranchFrom `json:"branchFrom,omitempty"`
+	BranchID    string                `json:"branchId,omitempty"`
+	MemoryScope string                `json:"memoryScope,omitempty"`
 	// PageContext 是当前短剧页面冻结的业务对象身份；镜头工具只允许在这份上下文内读写。
 	PageContext     *CloudAgentPageContext `json:"pageContext,omitempty"`
 	ReasoningMode   string                 `json:"reasoningMode,omitempty"`
@@ -62,10 +69,12 @@ type CloudAgentRequest struct {
 	WorkspaceAdmin bool `json:"workspaceAdmin,omitempty"`
 	// SkillsEnabled / MemoryMode 同样由服务端建 run 时推导并持久化：前者表示本轮有可读的已安装技能，
 	// 后者是冻结的长期记忆模式（auto/review/off），决定是否暴露技能读取与记忆写入工具。
-	SkillsEnabled  bool                     `json:"skillsEnabled,omitempty"`
-	BridgeEnabled  bool                     `json:"bridgeEnabled,omitempty"`
-	MemoryMode     string                   `json:"memoryMode,omitempty"`
-	ActionContract cloudAgentActionContract `json:"actionContract,omitempty"`
+	SkillsEnabled bool `json:"skillsEnabled,omitempty"`
+	BridgeEnabled bool `json:"bridgeEnabled,omitempty"`
+	// SkillSandboxEnabled 仅保留旧运行快照的字段，不能授予脚本执行权限。
+	SkillSandboxEnabled bool                     `json:"skillSandboxEnabled,omitempty"`
+	MemoryMode          string                   `json:"memoryMode,omitempty"`
+	ActionContract      cloudAgentActionContract `json:"actionContract,omitempty"`
 }
 
 // CloudAgentPageContext 只携带短剧页面身份，镜头正文必须由服务端读取。
@@ -92,12 +101,16 @@ func cloudAgentStepLimit(req CloudAgentRequest) int {
 }
 
 type cloudAgentState struct {
+	BranchSnapshot                 []cloudAgentBranchTurn    `json:"branchSnapshot,omitempty"`
+	BranchCanvasProjectID          string                    `json:"branchCanvasProjectId,omitempty"`
 	Version                        int                       `json:"version"`
 	Request                        CloudAgentRequest         `json:"request"`
 	ParentID                       string                    `json:"parentId"`
 	Fingerprint                    string                    `json:"fingerprint"`
 	CreativeAnchor                 cloudAgentCreativeAnchor  `json:"creativeAnchor,omitempty"`
 	Plan                           []cloudAgentPlanItem      `json:"plan,omitempty"`
+	PlanRevision                   int                       `json:"planRevision,omitempty"`
+	PlanReplanRequired             bool                      `json:"planReplanRequired,omitempty"`
 	ConfirmationRounds             int                       `json:"confirmationRounds,omitempty"`
 	ConfirmationFingerprints       []string                  `json:"confirmationFingerprints,omitempty"`
 	PendingConfirmationFingerprint string                    `json:"pendingConfirmationFingerprint,omitempty"`
@@ -111,6 +124,14 @@ type cloudAgentState struct {
 }
 
 type CloudAgentRun struct {
+	Production             *AgentProductionView `json:"production,omitempty"`
+	replay                 *cloudAgentReplayState
+	TargetScope            *CloudAgentTargetScope            `json:"targetScope,omitempty"`
+	Delivery               *CloudAgentDelivery               `json:"delivery,omitempty"`
+	BudgetSummary          *CloudAgentBudgetSummary          `json:"budgetSummary,omitempty"`
+	RecoveryOptions        []CloudAgentRecoveryOption        `json:"recoveryOptions,omitempty"`
+	BranchFrom             *CloudAgentBranchFrom             `json:"branchFrom,omitempty"`
+	BranchID               string                            `json:"branchId,omitempty"`
 	PageContext            *CloudAgentPageContext            `json:"pageContext,omitempty"`
 	PendingPageObservation *CloudAgentPendingPageObservation `json:"pendingPageObservation,omitempty"`
 	ID                     string                            `json:"id"`
@@ -306,6 +327,9 @@ func cloudAgentID(userID, key string) string {
 }
 
 func cloudAgentFingerprint(req CloudAgentRequest, parent string) string {
+	req.TargetScope = agentTargetIdentity(req.TargetScope)
+	// 首发来源（含 revision）参与幂等，服务端派生的隔离键不参与。
+	req.BranchID, req.MemoryScope = "", ""
 	data, _ := json.Marshal(struct {
 		Request CloudAgentRequest
 		Parent  string
@@ -319,25 +343,32 @@ func agentRunOutput(task *model.Task, state cloudAgentState) *CloudAgentRun {
 	if task.Status == model.TaskStatusSucceeded {
 		status = "completed"
 	}
-	return &CloudAgentRun{PageContext: state.Request.PageContext, ID: task.ID, UserPrompt: state.Request.Prompt, IdempotencyKey: state.Request.IdempotencyKey, CanvasID: task.ProjectID, ParentID: state.ParentID, Status: status, PermissionMode: state.Request.PermissionMode, Model: task.Model, CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt, Skills: state.Skills}
+	return &CloudAgentRun{BranchFrom: state.Request.BranchFrom, BranchID: state.Request.BranchID, PageContext: state.Request.PageContext, ID: task.ID, UserPrompt: state.Request.Prompt, IdempotencyKey: state.Request.IdempotencyKey, CanvasID: task.ProjectID, ParentID: state.ParentID, Status: status, PermissionMode: state.Request.PermissionMode, Model: task.Model, CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt, Skills: state.Skills}
 }
 
-func (s *Service) cloudAgentTask(userID, id string) (*model.Task, cloudAgentState, error) {
+func cloudAgentInitialFromTask(task *model.Task) (cloudAgentState, bool) {
 	var input struct {
 		Agent cloudAgentState `json:"cloudAgent"`
 	}
+	ok := task != nil && task.Operation == cloudAgentOperation && json.Unmarshal([]byte(task.InputJSON), &input) == nil &&
+		input.Agent.Version == 1 && task.ID == cloudAgentID(task.UserID, input.Agent.Request.IdempotencyKey) &&
+		task.ProjectID == input.Agent.Request.CanvasID && validateCloudAgentRequest(&input.Agent.Request) == nil
+	return input.Agent, ok
+}
+
+func (s *Service) cloudAgentTask(userID, id string) (*model.Task, cloudAgentState, error) {
 	task, err := s.repo.TaskForUser(userID, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			err = kernel.NotFound("Agent 运行不存在")
 		}
-		return nil, input.Agent, err
+		return nil, cloudAgentState{}, err
 	}
 	if task.Operation != cloudAgentOperation {
-		return nil, input.Agent, kernel.NotFound("Agent 运行不存在")
+		return nil, cloudAgentState{}, kernel.NotFound("Agent 运行不存在")
 	}
-	if json.Unmarshal([]byte(task.InputJSON), &input) == nil && input.Agent.Version == 1 && task.ID == cloudAgentID(userID, input.Agent.Request.IdempotencyKey) && task.ProjectID == input.Agent.Request.CanvasID && validateCloudAgentRequest(&input.Agent.Request) == nil {
-		return task, input.Agent, nil
+	if initial, ok := cloudAgentInitialFromTask(task); ok {
+		return task, initial, nil
 	}
 	// 成功、失败和取消任务的 InputJSON 都可能按存储配额策略压缩；执行
 	// 记录才是完成后轮次的持久来源。运行中如果无法解析执行记录，不能
@@ -347,22 +378,29 @@ func (s *Service) cloudAgentTask(userID, id string) (*model.Task, cloudAgentStat
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			err = kernel.NotFound("Agent 运行不存在")
 		}
-		return nil, input.Agent, err
+		return nil, cloudAgentState{}, err
 	}
 	state, err := cloudAgentDecode(run)
+	initial, err := cloudAgentInitialFromCheckpoint(task, run, &state, err)
 	if err != nil {
+		return nil, cloudAgentState{}, err
+	}
+	return task, initial, nil
+}
+
+func cloudAgentInitialFromCheckpoint(task *model.Task, run *model.CloudAgentExecution, state *cloudAgentRuntime, decodeErr error) (cloudAgentState, error) {
+	if decodeErr != nil {
 		if cloudAgentTaskTerminal(task.Status) || cloudAgentRunTerminal(run.Status) {
 			// 终态运行仍应可查询，但绝不从损坏的 runtime 伪造审批、权限、
 			// 活动任务或技能内容。身份仅来自已按用户归属读取的控制列。
-			return task, cloudAgentState{Version: 1, Request: CloudAgentRequest{CanvasID: run.CanvasID}}, nil
+			return cloudAgentState{Version: 1, Request: CloudAgentRequest{CanvasID: run.CanvasID}}, nil
 		}
-		return nil, input.Agent, kernel.NotFound("Agent 运行不存在")
+		return cloudAgentState{}, kernel.NotFound("Agent 运行不存在")
 	}
-	if task.ID != cloudAgentID(userID, state.Request.IdempotencyKey) || task.ProjectID != state.Request.CanvasID {
-		return nil, input.Agent, kernel.NotFound("Agent 运行不存在")
+	if task.ID != cloudAgentID(task.UserID, state.Request.IdempotencyKey) || task.ProjectID != state.Request.CanvasID {
+		return cloudAgentState{}, kernel.NotFound("Agent 运行不存在")
 	}
-	input.Agent = cloudAgentState{Version: 1, Request: state.Request, ParentID: state.ParentID, Fingerprint: state.Fingerprint, CreativeAnchor: state.CreativeAnchor, ConfirmationRounds: state.ConfirmationRounds, ConfirmationFingerprints: append([]string(nil), state.ConfirmationFingerprints...), PendingConfirmationFingerprint: state.PendingConfirmationFingerprint, Skills: state.Skills, SkillVersions: state.SkillVersions, SkillHints: state.SkillHints, Memory: state.Memory, Profile: state.Profile, Policy: state.Policy, CatalogRevision: state.CatalogRevision}
-	return task, input.Agent, nil
+	return cloudAgentState{Version: 1, Request: state.Request, ParentID: state.ParentID, Fingerprint: state.Fingerprint, CreativeAnchor: state.CreativeAnchor, ConfirmationRounds: state.ConfirmationRounds, ConfirmationFingerprints: append([]string(nil), state.ConfirmationFingerprints...), PendingConfirmationFingerprint: state.PendingConfirmationFingerprint, Skills: state.Skills, SkillVersions: state.SkillVersions, SkillHints: state.SkillHints, Memory: state.Memory, Profile: state.Profile, Policy: state.Policy, CatalogRevision: state.CatalogRevision}, nil
 }
 
 func cloudAgentTaskTerminal(status model.TaskStatus) bool {
@@ -374,28 +412,15 @@ func cloudAgentRunTerminal(status string) bool {
 }
 
 func (s *Service) CloudAgentRun(userID, id string, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
-	task, state, err := s.cloudAgentTask(userID, id)
+	view, err := s.loadAgentView(userID, id)
 	if err != nil {
 		return nil, err
 	}
-	// A durable execution is authoritative once it exists. In particular, do
-	// not try to reconstruct/overwrite a terminal run whose task input or
-	// runtime blob was compacted or damaged; the output path has a deliberately
-	// read-only, minimal fallback for that case. The ensure path is only for a
-	// legacy root task whose execution row has not been created yet.
-	if _, lookupErr := s.repo.CloudAgentRevision(userID, id); errors.Is(lookupErr, gorm.ErrRecordNotFound) {
-		if err := s.ensureCloudAgentExecution(task, state); err != nil {
-			if agentStorageCapacityError(err) {
-				if cleanupErr := s.repo.FailCloudAgentReservation(userID, id, err.Error()); cleanupErr != nil {
-					return nil, errors.Join(err, cleanupErr)
-				}
-			}
-			return nil, err
-		}
-	} else if lookupErr != nil {
-		return nil, lookupErr
+	facts, err := s.agentViewFacts(userID, []*agentRunView{view})
+	if err != nil {
+		return nil, err
 	}
-	return s.cloudAgentExecutionOutput(task, state, options...)
+	return s.cloudAgentExecutionOutput(view, facts, options...)
 }
 
 // CloudAgentRunIfChanged keeps idle event streams on a small indexed read.
@@ -416,9 +441,12 @@ func (s *Service) CloudAgentRunIfChanged(userID, id string, revision int64, opti
 }
 
 type cloudAgentContinuationState struct {
+	branchSnapshot           []cloudAgentBranchTurn
 	history                  []providerTextMessage
 	scopeChanged             bool
 	plan                     []cloudAgentPlanItem
+	planRevision             int
+	planReplanRequired       bool
 	confirmationRounds       int
 	confirmationFingerprints []string
 	parentStatus             string
@@ -456,8 +484,20 @@ func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, pare
 			return replay, err
 		}
 	}
-	continuation, err := s.cloudAgentContinuation(userID, &req, parentID)
+	if err := s.freezeAgentTarget(userID, &req, canvas); err != nil {
+		return nil, err
+	}
+	if err := s.validateAgentProfessionalSources(userID, &req); err != nil {
+		return nil, err
+	}
+	s.RecordAgentStage(id, "history_start")
+	continuation, err := s.cloudAgentContinuation(userID, &req, parentID, canvas)
+	s.RecordAgentStage(id, "history_end")
 	if err != nil {
+		return nil, err
+	}
+	req.MemoryScope = cloudAgentMemoryScope(req, canvas)
+	if err := s.validateProductionIntent(userID, id, parentID, &req); err != nil {
 		return nil, err
 	}
 	history, err := trimCloudAgentRunHistory(continuation.history)
@@ -472,7 +512,9 @@ func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, pare
 	if err != nil {
 		return nil, err
 	}
-	memory, err := s.cloudAgentMemorySnapshotForRun(userID, req.Prompt, parentID)
+	s.RecordAgentStage(id, "personal_memory_start")
+	memory, err := s.cloudAgentMemorySnapshotForRun(userID, req.Prompt, parentID, req.MemoryScope, req.BranchID)
+	s.RecordAgentStage(id, "personal_memory_end")
 	if err != nil {
 		return nil, err
 	}
@@ -491,11 +533,17 @@ func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, pare
 	if err != nil {
 		return nil, err
 	}
-	state := cloudAgentState{Version: 1, Request: req, ParentID: parentID, Fingerprint: fingerprint, CreativeAnchor: creativeAnchor, Plan: continuation.plan, ConfirmationRounds: continuation.confirmationRounds, ConfirmationFingerprints: continuation.confirmationFingerprints, Skills: skillPool.Pinned, SkillVersions: skillPool.Versions, SkillHints: skillPool.Hints, Memory: memory, Profile: profile, Policy: policy, CatalogRevision: catalogRevision}
+	state := cloudAgentState{Version: 1, Request: req, ParentID: parentID, Fingerprint: fingerprint, CreativeAnchor: creativeAnchor, Plan: continuation.plan, PlanRevision: continuation.planRevision, PlanReplanRequired: continuation.planReplanRequired, ConfirmationRounds: continuation.confirmationRounds, ConfirmationFingerprints: continuation.confirmationFingerprints, Skills: skillPool.Pinned, SkillVersions: skillPool.Versions, SkillHints: skillPool.Hints, Memory: memory, Profile: profile, Policy: policy, CatalogRevision: catalogRevision}
+	state.BranchSnapshot = continuation.branchSnapshot
+	if req.BranchID != "" && canvas != nil {
+		state.BranchCanvasProjectID = canvas.ProjectID
+	}
+	s.RecordAgentStage(id, "registry_start")
 	canonical := cloudAgentCanonicalFor(system, history, req.Prompt, req, len(profile.Layers) > 0)
+	s.RecordAgentStage(id, "registry_end")
 	cloudAgentInsertCanonicalContext(&canonical, req.PageContext, canvasSummary)
 	canonical.PromptCacheKey = cloudAgentPromptCacheKeyForRequest(req.CanvasID, cloudAgentPromptCacheIdentity(req, policy), canonical.SystemPrompt, canonical.Tools)
-	attachCloudAgentPlan(&canonical, continuation.plan)
+	attachCloudAgentPlanView(&canonical, &cloudAgentRuntime{Plan: continuation.plan, PlanRevision: continuation.planRevision, PlanReplanRequired: continuation.planReplanRequired})
 	input := cloudAgentRunInput(req, history, state, canonical, policy, system)
 	input["piSessionJSONL"] = ""
 	if parentID != "" && !continuation.scopeChanged {
@@ -512,6 +560,23 @@ func (s *Service) prepareCloudAgentRunRequest(userID string, req *CloudAgentRequ
 	if err := s.RequireSkillAccess(userID); err != nil {
 		return nil, false, err
 	}
+	req.BranchID, req.MemoryScope = "", ""
+	if req.BranchFrom != nil {
+		if parentID != "" {
+			return nil, false, BadAuthRequest("创作分支只能从新对话的第一条消息开始")
+		}
+		if err := validateCloudAgentID(req.BranchFrom.RunID, "来源轮次 ID", 80); err != nil {
+			return nil, false, err
+		}
+		if req.BranchFrom.Revision < 1 {
+			return nil, false, BadAuthRequest("需要来源轮次的有效版本")
+		}
+		if req.PermissionMode == "auto" {
+			return nil, false, BadAuthRequest("新分支首轮请使用只读或逐次确认权限")
+		}
+		source := *req.BranchFrom
+		req.BranchFrom = &source
+	}
 	if err := validateCloudAgentRequest(req); err != nil {
 		return nil, false, err
 	}
@@ -527,7 +592,7 @@ func (s *Service) prepareCloudAgentRunRequest(userID string, req *CloudAgentRequ
 	// Explicit snapshots make an accepted request independently replayable after
 	// profile edits or canvas deletion. Compare the entire frozen request before
 	// bypassing mutable admission checks; a changed model/body still conflicts.
-	req.VisionEnabled, req.DramaLinked, req.SkillsEnabled, req.BridgeEnabled, req.WorkspaceAdmin, req.MemoryMode = false, false, false, false, false, ""
+	req.VisionEnabled, req.DramaLinked, req.SkillsEnabled, req.BridgeEnabled, req.WorkspaceAdmin, req.SkillSandboxEnabled, req.MemoryMode = false, false, false, false, false, false, ""
 	explicitProfile := req.ProfileRevision != ""
 	if explicitProfile {
 		if replay, found, err := s.replayCloudAgentRequest(userID, *req, parentID); found || err != nil {
@@ -574,41 +639,40 @@ func (s *Service) cloudAgentRunProfile(userID string, req *CloudAgentRequest) (c
 }
 
 func (s *Service) loadCloudAgentParent(userID string, req CloudAgentRequest, parentID string) (*cloudAgentParentSnapshot, error) {
-	parent, _, err := s.cloudAgentTask(userID, parentID)
+	view, err := s.loadAgentView(userID, parentID)
 	if err != nil {
 		return nil, err
 	}
-	superseded := s.cloudAgentParentCanBeSuperseded(userID, parentID)
-	// 续轮收束要读上一轮**全部**事件（运行详情默认只返回尾部一窗）：长会话一旦被截断，
-	// 新轮就看不到上一轮改过哪些节点、提交过哪些任务，表现为"忘了自己做过什么"。
-	parentRun, err := s.CloudAgentRun(userID, parentID, CloudAgentRunViewOptions{EventLimit: cloudAgentContinuationEventLimit})
-	if err != nil {
-		return nil, err
-	}
-	if superseded {
-		slog.Info("agent run cannot resume after a contract change; continuing in a new turn", "run", parentID)
-	} else if !cloudAgentRunTerminal(parentRun.Status) || parentRun.CleanupPending {
-		return nil, kernel.NewAppError(409, "上一轮 Agent 尚未结束")
-	}
-	parentExecution, err := s.repo.CloudAgent(userID, parentID)
-	if err != nil {
-		return nil, err
-	}
+	parent, parentExecution := view.task, view.run
 	if !cloudAgentRunTerminal(parentExecution.Status) || parentExecution.CleanupPending {
 		return nil, kernel.NewAppError(409, "上一轮仍在执行，请等待结束")
 	}
-	parentState, err := cloudAgentDecode(parentExecution)
-	if err != nil {
-		return nil, WrapAppError(409, "上一轮 Agent 历史记录不完整，无法继续对话；请新建对话", err)
+	if view.stateErr != nil {
+		return nil, WrapAppError(409, "上一轮 Agent 历史记录不完整，无法继续对话；请新建对话", view.stateErr)
 	}
+	// The handoff needs the full receipt window, but not billing, recovery
+	// options or an active text draft. Read the authoritative checkpoint once.
+	parentRun, err := s.cloudAgentExecutionOutput(view, nil, CloudAgentRunViewOptions{EventLimit: cloudAgentContinuationEventLimit})
+	if err != nil {
+		return nil, err
+	}
+	parentState := view.state
 	// 换绑画布或页面、收回上下文权限后，旧的计划、确认和 Pi 会话均不可复用。
 	pageChanged := !sameCloudAgentPageContext(parentState.Request.PageContext, req.PageContext)
 	scopeChanged := parentState.Request.CanvasID != req.CanvasID || strings.Join(parentState.Request.ContextScope, ",") != strings.Join(req.ContextScope, ",") || pageChanged
 	return &cloudAgentParentSnapshot{parent: parent, run: parentRun, state: parentState, status: parentExecution.Status, scopeChanged: scopeChanged, pageChanged: pageChanged}, nil
 }
 
-func (s *Service) cloudAgentContinuation(userID string, req *CloudAgentRequest, parentID string) (cloudAgentContinuationState, error) {
+func (s *Service) cloudAgentContinuation(userID string, req *CloudAgentRequest, parentID string, canvas *model.CanvasProject) (cloudAgentContinuationState, error) {
 	if parentID == "" {
+		if req.BranchFrom != nil {
+			snapshot, err := s.cloudAgentBranchSnapshot(userID, *req, canvas)
+			if err != nil {
+				return cloudAgentContinuationState{}, err
+			}
+			req.BranchID = cloudAgentID(userID, req.IdempotencyKey)
+			return cloudAgentContinuationState{branchSnapshot: snapshot}, nil
+		}
 		return cloudAgentContinuationState{}, nil
 	}
 	parent, err := s.loadCloudAgentParent(userID, *req, parentID)
@@ -616,10 +680,40 @@ func (s *Service) cloudAgentContinuation(userID string, req *CloudAgentRequest, 
 		return cloudAgentContinuationState{}, err
 	}
 	state := cloudAgentContinuationState{parentStatus: parent.status, scopeChanged: parent.scopeChanged}
-	if !parent.scopeChanged {
-		state.plan = parent.state.Plan
+	if previous := parent.state.Request; previous.BranchID != "" {
+		if parent.scopeChanged || previous.BranchID != parent.run.ConversationID || previous.BranchFrom == nil ||
+			previous.MemoryScope != cloudAgentMemoryScope(previous, canvas) || len(parent.state.BranchSnapshot) == 0 {
+			return cloudAgentContinuationState{}, cloudAgentBranchScopeChanged()
+		}
+		req.BranchID, req.BranchFrom = previous.BranchID, previous.BranchFrom
+		state.branchSnapshot = parent.state.BranchSnapshot
 	}
-	if !parent.scopeChanged && parent.run.Status == "completed" && parent.state.PendingConfirmationFingerprint != "" {
+	// Preserve the branch identity, but only carry execution state between
+	// compatible turns. A change of contract must not alter the old checkpoint.
+	if validateCloudAgentPolicySnapshot(parent.state.Policy) != nil {
+		if err := s.guardCloudAgentParentContract(parent.run, &parent.state, userID); err != nil {
+			return cloudAgentContinuationState{}, err
+		}
+		state.scopeChanged = true
+	}
+	previousProduction := parent.state.Request.Production
+	if (previousProduction == nil) != (req.Production == nil) || (previousProduction != nil && previousProduction.ID != req.Production.ID) {
+		if previousProduction != nil {
+			if err := s.guardCloudAgentParentContract(parent.run, &parent.state, userID); err != nil {
+				return cloudAgentContinuationState{}, err
+			}
+		}
+		state.scopeChanged = true
+	}
+	if cloudAgentContinuationBindingsChanged(parent.state.Request, *req) {
+		state.scopeChanged = true
+	}
+	if !state.scopeChanged && len(cloudAgentPendingPlanItems(parent.state.Plan)) > 0 {
+		state.plan = inheritedAgentPlan(parent.state.Plan)
+		state.planRevision = parent.state.PlanRevision
+		state.planReplanRequired = parent.state.PlanReplanRequired
+	}
+	if !state.scopeChanged && parent.run.Status == "completed" && parent.state.PendingConfirmationFingerprint != "" {
 		state.confirmationRounds = parent.state.ConfirmationRounds
 		state.confirmationFingerprints = append([]string(nil), parent.state.ConfirmationFingerprints...)
 		contract := parent.state.Request.ActionContract
@@ -670,7 +764,11 @@ func (s *Service) cloudAgentRunCreativeAnchor(userID string, canvas *model.Canva
 	if canvas == nil {
 		return cloudAgentCreativeAnchor{Version: 2, UserPrompt: req.Prompt}, nil
 	}
-	return cloudAgentCreativeAnchorForCanvas(s.repo, userID, canvas, req.Prompt)
+	scoped, err := scopedTargetCanvas(req, canvas)
+	if err != nil {
+		return cloudAgentCreativeAnchor{}, err
+	}
+	return cloudAgentCreativeAnchorForCanvas(s.repo, userID, scoped, req.Prompt)
 }
 
 func (s *Service) enableCloudAgentRunFeatures(userID string, req *CloudAgentRequest, skillPool cloudAgentSkillPool, memory cloudAgentMemorySnapshot) error {
@@ -763,8 +861,8 @@ func (s *Service) createCloudAgentRunTask(userID string, req CloudAgentRequest, 
 				return nil, kernel.NewAppError(409, "幂等键已用于不同请求")
 			}
 			run, runErr := s.CloudAgentRun(userID, existing.ID)
-			if runErr == nil && !cloudAgentRunTerminal(run.Status) {
-				s.startCloudAgentPi(userID, existing.ID)
+			if runErr == nil && (run.Status == "running" || run.Status == "queued") {
+				s.startAgentRunner(userID, existing.ID, true)
 			}
 			return run, runErr
 		}
@@ -775,6 +873,12 @@ func (s *Service) createCloudAgentRunTask(userID string, req CloudAgentRequest, 
 		}
 		if errors.Is(err, repository.ErrCloudAgentStaleParent) {
 			return nil, &AppError{Status: 409, Code: 409, Reason: "agent_conversation_stale_parent", Message: err.Error()}
+		}
+		if errors.Is(err, repository.ErrCloudAgentBranchSource) {
+			return nil, cloudAgentBranchSourceChanged()
+		}
+		if errors.Is(err, repository.ErrCloudAgentBranchScope) {
+			return nil, cloudAgentBranchScopeChanged()
 		}
 		return nil, err
 	}
@@ -799,8 +903,8 @@ func (s *Service) replayCloudAgentRequest(userID string, req CloudAgentRequest, 
 		return nil, true, kernel.NewAppError(409, "幂等键已用于不同请求，请使用新的幂等键")
 	}
 	run, err := s.CloudAgentRun(userID, existing.ID)
-	if err == nil && !cloudAgentRunTerminal(run.Status) {
-		s.startCloudAgentPi(userID, existing.ID)
+	if err == nil && (run.Status == "running" || run.Status == "queued") {
+		s.startAgentRunner(userID, existing.ID, true)
 	}
 	return run, true, err
 }
@@ -941,6 +1045,11 @@ type cloudAgentCatalogIndexes struct {
 }
 
 func buildCloudAgentCanvasCatalog(repo *repository.Repository, canvas *model.CanvasProject, req CloudAgentRequest, refreshing bool) (string, error) {
+	sourceCanvas := canvas
+	canvas, err := scopedTargetCanvas(req, sourceCanvas)
+	if err != nil {
+		return "", err
+	}
 	payload, err := decodeCloudAgentCatalogPayload(canvas)
 	if err != nil {
 		return "", err
@@ -960,7 +1069,7 @@ func buildCloudAgentCanvasCatalog(repo *repository.Repository, canvas *model.Can
 		"totalNodes": len(payload.Nodes), "includedNodes": len(nodes), "nodes": nodes,
 		"read": "目录不含正文。用 canvas_get_state 按页读取；nodeIds 精读单节点，focusNodeIds+depth 读取关联子图，结构化节点用对应 read 工具。",
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	doc, err := creationDocument(sourceCanvas.PayloadJSON)
 	if err != nil {
 		return "", err
 	}
@@ -979,7 +1088,7 @@ func buildCloudAgentCanvasCatalog(repo *repository.Repository, canvas *model.Can
 	if len(diagnostics) > 0 {
 		summary["diagnostics"] = diagnostics
 	}
-	if req.DramaLinked {
+	if req.DramaLinked && req.TargetScope == nil {
 		summary["workspace"] = map[string]string{"kind": "drama_refinement_canvas", "projectId": canvas.ProjectID, "projectReadTool": "drama_get_context"}
 	}
 	if focused {

@@ -116,7 +116,7 @@ func (r *Repository) DeleteDetachedResources(resources []model.Resource, deletio
 			{&model.DramaSegment{}, "tail_frame_resource_id IN ?"},
 			{&model.DramaEpisode{}, "final_resource_id IN ?"},
 			{&model.DramaTake{}, "resource_id IN ?"},
-			{&model.DramaRevisionResource{}, "resource_id IN ?"},
+			{&model.DramaCast{}, "voice_sample_resource_id IN ?"},
 		} {
 			var count int64
 			if err := tx.Model(check.model).Where(check.query, resourceIDs).Count(&count).Error; err != nil {
@@ -125,6 +125,11 @@ func (r *Repository) DeleteDetachedResources(resources []model.Resource, deletio
 			if count > 0 {
 				return ErrResourceCleanupStillReferenced
 			}
+		}
+		if protected, err := New(tx).HasDramaHistoryReferences(resourceIDs); err != nil {
+			return err
+		} else if protected {
+			return ErrResourceCleanupStillReferenced
 		}
 		if err := tx.Where("resource_id IN ?", resourceIDs).Delete(&model.ArkPrivateAssetBinding{}).Error; err != nil {
 			return err

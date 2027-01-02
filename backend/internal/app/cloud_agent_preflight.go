@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -28,12 +27,20 @@ func cloudAgentHandleCanvasPreflight(repo *repository.Repository, userID string,
 	if err != nil {
 		return nil, err
 	}
+	for _, item := range args.Items {
+		if err := validateAgentTargetRead(state, []string{item.NodeID}); err != nil {
+			return nil, err
+		}
+	}
 	canvas, err := repo.CanvasProjectForUser(userID, state.Request.CanvasID)
 	if err != nil {
 		return nil, err
 	}
 	doc, err := creationDocument(canvas.PayloadJSON)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkAgentTarget(state.Request.TargetScope, canvas, doc); err != nil {
 		return nil, err
 	}
 	nodes, err := creationObjects(doc["nodes"])
@@ -73,6 +80,9 @@ func cloudAgentHandleCanvasPreflight(repo *repository.Repository, userID string,
 		if argErr == nil && (a.Mode == "video" || a.VideoTarget != nil) {
 			a.dramaService = s
 			argErr = cloudAgentResolveDramaVideo(repo, canvas, nodes, &a)
+		}
+		if err := checkAgentTargetReferences(state.Request.TargetScope, a); err != nil {
+			return nil, err
 		}
 		if argErr != nil {
 			fail(cloudAgentSafeToolError(argErr))
@@ -170,13 +180,9 @@ func cloudAgentHandleCanvasPreflight(repo *repository.Repository, userID string,
 	quoteComplete := withModel && !activeLimitHit && failed == 0
 	if withModel {
 		budget := state.Request.Budget
-		orders, err := repo.BillingOrdersByTaskIDs(userID, state.TaskIDs)
+		remaining, err := cloudAgentBudgetRemaining(repo, userID, cloudAgentRuntimeRunID(state), state, "")
 		if err != nil {
 			return nil, err
-		}
-		remaining := int64(math.Floor(budget.MaxCredits * float64(CreditScale)))
-		for _, order := range orders {
-			remaining -= order.AmountMicrocredits
 		}
 		if quoteComplete {
 			result["estimatedCredits"] = cloudAgentCreditsLabel(total)

@@ -5,9 +5,7 @@ export type CanvasAppearance = {
     welcomeTitle: string;
     welcomeDescription: string;
     inputPlaceholder: string;
-    avatarType: "orb" | "live2d" | "bundle" | "image";
-    avatarAssetScope?: "personal";
-    avatarImage?: string;
+    avatarType: "live2d" | "bundle";
     live2dResourceId: string;
     live2dEntry: string;
     avatarBundleResourceId: string;
@@ -46,26 +44,6 @@ export const DEFAULT_AGENT_AVATAR_CLIP_STATES: Record<AgentAvatarState, string> 
     cancelled: "lie_down",
     rejected: "think",
 };
-
-export type AgentAvatarPreset = {
-    id: string;
-    label: string;
-    description: string;
-    image: string;
-    accent: string;
-};
-
-/** 内置静态卡通形象：不依赖上传动画包，只用 WebP + CSS 呼吸。 */
-export const AGENT_AVATAR_PRESETS: AgentAvatarPreset[] = [
-    { id: "bluefox", label: "蓝狐", description: "蓝发兽耳少女，清爽活泼", image: "/doll/presets/bluefox.webp", accent: "#5d8df5" },
-    { id: "orangecat", label: "橘猫管家", description: "戴领结的圆脸橘猫，稳重机灵", image: "/doll/presets/orangecat.webp", accent: "#e48b3a" },
-    { id: "robot", label: "小绿机器人", description: "绿色圆头机器人，轻量可靠", image: "/doll/presets/robot.webp", accent: "#37b56b" },
-    { id: "whitefox", label: "白狐少年", description: "白发狐耳少年，安静温柔", image: "/doll/presets/whitefox.webp", accent: "#9aa4b2" },
-];
-
-export function agentAvatarPreset(id: string) {
-    return AGENT_AVATAR_PRESETS.find((preset) => preset.id === id);
-}
 
 export function isAgentAvatarBundleManifest(value: unknown): value is AgentAvatarBundleManifest {
     if (typeof value !== "object" || value === null) return false;
@@ -107,7 +85,7 @@ export function suggestedAgentAvatarClipStates(manifest: AgentAvatarBundleManife
 }
 
 export const DEFAULT_CANVAS_APPEARANCE: CanvasAppearance = {
-    agentName: "影策",
+    agentName: "万世映画",
     launcherLabel: "Agent",
     panelTitle: "画布助手",
     welcomeTitle: "在这里，和{agentName}让灵感，慢慢成形",
@@ -117,7 +95,6 @@ export const DEFAULT_CANVAS_APPEARANCE: CanvasAppearance = {
     live2dResourceId: "",
     live2dEntry: "",
     avatarBundleResourceId: "",
-    avatarImage: "",
     avatarClipStates: {
         idle: "idle",
         queued: "sleep_loop",
@@ -131,6 +108,23 @@ export const DEFAULT_CANVAS_APPEARANCE: CanvasAppearance = {
     },
     avatarHeight: 220,
 };
+
+export function normalizeCanvasAppearance(value?: Partial<CanvasAppearance> | { avatarType?: string } | null): CanvasAppearance {
+    const raw = (value ?? {}) as Partial<CanvasAppearance> & { avatarType?: string };
+    const live2dResourceId = typeof raw.live2dResourceId === "string" ? raw.live2dResourceId : "";
+    const live2dEntry = typeof raw.live2dEntry === "string" ? raw.live2dEntry : "";
+    const avatarType: CanvasAppearance["avatarType"] = raw.avatarType === "live2d" && live2dResourceId && live2dEntry ? "live2d" : "bundle";
+    return {
+        ...DEFAULT_CANVAS_APPEARANCE,
+        ...raw,
+        avatarType,
+        live2dResourceId,
+        live2dEntry,
+        avatarBundleResourceId: typeof raw.avatarBundleResourceId === "string" ? raw.avatarBundleResourceId : "",
+        avatarClipStates: raw.avatarClipStates ? { ...DEFAULT_AGENT_AVATAR_CLIP_STATES, ...raw.avatarClipStates } : DEFAULT_CANVAS_APPEARANCE.avatarClipStates,
+        avatarHeight: typeof raw.avatarHeight === "number" && Number.isFinite(raw.avatarHeight) ? Math.min(360, Math.max(120, raw.avatarHeight)) : DEFAULT_CANVAS_APPEARANCE.avatarHeight,
+    };
+}
 
 export function agentCopy(template: string, name: string) {
     return template.replaceAll("{agentName}", () => name);

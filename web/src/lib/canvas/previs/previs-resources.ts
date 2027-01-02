@@ -1,4 +1,4 @@
-import type { AnimationMixer, Material, Mesh, Object3D, Texture } from "three";
+import { Cache, type AnimationMixer, type InstancedMesh, type Material, type Mesh, type Object3D, type Skeleton, type SkinnedMesh, type Texture } from "three";
 
 type DisposableMaterial = Material & Record<string, unknown>;
 
@@ -24,6 +24,8 @@ const TEXTURE_SLOTS = [
     "transmissionMap",
     "thicknessMap",
     "iridescenceMap",
+    "iridescenceThicknessMap",
+    "anisotropyMap",
     "specularColorMap",
     "specularIntensityMap",
 ] as const;
@@ -43,7 +45,7 @@ function isPrevisTexture(value: unknown): value is Texture {
 }
 
 /**
- * GLTF 加载结果的所有权判定。
+ * 独占 GLTF 加载结果的所有权判定。共享模板由缓存统一回收，消费者只看 adopt。
  * SkeletonUtils.clone 与 source 共享 geometry/material/texture，
  * 因此被采纳（adopt）时绝不能释放 source —— 共享资源随 owned clone 的最终 cleanup 一并释放。
  * 只有未被采纳的晚到/失效 generation 才需要释放 source，避免孤儿泄漏。
@@ -79,12 +81,43 @@ function collectObject3DResources(root: Object3D | null | undefined, geometries:
     });
 }
 
-function disposeCollected(geometries: Set<{ dispose: () => void }>, materials: Set<DisposableMaterial>) {
+function disposeCollected(geometries: Set<{ dispose: () => void }>, materials: Set<DisposableMaterial>, closeBitmaps = false) {
     const textures = new Set<Texture>();
     materials.forEach((material) => collectTextures(material, textures));
     textures.forEach((texture) => texture.dispose());
+    // 同一张位图可被多份纹理复用。只在独占模板退场时关闭，保留 Three 全局缓存持有的位图。
+    if (closeBitmaps && !Cache.enabled && typeof ImageBitmap !== "undefined") {
+        const images = new Set<ImageBitmap>();
+        for (const texture of textures) {
+            if (texture.image instanceof ImageBitmap) images.add(texture.image);
+        }
+        images.forEach((image) => image.close());
+    }
     materials.forEach((material) => material.dispose());
     geometries.forEach((geometry) => geometry.dispose());
+}
+
+/** SkeletonUtils.clone 和 InstancedMesh.copy 会创建实例私有的骨骼纹理、矩阵及形变数据。 */
+export function disposePrevisInstanceData(root: Object3D) {
+    const skeletons = new Set<Skeleton>();
+    root.traverse((child) => {
+        const skinned = child as SkinnedMesh;
+        if (skinned.isSkinnedMesh && skinned.skeleton) skeletons.add(skinned.skeleton);
+        const instanced = child as InstancedMesh;
+        if (instanced.isInstancedMesh) instanced.dispose();
+    });
+    skeletons.forEach((skeleton) => skeleton.dispose());
+}
+
+/** 共用模板的各场景可能引用相同的纹理、几何和材质，最后一个使用者离开后集中释放。 */
+export function disposePrevisTemplateScenes(scenes: Object3D[]) {
+    const geometries = new Set<{ dispose: () => void }>();
+    const materials = new Set<DisposableMaterial>();
+    for (const scene of new Set(scenes)) {
+        disposePrevisInstanceData(scene);
+        collectObject3DResources(scene, geometries, materials);
+    }
+    disposeCollected(geometries, materials, true);
 }
 
 /**
@@ -94,6 +127,7 @@ function disposeCollected(geometries: Set<{ dispose: () => void }>, materials: S
  */
 export function disposePrevisObject3D(root: Object3D | null | undefined) {
     if (!root) return;
+    disposePrevisInstanceData(root);
     const geometries = new Set<{ dispose: () => void }>();
     const materials = new Set<DisposableMaterial>();
     collectObject3DResources(root, geometries, materials);
@@ -120,6 +154,7 @@ export function disposePrevisMixer(mixer: AnimationMixer | null | undefined, roo
  */
 export function disposePrevisModelResources(input: { model?: Object3D | null; helper?: Object3D | null; mixer?: AnimationMixer | null }) {
     disposePrevisMixer(input.mixer, input.model);
+    if (input.model) disposePrevisInstanceData(input.model);
     const geometries = new Set<{ dispose: () => void }>();
     const materials = new Set<DisposableMaterial>();
     collectObject3DResources(input.model, geometries, materials);

@@ -1,8 +1,7 @@
-import { lazy, Suspense, useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 
-import { useMembershipBoundary } from "@/components/payment/membership";
 import { BannerAnnouncementsSlider } from "@/components/layout/banner-announcements-slider";
 import { ModelSetupGuide } from "@/components/layout/model-setup-guide";
 import { WorkspaceSidebarNav } from "@/components/layout/workspace-sidebar-nav";
@@ -28,7 +27,6 @@ const LazyWorkspaceWalletModal = preloadableLazy<WorkspaceWalletModalProps>(() =
 export const preloadWorkspaceWalletModal = LazyWorkspaceWalletModal.preload;
 
 function DeferredWorkspaceWalletHost() {
-    useMembershipBoundary();
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
     const loggedIn = useUserStore((state) => Boolean(state.user));
     const { pathname, search } = useLocation();
@@ -54,7 +52,7 @@ function DeferredWorkspaceWalletHost() {
         const categoryParam = params.get("category");
         openWorkspaceWallet({
             tab: tabParam === "topup" || tabParam === "redeem" || tabParam === "income" || tabParam === "history" || tabParam === "orders" ? tabParam : undefined,
-            category: categoryParam === "credits" || categoryParam === "storage" || categoryParam === "membership" ? categoryParam : undefined,
+            category: categoryParam === "credits" || categoryParam === "storage" ? categoryParam : undefined,
             paymentOrderId: params.get("paymentOrder") || undefined,
             paymentInvalid: params.get("payment") === "invalid",
         });
@@ -85,6 +83,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const { pathname, search } = useLocation();
     const navigate = useNavigate();
     const [mobileSidebarExpanded, setMobileSidebarExpanded] = useState(false);
+    const sidebarRef = useRef<HTMLElement>(null);
     const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(readWorkspaceSidebarCollapsed);
     const userId = useUserStore((state) => state.user?.id);
     const sessionHydrated = useUserStore((state) => state.hydrated);
@@ -112,33 +111,27 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const spatialWorkbench = isSpatialWorkbenchPath(pathname);
     const creationWorkspace = pagePath === "/" || pagePath === "/create";
     const effectiveSidebarCollapsed = !mobileViewport && desktopSidebarCollapsed;
+    const mobileDrawerOpen = mobileViewport && mobileSidebarExpanded && !hideChrome;
 
     useEffect(() => {
         setMobileSidebarExpanded(false);
     }, [pathname, search, mobileViewport]);
 
     useEffect(() => {
-        if (!mobileViewport || !mobileSidebarExpanded) return;
+        if (!mobileDrawerOpen) return;
+        const trigger = document.querySelector<HTMLButtonElement>(".app-workspace-mobile-menu");
+        const sidebar = sidebarRef.current;
+        sidebar?.querySelector<HTMLButtonElement>(".app-workspace-sidebar-collapse-toggle")?.focus({ preventScroll: true });
         const closeOnEscape = (event: KeyboardEvent) => {
             if (event.key !== "Escape" || event.defaultPrevented) return;
             setMobileSidebarExpanded(false);
-            document.querySelector<HTMLButtonElement>(".app-workspace-mobile-menu")?.focus();
         };
         window.addEventListener("keydown", closeOnEscape);
-        return () => window.removeEventListener("keydown", closeOnEscape);
-    }, [mobileViewport, mobileSidebarExpanded]);
-
-    const toggleSidebar = () => {
-        if (mobileViewport) {
-            setMobileSidebarExpanded((current) => !current);
-            return;
-        }
-        setDesktopSidebarCollapsed((current) => {
-            const next = !current;
-            writeWorkspaceSidebarCollapsed(next);
-            return next;
-        });
-    };
+        return () => {
+            window.removeEventListener("keydown", closeOnEscape);
+            if (sidebar?.contains(document.activeElement) || document.activeElement === document.body) trigger?.focus({ preventScroll: true });
+        };
+    }, [mobileDrawerOpen]);
 
     const expandDesktopSidebar = () => {
         setDesktopSidebarCollapsed(false);
@@ -174,19 +167,27 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
             <WorkspaceTopBarExtensionProvider>
                 <WorkspaceSidebarExtensionProvider collapsed={effectiveSidebarCollapsed} onExpand={expandDesktopSidebar} onNavigate={handleNavClick}>
                     <div className={cn("app-workspace-shell flex h-dvh min-h-0 w-full flex-col overflow-hidden", spatialWorkbench && "is-spatial", creationWorkspace && "is-creation-workspace")}>
-                        {!hideChrome && mobileSidebarExpanded ? <button type="button" className="app-workspace-sidebar-scrim lg:hidden" aria-label={t("shell.collapseSidebar")} onClick={() => setMobileSidebarExpanded(false)} /> : null}
+                        {mobileDrawerOpen ? <button type="button" tabIndex={-1} className="app-workspace-sidebar-scrim lg:hidden" aria-label={t("shell.collapseSidebar")} onClick={() => setMobileSidebarExpanded(false)} /> : null}
 
-                        {showGlobalTopBar ? <BannerAnnouncementsSlider /> : null}
+                        {showGlobalTopBar ? (
+                            <div className="contents" inert={mobileDrawerOpen}>
+                                <BannerAnnouncementsSlider />
+                            </div>
+                        ) : null}
 
                         <div className="app-workspace-main-row flex min-h-0 min-w-0 flex-1 overflow-hidden">
                             {!hideChrome ? (
-                                <aside className={cn("app-workspace-sidebar flex h-full shrink-0 flex-col overflow-hidden", mobileSidebarExpanded && "is-mobile-expanded", effectiveSidebarCollapsed && "is-collapsed")}>
-                                    <WorkspaceSidebarNav collapsed={effectiveSidebarCollapsed} onNavigate={handleNavClick} onExpand={expandDesktopSidebar} onCollapse={collapseSidebar} />
+                                <aside
+                                    ref={sidebarRef}
+                                    inert={mobileViewport && !mobileDrawerOpen}
+                                    className={cn("app-workspace-sidebar flex h-full shrink-0 flex-col overflow-hidden", mobileDrawerOpen && "is-mobile-expanded", effectiveSidebarCollapsed && "is-collapsed")}
+                                >
+                                    <WorkspaceSidebarNav mobileViewport={mobileViewport} drawerOpen={mobileDrawerOpen} collapsed={effectiveSidebarCollapsed} onNavigate={handleNavClick} onExpand={expandDesktopSidebar} onCollapse={collapseSidebar} />
                                 </aside>
                             ) : null}
 
-                            <div className="app-workspace-stage relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                                {showGlobalTopBar ? <WorkspaceTopBar sidebarOpen={mobileViewport ? mobileSidebarExpanded : !effectiveSidebarCollapsed} onToggleSidebar={toggleSidebar} /> : null}
+                            <div inert={mobileDrawerOpen} className="app-workspace-stage relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                                {showGlobalTopBar ? <WorkspaceTopBar mobileViewport={mobileViewport} sidebarOpen={mobileDrawerOpen} onToggleSidebar={() => setMobileSidebarExpanded((open) => !open)} /> : null}
                                 <div className={cn("relative min-h-0 min-w-0 flex-1 overflow-hidden", showGlobalTopBar && "workspace-route-content")}>{children}</div>
                             </div>
                         </div>

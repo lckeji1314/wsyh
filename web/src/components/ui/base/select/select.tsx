@@ -25,7 +25,7 @@ export type SelectProps<ValueType = any, OptionType extends BaseOptionType | Def
     size?: SelectSize | "small" | "middle" | "large";
     /** 兼容基础 Select 的显式无障碍标签。 */
     ariaLabel?: string;
-    /** 统一触发器外观；所有外观都无描边，差异只体现在圆角与内边距。 */
+    /** 统一触发器外观：默认 field（8px 标准框），可选 soft（无边柔和底）或 pill（胶囊白名单）。 */
     appearance?: SelectAppearance;
 };
 
@@ -36,7 +36,7 @@ const sizeMap: Record<SelectSize, "small" | "middle"> = {
     md: "middle",
 };
 
-export const Select = forwardRef<RefSelectProps, SelectProps>(function Select({ size, ariaLabel, appearance = "pill", className, variant, onMouseDown, onKeyDown, onFocus, onBlur, open, defaultOpen, onOpenChange, ...props }, ref) {
+export const Select = forwardRef<RefSelectProps, SelectProps>(function Select({ size, ariaLabel, appearance = "field", className, variant, onMouseDown, onKeyDown, onFocus, onBlur, open, defaultOpen, onOpenChange, ...props }, ref) {
     const [inputModality, setInputModality] = useState<"unknown" | "pointer" | "keyboard">("unknown");
     const selectRef = useRef<RefSelectProps>(null);
     useImperativeHandle(ref, () => selectRef.current!);

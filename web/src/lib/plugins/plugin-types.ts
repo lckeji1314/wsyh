@@ -1,4 +1,5 @@
 import type { Asset } from "@/stores/use-asset-store";
+import type { ThinkingRequest } from "@/lib/text-thinking";
 import type { ProtocolUpstreamKind } from "./protocol-upstream";
 
 export const PLUGIN_API_VERSION = "yingce.plugin/v1" as const;
@@ -177,11 +178,13 @@ export type PluginTextResponse = {
 
 export type PluginTextRequest = {
     model?: string;
+    thinkingLevel?: ThinkingRequest;
     messages: PluginTextMessage[];
     tools?: PluginTextTool[];
     toolChoice?: PluginTextToolChoice;
     signal?: AbortSignal;
     onDelta?: (text: string) => void;
+    onToolArgumentsDelta?: (argumentsSnapshot: string) => void;
 };
 
 export type PluginAiTextService = {
@@ -210,13 +213,24 @@ export type PluginHostContext = {
 
 export type PromptOptimizationMode = "expand" | "refine" | "style" | "model-adapt" | "reference";
 
+export type PromptOptimizationGenerationMode = "image" | "video" | "audio";
+
+export type OptimizerImageBinding = {
+    nodeId: string;
+    assetId?: string;
+    storageKey?: string;
+    label?: string;
+};
+
 export type PromptOptimizationInput = {
     prompt: string;
     mode: PromptOptimizationMode;
-    generationMode: "image" | "video";
+    generationMode: PromptOptimizationGenerationMode;
     targetModel?: string;
     targetProtocol?: string;
+    targetSpec?: string;
     optimizerModel?: string;
+    thinkingLevel?: ThinkingRequest;
     context?: {
         generation?: {
             size?: string;
@@ -243,6 +257,7 @@ export type PromptOptimizationResult = {
     assumptions: string[];
     variants: PromptOptimizationVariant[];
     modelProfile?: { id: string; label: string };
+    imageBindings?: OptimizerImageBinding[];
 };
 
 export type PromptOptimizerProvider = {

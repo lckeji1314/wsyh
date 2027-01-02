@@ -1162,34 +1162,34 @@
     }
 }
 
-:root:not([data-skin="longying-ink"]) .plugins-sidebar-item.is-active {
+:root .app-user-workspace .plugins-sidebar-item.is-active {
     background: var(--user-surface-muted);
     color: var(--user-ink);
     box-shadow: none;
 }
-:root:not([data-skin="longying-ink"]) .plugin-card {
+:root .app-user-workspace .plugin-card {
     border: 1px solid var(--user-border);
     background: var(--user-surface);
     box-shadow: none;
     transform: none;
 }
-:root:not([data-skin="longying-ink"]) .plugin-card:hover,
-:root:not([data-skin="longying-ink"]) .plugin-card:focus-within {
+:root .app-user-workspace .plugin-card:hover,
+:root .app-user-workspace .plugin-card:focus-within {
     border-color: var(--user-border-strong);
     background: var(--user-card-hover);
     box-shadow: none;
     transform: none;
 }
-:root:not([data-skin="longying-ink"]) .plugin-card:hover .plugin-icon-tile,
-:root:not([data-skin="longying-ink"]) .plugin-card:focus-within .plugin-icon-tile {
+:root .app-user-workspace .plugin-card:hover .plugin-icon-tile,
+:root .app-user-workspace .plugin-card:focus-within .plugin-icon-tile {
     background: color-mix(in srgb, var(--foreground) 10%, transparent);
 }
-:root:not([data-skin="longying-ink"]) .plugin-icon-tile.is-trusted {
+:root .app-user-workspace .plugin-icon-tile.is-trusted {
     background: var(--user-surface-muted);
     color: var(--status-success);
     box-shadow: none;
 }
-:root:not([data-skin="longying-ink"]) .plugin-card-tags span {
+:root .app-user-workspace .plugin-card-tags span {
     border: 0;
     border-radius: var(--r-sm);
     background: var(--user-surface-muted);

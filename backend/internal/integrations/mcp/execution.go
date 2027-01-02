@@ -262,6 +262,9 @@ func (s *Service) Call(ctx context.Context, userID, runID, callID string, call T
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
+		if err := repo.CheckCloudAgentRunner(userID, runID); err != nil {
+			return err
+		}
 		if err := approve(run); err != nil {
 			return err
 		}
@@ -292,8 +295,12 @@ func (s *Service) Call(ctx context.Context, userID, runID, callID string, call T
 		}
 		if !claimed {
 			existingReceipt = existing
+			return nil
 		}
-		return nil
+		// A quota/connection lock can outlive the owner. Roll back the
+		// unsent receipt in that case. Once committed, the original receipt
+		// remains authoritative and must be finalized even after a handoff.
+		return repo.CheckCloudAgentRunner(userID, runID)
 	})
 	if err != nil {
 		return nil, conflict(err)

@@ -13,13 +13,18 @@ export function insertCreatedWorkspaceTask(previous: GenerationTask[] | undefine
     return [task, ...(previous || []).filter((item) => item.id !== task.id)];
 }
 
-export function useCanvasWorkspaceTasks(projectId: string, enabled: boolean) {
+export function useCanvasWorkspaceTasks(projectId: string, enabled: boolean, activeOnly = false) {
     const userId = useUserStore((s) => s.user?.id);
     const queryClient = useQueryClient();
-    const queryKey = canvasWorkspaceTasksKey(userId, projectId);
+    // 详情页也复用最近 30 条历史。进行中的任务单独查询，避免长任务被后续已完成的记录挤出。
+    const queryKey = useMemo(() => {
+        const historyKey = canvasWorkspaceTasksKey(userId, projectId);
+        return activeOnly ? ([...historyKey, "active"] as const) : historyKey;
+    }, [userId, projectId, activeOnly]);
+    const limit = activeOnly ? 100 : 30;
     const query = useQuery<GenerationTask[]>({
         queryKey,
-        queryFn: () => listGenerationTasks(30, { projectId }),
+        queryFn: ({ signal }) => listGenerationTasks(limit, { projectId, activeOnly }, undefined, signal),
         enabled: enabled && Boolean(projectId) && Boolean(userId),
         refetchInterval: (current) => {
             const data = current.state.data;
@@ -35,7 +40,7 @@ export function useCanvasWorkspaceTasks(projectId: string, enabled: boolean) {
         const handleTaskCreated = (event: Event) => {
             const task = (event as CustomEvent<{ task?: GenerationTask }>).detail?.task;
             if (!task?.id || task.projectId !== projectId) return;
-            queryClient.setQueryData<GenerationTask[]>(canvasWorkspaceTasksKey(userId, projectId), (previous) => insertCreatedWorkspaceTask(previous, task));
+            queryClient.setQueryData<GenerationTask[]>(queryKey, (previous) => insertCreatedWorkspaceTask(previous, task).slice(0, limit));
             void query.refetch();
         };
         const handleTaskCancelled = (event: Event) => {
@@ -48,10 +53,10 @@ export function useCanvasWorkspaceTasks(projectId: string, enabled: boolean) {
             window.removeEventListener("canvas:task-created", handleTaskCreated);
             window.removeEventListener("canvas:task-cancelled", handleTaskCancelled);
         };
-    }, [enabled, projectId, query.refetch, queryClient, userId]);
+    }, [enabled, projectId, query.refetch, queryClient, userId, queryKey, limit]);
 
     // 任务面板隐藏 Agent 内部任务；历史面板消费全量 allTasks。
-    const tasks = useMemo(() => (query.data || []).filter((task) => !isInternalAgentTask(task)), [query.data]);
+    const tasks = useMemo(() => (query.data || []).filter((task) => !isInternalAgentTask(task) && (task.status === "queued" || task.status === "running")), [query.data]);
 
     return {
         tasks,

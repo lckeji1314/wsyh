@@ -1,24 +1,26 @@
 import { Button, Input, Select } from "antd";
-import { Fragment, useState } from "react";
+import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from "lucide-react";
+import { Fragment, useEffect, useState } from "react";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { AppModal } from "@/components/ui/product/app-modal";
-import { resourceStorageKey } from "@/services/api/resources";
-import { ChevronDown, Plus } from "lucide-react";
-import type { AiConfig } from "@/stores/use-config-store";
-import { modelOptionName } from "@/stores/use-config-store";
-import type { GenerationTask } from "@/services/api/task-center";
-import type { EcommerceDraft, EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
 import { createClientUUID } from "@/lib/client-id";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import type { EcommerceDraft, EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
+import { resourceStorageKey } from "@/services/api/resources";
+import type { GenerationTask } from "@/services/api/task-center";
+import type { AiConfig } from "@/stores/use-config-store";
+import { modelOptionName } from "@/stores/use-config-store";
 import { imageSizeLabel, imageTypes, labelOf, options } from "./catalog";
-import { commerceGroupDraft, commerceGroupLabels } from "./production-groups";
-import { commerceImageAllowsText, commerceSampleInput } from "./workflow";
-import { commerceProductReferenceIssue, commerceSelectableProductReferences, commerceSupportsProductSelection } from "./model-context";
-import { referenceRoleOptions } from "./reference-uploader";
-import { commerceImageStatus } from "./flow";
 import { CommerceFactReview } from "./fact-review";
+import { commerceImageStatus } from "./flow";
+import { commerceProductReferenceIssue, commerceSelectableProductReferences, commerceSupportsProductSelection } from "./model-context";
+import { commerceGroupDraft, commerceGroupLabels } from "./production-groups";
 import { ReferenceScreenSummary } from "./reference-mode-panel";
 import { commerceRemakeRatio } from "./reference-plan";
+import { referenceRoleOptions } from "./reference-uploader";
+import { commerceImageAllowsText, commerceSampleInput, commerceScopedSample } from "./workflow";
+import { preflightCommerceLayout } from "./layout-preflight";
+import "./detail-layout-editor.css";
 import "./plan-review.css";
 
 type Props = {
@@ -45,7 +47,45 @@ type Props = {
     onExclude: () => void;
 };
 
-const taskLabels = { active: "进行中", completed: "已完成", saving: "保存中", failed: "生成失败", recoverable: "保存失败", cancelled: "已取消" };
+const taskLabels = {
+    active: "进行中",
+    completed: "已完成",
+    saving: "保存中",
+    failed: "生成失败",
+    recoverable: "保存失败",
+    cancelled: "已取消",
+};
+
+const statusPillClass: Record<keyof typeof taskLabels, string> = {
+    active: "is-active",
+    completed: "is-completed",
+    saving: "is-saving",
+    failed: "is-failed",
+    recoverable: "is-recoverable",
+    cancelled: "is-cancelled",
+};
+
+function LayoutPrecheck({ image, draft }: { image: EcommercePlanImage; draft: EcommerceDraft }) {
+    const [result, setResult] = useState<{ note: string; error?: boolean }>();
+    useEffect(() => {
+        let live = true;
+        setResult(undefined);
+        const timer = window.setTimeout(() => {
+            void preflightCommerceLayout(draft, image)
+                .then(({ size, lineCount, width, height, estimated }) => {
+                    if (live) setResult({ note: `${estimated ? "按预计尺寸" : "按指定尺寸"} ${width} × ${height} 测排 · 正文 ${size} px · 共 ${lineCount} 行。生成底图后请在作品中核对并确认成品。` });
+                })
+                .catch((error) => {
+                    if (live) setResult({ note: error instanceof Error ? error.message : "排版预检暂不可用", error: true });
+                });
+        }, 250);
+        return () => {
+            live = false;
+            window.clearTimeout(timer);
+        };
+    }, [draft, image]);
+    return <span role={result?.error ? "alert" : "status"}>{result?.note || "正在测量文字…"}</span>;
+}
 
 export function PlanReview({
     plan,
@@ -78,14 +118,17 @@ export function PlanReview({
     const picked = custom?.length === choices.length ? undefined : custom;
     const targetDraft = target && commerceGroupDraft(draft, target);
     const limit = target ? Math.min(20, modelCapabilityConfigFor(config, target.imageModel).image?.references.maxImages || 0) : 0;
-    const selectionCount = target && targetDraft ? commerceSampleInput(targetDraft, { ...target, productReferenceIds: picked }, plan.images.indexOf(target), plan.sample, limit, true).count : 0;
+    const selectionCount = target && targetDraft ? commerceSampleInput(targetDraft, { ...target, productReferenceIds: picked }, plan.images.indexOf(target), commerceScopedSample(plan.images, target, plan.sample), limit, true).count : 0;
     const selectionIssue = targetDraft && (commerceProductReferenceIssue(targetDraft, { productReferenceIds: picked }) || (selectionCount > limit ? `本张共需 ${selectionCount} 张参考图，当前模型最多接收 ${limit} 张` : ""));
     const selected = new Set(order.map((image) => image.id));
+    const layoutTargets = order.filter((image) => !image.taskId && commerceImageAllowsText(commerceGroupDraft(draft, image), image));
+    const layoutsSelected = layoutTargets.every((image) => image.layoutMode === "precise");
     const reused = plan.images.filter((image) => image.reused && image.taskId).length;
     const canResize = !busy && !draft.cloneOptions && submitted === 0 && !["sku", "single", "marketing"].includes(draft.imageType) && draft.referenceMode !== "detail";
     const verified = [...new Set(plan.confirmedFacts.filter(Boolean))];
     const summary = directRound ? "按商品原图和你填写的要求直接制作，保留商品外观。" : plan.productSummary;
     const technical = /visualStrategy|textMode|colorRhythm|用户创作参数|\{\s*"/.test(plan.visualStrategy) || plan.visualStrategy?.length > 260;
+
     return (
         <section className="ecs-review" aria-label="图片制作方案">
             {preview && (
@@ -97,7 +140,7 @@ export function PlanReview({
             )}
             {target && picker && (
                 <AppModal open centered title={`第 ${plan.images.indexOf(target) + 1} 张 · 选择商品素材`} width={560} onCancel={() => setPicker(undefined)} footer={null}>
-                    <p>只调整这张图，模特和已采用的样稿仍按方案使用。</p>
+                    <p className="text-xs text-muted-foreground">只调整这张图，模特和已采用的样稿仍按方案使用。</p>
                     <div className="ecs-ref-picker">
                         {choices.map((ref, i) => {
                             const checked = picker.ids.includes(ref.resourceId);
@@ -111,7 +154,12 @@ export function PlanReview({
                                             checked={checked}
                                             disabled={busy}
                                             aria-label={`参考素材 ${i + 1} · ${name}`}
-                                            onChange={() => setPicker({ ...picker, ids: checked ? picker.ids.filter((id) => id !== ref.resourceId) : [...picker.ids, ref.resourceId] })}
+                                            onChange={() =>
+                                                setPicker({
+                                                    ...picker,
+                                                    ids: checked ? picker.ids.filter((id) => id !== ref.resourceId) : [...picker.ids, ref.resourceId],
+                                                })
+                                            }
                                         />
                                         {i + 1} · {referenceRoleOptions.find((option) => option.value === ref.role)?.label}
                                     </span>
@@ -126,6 +174,7 @@ export function PlanReview({
                         </Button>
                         <Button
                             type="primary"
+                            size="small"
                             disabled={busy || Boolean(selectionIssue)}
                             onClick={() => {
                                 updateImage(target.id, { productReferenceIds: picked });
@@ -137,11 +186,14 @@ export function PlanReview({
                     </div>
                 </AppModal>
             )}
+
             <div className="ecs-review-body">
                 <section aria-label="商品分析" className="ecs-insights">
-                    <h3>{directRound ? "制作要求" : "商品分析"}</h3>
-                    <p>{summary}</p>
-                    {draft.audience && <p>目标人群 · {draft.audience}</p>}
+                    <div className="ecs-insights-head">
+                        <h3>{directRound ? "制作要求" : "商品分析"}</h3>
+                        {draft.audience && <span className="ecs-audience-pill">目标人群 · {draft.audience}</span>}
+                    </div>
+                    <p className="ecs-insights-summary">{summary}</p>
                     {verified.length > 0 && (
                         <details className="ecs-fold">
                             <summary>
@@ -161,7 +213,7 @@ export function PlanReview({
                         </details>
                     )}
                     {plan.referenceSummary ? (
-                        <section aria-label="参考图分析">
+                        <section aria-label="参考图分析" className="ecs-ref-analysis">
                             <h4>{draft.cloneOptions ? "参考案例分析" : "参考图分析"}</h4>
                             <p>{plan.referenceSummary}</p>
                         </section>
@@ -170,21 +222,31 @@ export function PlanReview({
                         <CommerceFactReview facts={plan.uncertainFacts} onApply={onRevise} onExclude={onExclude} excludeLabel="本轮不使用这些卖点" />
                     </div>
                 </section>
+
                 <div className="ecs-list-heading">
-                    <h3>
-                        {draft.cloneOptions ? "我的商品方案" : "制作清单"} <span>{plan.images.length} 张</span>
-                    </h3>
+                    <div className="ecs-list-title">
+                        <h3>
+                            {draft.cloneOptions ? "我的商品方案" : "制作清单"} <span className="ecs-count-pill">{plan.images.length} 张</span>
+                        </h3>
+                        {(reused > 0 || onChooseArtwork) && (
+                            <span className="ecs-list-meta">
+                                计划交付 {plan.images.length} 张 · 复用 {reused} 张 · 待生成 {plan.images.length - submitted} 张
+                            </span>
+                        )}
+                    </div>
                     {plan.images.length > submitted && (
                         <Button size="small" type="text" disabled={busy} onClick={() => onSelection(order.length === plan.images.length - submitted ? new Set<string>() : null)}>
                             {order.length === plan.images.length - submitted ? "取消全选" : "全选待生成项"}
                         </Button>
                     )}
                 </div>
-                {(reused > 0 || onChooseArtwork) && (
-                    <div className="ecs-review-actions">
-                        <span>
-                            计划交付 {plan.images.length} 张 · 复用 {reused} 张 · 待生成 {plan.images.length - submitted} 张
-                        </span>
+
+                {layoutTargets.length > 1 && (
+                    <div className="ecs-precise-switch">
+                        <Button size="small" disabled={busy} aria-pressed={layoutsSelected} onClick={() => layoutTargets.forEach((image) => updateImage(image.id, { layoutMode: layoutsSelected ? undefined : "precise" }))}>
+                            {layoutsSelected ? "恢复模型绘字" : "选中项精确排版"} · {layoutTargets.length} 张
+                        </Button>
+                        <span>只对允许文字的图片生效。精确模式先生成无新增文字底图，再逐张排版。</span>
                     </div>
                 )}
                 <div className="ecommerce-plan-list">
@@ -202,12 +264,13 @@ export function PlanReview({
                             </p>
                         );
                         const missingSource = source.cloneOptions && !source.layoutReferences?.some((ref) => ref.resourceId === sourceId);
-                        const reference = image.taskId || missingSource ? undefined : commerceSampleInput(source, image, index, plan.sample, capacity, true);
+                        const reference = image.taskId || missingSource ? undefined : commerceSampleInput(source, image, index, commerceScopedSample(plan.images, image, plan.sample), capacity, true);
                         const adjustable = reference && commerceSupportsProductSelection(source) && choices.length > 1;
                         const group = image.groupId && image.groupId !== plan.images[index - 1]?.groupId ? draft.productionGroups?.find((item) => item.id === image.groupId) : undefined;
                         const pending = group ? plan.images.filter((entry) => entry.groupId === group.id && !entry.taskId) : [];
                         const checked = pending.every((entry) => selected.has(entry.id));
                         const selectedCosts = group ? plan.images.flatMap((entry, n) => (entry.groupId === group.id && !entry.taskId && selected.has(entry.id) ? [costs?.[n]] : [])) : [];
+
                         return (
                             <Fragment key={image.id}>
                                 {group && (
@@ -217,7 +280,7 @@ export function PlanReview({
                                         </h4>
                                         {pending.length > 0 && (
                                             <>
-                                                <span>
+                                                <span className="tabular-nums">
                                                     已选 {selectedCosts.length} 张{selectedCosts.every((value) => value != null) ? ` · ${Number(selectedCosts.reduce<number>((sum, value) => sum + (value ?? 0), 0).toFixed(6))} 积分` : " · 正在报价"}
                                                 </span>
                                                 <Button
@@ -241,10 +304,11 @@ export function PlanReview({
                                         {group.instruction && <p>{group.instruction}</p>}
                                     </header>
                                 )}
+
                                 <section className="ecs-plan-line" aria-label={`第 ${index + 1} 张图片方案`}>
                                     <div className="ecs-line-header">
                                         {image.taskId ? (
-                                            <span className="ecs-row-status">
+                                            <span className={`ecs-row-status ${status ? statusPillClass[status] : "is-cancelled"}`}>
                                                 {image.reused ? "已复用 · " : ""}
                                                 {image.id === plan.sample?.imageId ? "已采用样稿 · " : image.id === plan.trialImageId ? "试做 · " : ""}
                                                 {status && taskLabels[status]}
@@ -263,10 +327,14 @@ export function PlanReview({
                                                         onSelection(next);
                                                     }}
                                                 />
-                                                <span>{String(index + 1).padStart(2, "0")}</span>
+                                                <span className="ecs-line-index">{String(index + 1).padStart(2, "0")}</span>
                                             </label>
                                         )}
+
                                         <strong>{[...new Set([labelOf(imageTypes, image.imageType), image.goal || image.theme].filter(Boolean))].join(" · ")}</strong>
+
+                                        <span className="ecs-line-ratio">{imageSizeLabel(image.ratio)}</span>
+
                                         {!image.taskId && onChooseArtwork && (
                                             <Button type="link" size="small" disabled={busy} aria-label={`第 ${index + 1} 张复用已有作品`} onClick={() => onChooseArtwork(image.id)}>
                                                 复用已有作品
@@ -284,26 +352,29 @@ export function PlanReview({
                                             </Button>
                                         )}
                                     </div>
+
                                     {sourceId ? (
                                         <div className="ecs-remake-comparison">
                                             <button type="button" onClick={() => setPreview(sourceId)} aria-label={`查看第 ${index + 1} 张方案的参考原图`}>
                                                 <CachedResourceImage storageKey={resourceStorageKey(image.referenceScreen?.resourceId || sourceId)} variant="thumbnail" alt="参考案例" fallback="暂不可用" />
                                                 {image.referenceScreen ? "参考长图" : "参考原图"}
                                             </button>
-                                            <div>
-                                                <strong>改编画面 · {imageSizeLabel(image.ratio)}</strong>
+                                            <div className="space-y-1">
+                                                <strong className="text-xs font-semibold text-muted-foreground">改编画面 · {imageSizeLabel(image.ratio)}</strong>
                                                 {visual}
                                             </div>
                                         </div>
                                     ) : (
                                         visual
                                     )}
-                                    {image.verifiedClaims && <p>卖点依据 · {image.verifiedClaims}</p>}
-                                    {image.performanceAngle && <p>{image.performanceAngle}</p>}
+
+                                    {image.verifiedClaims && <p className="text-xs text-muted-foreground">卖点依据 · {image.verifiedClaims}</p>}
+                                    {image.performanceAngle && <p className="text-xs text-muted-foreground">{image.performanceAngle}</p>}
                                     <ReferenceScreenSummary screen={image.referenceScreen} />
+
                                     {reference && reference.count > 0 && (
                                         <div className="ecs-plan-refs">
-                                            <span>参考素材 · {reference.count} 张</span>
+                                            <span className="font-medium">参考素材 · {reference.count} 张</span>
                                             {reference.refs.slice(0, 5).map((ref) => (
                                                 <CachedResourceImage
                                                     key={ref.resourceId}
@@ -319,29 +390,60 @@ export function PlanReview({
                                                     size="small"
                                                     disabled={busy}
                                                     aria-label={`调整第 ${index + 1} 张参考素材`}
-                                                    onClick={() => setPicker({ id: image.id, ids: image.productReferenceIds || choices.map((ref) => ref.resourceId) })}
+                                                    onClick={() =>
+                                                        setPicker({
+                                                            id: image.id,
+                                                            ids: image.productReferenceIds || choices.map((ref) => ref.resourceId),
+                                                        })
+                                                    }
                                                 >
                                                     调整
                                                 </Button>
                                             )}
-                                            {reference.count > capacity && <span role="status">已超过模型上限 {capacity} 张，请减少素材或换模型</span>}
+                                            {reference.count > capacity && (
+                                                <span role="status" className="ecs-ref-overlimit">
+                                                    已超过模型上限 {capacity} 张，请减少素材或换模型
+                                                </span>
+                                            )}
                                             {reference.textOnly && <span>样稿沿用视觉描述</span>}
                                         </div>
                                     )}
-                                    {text && image.copy ? <p className="ecs-line-copy">{image.copy}</p> : !text ? <p>保留原有标识，不新增文字</p> : null}
-                                    {image.taskId && status === "active" && tasks[image.taskId] && (
-                                        <Button size="small" onClick={() => cancelImage(image)}>
-                                            取消任务
-                                        </Button>
+
+                                    {text && image.copy ? <p className="ecs-line-copy">{image.copy}</p> : !text ? <p className="ecs-line-note">保留原有标识，不新增文字</p> : null}
+                                    {!image.taskId && (text || image.layoutMode === "precise") && (
+                                        <div className="ecs-precise-switch">
+                                            <Button
+                                                size="small"
+                                                aria-label={`第 ${index + 1} 张精确排版`}
+                                                aria-pressed={image.layoutMode === "precise"}
+                                                disabled={busy}
+                                                onClick={() => updateImage(image.id, { layoutMode: image.layoutMode === "precise" ? undefined : "precise" })}
+                                            >
+                                                {image.layoutMode === "precise" ? "精确排版已开启" : "精确排版"}
+                                            </Button>
+                                            {image.layoutMode === "precise" ? <LayoutPrecheck image={image} draft={draft} /> : <span>开启后先生成底图，文字单独编辑。</span>}
+                                        </div>
                                     )}
-                                    {status && ["failed", "cancelled", "recoverable"].includes(status) && (
-                                        <Button size="small" disabled={busy} onClick={() => retryImage(image)}>
-                                            {status === "recoverable" ? "重新保存" : "重试"}
-                                        </Button>
-                                    )}
+                                    {image.taskId && image.layoutMode === "precise" && <p className="ecs-line-note">精确排版 · 到作品中核对底图与成品</p>}
+
+                                    {(image.taskId && status === "active" && tasks[image.taskId]) || (status && ["failed", "cancelled", "recoverable"].includes(status)) ? (
+                                        <div className="ecs-line-task-actions">
+                                            {image.taskId && status === "active" && tasks[image.taskId] && (
+                                                <Button size="small" onClick={() => cancelImage(image)}>
+                                                    取消任务
+                                                </Button>
+                                            )}
+                                            {status && ["failed", "cancelled", "recoverable"].includes(status) && (
+                                                <Button size="small" disabled={busy} onClick={() => retryImage(image)}>
+                                                    {status === "recoverable" ? "重新保存" : "重试"}
+                                                </Button>
+                                            )}
+                                        </div>
+                                    ) : null}
+
                                     <details className="ecs-row-edit">
                                         <summary>
-                                            <ChevronDown size={14} />
+                                            <ChevronDown size={14} className="transition-transform" />
                                             {image.taskId ? "查看制作设置" : "编辑画面与文案"}
                                         </summary>
                                         <div className="ecs-row-fields">
@@ -351,12 +453,15 @@ export function PlanReview({
                                                     options={options(imageTypes)}
                                                     aria-label="图片用途"
                                                     disabled={busy || Boolean(image.taskId) || image.groupId === "detail" || image.groupId === "main"}
-                                                    onChange={(value) => updateImage(image.id, { imageType: value })}
+                                                    onChange={(value) => updateImage(image.id, { imageType: value, layoutMode: commerceImageAllowsText(source, { ...image, imageType: value }) ? image.layoutMode : undefined })}
                                                 />
                                                 <Select
                                                     aria-label="图片模型"
                                                     value={image.imageModel}
-                                                    options={imageModels.map((value) => ({ value, label: modelOptionName(value) }))}
+                                                    options={imageModels.map((value) => ({
+                                                        value,
+                                                        label: modelOptionName(value),
+                                                    }))}
                                                     disabled={busy || Boolean(image.taskId)}
                                                     onChange={(value) => {
                                                         const profile = modelCapabilityConfigFor(config, value).image;
@@ -366,7 +471,11 @@ export function PlanReview({
                                                             ratio: profile?.size.values.includes(image.ratio) ? image.ratio : profile?.size.default || image.ratio,
                                                             resolution: profile?.resolution.supported ? profile.resolution.default : profile?.quality.default || image.resolution,
                                                         };
-                                                        updateImage(image.id, { imageModel: value, ratio: commerceRemakeRatio(config, source, updated), resolution: updated.resolution });
+                                                        updateImage(image.id, {
+                                                            imageModel: value,
+                                                            ratio: commerceRemakeRatio(config, source, updated),
+                                                            resolution: updated.resolution,
+                                                        });
                                                     }}
                                                 />
                                             </div>
@@ -392,30 +501,39 @@ export function PlanReview({
                                                     />
                                                 </label>
                                             )}
-                                            <details className="ecs-fold">
+                                            <details className="ecs-fold ecs-fold-prompt">
                                                 <summary>高级画面描述与提示词</summary>
-                                                <Input.TextArea
-                                                    aria-label="画面描述"
-                                                    autoSize={{ minRows: 2, maxRows: 6 }}
-                                                    value={image.prompt}
-                                                    disabled={busy || Boolean(image.taskId)}
-                                                    onChange={(event) => updateImage(image.id, { prompt: event.target.value })}
-                                                />
+                                                <div className="ecs-fold-body">
+                                                    <Input.TextArea
+                                                        aria-label="画面描述"
+                                                        autoSize={{ minRows: 2, maxRows: 6 }}
+                                                        value={image.prompt}
+                                                        disabled={busy || Boolean(image.taskId)}
+                                                        onChange={(event) => updateImage(image.id, { prompt: event.target.value })}
+                                                    />
+                                                </div>
                                             </details>
                                             {!draft.cloneOptions && (
                                                 <div className="ecs-review-actions">
-                                                    <Button size="small" type="text" disabled={busy || draft.referenceMode === "detail" || index === 0 || plan.images[index - 1]?.groupId !== image.groupId} onClick={() => moveImage(index, -1)}>
+                                                    <Button
+                                                        size="small"
+                                                        type="text"
+                                                        icon={<ArrowUp size={13} />}
+                                                        disabled={busy || draft.referenceMode === "detail" || index === 0 || plan.images[index - 1]?.groupId !== image.groupId}
+                                                        onClick={() => moveImage(index, -1)}
+                                                    >
                                                         上移
                                                     </Button>
                                                     <Button
                                                         size="small"
                                                         type="text"
+                                                        icon={<ArrowDown size={13} />}
                                                         disabled={busy || draft.referenceMode === "detail" || index === plan.images.length - 1 || plan.images[index + 1]?.groupId !== image.groupId}
                                                         onClick={() => moveImage(index, 1)}
                                                     >
                                                         下移
                                                     </Button>
-                                                    <Button size="small" type="text" danger disabled={!canResize || plan.images.length <= 1} onClick={() => resizePlan(plan.images.filter((entry) => entry.id !== image.id))}>
+                                                    <Button size="small" type="text" danger icon={<Trash2 size={13} />} disabled={!canResize || plan.images.length <= 1} onClick={() => resizePlan(plan.images.filter((entry) => entry.id !== image.id))}>
                                                         删除
                                                     </Button>
                                                 </div>
@@ -427,6 +545,7 @@ export function PlanReview({
                         );
                     })}
                 </div>
+
                 {canResize && (
                     <Button
                         size="small"
@@ -434,14 +553,26 @@ export function PlanReview({
                         disabled={plan.images.length >= (draft.productionGroups?.length ? 20 : 30)}
                         onClick={() => {
                             const template = plan.images.at(-1);
-                            if (template) resizePlan([...plan.images, { ...template, id: createClientUUID(), taskId: undefined, goal: "新增图片", theme: "待编辑", prompt: "请描述这张商品图片的视觉目标与保真约束" }]);
+                            if (template)
+                                resizePlan([
+                                    ...plan.images,
+                                    {
+                                        ...template,
+                                        id: createClientUUID(),
+                                        taskId: undefined,
+                                        goal: "新增图片",
+                                        theme: "待编辑",
+                                        prompt: "请描述这张商品图片的视觉目标与保真约束",
+                                    },
+                                ]);
                         }}
                     >
                         添加一张
                     </Button>
                 )}
+
                 {plan.qualityChecks.length > 0 && (
-                    <details className="ecs-fold">
+                    <details className="ecs-fold ecs-quality-card">
                         <summary>成图核对建议</summary>
                         <ul>
                             {plan.qualityChecks.map((check, index) => (

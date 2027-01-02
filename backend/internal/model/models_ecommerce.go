@@ -165,6 +165,7 @@ type EcommercePlanTask struct {
 	TaskID               string                    `json:"taskId,omitempty"`
 	Versions             []EcommerceImageVersion   `json:"versions,omitempty"`
 	ReferenceScreen      *EcommerceReferenceScreen `json:"referenceScreen,omitempty"`
+	LayoutMode           string                    `json:"layoutMode,omitempty"`
 	LayoutReferenceID    string                    `json:"layoutReferenceId,omitempty"`
 	// RoundID is attached only when serving archived rounds, so the client can
 	// address a history edit without re-reading the whole project.

@@ -146,7 +146,7 @@ func TestDramaScriptTimingReplayGuardsCurrentDraft(t *testing.T) {
 			var err error
 			switch change {
 			case "source changed":
-				_, err = service.UpdateDramaChapter(rewriteTestOwner, episode.ProjectID, chapterID, UpdateDramaChapterRequest{Text: &text})
+				_, err = service.UpdateDramaChapter(rewriteTestOwner, episode.ProjectID, chapterID, UpdateDramaChapterRequest{ExpectedUpdatedAt: testDramaChapterStamp(t, service, episode.ProjectID, chapterID), Text: &text})
 			case "revision changed":
 				err = service.repo.UpdateDramaEpisodeUser(episode.ID, map[string]any{"title": "新版本"})
 			case "metadata mismatch", "write failure then wrong task":
@@ -174,7 +174,7 @@ func TestDramaScriptTimingReplayGuardsCurrentDraft(t *testing.T) {
 				t.Fatalf("retry status = %s, want %s", retried.Status, wantStatus)
 			}
 			if change == "source changed after retry" || change == "write failure then changed source" {
-				if _, err := service.UpdateDramaChapter(rewriteTestOwner, episode.ProjectID, chapterID, UpdateDramaChapterRequest{Text: &text}); err != nil {
+				if _, err := service.UpdateDramaChapter(rewriteTestOwner, episode.ProjectID, chapterID, UpdateDramaChapterRequest{ExpectedUpdatedAt: testDramaChapterStamp(t, service, episode.ProjectID, chapterID), Text: &text}); err != nil {
 					t.Fatal(err)
 				}
 			}

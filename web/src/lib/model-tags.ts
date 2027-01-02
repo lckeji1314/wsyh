@@ -1,3 +1,5 @@
+import { translate } from "@/i18n";
+
 export const modelTagColors = [
     { value: "purple", label: "紫色" },
     { value: "blue", label: "蓝色" },
@@ -13,13 +15,13 @@ export type ModelTag = { text: string; color: (typeof modelTagColors)[number]["v
 export function referenceCapabilityTag(references?: { maxImages?: number; maxVideos?: number; maxAudios?: number }): ModelTag | undefined {
     if (!references) return undefined;
     const counts = [
-        ["图", references.maxImages],
-        ["视", references.maxVideos],
-        ["音", references.maxAudios],
+        ["create.modelMenu.tagImage", references.maxImages],
+        ["create.modelMenu.tagVideo", references.maxVideos],
+        ["create.modelMenu.tagAudio", references.maxAudios],
     ] as const;
     const text = counts
         .filter(([, count]) => typeof count === "number" && Number.isFinite(count) && count > 0)
-        .map(([label, count]) => `${label}×${count}`)
+        .map(([label, count]) => `${translate(label)}×${count}`)
         .join(" · ");
     return text ? { text, color: "green" } : undefined;
 }

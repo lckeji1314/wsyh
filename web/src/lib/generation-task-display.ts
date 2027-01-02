@@ -1,3 +1,4 @@
+import { translate } from "@/i18n";
 import type { GenerationTask, TaskStatus } from "@/services/api/task-center";
 
 export const statusLabel: Record<TaskStatus, string> = {
@@ -68,12 +69,12 @@ const savingStageLabels: Record<GenerationSavingState, string> = {
 export function generationTaskStatusLabel(task: GenerationTaskDisplayTarget) {
     if (generationTaskSaving(task) && task.status === "failed") return "保存未完成";
     if (generationTaskSaving(task) && (task.status === "queued" || task.status === "running")) return "保存中";
-    if (isGenerationTaskSubmissionUncertain(task)) return "提交结果待确认";
+    if (isGenerationTaskSubmissionUncertain(task)) return translate("create.progress.uncertain");
     return statusLabel[task.status];
 }
 
 export function generationTaskStageLabel(task: GenerationTaskDisplayTarget) {
-    if (isGenerationTaskSubmissionUncertain(task)) return "为避免重复扣费，未自动重试";
+    if (isGenerationTaskSubmissionUncertain(task)) return translate("create.progress.noAutomaticRetry");
     // 状态标签已表达“保存中”，这里补充保存的真实进展（正常保存 / 失败后自动重试 / 等待保存）。
     if (generationTaskSaving(task) && (task.status === "queued" || task.status === "running")) return savingStageLabels[generationTaskSavingState(task.stage)];
     switch (task.stage) {
@@ -114,7 +115,7 @@ export type GenerationMediaKind = "image" | "video" | "audio" | "text";
 type GenerationPhaseTarget = { status?: string; stage?: string; mediaStage?: GenerationTask["mediaStage"] };
 
 /** 三段进度依次对应：提交与排队、模型生成、保存到素材库。 */
-export const GENERATION_PHASE_STEPS = ["排队", "生成", "保存"] as const;
+export const GENERATION_PHASE_STEPS = ["create.progress.queue", "canvasB.common.generate", "common.save"] as const;
 
 const queuedPhaseStages = new Set(["queued", "等待队列调度"]);
 
@@ -151,12 +152,20 @@ export function upstreamGenerationStage(stage?: string) {
     return value;
 }
 
+// 阶段匹配使用上游原始值，只有显示时才翻译已知的排队说明。
+function localizedUpstreamStage(stage?: string) {
+    const value = upstreamGenerationStage(stage);
+    const queue = /^候车\s*·\s*前面\s*(\d+)\s*条$/.exec(value);
+    if (queue) return translate("create.progress.inQueue", { count: queue[1] });
+    if (value === "出片中") return translate("create.progress.rendering");
+    return value;
+}
+
 function upstreamQueueStage(stage?: string) {
     const value = upstreamGenerationStage(stage);
     return Boolean(value) && upstreamQueuePattern.test(value);
 }
 const preparingPhaseStages = new Set(["后端接管任务", "正在准备创作", "正在准备参考素材", "正在连接上游", "submitting"]);
-const generationKindNoun: Record<GenerationMediaKind, string> = { image: "图片", video: "视频", audio: "音频", text: "文本" };
 
 export function generationTaskPhase(task: GenerationPhaseTarget | null | undefined): GenerationPhase {
     if (!task?.status) return "submitting";
@@ -188,24 +197,24 @@ export function generationPhaseStep(phase: GenerationPhase) {
 
 /** stage 用于细分保存阶段（正常保存 / 自动重试 / 等待保存）；排队与生成中有上游阶段文案时直接展示它。 */
 export function generationPhaseLabel(phase: GenerationPhase, kind?: GenerationMediaKind, stage?: string) {
-    const noun = kind ? generationKindNoun[kind] : "作品";
+    const noun = kind ? translate(`canvasA.mediaNoun.${kind}`) : translate("create.progress.work");
     switch (phase) {
         case "submitting":
-            return "正在提交";
+            return translate("create.progress.submitting");
         case "queued":
-            return upstreamGenerationStage(stage) || "排队中";
+            return localizedUpstreamStage(stage) || translate("canvasPage.taskStatus.queued");
         case "preparing":
-            return "准备生成";
+            return translate("create.progress.preparing");
         case "generating":
-            return upstreamGenerationStage(stage) || `正在生成${noun}`;
+            return localizedUpstreamStage(stage) || translate("create.progress.generating", { noun });
         case "saving": {
             const saving = generationTaskSavingState(stage);
-            return saving === "retrying" ? "保存遇到问题，正在重试" : saving === "waiting" ? "等待保存" : `正在保存${noun}`;
+            return saving === "retrying" ? translate("create.progress.retrying") : saving === "waiting" ? translate("canvasPage.syncStatus.waiting") : translate("create.progress.saving", { noun });
         }
         case "finalizing":
-            return `正在载入${noun}`;
+            return translate("create.progress.loading", { noun });
         case "uncertain":
-            return "提交结果待确认";
+            return translate("create.progress.uncertain");
     }
 }
 
@@ -213,15 +222,15 @@ export function generationPhaseLabel(phase: GenerationPhase, kind?: GenerationMe
 export function generationPhaseHint(phase: GenerationPhase, kind?: GenerationMediaKind, stage?: string) {
     switch (phase) {
         case "queued":
-            return "轮到后自动开始";
+            return translate("create.progress.autoStart");
         case "generating":
-            return kind === "video" ? "离开页面也会继续生成" : "";
+            return kind === "video" ? translate("create.progress.inBackground") : "";
         case "saving": {
             const saving = generationTaskSavingState(stage);
-            return saving === "retrying" ? "作品已生成，正在自动重试保存，不会重新生成" : saving === "waiting" ? "作品已生成，轮到后自动保存" : "作品已生成，正在存入素材库";
+            return saving === "retrying" ? translate("create.progress.retryHint") : saving === "waiting" ? translate("create.progress.waitingHint") : translate("create.progress.savingHint");
         }
         case "uncertain":
-            return "为避免重复扣费，未自动重试";
+            return translate("create.progress.noAutomaticRetry");
         default:
             return "";
     }

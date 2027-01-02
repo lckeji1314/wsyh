@@ -64,6 +64,7 @@ const (
 
 // DramaProduction 是一个项目的自动制作控制面，项目内唯一。
 type DramaProduction struct {
+	PriceSnapshotJSON  string `json:"-" gorm:"type:text"`
 	ProjectID          string `json:"projectId" gorm:"primaryKey;size:36"`
 	UserID             string `json:"userId" gorm:"index;size:36"`
 	Status             string `json:"status" gorm:"index;size:24"`
@@ -75,6 +76,10 @@ type DramaProduction struct {
 	PlanCursor         int    `json:"planCursor"`
 	PlanDone           bool   `json:"planDone"`
 	SampleApproved     bool   `json:"sampleApproved"`
+	// 放行仅适用于被审阅的首集成片，缺少任一依据时需要重新确认。
+	SampleEpisodeID       string `json:"-" gorm:"size:36;not null;default:''"`
+	SampleEpisodeRevision int64  `json:"-" gorm:"not null;default:0"`
+	SampleResourceID      string `json:"-" gorm:"size:36;not null;default:''"`
 	// AssetsReleased 为 true 后才自动生成角色/场景参考图；手动生图模式下由用户确认资产后打开。
 	AssetsReleased bool   `json:"assetsReleased"`
 	PauseReason    string `json:"pauseReason" gorm:"size:500"`
@@ -82,8 +87,11 @@ type DramaProduction struct {
 	DraftJSON  string     `json:"-" gorm:"type:text"`
 	Revision   int64      `json:"revision"`
 	LastTickAt *time.Time `json:"lastTickAt,omitempty"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	UpdatedAt  time.Time  `json:"updatedAt"`
+	// 仅作调度写入条件，不改变作品业务版本、报价或审批指纹。
+	ScheduleToken string    `json:"-" gorm:"size:96;not null;default:''"`
+	ScheduleUntil int64     `json:"-" gorm:"not null;default:0"` // Unix 毫秒
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 type DramaSettingsPreset struct {
@@ -160,6 +168,8 @@ type DramaEpisode struct {
 	DurationMs        int64  `json:"durationMs"`
 	// Approved 表示用户已确认本集视频提示词（逐集确认模式下的审阅关口）。
 	Approved bool `json:"approved"`
+	// ReviewSnapshot 保存最近一次用户审阅时实际展示的稿件摘要。
+	ReviewSnapshot string `json:"-" gorm:"size:64;not null;default:''"`
 	// MediaReleased 为 true 后才为本集生成视频；手动模式下由用户确认剧本与提示词后打开。
 	MediaReleased         bool      `json:"mediaReleased"`
 	RewriteReviewRequired bool      `json:"rewriteReviewRequired" gorm:"not null;default:false"`
@@ -274,6 +284,10 @@ type DramaTake struct {
 
 // DramaJob 是调度队列中的一项工作；任务创建延迟到派发时，保证使用最新数据。
 type DramaJob struct {
+	// Preflight 仅在当前派发事务传递，绝不序列化到作业或外部模型输入。
+	Preflight *DramaPreflightGuard `json:"-" gorm:"-"`
+	// 仅本轮调度携带。重启或下一轮从数据库重读时必须重新取得执行权。
+	ScheduleToken  string     `json:"-" gorm:"-"`
 	ID             string     `json:"id" gorm:"primaryKey;size:36"`
 	ProjectID      string     `json:"projectId" gorm:"size:36;index:idx_drama_jobs_project_status,priority:1"`
 	Status         string     `json:"status" gorm:"size:16;index:idx_drama_jobs_project_status,priority:2"`
@@ -283,6 +297,7 @@ type DramaJob struct {
 	CastID         string     `json:"castId,omitempty" gorm:"size:36"`
 	TaskID         string     `json:"taskId,omitempty" gorm:"index;size:36"`
 	Priority       int        `json:"priority"`
+	DispatchRank   int        `json:"dispatchRank" gorm:"not null;default:0"`
 	Attempt        int        `json:"attempt"`
 	AutoRetry      int        `json:"autoRetry,omitempty"`
 	RetryLimit     int        `json:"retryLimit,omitempty"`

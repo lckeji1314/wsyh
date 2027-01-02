@@ -416,6 +416,8 @@ export function applyCutEdit(project: EpisodeCut, edit: CutEdit): EpisodeCut {
             const shift = cutTakeShift(clip, asset.durationMs);
             if (shift === null) return project;
             clips[index] = { ...clip, asset };
+            // 保留原批注和位置。完成结论只适用于原素材，即使同长度换版也须重新核对。
+            if (clip.notes) clips[index].notes = clip.notes.map((note) => ({ ...note, sourceMs: note.sourceMs - shift, resolved: false }));
             if (shift) {
                 const next = clips[index];
                 next.takeShiftMs = (clip.takeShiftMs ?? 0) + shift;
@@ -424,7 +426,6 @@ export function applyCutEdit(project: EpisodeCut, edit: CutEdit): EpisodeCut {
                 if (next.fadeInAnchorMs !== undefined) next.fadeInAnchorMs -= shift;
                 if (next.fadeOutAnchorMs !== undefined) next.fadeOutAnchorMs -= shift;
                 if (clip.framingKeys) next.framingKeys = clip.framingKeys.map((key) => ({ ...key, sourceMs: key.sourceMs - shift }));
-                if (clip.notes) next.notes = clip.notes.map((note) => ({ ...note, sourceMs: note.sourceMs - shift }));
                 if (clip.dubs) next.dubs = clip.dubs.map((dub) => ({ ...dub, sourceMs: dub.sourceMs - shift }));
             }
             break;

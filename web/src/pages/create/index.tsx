@@ -3,33 +3,34 @@ import { workspacePath, workspaceTeamId } from "@/lib/workspace-routes";
 import { captureSkillLibraryAccess, hasSkillLibraryAccess, isSkillLibraryAccessCurrent, useSkillLibraryAccess } from "@/lib/skill-access";
 import { createPortal } from "react-dom";
 import { App, Button, Spin } from "antd";
-import { Tooltip } from "@/components/ui/base/tooltip";
-import { History, Maximize2, PenLine } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AppModal } from "@/components/ui/product/app-modal";
+import { useReducedMotion } from "motion/react";
 import { useNavigate } from "react-router";
 import { Trans, useTranslation } from "react-i18next";
 
 import type { AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
 import { useWorkspaceSidebarExtension } from "@/components/layout/workspace-sidebar-extension";
 import { useSetWorkspaceCreationFocus } from "@/components/layout/workspace-top-bar-extension";
-import { MagnetDotField } from "@/components/ui/product/magnet-dot-field";
-import { generationErrorCode, generationErrorMessage } from "@/lib/generation-error";
+import { generationErrorCode, generationErrorMessage, generationHistoryErrorMessage } from "@/lib/generation-error";
 import { creationMessageMayHaveExternalVideoResult } from "@/lib/creation-message-recovery";
 import { useGenerationBatchLimit } from "@/lib/generation-batch-limit";
 import { isGenerationCostUncertainError } from "@/lib/canvas/canvas-generation-batch";
 import { canvasResourceMentionToken, displayCanvasResourceMentions, canvasSkillMentionToken } from "@/lib/canvas/canvas-resource-references";
 import { imageParameterRequest } from "@/lib/image-parameters";
 import { creationResultAssetIds, creationResultStorageKeysForMessage } from "@/lib/canvas/canvas-asset-handoff";
-import { assertCurrentUserSession, captureUserSession, getActiveUserScope } from "@/lib/user-scope";
+import { assertCurrentUserSession, captureUserSession, getActiveUserScope, isUserSessionInvalidated } from "@/lib/user-scope";
 import { audioUploadTitleFromFileName } from "@/lib/audio-upload-title";
 import { continueCreationConversationOnCanvas } from "@/services/creation-canvas-conversation";
 import { useAuthEntry } from "@/hooks/use-auth-entry";
 import { useExternalAssetSources } from "@/hooks/use-external-asset-sources";
 import { LEGACY_TEXT_THINKING_CONFIG, isThinkingLevel, resolveThinkingLevel, thinkingLevelsFor, type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
-import { modelCapabilityConfigFor, videoDurationAllowed, videoDurationOptions } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, referenceImageBoundsError, videoCombinationError, videoDurationAllowed, videoDurationOptions } from "@/lib/model-capabilities";
+import { resolveGenerationWorkflowExecution } from "@/lib/generation-workflow-execution";
 import { preserveImageSettings as normalizeImageValue, mediaSettingIssues } from "@/lib/media-settings";
 import { inferVideoOperation, modelGroupReferenceLimits, resolveCompatibleModel, modelCompatibilityError, mergedImageCapabilityConfig, type ModelRequirements } from "@/lib/model-selection";
 import { modelGenerationReferences } from "@/lib/model-generation";
+import type { MediaResult as EditedMedia } from "@/components/creative-tools/media-tools";
+import { resourceStorageKey } from "@/services/api/resources";
 import type { BackendGenerationResult } from "@/services/api/generation-task";
 import type { Skill } from "@/services/api/skills";
 import type { GenerationTask } from "@/services/api/task-center";
@@ -44,7 +45,6 @@ import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-s
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
 import { loadAssetsForUse, saveRemoteUserDataNow } from "@/services/user-data-sync";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
-import { useThemePack } from "@/themes/use-theme-pack";
 import { useUserStore } from "@/stores/use-user-store";
 import { useModelCatalogStore } from "@/stores/use-model-catalog-store";
 import type { PromptOptimizerProvider } from "@/lib/plugins/plugin-types";
@@ -62,6 +62,8 @@ import {
     type CreationReference,
 } from "./creation-references";
 import {
+    creationAttachmentFromAsset,
+    creationAttachmentFromVideoAsset,
     creationAttachmentFromAudio,
     creationAttachmentFromDocument,
     creationAttachmentFromImage,
@@ -101,6 +103,7 @@ import { appendCreationReference, creationAttachmentFromResult, type CreationRef
 import type { CreationInspiration } from "@/lib/inspirations/catalog";
 import { CreationRecentCanvases } from "./creation-recent-canvases";
 import { CreationFeatureShowcase } from "./creation-feature-showcase";
+import { CreationToolMenu } from "./creation-tool-menu";
 import { openCanvasAgentLaunch, type CanvasAgentLaunchAttachment } from "@/services/canvas-agent-launch";
 import "./creation-thread.css";
 import "./creation-entry.css";
@@ -118,6 +121,10 @@ const MemoizedInspirationHall = memo(function InspirationHallSection({ onUse }: 
 const loadCreationRuntime = () => import("./creation-runtime");
 type CreationRuntime = Awaited<ReturnType<typeof loadCreationRuntime>>;
 const emptySkills: Skill[] = [];
+
+// Empty conversations have no persisted input. Their drafts live only for this sign-in.
+const landingDrafts = new WeakMap<AbortSignal, { conversationId: string; prompt: string; attachments: CreationAttachment[]; references: CreationReference[] }>();
+type PendingCreationChange = { item: CreationInspiration } | { tab: "generate" | "canvas" } | { mode: CreationMode; seed?: string };
 
 const TEXT_STREAMING_PREF_KEY = "creation.composer.text-streaming";
 // 思考档位按模型分别记住：{ [model]: level }。只存小型 UI 偏好。
@@ -189,7 +196,6 @@ export default function CreatePage() {
     const [openingCanvas, setOpeningCanvas] = useState(false);
     const openingCanvasRef = useRef(false);
     const brandName = useAppearanceStore((state) => state.appearance.brandName);
-    const themeHomeHeading = useThemePack()?.copy?.homeHeading;
     const config = useEffectiveConfig();
     const modelCatalogStatus = useModelCatalogStore((state) => state.status);
     const composerPreferencesHydrated = useCreationPreferencesStore((state) => state.hydrated);
@@ -214,11 +220,23 @@ export default function CreatePage() {
     const imageBatchLimit = Math.min(15, useGenerationBatchLimit());
     const activeConversationScope = getActiveUserScope();
     const initialConversationSnapshot = userSessionHydrated ? readCreationConversationSnapshot<CreationConversation>(activeConversationScope) : null;
+    const draftSession = useMemo(() => {
+        if (workspaceTeamId || !userSessionHydrated || isUserSessionInvalidated()) return;
+        const current = captureUserSession();
+        return current.scope === activeConversationScope ? current.signal : undefined;
+    }, [userSessionHydrated, activeConversationScope]);
+    const [initialDraft] = useState(() => {
+        const saved = draftSession && landingDrafts.get(draftSession);
+        const requested = readRequestedConversationId();
+        if (!saved || (requested && requested !== saved.conversationId)) return;
+        if (initialConversationSnapshot?.some((item) => item.id === saved.conversationId && !item.messages.length)) return saved;
+    });
+    const [pendingChange, setPendingChange] = useState<PendingCreationChange | null>(null);
     const [conversations, setConversations] = useState<CreationConversation[]>(() => initialConversationSnapshot || []);
     const conversationsRef = useRef<CreationConversation[]>(initialConversationSnapshot || []);
     const pinOperationsRef = useRef(new Map<string, symbol>());
     const renameOperationsRef = useRef(new Map<string, symbol>());
-    const [activeId, setActiveId] = useState(() => resolveInitialConversationId(initialConversationSnapshot || []));
+    const [activeId, setActiveId] = useState(() => initialDraft?.conversationId || resolveInitialConversationId(initialConversationSnapshot || []));
     const activeIdRef = useRef(activeId);
     const [hydrated, setHydrated] = useState(() => Boolean(initialConversationSnapshot?.length));
     const [conversationStorageReady, setConversationStorageReady] = useState(false);
@@ -229,11 +247,11 @@ export default function CreatePage() {
     const remoteHistorySnapshots = useRef(new WeakSet<CreationConversation[]>());
     const [conversationScope, setConversationScope] = useState<string | null>(() => (initialConversationSnapshot ? activeConversationScope : null));
     const [mode, setMode] = useState<CreationMode>(initialMode);
-    const [prompt, setPrompt] = useState("");
-    const [attachments, setAttachments] = useState<CreationAttachment[]>([]);
+    const [prompt, setPrompt] = useState(initialDraft?.prompt ?? "");
+    const [attachments, setAttachments] = useState<CreationAttachment[]>(initialDraft?.attachments ?? []);
     const promptRef = useRef(prompt);
     const attachmentsRef = useRef(attachments);
-    const [draftReferences, setDraftReferences] = useState<CreationReference[]>([]);
+    const [draftReferences, setDraftReferences] = useState<CreationReference[]>(initialDraft?.references ?? []);
     const canUseSkills = useSkillLibraryAccess();
     const [skillCatalog, setSkillCatalog] = useState<{ userId: string | null; skills: Skill[]; status: "idle" | "loading" | "ready" | "error" }>({ userId, skills: emptySkills, status: "idle" });
     const addedSkills = canUseSkills && skillCatalog.userId === userId ? skillCatalog.skills : emptySkills;
@@ -261,13 +279,14 @@ export default function CreatePage() {
     const referenceDropLock = useRef(false);
     const { openAuth } = useAuthEntry();
     const [libraryOpen, setLibraryOpen] = useState(false);
+    const [frameTarget, setFrameTarget] = useState<string>();
     const requireCreationLogin = useCallback(() => {
         if (useUserStore.getState().user) return true;
         setLibraryOpen(false);
-        openAuth({ preferDialog: true });
+        openAuth();
         return false;
     }, [openAuth]);
-    const startPromptRef = useRef<((nextMode: CreationMode, nextPrompt: string, nextAttachments?: CreationAttachment[]) => void) | null>(null);
+    const startPromptRef = useRef<((nextMode: CreationMode, nextPrompt: string, nextAttachments: CreationAttachment[], append: boolean) => void) | null>(null);
     useEffect(() => {
         inspirationUseRef.current?.abort();
         inspirationUseRef.current = null;
@@ -278,23 +297,22 @@ export default function CreatePage() {
             pending?.abort();
         };
     }, [userId, userSessionHydrated]);
-    const handleUseInspiration = useCallback(
-        async (item: CreationInspiration) => {
+    const applyInspiration = useCallback(
+        async (item: CreationInspiration, append: boolean) => {
             if (item.mode === "canvas" || busy || referenceReplacementBusy || referenceDropBusy || inspirationUseRef.current) return;
             if (item.references?.some((reference) => reference.resourceId) && !requireCreationLogin()) return;
             const controller = new AbortController();
             inspirationUseRef.current = controller;
             setInspirationLoading(true);
-            const stopLoading = toast.loading("正在准备灵感参考素材…", 0);
+            const stopLoading = toast.loading(t("create.flow.inspirationBusy"), 0);
             try {
                 const session = captureUserSession();
                 const prepared = await creationInspirationAttachments(item, controller.signal);
                 assertCurrentUserSession(session);
                 if (controller.signal.aborted || inspirationUseRef.current !== controller) return;
-                setEntryTab("generate");
-                startPromptRef.current?.(item.mode, item.prompt.trim(), prepared);
+                startPromptRef.current?.(item.mode, item.prompt.trim(), prepared, append);
             } catch (error) {
-                if (!controller.signal.aborted && inspirationUseRef.current === controller && !(error instanceof DOMException && error.name === "AbortError")) toast.error(error instanceof Error ? error.message : "参考素材准备失败，请重试");
+                if (!controller.signal.aborted && inspirationUseRef.current === controller && !(error instanceof DOMException && error.name === "AbortError")) toast.error(error instanceof Error ? error.message : t("create.flow.inspirationError"));
             } finally {
                 stopLoading();
                 if (inspirationUseRef.current === controller) {
@@ -303,19 +321,26 @@ export default function CreatePage() {
                 }
             }
         },
-        [busy, referenceReplacementBusy, referenceDropBusy, requireCreationLogin, toast],
+        [busy, referenceReplacementBusy, referenceDropBusy, requireCreationLogin, toast, t],
     );
-    const openReferenceLibrary = () => {
+    const handleUseInspiration = useCallback(
+        (item: CreationInspiration) => {
+            if (item.mode === "canvas" || busy || referenceReplacementBusy || referenceDropBusy) return;
+            if (promptRef.current.trim() || attachmentsRef.current.length) setPendingChange({ item });
+            else void applyInspiration(item, false);
+        },
+        [busy, referenceReplacementBusy, referenceDropBusy, applyInspiration],
+    );
+    const openReferenceLibrary = (target?: string) => {
         if (!requireCreationLogin()) return;
+        setFrameTarget(target);
         setLibraryOpen(true);
     };
     const externalAssetSources = useExternalAssetSources(libraryOpen && !workspaceTeamId);
     const abortRef = useRef<AbortController | null>(null);
     const composerFocusRef = useRef<HTMLTextAreaElement>(null);
     const threadScrollRef = useRef<HTMLElement>(null);
-    const launchpadRef = useRef<HTMLElement>(null);
     const reducedMotion = useReducedMotion();
-    const [launchpadCondensed, setLaunchpadCondensed] = useState(false);
     const followLatestMessageRef = useRef(true);
     const taskSyncWarningRef = useRef(false);
     const activeGenerationTaskIdsRef = useRef(new Set<string>());
@@ -483,6 +508,33 @@ export default function CreatePage() {
     );
     const isEmpty = !activeConversation?.messages.length;
     const showHome = isEmpty || entryTab === "canvas";
+    const draftOwner = useRef({ session: draftSession, scope: activeConversationScope });
+    useLayoutEffect(() => {
+        setPendingChange(null);
+        setLibraryOpen(false);
+        setFrameTarget(undefined);
+    }, [draftSession, activeId]);
+    useLayoutEffect(() => {
+        if (draftOwner.current.session !== draftSession) {
+            const previous = draftOwner.current;
+            draftOwner.current = { session: draftSession, scope: activeConversationScope };
+            if (previous.session) {
+                // The inline sign-in prompt keeps the guest's unsent plain text only.
+                if (previous.scope !== "guest" || attachments.length || draftReferences.length) setPrompt("");
+                setAttachments([]);
+                setDraftReferences([]);
+                return;
+            }
+        }
+        if (!draftSession || draftSession.aborted || !hydrated || !conversationStorageReady || conversationScope !== activeConversationScope || !activeId || activeConversation?.id !== activeId) return;
+        const requested = readRequestedConversationId();
+        if (requested && requested !== activeId) return;
+        if (isEmpty && (prompt || attachments.length || draftReferences.length)) {
+            landingDrafts.set(draftSession, { conversationId: activeId, prompt, attachments, references: draftReferences });
+        } else {
+            landingDrafts.delete(draftSession);
+        }
+    }, [draftSession, activeConversationScope, conversationScope, hydrated, conversationStorageReady, activeId, activeConversation?.id, isEmpty, prompt, attachments, draftReferences]);
     const setWorkspaceCreationFocus = useSetWorkspaceCreationFocus();
     const [composerActive, setComposerActive] = useState(false);
     const [skillPreviewOpen, setSkillPreviewOpen] = useState(false);
@@ -558,12 +610,33 @@ export default function CreatePage() {
         setVideoPromptOptimization(normalized.videoPromptOptimization);
     }, [composerPreferencesHydrated, composerPreferencesInitialized, mode, selectedModel, videoProfile]);
 
-    useEffect(() => {
-        const reconciled = videoReferenceLimits ? reconcileCreationAttachmentLimits(attachments, mentionReferences, videoReferenceLimits) : reconcileCreationAttachmentLimit(attachments, mentionReferences, maxReferences);
-        if (reconciled.attachments === attachments) return;
-        setAttachments(reconciled.attachments);
-        if (reconciled.removedReferences.length) setPrompt((current) => removeCreationReferenceTokens(current, reconciled.removedReferences));
-    }, [attachments, maxReferences, mentionReferences, mode, videoReferenceLimits]);
+    // Model changes must not discard attachments or the mentions bound to them.
+    const referenceCompatibilityError = useMemo(() => {
+        if (!selectedModel) return "";
+        if (entryTab === "canvas") return attachments.length > maxReferences ? t("create.flow.maxRefs", { max: maxReferences }) : "";
+        if (attachments.length) {
+            if (mode === "image" && attachments.some((item) => creationAttachmentKind(item) !== "image")) return t("create.library.imageOnly");
+            const reconciled = videoReferenceLimits ? reconcileCreationAttachmentLimits(attachments, mentionReferences, videoReferenceLimits) : reconcileCreationAttachmentLimit(attachments, mentionReferences, maxReferences);
+            if (reconciled.attachments !== attachments) return t("create.draft.incompatible");
+        }
+        if (mode === "image" || mode === "video") {
+            try {
+                if (resolveGenerationWorkflowExecution(generationConfig, mode)) return "";
+            } catch (error) {
+                return error instanceof Error ? error.message : t("create.flow.checkParams");
+            }
+            const { referenceImages, referenceVideos, referenceAudios } = splitCreationAttachments(attachments);
+            const bounds = referenceImageBoundsError(mode === "image" ? imageProfile.references : videoProfile.references, referenceImages);
+            if (bounds) return bounds;
+            if (mode === "video") {
+                const issue = videoCombinationError(videoProfile, generationConfig, { images: referenceImages.length, videos: referenceVideos.length, audios: referenceAudios.length });
+                if (issue) return issue;
+            }
+        }
+        if (!attachments.length && mode !== "audio" && mode !== "model") return "";
+        const requirements = mode === "image" ? { ...modelRequirements, options: { ...modelRequirements.options, count: 1 } } : modelRequirements;
+        return modelCompatibilityError(generationConfig, selectedModel, requirements);
+    }, [mode, selectedModel, entryTab, attachments, mentionReferences, videoReferenceLimits, maxReferences, generationConfig, imageProfile, videoProfile, modelRequirements, t]);
 
     useEffect(() => {
         if (!userSessionHydrated) return;
@@ -575,7 +648,11 @@ export default function CreatePage() {
         setHydrated(false);
         const display = (items: CreationConversation[]) => {
             if (!active()) return;
-            const next = items.length ? items.map((item) => ({ ...item, messages: item.messages.map(restoreHistoryMedia) })) : [newConversation()];
+            const saved = draftSession && landingDrafts.get(draftSession);
+            const existing = saved && conversationsRef.current.find((item) => item.id === saved.conversationId && !item.messages.length);
+            const next = items.map((item) => ({ ...item, messages: item.messages.map(restoreHistoryMedia) }));
+            if (existing && !next.some((item) => item.id === existing.id)) next.unshift(existing);
+            if (!next.length) next.push(newConversation());
             remoteHistorySnapshots.current.add(next);
             conversationsRef.current = next;
             writeCreationConversationSnapshot(scope, next);
@@ -608,7 +685,7 @@ export default function CreatePage() {
                 void session.sync();
             })
             .catch((error: unknown) => {
-                if (active()) setConversationStorageError(error instanceof Error ? error.message : "读取本地创作记录失败");
+                if (active()) setConversationStorageError(error instanceof Error ? error.message : t("create.flow.historyRead"));
             });
         const refresh = () => {
             if (active() && document.visibilityState !== "hidden") void session.sync();
@@ -628,11 +705,11 @@ export default function CreatePage() {
             window.removeEventListener("focus", refresh);
             document.removeEventListener("visibilitychange", refresh);
         };
-    }, [userId, userSessionHydrated, conversationLoadAttempt]);
+    }, [userId, userSessionHydrated, conversationLoadAttempt, draftSession]);
 
     const saveConversationHistory = useCallback(async (items: CreationConversation[]) => {
         const session = historySessionRef.current;
-        if (!session) throw new Error("创作历史尚未就绪");
+        if (!session) throw new Error(t("create.flow.historyNotReady"));
         await session.save(items);
         if (session !== historySessionRef.current) return;
         if (!historyTimerRef.current)
@@ -726,7 +803,55 @@ export default function CreatePage() {
         await saveConversationHistory(next);
     }, []);
 
-    const changeHomeTab = (next: "generate" | "canvas") => {
+    const appendMediaResult = async (originId: string, sourceKey: string, result: EditedMedia, signal: AbortSignal) => {
+        const session = captureUserSession();
+        const conversationId = activeConversation?.id;
+        const assertOrigin = () => {
+            signal.throwIfAborted();
+            assertCurrentUserSession(session);
+            const conversation = conversationsRef.current.find((entry) => entry.id === conversationId);
+            const source = conversation?.messages.find((entry) => entry.id === originId);
+            const assets = useAssetStore.getState().assets;
+            const original = assets.find((asset) => (asset.kind === "image" || asset.kind === "video") && asset.status !== "archived" && asset.data.storageKey === sourceKey);
+            if (
+                !conversationId ||
+                !conversation ||
+                activeIdRef.current !== conversationId ||
+                !source ||
+                source.status !== "done" ||
+                source.mode !== result.kind ||
+                !original ||
+                (original.kind !== "image" && original.kind !== "video") ||
+                original.kind !== result.kind ||
+                !creationResultStorageKeysForMessage(assets, { messageId: originId, taskIds: source.taskIds || [] })
+                    .concat(source.resultStorageKeys || [])
+                    .includes(sourceKey)
+            )
+                throw new Error("原会话或作品已更改，请在素材库或任务中心查看结果");
+            return { conversation, original };
+        };
+        assertOrigin();
+        const key = resourceStorageKey(result.resourceId);
+        if (result.taskId) {
+            const runtime = await loadCreationRuntime();
+            const task = await runtime.queryGenerationTask(result.taskId, { signal });
+            if (task.status !== "succeeded" || task.type !== "canvas_" + result.kind) throw new Error("作品任务尚未完成");
+            const saved = await runtime.runGenerationConsumer(signal, (managedSignal) => runtime.materializeGenerationTaskAssets(task, managedSignal));
+            if (!runtime.generationTaskMaterializedStorageKeys(saved).includes(key)) throw new Error("作品尚未写入素材库，请重新同步");
+        } else if (result.assetId) await loadAssetsForUse([result.assetId], { refresh: true });
+        else throw new Error("缺少作品保存回执");
+        const { conversation, original } = assertOrigin();
+        if (!useAssetStore.getState().assets.some((asset) => asset.kind === result.kind && asset.status !== "archived" && asset.data.storageKey === key && (!result.assetId || asset.id === result.assetId))) throw new Error("新素材暂时不可用，请重试");
+        if (!conversation.messages.some((item) => item.resultStorageKeys?.includes(key))) {
+            const options = { mode: result.kind, model: result.model };
+            const source = original.kind === "image" ? creationAttachmentFromAsset(original) : creationAttachmentFromVideoAsset(original);
+            const request = newMessage("user", result.prompt, { ...options, attachments: [source] });
+            const output = newMessage("assistant", "", { ...options, status: "done", resultStorageKeys: [key], taskIds: result.taskId ? [result.taskId] : undefined });
+            updateActive((current) => ({ ...current, updatedAt: output.createdAt, messages: [...current.messages, request, output] }));
+        }
+        await saveConversationHistory(conversationsRef.current);
+    };
+    const applyHomeTab = (next: "generate" | "canvas") => {
         if (busy || next === entryTab) return;
         pendingConversationModelRef.current = null;
         if (next === "canvas") {
@@ -737,8 +862,12 @@ export default function CreatePage() {
     };
     const submitCanvasIdea = async () => {
         if (canvasLaunchRef.current || busy || !prompt.trim() || !requireCreationLogin()) return;
+        if (referenceCompatibilityError) {
+            toast.warning(referenceCompatibilityError);
+            return;
+        }
         if (!selectableModelsByCapability(config, "text").includes(selectedModel)) {
-            toast.error("请选择可用的文本模型");
+            toast.error(t("create.flow.chooseText"));
             return;
         }
         canvasLaunchRef.current = true;
@@ -768,9 +897,9 @@ export default function CreatePage() {
             setPrompt("");
             setAttachments([]);
             setDraftReferences([]);
-            toast.success("已在新标签页打开画布");
+            toast.success(t("create.flow.canvasOpened"));
         } catch (error) {
-            toast.error(error instanceof Error ? error.message : "画布打开失败，请重试");
+            toast.error(error instanceof Error ? error.message : t("create.flow.canvasFailed"));
         } finally {
             canvasLaunchRef.current = false;
             setCanvasLaunchBusy(false);
@@ -815,7 +944,7 @@ export default function CreatePage() {
                                         ...current,
                                         status: current.mode === "image" ? current.status : ("done" as const),
                                         content: current.mode === "video" ? t("create.status.videoGenerated") : t("create.status.imageGenerated"),
-                                        ...(task.creationResult ? { result: task.creationResult, content: task.creationResult.text ?? (current.mode === "audio" ? "音频任务已完成" : "3D 模型已生成") } : {}),
+                                        ...(task.creationResult ? { result: task.creationResult, content: task.creationResult.text ?? (current.mode === "audio" ? t("create.flow.audioDone") : t("create.flow.modelDone")) } : {}),
                                         error: undefined,
                                         errorKind: undefined,
                                         syncInterrupted: undefined,
@@ -1047,12 +1176,13 @@ export default function CreatePage() {
         [assets, externalLibraryItems, mode, videoReferenceLimits, entryTab],
     );
     const creationFileAllowed = (file: Pick<File, "type" | "name">) => {
+        if (frameTarget && libraryOpen) return file.type.startsWith("image/");
         if (entryTab === "canvas") return /^(image|video|audio)\//.test(file.type) || /\.(txt|md)$/i.test(file.name);
         return creationFileAccepted(mode, file);
     };
     const referenceDisabledReason = (kind: string | undefined) => (entryTab === "canvas" && kind === "text" ? undefined : creationLibraryDisabledReason(mode, kind, videoReferenceLimits, Boolean(workspaceTeamId)));
     const uploadCreationAsset = async (file: File) => {
-        if (!creationFileAllowed(file)) throw new Error(entryTab === "canvas" ? "画布参考支持图片、视频、音频及 TXT / Markdown" : "当前模式不支持此文件类型");
+        if (!creationFileAllowed(file)) throw new Error(entryTab === "canvas" ? t("create.flow.supportedFiles") : t("create.flow.fileTypeUnsupported"));
         const { uploadImage, uploadMediaFile } = await loadCreationRuntime();
         if (file.type.startsWith("video/")) {
             const uploaded = await uploadMediaFile(file, "create-upload");
@@ -1088,7 +1218,7 @@ export default function CreatePage() {
                 const session = captureUserSession();
                 const { asset, attachment } = await uploadCreationAsset(file);
                 assertCurrentUserSession(session);
-                if (!asset) setAttachments((current) => [...current, attachment].slice(0, maxReferences));
+                if (!asset) setAttachments((current) => (current.length >= maxReferences ? current : [...current, attachment]));
                 return asset ? addAsset(asset) : "";
             }),
         );
@@ -1096,7 +1226,7 @@ export default function CreatePage() {
         const failed = settled.filter((entry) => entry.status === "rejected");
         const uploadedDocuments = settled.filter((entry) => entry.status === "fulfilled" && !entry.value).length;
         if (uploadedDocuments) {
-            toast.success(`已添加 ${uploadedDocuments} 份文本参考`);
+            toast.success(t("create.flow.textAdded", { count: uploadedDocuments }));
             if (!assetIds.length && !failed.length) setLibraryOpen(false);
         }
         if (assetIds.length) toast.success(t("create.page.uploadSucceeded", { count: assetIds.length }));
@@ -1111,13 +1241,14 @@ export default function CreatePage() {
             const byId = new Map(useAssetStore.getState().assets.map((asset) => [asset.id, asset]));
             const passages = selectedIds.map((id) => {
                 const asset = byId.get(id);
-                if (asset?.kind !== "text" || asset.status === "archived") throw new Error("请选择当前空间中未归档的文本素材");
+                if (asset?.kind !== "text" || asset.status === "archived") throw new Error(t("create.flow.selectActiveText"));
                 return asset.data.content;
             });
             setPrompt((current) => [current, ...passages].filter(Boolean).join("\n\n"));
             setLibraryOpen(false);
             return;
         }
+        const session = captureUserSession();
         const textItems = entryTab === "canvas" ? pickedItems.filter((item) => selectedIds.includes(item.id) && item.asset?.kind === "text") : [];
         if (textItems.length)
             await loadAssetsForUse(
@@ -1133,7 +1264,7 @@ export default function CreatePage() {
         );
         for (const id of textIds) {
             const asset = useAssetStore.getState().assets.find((item) => item.id === id);
-            if (asset?.kind !== "text" || asset.status === "archived") throw new Error("文本资料不存在或已归档");
+            if (asset?.kind !== "text" || asset.status === "archived") throw new Error(t("create.flow.textMissing"));
             next.push({ id: `asset:${id}`, assetId: id, text: asset.data.content, name: asset.title, type: "text/plain", url: "", storageKey: "", bytes: new TextEncoder().encode(asset.data.content).length, previewUrl: "" });
         }
         if (!next.length) return;
@@ -1141,26 +1272,38 @@ export default function CreatePage() {
         const cachedIds = new Set(useAssetStore.getState().assets.map((asset) => asset.id));
         const uncachedAssetIds = pickedItems.filter((item) => item.asset && selected.has(item.id) && !cachedIds.has(item.id)).map((item) => item.id);
         if (uncachedAssetIds.length) await loadAssetsForUse(uncachedAssetIds);
+        assertCurrentUserSession(session);
+        if (activeIdRef.current !== activeId) return;
+        if (frameTarget) {
+            if (next.length !== 1 || mode !== "video" || creationAttachmentKind(next[0]) !== "image") throw new Error(t("create.page.dropImageToReplace"));
+            replaceFrame(frameTarget, next[0]);
+            setLibraryOpen(false);
+            setFrameTarget(undefined);
+            return;
+        }
         setAttachments((current) => {
             const candidates = [...current.filter((item) => !next.some((candidate) => candidate.id === item.id)), ...next];
             const reconciled = videoReferenceLimits ? reconcileCreationAttachmentLimits(candidates, [], videoReferenceLimits) : reconcileCreationAttachmentLimit(candidates, [], maxReferences);
-            if (reconciled.attachments.length < candidates.length) toast.warning(t("create.page.referenceLimitExceeded"));
+            if (reconciled.attachments.length < candidates.length) {
+                toast.warning(t("create.page.referenceLimitExceeded"));
+                return current;
+            }
             return reconciled.attachments;
         });
         setLibraryOpen(false);
     };
 
-    const addComposerReferences = async (drop: CreationReferenceDrop) => {
+    const addComposerReferences = async (drop: CreationReferenceDrop, frameId?: string) => {
         if (!requireCreationLogin() || busy || referenceReplacementBusy || referenceDropLock.current) return;
         const maxImages = videoReferenceLimits ? videoReferenceLimits.maxImages : maxReferences;
         const maxAttachments = videoReferenceLimits ? Infinity : maxReferences;
         if (maxReferences <= 0 || (drop.kind === "result" && maxImages <= 0)) {
-            toast.warning("当前模型或模式不支持这些参考内容");
+            toast.warning(t("create.flow.referencesUnsupported"));
             return;
         }
-        const scope = getActiveUserScope();
+        const session = captureUserSession();
         const conversationId = activeId;
-        const active = () => scope === getActiveUserScope() && conversationId === activeIdRef.current;
+        const active = () => !session.signal.aborted && session.scope === getActiveUserScope() && conversationId === activeIdRef.current;
         referenceDropLock.current = true;
         setReferenceDropBusy(true);
         try {
@@ -1171,6 +1314,10 @@ export default function CreatePage() {
                     useAssetStore.getState().assets,
                 );
                 if (!active()) return;
+                if (frameId) {
+                    replaceFrame(frameId, attachment);
+                    return;
+                }
                 const next = appendCreationReference(attachmentsRef.current, attachment, maxImages, maxAttachments);
                 attachmentsRef.current = next;
                 setAttachments(next);
@@ -1179,8 +1326,17 @@ export default function CreatePage() {
                 });
                 return;
             }
+            if (frameId) {
+                const file = drop.files.find((file) => file.type.startsWith("image/"));
+                if (!file) throw new Error(t("create.page.dropImageToReplace"));
+                const { asset, attachment } = await uploadCreationAsset(file);
+                if (!active()) return;
+                if (asset) addAsset(asset);
+                replaceFrame(frameId, attachment);
+                return;
+            }
             const files = drop.files.filter(creationFileAllowed);
-            if (files.length !== drop.files.length) toast.warning("部分文件不符合当前模式的参考类型");
+            if (files.length !== drop.files.length) toast.warning(t("create.flow.filesSkipped"));
             // 逐张上传，先检查容量；多文件保留原始顺序，失败不阻止后续合法图片。
             for (const file of files) {
                 if (!active()) break;
@@ -1198,11 +1354,11 @@ export default function CreatePage() {
                     attachmentsRef.current = next;
                     setAttachments(next);
                 } catch (error) {
-                    if (active()) toast.error(error instanceof Error ? error.message : "参考图上传失败");
+                    if (active()) toast.error(error instanceof Error ? error.message : t("create.flow.uploadImageFailed"));
                 }
             }
         } catch (error) {
-            toast.error(error instanceof Error ? error.message : "添加参考图失败");
+            toast.error(error instanceof Error ? error.message : t("create.flow.addImageFailed"));
         } finally {
             referenceDropLock.current = false;
             setReferenceDropBusy(false);
@@ -1250,6 +1406,16 @@ export default function CreatePage() {
         setAttachments(result.attachments);
         return true;
     }, []);
+
+    function replaceFrame(id: string, replacement: CreationAttachment) {
+        const current = attachmentsRef.current;
+        const matching = current.find((item) => item.id === replacement.id || (item.storageKey && item.storageKey === replacement.storageKey));
+        if (matching && current.length === 2 && current.every(isImageAttachment)) {
+            if (matching.id !== id && current.some((item) => item.id === id)) reorderAttachments([current[1], current[0]]);
+            return;
+        }
+        replaceAttachmentReference(id, replacement);
+    }
 
     const replaceReferenceFromTrack = useCallback(
         (targetAttachmentId: string, replacement: CreationAttachment) => {
@@ -1305,8 +1471,8 @@ export default function CreatePage() {
             return;
         }
         if (!useUserStore.getState().user) {
-            // 未发送的提示词只保存在本页内存里，跳转登录页会丢失；两种登录模式都改用弹窗。
-            openAuth({ preferDialog: true });
+            // 原地打开弹窗，保留尚未发送的提示词。
+            openAuth();
             releaseRetryLock();
             releaseSubmitGate();
             return;
@@ -1319,10 +1485,10 @@ export default function CreatePage() {
         }
         const settingsError =
             creationInputIssue(mode, generationConfig, text, attachments) ||
-            ((mode === "audio" || mode === "model") && modelCompatibilityError(generationConfig, selectedModel, modelRequirements)) ||
+            referenceCompatibilityError ||
             mediaSettingIssues(generationConfig, mode, selectedModel)
                 .map((item) => item.message)
-                .join("；");
+                .join(t("account.settings.channels.separator"));
         if (settingsError) {
             toast.error(settingsError);
             releaseRetryLock();
@@ -1331,13 +1497,6 @@ export default function CreatePage() {
         }
         if (mode === "video" && videoProfile.durationSupported !== false && !videoDurationAllowed(videoProfile, Number(generationConfig.videoSeconds))) {
             toast.error(t("create.page.durationUnsupported"));
-            releaseRetryLock();
-            releaseSubmitGate();
-            return;
-        }
-        const reconciledAttachments = videoReferenceLimits ? reconcileCreationAttachmentLimits(attachments, mentionReferences, videoReferenceLimits) : reconcileCreationAttachmentLimit(attachments, mentionReferences, maxReferences);
-        if (reconciledAttachments.attachments !== attachments) {
-            toast.warning(t("create.page.referencesAdjusting"));
             releaseRetryLock();
             releaseSubmitGate();
             return;
@@ -1428,7 +1587,7 @@ export default function CreatePage() {
         };
         updateActive((conversation) => ({
             ...conversation,
-            title: conversation.messages.length ? conversation.title : text.slice(0, 24) || `${modeLabels[mode]}创作`,
+            title: conversation.messages.length ? conversation.title : text.slice(0, 24) || t("create.flow.defaultTitle", { mode: modeLabels[mode] }),
             updatedAt: new Date().toISOString(),
             messages: [...conversation.messages, userMessage, assistantMessage],
         }));
@@ -1585,7 +1744,7 @@ export default function CreatePage() {
                 const completed = await applyCreationTaskSnapshots(runtime, [task], requestLifecycle.signal);
                 const reconciled = reconcileCreationTaskMessages(runtime, [{ ...activeConversation, messages: [assistantMessage] }], completed);
                 const message = reconciled[0].messages[0];
-                if (message.status === "error") throw new Error(message.error || "结果暂时无法读取");
+                if (message.status === "error") throw new Error(message.error || t("create.flow.resultUnavailable"));
                 await updateOriginAssistant((current) => ({ ...current, ...message, taskIds: Array.from(boundTaskIds) }));
             }
             updateOriginAssistant((item) => ({ ...item, status: "done" }));
@@ -1602,7 +1761,7 @@ export default function CreatePage() {
                 updateOriginAssistant((item) => ({ ...item, status: "pending", syncInterrupted: true, error: undefined, errorKind: undefined, createdAt: assistantMessage.createdAt }));
                 return;
             }
-            const message = generationErrorMessage(error);
+            const message = generationHistoryErrorMessage(error);
             const failedTask = runtime.isGenerationTaskTerminalError(error) ? error.task : undefined;
             updateOriginAssistant((item) => ({
                 ...item,
@@ -1744,7 +1903,7 @@ export default function CreatePage() {
             cancelText: t("create.page.deleteKeep"),
             onOk: async () => {
                 try {
-                    if (!session || session !== historySessionRef.current || scope !== getActiveUserScope()) throw new Error("账号已切换");
+                    if (!session || session !== historySessionRef.current || scope !== getActiveUserScope()) throw new Error(t("create.flow.accountChanged"));
                     const remaining = removeCreationConversationSnapshot(conversationsRef.current, conversation.id);
                     const sortedRemaining = [...remaining].sort((left, right) => conversationTimestamp(right.updatedAt) - conversationTimestamp(left.updatedAt));
                     const fallback = sortedRemaining.find((item) => item.messages.length > 0) || sortedRemaining[0] || newConversation();
@@ -1919,7 +2078,7 @@ export default function CreatePage() {
                             setConversationLoadAttempt((attempt) => attempt + 1);
                         }}
                     >
-                        重试
+                        {t("common.retry")}
                     </Button>
                 </div>
             </div>
@@ -1936,25 +2095,18 @@ export default function CreatePage() {
         const container = threadScrollRef.current;
         if (!container) return;
         followLatestMessageRef.current = container.scrollHeight - container.scrollTop - container.clientHeight <= 160;
-        if (isEmpty) {
-            // Keep the original editor in flow: changing its height here feeds
-            // scroll anchoring back into this handler and causes flicker.
-            const bottom = launchpadRef.current?.getBoundingClientRect().bottom;
-            if (bottom === undefined) return;
-            const remaining = bottom - container.getBoundingClientRect().top;
-            if (remaining < -16) setLaunchpadCondensed(true);
-            else if (remaining > 24 || container.scrollTop <= 24) setLaunchpadCondensed(false);
-        }
     };
 
+    const sidebarActiveConversationId = activeConversation.messages.length > 0 || Boolean(activeConversation.pinnedAt) ? activeConversation.id : "";
     const generationActive = activeConversation.messages.some((message) => message.role === "assistant" && message.status === "pending");
     const canReferencePreviousImage =
         mode === "image" &&
         maxReferences > 0 &&
         !attachments.some((attachment) => creationAttachmentKind(attachment) === "image") &&
         activeConversation.messages.some((message) => message.mode === "image" && message.status === "done" && (message.resultStorageKeys?.length || message.resultUrls?.length));
-    const startPrompt = (nextMode: CreationMode, nextPrompt: string, nextAttachments?: CreationAttachment[]) => {
-        if (nextAttachments) {
+    const startPrompt = (nextMode: CreationMode, nextPrompt: string, prepared: CreationAttachment[], append: boolean) => {
+        const nextAttachments = append ? [...attachments, ...prepared.filter((item) => !attachments.some((current) => current.id === item.id))] : prepared;
+        if (nextAttachments.length) {
             const models = selectableModelsByCapability(config, nextMode);
             const preferred = config[creationModelField(nextMode)];
             const targetModel = models.includes(preferred) ? preferred : models[0] || preferred;
@@ -1962,18 +2114,43 @@ export default function CreatePage() {
                 nextMode === "video" ? modelGroupReferenceLimits(config, targetModel, "video") : nextMode === "image" ? { maxImages: modelCapabilityConfigFor(config, targetModel).image!.references.maxImages, maxVideos: 0, maxAudios: 0 } : undefined;
             const reconciled = limits ? reconcileCreationAttachmentLimits(nextAttachments, [], limits) : reconcileCreationAttachmentLimit(nextAttachments, [], nextMode === "text" ? 6 : 0);
             if (reconciled.attachments.length !== nextAttachments.length) {
-                toast.error("当前模型无法接收这条灵感的全部参考素材，请先选择支持相应类型和数量的模型，再使用灵感。");
+                toast.error(t("create.flow.inspirationLimit"));
                 return;
             }
-            setAttachments(nextAttachments);
-            setDraftReferences([]);
         }
+        setAttachments(nextAttachments);
+        if (!append) setDraftReferences([]);
         selectMode(nextMode);
-        setPrompt(nextPrompt);
+        setPrompt(append && prompt.trim() ? `${prompt}\n\n${nextPrompt}` : nextPrompt);
         threadScrollRef.current?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
         window.requestAnimationFrame(() => composerFocusRef.current?.focus({ preventScroll: true }));
     };
     startPromptRef.current = startPrompt;
+
+    const applyChange = (change: PendingCreationChange, append = false) => {
+        setPendingChange(null);
+        if (busy || referenceDropBusy || referenceReplacementBusy) return;
+        if ("item" in change) {
+            void applyInspiration(change.item, append);
+        } else if ("tab" in change) {
+            applyHomeTab(change.tab);
+        } else {
+            selectMode(change.mode);
+            if (change.seed && !prompt.trim()) setPrompt(change.seed);
+            threadScrollRef.current?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
+            window.requestAnimationFrame(() => composerFocusRef.current?.focus({ preventScroll: true }));
+        }
+    };
+    const requestMode = (next: CreationMode, seed?: string) => {
+        if (attachments.length && next !== mode) setPendingChange({ mode: next, seed });
+        else if (seed !== undefined) applyChange({ mode: next, seed });
+        else selectMode(next);
+    };
+    const changeHomeTab = (tab: "generate" | "canvas") => {
+        if (busy || referenceDropBusy || referenceReplacementBusy || tab === entryTab) return;
+        if (attachments.length) setPendingChange({ tab });
+        else applyHomeTab(tab);
+    };
 
     const composerProps = {
         mode,
@@ -1986,6 +2163,7 @@ export default function CreatePage() {
         onReferenceDrop: addComposerReferences,
         attachments,
         referenceImageSize,
+        referenceCompatibilityError,
         maxReferences,
         references: mentionReferences,
         onRemoveAttachment: removeAttachment,
@@ -1994,8 +2172,9 @@ export default function CreatePage() {
         onReorderAttachments: reorderAttachments,
         onReplaceAttachment: replaceReferenceFromTrack,
         onReplaceReferenceFiles: replaceReferenceFromFiles,
-        onOpenLibrary: openReferenceLibrary,
-        onModeChange: selectMode,
+        onOpenLibrary: () => openReferenceLibrary(),
+        onOpenFrameLibrary: openReferenceLibrary,
+        onModeChange: requestMode,
         canvasEntry: entryTab === "canvas",
         model: selectedModel,
         modelRequirements,
@@ -2050,107 +2229,103 @@ export default function CreatePage() {
 
     return (
         <>
+            {pendingChange ? (
+                <AppModal
+                    open
+                    centered
+                    title={t("item" in pendingChange ? "create.draft.useInspiration" : "create.draft.switchMode")}
+                    onCancel={() => setPendingChange(null)}
+                    footer={
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <Button onClick={() => setPendingChange(null)}>{t("common.cancel")}</Button>
+                            {"item" in pendingChange ? (
+                                <>
+                                    <Button onClick={() => applyChange(pendingChange)}>{t("create.draft.replace")}</Button>
+                                    <Button type="primary" onClick={() => applyChange(pendingChange, true)}>
+                                        {t("create.draft.append")}
+                                    </Button>
+                                </>
+                            ) : (
+                                <Button type="primary" onClick={() => applyChange(pendingChange)}>
+                                    {t("common.confirm")}
+                                </Button>
+                            )}
+                        </div>
+                    }
+                >
+                    {"item" in pendingChange ? (
+                        <>
+                            <p className="max-h-[30dvh] overflow-auto whitespace-pre-wrap break-words">{pendingChange.item.prompt}</p>
+                            {attachments.length > 0 ? <p>{t("create.draft.replaceWarning")}</p> : null}
+                        </>
+                    ) : (
+                        <p>{t("create.draft.retainWarning")}</p>
+                    )}
+                </AppModal>
+            ) : null}
             <div className="creation-home relative flex h-full min-h-0 flex-col overflow-hidden" data-empty={showHome || undefined}>
                 {showHome ? (
-                    <>
-                        <AnimatePresence>
-                            {launchpadCondensed ? (
-                                <motion.div
-                                    className="creation-floating-prompt"
-                                    key="floating-prompt"
-                                    style={{ x: "-50%" }}
-                                    initial={{ opacity: 0, y: -12, scale: 0.97 }}
-                                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                                    exit={{ opacity: 0, y: -8, scale: 0.98 }}
-                                    transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 360, damping: 32, mass: 0.8 }}
-                                >
-                                    <PenLine aria-hidden="true" />
-                                    <input aria-label={t("create.page.quickEditLabel")} placeholder={t("create.page.quickEditPlaceholder")} value={prompt} disabled={busy || referenceReplacementBusy} onChange={(event) => setPrompt(event.target.value)} />
-                                    <Tooltip title={t("create.page.expandComposer")}>
-                                        <button
-                                            type="button"
-                                            aria-label={t("create.page.expandComposer")}
-                                            onClick={() => {
-                                                threadScrollRef.current?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
-                                                composerFocusRef.current?.focus({ preventScroll: true });
-                                            }}
-                                        >
-                                            <Maximize2 />
-                                        </button>
-                                    </Tooltip>
-                                </motion.div>
-                            ) : null}
-                        </AnimatePresence>
-                        <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-home-scroll creation-scrollbar">
-                            <section ref={launchpadRef} className="creation-launchpad" data-active-mode={mode} aria-label={t("create.page.launchpadLabel")}>
-                                <MagnetDotField spacing={22} fallbackColumns={48} fallbackRows={18} radius={124} maxPull={7.5} dotSize={3} baseOpacity={0.14} paused={creationFocusActive} listenRef={threadScrollRef} className="creation-launchpad-magnet" />
-                                <header className="creation-start-heading">
-                                    <h1>{themeHomeHeading || <Trans i18nKey="create.page.heading" values={{ brand: brandName }} components={{ accent: <span className="creation-heading-accent" /> }} />}</h1>
-                                </header>
-                                {!workspaceTeamId ? <CreationEntryTabs tab={entryTab} onChange={changeHomeTab} /> : null}
-                                {entryTab === "canvas" && !workspaceTeamId ? (
-                                    <CreationRecentCanvases
-                                        onRequireLogin={requireCreationLogin}
-                                        composer={
-                                            <div className="creation-canvas-composer">
-                                                <CreationComposer {...composerProps} canvasEntry compact variant="empty" />
-                                            </div>
-                                        }
-                                    />
-                                ) : (
-                                    <div className="creation-composer-stage is-home-mode">
-                                        <div className="creation-studio-shell">
-                                            <div className="creation-mode-panel">
-                                                <CreationComposer {...composerProps} variant="empty" />
-                                            </div>
+                    <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-home-scroll creation-scrollbar">
+                        <section className="creation-launchpad" data-active-mode={mode} aria-label={t("create.page.launchpadLabel")}>
+                            <header className="creation-start-heading">
+                                <h1>
+                                    <Trans i18nKey="create.page.heading" values={{ brand: brandName }} components={{ accent: <span className="creation-heading-accent" /> }} />
+                                </h1>
+                            </header>
+                            {!workspaceTeamId ? <CreationEntryTabs tab={entryTab} onChange={changeHomeTab} tools={<CreationToolMenu disabled={busy || referenceReplacementBusy || referenceDropBusy} onRequireLogin={requireCreationLogin} />} /> : null}
+                            {entryTab === "canvas" && !workspaceTeamId ? (
+                                <CreationRecentCanvases
+                                    onRequireLogin={requireCreationLogin}
+                                    composer={
+                                        <div className="creation-canvas-composer">
+                                            <CreationComposer {...composerProps} canvasEntry compact variant="empty" />
+                                        </div>
+                                    }
+                                />
+                            ) : (
+                                <div className="creation-composer-stage is-home-mode">
+                                    <div className="creation-studio-shell">
+                                        <div className="creation-mode-panel">
+                                            <CreationComposer {...composerProps} variant="empty" />
                                         </div>
                                     </div>
-                                )}
-                            </section>
-                            {!workspaceTeamId && canUseSkills && entryTab === "generate" ? (
-                                <CreationEmptySuggest
-                                    key={userId}
-                                    skills={addedSkills}
-                                    status={skillLoadStatus}
-                                    selectedSkillIds={selectedCreationReferences(prompt, mentionReferences).flatMap((reference) => (reference.skill ? [reference.skill.skillId] : []))}
-                                    disabled={busy || referenceReplacementBusy || referenceDropBusy}
-                                    onUseSkill={(skill) => {
-                                        if (busy || referenceReplacementBusy || referenceDropBusy || !skill.isAdded || !hasSkillLibraryAccess() || !requireCreationLogin()) return;
-                                        setPrompt((current) => {
-                                            if (selectedCreationReferences(current, mentionReferences).some((reference) => reference.skill?.skillId === skill.skillId)) return current;
-                                            return `${current}${current && !/\s$/.test(current) ? " " : ""}${canvasSkillMentionToken(skill.skillId)} `;
-                                        });
-                                        window.requestAnimationFrame(() => composerFocusRef.current?.focus({ preventScroll: true }));
-                                    }}
-                                    onOpenSkill={(skillId) => navigate(`/skills?skillId=${encodeURIComponent(skillId)}`)}
-                                    onOpenLibrary={() => navigate("/skills")}
-                                    onRetry={loadAddedSkills}
-                                    onPreviewOpenChange={setSkillPreviewOpen}
-                                />
-                            ) : null}
-                            {!workspaceTeamId && entryTab === "generate" ? (
-                                <CreationFeatureShowcase
-                                    disabled={busy || referenceReplacementBusy || referenceDropBusy}
-                                    onRequireLogin={requireCreationLogin}
-                                    onQuickStart={(nextMode, promptSeed) => {
-                                        selectMode(nextMode);
-                                        if (promptSeed && !prompt.trim()) setPrompt(promptSeed);
-                                        threadScrollRef.current?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
-                                        window.requestAnimationFrame(() => composerFocusRef.current?.focus({ preventScroll: true }));
-                                    }}
-                                />
-                            ) : null}
-                            <Suspense
-                                fallback={
-                                    <div className="creation-hall-loading" role="status">
-                                        {t("create.page.hallLoading")}
-                                    </div>
-                                }
-                            >
-                                {!workspaceTeamId ? <MemoizedInspirationHall onUse={handleUseInspiration} /> : null}
-                            </Suspense>
-                        </main>
-                    </>
+                                </div>
+                            )}
+                        </section>
+                        {!workspaceTeamId && canUseSkills && entryTab === "generate" ? (
+                            <CreationEmptySuggest
+                                key={userId}
+                                skills={addedSkills}
+                                status={skillLoadStatus}
+                                selectedSkillIds={selectedCreationReferences(prompt, mentionReferences).flatMap((reference) => (reference.skill ? [reference.skill.skillId] : []))}
+                                disabled={busy || referenceReplacementBusy || referenceDropBusy}
+                                onUseSkill={(skill) => {
+                                    if (busy || referenceReplacementBusy || referenceDropBusy || !skill.isAdded || !hasSkillLibraryAccess() || !requireCreationLogin()) return;
+                                    setPrompt((current) => {
+                                        if (selectedCreationReferences(current, mentionReferences).some((reference) => reference.skill?.skillId === skill.skillId)) return current;
+                                        return `${current}${current && !/\s$/.test(current) ? " " : ""}${canvasSkillMentionToken(skill.skillId)} `;
+                                    });
+                                    window.requestAnimationFrame(() => composerFocusRef.current?.focus({ preventScroll: true }));
+                                }}
+                                onOpenSkill={(skillId) => navigate(`/skills?skillId=${encodeURIComponent(skillId)}`)}
+                                onOpenLibrary={() => navigate("/skills")}
+                                onRetry={loadAddedSkills}
+                                onPreviewOpenChange={setSkillPreviewOpen}
+                            />
+                        ) : null}
+                        {!workspaceTeamId && entryTab === "generate" ? (
+                            <CreationFeatureShowcase disabled={busy || referenceReplacementBusy || referenceDropBusy} onRequireLogin={requireCreationLogin} onQuickStart={(nextMode, promptSeed) => requestMode(nextMode, promptSeed ?? "")} />
+                        ) : null}
+                        <Suspense
+                            fallback={
+                                <div className="creation-hall-loading" role="status">
+                                    {t("create.page.hallLoading")}
+                                </div>
+                            }
+                        >
+                            {!workspaceTeamId ? <MemoizedInspirationHall onUse={handleUseInspiration} /> : null}
+                        </Suspense>
+                    </main>
                 ) : (
                     <div className="creation-thread-workbench">
                         <CreationWorkspaceToolbar onNewConversation={startNewConversationFromHistory} shots={videoShots} onJumpToShot={jumpToShot} onContinueCanvas={() => void continueOnCanvas()} openingCanvas={openingCanvas} />
@@ -2169,9 +2344,11 @@ export default function CreatePage() {
                                                     refreshingResult={resultRefreshIds.has(item.id)}
                                                     onCreateVariant={() => createVariant(item, index)}
                                                     onUseImageReference={(image) => void addComposerReferences({ kind: "result", image })}
+                                                    onMediaResult={conversationStorageReady && !workspaceTeamId && userId ? (key, result, signal) => appendMediaResult(item.id, key, result, signal) : undefined}
                                                     imageReferenceBusy={busy || referenceReplacementBusy || referenceDropBusy}
                                                     onContinueCanvas={(ids) => void continueOnCanvas(ids)}
                                                     openingCanvas={openingCanvas}
+                                                    onNavigatePath={(path) => navigate(path)}
                                                     onEditUserMessage={(text) => {
                                                         setPrompt(text);
                                                         window.requestAnimationFrame(() => composerFocusRef.current?.focus());
@@ -2184,7 +2361,7 @@ export default function CreatePage() {
                             </section>
                         </main>
                         <section className="creation-thread-composer">
-                            <CreationComposer {...composerProps} variant="thread" placeholderOverride={canReferencePreviousImage ? "描述新画面，修改之前的图请先点「用作参考图」" : undefined} />
+                            <CreationComposer {...composerProps} variant="thread" placeholderOverride={canReferencePreviousImage ? t("create.flow.previousImageHint", { action: t("create.thread.asReference") }) : undefined} />
                         </section>
                     </div>
                 )}
@@ -2195,7 +2372,7 @@ export default function CreatePage() {
                           key={conversationScope}
                           userId={userId}
                           conversations={conversations}
-                          activeId={activeConversation.id}
+                          activeId={sidebarActiveConversationId}
                           canSelect={historyCanSelect}
                           onNew={startNewConversationFromHistory}
                           onSelect={(conversation) => {
@@ -2215,20 +2392,21 @@ export default function CreatePage() {
                 <Suspense fallback={null}>
                     <AssetLibraryPickerModal
                         remoteLibrary
-                        remoteKind={workspaceTeamId ? "text" : undefined}
-                        confirmLabel={workspaceTeamId ? (count) => `插入文本（${count}）` : undefined}
+                        remoteKind={workspaceTeamId ? "text" : frameTarget ? "image" : undefined}
+                        multiple={!frameTarget}
+                        confirmLabel={workspaceTeamId ? (count) => t("create.flow.insertText", { count }) : undefined}
                         acceptRemoteItems
                         remoteItemDisabledReason={(asset) => referenceDisabledReason(asset.kind)}
                         open={libraryOpen}
                         items={libraryItems}
                         categoryLabels={{ ...creationAssetCategoryLabels, ...externalAssetSources.categoryLabels }}
                         folders={externalAssetSources.folders}
-                        initialSelectedIds={attachments.flatMap((item) => (item.id.startsWith("asset:") ? [item.id.slice(6)] : item.id.startsWith("external:") ? [item.id] : []))}
+                        initialSelectedIds={frameTarget ? [] : attachments.flatMap((item) => (item.id.startsWith("asset:") ? [item.id.slice(6)] : item.id.startsWith("external:") ? [item.id] : []))}
                         upload={
                             workspaceTeamId
                                 ? undefined
                                 : {
-                                      accept: entryTab === "canvas" ? "image/*,video/*,audio/*,.txt,.md" : creationUploadAccept(mode),
+                                      accept: frameTarget ? "image/*" : entryTab === "canvas" ? "image/*,video/*,audio/*,.txt,.md" : creationUploadAccept(mode),
                                       description: mode === "text" ? t("create.page.uploadHintText") : mode === "video" ? t("create.page.uploadHintVideo") : t("create.page.uploadHintImage"),
                                       onUpload: uploadLibraryAssets,
                                       external: {
@@ -2241,7 +2419,10 @@ export default function CreatePage() {
                                       },
                                   }
                         }
-                        onClose={() => setLibraryOpen(false)}
+                        onClose={() => {
+                            setFrameTarget(undefined);
+                            setLibraryOpen(false);
+                        }}
                         onConfirm={handleLibrarySelect}
                     />
                 </Suspense>

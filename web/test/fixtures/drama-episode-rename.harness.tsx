@@ -360,6 +360,7 @@ function rewriteScriptJob(status: DramaJob["status"], changes: Partial<DramaJob>
 
 function studioEpisodeDetail(episodeRow: DramaEpisodeRow, initialSegments: DramaSegment[]): DramaEpisodeDetail {
     return {
+        reviewSnapshot: "review-14",
         episode: { ...episodeRow, projectId: "p1", hook: "", cliffhanger: "", chapterIdsJson: "[]", subtitleSrt: "", revision: 14 },
         shots: initialSegments.map((segment) => ({
             id: segment.shotIds[0],
@@ -382,6 +383,7 @@ function studioEpisodeDetail(episodeRow: DramaEpisodeRow, initialSegments: Drama
             imagePrompt: "",
             videoPrompt: "",
             sourceQuote: "",
+            updatedAt: "2026-11-26T08:54:00Z",
         })),
         segments: initialSegments,
         chapters: [],
@@ -577,6 +579,18 @@ test("流水线首次点击可弹窗编辑对白、管理参考资产、修改�
     await act(async () => button("取消").click());
 });
 
+test("审阅中轮询切换版本需要重新核对，批准时携带最新审阅快照", async () => {
+    const { post, replaceDetail, episode } = await mountRewriteStudio(episodes[1], [rewriteSegment(0)], { mode: "manual", reviewMode: "every", rewriteReviewRequired: false });
+    expect(host.textContent).toContain("通过本集审阅");
+    await replaceDetail({ episode: { ...episode, revision: 15 }, reviewSnapshot: "review-15" });
+    await act(async () => button("重新核对新版").click());
+    await settle();
+    expect(post).not.toHaveBeenCalled();
+    await act(async () => button("通过本集审阅").click());
+    await settle();
+    expect(post).toHaveBeenCalledWith("/dramas/p1/episodes/ep2/approve", { revision: 15, reviewSnapshot: "review-15" });
+});
+
 test("暂停的自动制作作品可在实际分镜页确认第二集新稿", async () => {
     const { post } = await mountRewriteStudio(episodes[1], [rewriteSegment(0)]);
     expect(host.textContent).toContain("本集重写稿已就绪");
@@ -588,7 +602,7 @@ test("暂停的自动制作作品可在实际分镜页确认第二集新稿", as
     await act(async () => button("确认本集新稿").click());
     await settle();
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post).toHaveBeenCalledWith("/dramas/p1/episodes/ep2/approve");
+    expect(post).toHaveBeenCalledWith("/dramas/p1/episodes/ep2/approve", { revision: 14 });
 });
 
 for (const scope of ["keep", "selected", "all"] as const) {
@@ -710,7 +724,7 @@ test("第三集只在重写分镜和每段有效提示词就绪后确认新稿",
     await act(async () => button("确认本集新稿").click());
     await settle();
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post).toHaveBeenCalledWith("/dramas/p1/episodes/ep3/approve");
+    expect(post).toHaveBeenCalledWith("/dramas/p1/episodes/ep3/approve", { revision: 14 });
 });
 
 test("同集后段提示词撰写失败时，先请求就绪且还未出片的段", async () => {

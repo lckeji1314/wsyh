@@ -134,6 +134,9 @@ func TestPiOutputLimitCorrection(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if err := s.repo.SettleBillingOrder(task.BillingOrderID, ""); err != nil {
+					t.Fatal(err)
+				}
 				if err := db.Model(&model.Task{}).Where("id = ?", task.ID).Updates(map[string]any{"status": model.TaskStatusSucceeded, "result_json": string(raw)}).Error; err != nil {
 					t.Fatal(err)
 				}

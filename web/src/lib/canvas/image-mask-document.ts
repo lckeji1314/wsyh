@@ -41,14 +41,23 @@ export function invertSelectionAlpha(selection: Uint8ClampedArray): Uint8Clamped
     return result;
 }
 
-export function exportEditMask(width: number, height: number, strokes: readonly MaskStroke[]): string {
+export function exportEditMask(width: number, height: number, strokes: readonly MaskStroke[], boxes: readonly { x: number; y: number; width: number; height: number }[] = [], viewport = { width, height }): string {
     const surface = document.createElement("canvas");
     Object.assign(surface, { width, height });
-    const brush = paintMaskStrokes(surface, strokes, "black");
-    const pixels = brush.getImageData(0, 0, width, height);
-    pixels.data.set(invertSelectionAlpha(pixels.data));
-    brush.putImageData(pixels, 0, 0);
-    const png = surface.toDataURL("image/png");
-    if (!png.startsWith("data:image/png")) throw new Error("遮罩导出失败");
-    return png;
+    try {
+        const brush = surface.getContext("2d", { willReadFrequently: true });
+        if (!brush) throw new Error("无法创建遮罩画布");
+        // 预览会缩小大图，导出时在原始像素网格上重绘，编号和边框不进入蒙版。
+        brush.scale(width / viewport.width, height / viewport.height);
+        paintMaskStrokes(surface, strokes, "black");
+        for (const box of boxes) brush.fillRect(box.x, box.y, box.width, box.height);
+        const pixels = brush.getImageData(0, 0, width, height);
+        pixels.data.set(invertSelectionAlpha(pixels.data));
+        brush.putImageData(pixels, 0, 0);
+        const png = surface.toDataURL("image/png");
+        if (!png.startsWith("data:image/png")) throw new Error("遮罩导出失败");
+        return png;
+    } finally {
+        surface.width = surface.height = 0;
+    }
 }

@@ -5,17 +5,14 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
-import { CachedResourceImage } from "@/components/cached-resource-image";
 import { cn } from "@/lib/utils";
 import { loadCanvasProjectPage } from "@/lib/workspace-route-modules";
 import { listRemoteCanvasProjectsPage, type CanvasLibrarySummary } from "@/services/api/user-data";
-import { resolveBackendApiUrl } from "@/stores/use-config-store";
 import { useCreationSidebarHistory, type CreationSidebarHistorySource } from "@/hooks/use-creation-sidebar-history";
 import { useSidebarCanvasActions } from "@/hooks/use-sidebar-canvas-actions";
 import { useUserStore } from "@/stores/use-user-store";
-import { CanvasNodeType } from "@/types/canvas";
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 3;
 
 function HistorySection({ title, action, children, loading }: { title: string; action?: ReactNode; children: ReactNode; loading?: boolean }) {
     return (
@@ -315,16 +312,10 @@ function ConversationHistory({ userId, onNavigate, source }: { userId: string; o
     );
 }
 
-function CanvasThumbnail({ project }: { project: CanvasLibrarySummary }) {
-    const image = project.previewNodes.find((node) => node.type === CanvasNodeType.Image && (node.metadata?.storageKey || node.metadata?.previewContent || node.metadata?.content));
-    const fallback = <PanelsTopLeft />;
+function CanvasThumbnail() {
     return (
         <span className="workspace-history-thumb" aria-hidden>
-            {image ? (
-                <CachedResourceImage storageKey={image.metadata?.storageKey} src={resolveBackendApiUrl(image.metadata?.previewContent || image.metadata?.content || "")} variant="thumbnail" alt="" loading="lazy" decoding="async" fallback={fallback} />
-            ) : (
-                fallback
-            )}
+            <PanelsTopLeft size={14} />
         </span>
     );
 }
@@ -385,7 +376,7 @@ function CanvasHistory({ userId, onNavigate }: { userId: string; onNavigate: () 
                             kind="canvas"
                             title={project.title || t("create.recent.untitledCanvas")}
                             to={`/canvas/${encodeURIComponent(project.id)}`}
-                            thumbnail={<CanvasThumbnail project={project} />}
+                            thumbnail={<CanvasThumbnail />}
                             actionsDisabled={Boolean(actions.busyId)}
                             onNavigate={onNavigate}
                             onPrefetch={preload}
@@ -420,11 +411,11 @@ function CanvasHistory({ userId, onNavigate }: { userId: string; onNavigate: () 
     );
 }
 
-export function WorkspaceSidebarHistory({ userId, onNavigate, conversationSource }: { userId: string; onNavigate: () => void; conversationSource?: CreationSidebarHistorySource }) {
+export function WorkspaceSidebarHistory({ userId, onNavigate, conversationSource, showCanvases = true }: { userId: string; onNavigate: () => void; conversationSource?: CreationSidebarHistorySource; showCanvases?: boolean }) {
     return (
         <div className="workspace-sidebar-history">
             <ConversationHistory key={`conversations-${userId}`} userId={userId} onNavigate={onNavigate} source={conversationSource} />
-            <CanvasHistory key={`canvases-${userId}`} userId={userId} onNavigate={onNavigate} />
+            {showCanvases ? <CanvasHistory key={`canvases-${userId}`} userId={userId} onNavigate={onNavigate} /> : null}
         </div>
     );
 }

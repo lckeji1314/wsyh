@@ -1,5 +1,5 @@
 /* Admin console tokens — shadcn/ui Zinc Neutral aesthetic.
- * Scoped only to admin roots. Never alias --workspace-*, --user-*, or --skin-*. */
+ * Scoped only to admin roots. Keep the admin layer values independent of workspace colors. */
 
 :is([data-admin-root], body.admin-overlays, .admin-drawer, .admin-secondary-drawer, .admin-modal-root, .admin-channel-modal-root, .admin-mobile-navigation-menu) {
     --admin-font: ui-sans-serif, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", system-ui, sans-serif;
@@ -49,7 +49,7 @@
     --admin-chart-warning: #b45309;
     --admin-card-shadow: 0 1px 2px rgba(9, 9, 11, 0.04);
 
-    /* Compatibility aliases used by existing admin-ui.css. Independent values, not workspace skins. */
+    /* Layer aliases used by admin-ui.css. */
     --admin-layer-0: var(--admin-canvas);
     --admin-layer-1: var(--admin-surface);
     --admin-layer-2: var(--admin-surface-2);
@@ -59,7 +59,7 @@
     --admin-card-border: var(--admin-border);
     --admin-border-subtle: var(--admin-border);
 
-    /* Firewall: leftover product/skin variables must resolve to admin values inside this tree. */
+    /* Resolve shared product variables to admin values inside this tree. */
     --background: var(--admin-canvas);
     --foreground: var(--admin-text);
     --color-surface: var(--admin-surface);
@@ -76,11 +76,6 @@
     --workspace-accent: var(--admin-accent);
     --workspace-nav-active-bg: var(--admin-nav-active);
     --workspace-sidebar-width: var(--admin-sidebar-width);
-    --skin-admin-layer-0: var(--admin-canvas);
-    --skin-admin-layer-1: var(--admin-surface);
-    --skin-admin-layer-2: var(--admin-surface-2);
-    --skin-admin-layer-3: var(--admin-surface-3);
-    --theme-admin-card-shadow: var(--admin-card-shadow);
     --r-sm: var(--admin-radius-sm);
     --r-md: var(--admin-radius);
     --r-lg: var(--admin-radius-lg);

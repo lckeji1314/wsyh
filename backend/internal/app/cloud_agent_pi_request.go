@@ -7,21 +7,23 @@ package app
 import (
 	"context"
 	"log/slog"
+	"os"
 
 	agenttool "yingce/backend/internal/agent/tool"
 )
 
 // EnhancedPiRequestParams 增强的 Pi 请求参数
 type EnhancedPiRequestParams struct {
-	UserID       string
-	RunID        string
-	CanvasID     string
-	Prompt       string
-	SystemPrompt string
-	ModelID      string
-	RuntimeState *cloudAgentRuntime
-	Canonical    *canonicalAgentRequest
-	SessionJSONL string
+	UserID          string
+	RunID           string
+	CanvasID        string
+	Prompt          string
+	SystemPrompt    string
+	ModelID         string
+	RuntimeState    *cloudAgentRuntime
+	Canonical       *canonicalAgentRequest
+	SessionJSONL    string
+	SessionRevision int64
 }
 
 // buildEnhancedPiRequest 构建增强的 Pi 请求（核心方法）
@@ -36,19 +38,27 @@ func (s *Service) buildEnhancedPiRequest(_ context.Context, params EnhancedPiReq
 	slog.Debug("agent enabled skills", "count", len(enabledSkills))
 	profile := s.buildProfileConfig(params.RuntimeState.Profile)
 	features := s.buildFeaturesConfig(params.RuntimeState)
+	if os.Getenv("YINGCE_AGENT_SNAPSHOT_DELTA") == "1" {
+		features["snapshotDelta"] = true
+		features["snapshotRevision"] = params.SessionRevision
+	}
+	if os.Getenv("YINGCE_AGENT_TOOL_SCHEMA_REF") == "1" && len(tools) > 0 {
+		features["toolSchemaId"] = agentBridgeSchemaID(params.UserID, params.RunID, tools)
+	}
 
 	// 7. 构建压缩策略
 	contextBudget := s.cloudAgentContextBudgetForRequest(params.RuntimeState.Request)
 	compaction := s.buildCompactionStrategy(params.UserID, params.CanvasID, contextBudget)
 
 	// 8. 构建权限配置
-	permissions := s.buildPermissionsConfig(params.UserID, params.RuntimeState.Request)
+	permissions := s.buildPermissionsWithBudget(params.UserID, params.RuntimeState.Request, contextBudget)
 
 	// 9. 构建模型配置
-	modelConfig := s.buildModelConfig(params.ModelID, params.RuntimeState)
+	modelConfig := s.buildModelConfig(params.ModelID, params.RuntimeState, contextBudget)
 
 	// 10. 组装完整请求
 	request := cloudAgentPiProcessRequest{
+		sessionRevision: params.SessionRevision,
 		// 会话信息：只传数据库里的快照。会话文件与工作目录由运行时在自己的
 		// 临时目录里创建，独立容器里没有服务端的数据目录。
 		SessionJSONL: params.SessionJSONL,
@@ -121,25 +131,36 @@ func (s *Service) buildFeaturesConfig(state *cloudAgentRuntime) map[string]any {
 // buildPermissionsConfig is a projection of the run's server-derived authority.
 // Ownership alone never enables tools excluded by read_only or context scope.
 func (s *Service) buildPermissionsConfig(userID string, req CloudAgentRequest) map[string]any {
+	return s.buildPermissionsWithBudget(userID, req, s.cloudAgentContextBudgetForRequest(req))
+}
+
+func (s *Service) buildPermissionsWithBudget(userID string, req CloudAgentRequest, budget cloudAgentContextBudget) map[string]any {
 	allowed := false
 	if req.CanvasID != "" && len(req.ContextScope) > 0 {
-		_, err := s.repo.CanvasProjectForUser(userID, req.CanvasID)
-		allowed = err == nil
+		if req.TargetScope == nil {
+			_, err := s.repo.CanvasProjectMetadataForUser(userID, req.CanvasID)
+			allowed = err == nil
+		} else if canvas, err := s.repo.CanvasProjectForUser(userID, req.CanvasID); err == nil {
+			doc, decodeErr := creationDocument(canvas.PayloadJSON)
+			allowed = decodeErr == nil && checkAgentTarget(req.TargetScope, canvas, doc) == nil
+		}
 	}
-	writable := allowed && req.PermissionMode != "read_only"
-	budget := s.cloudAgentContextBudgetForRequest(req)
+	writable := allowed && cloudAgentToolAllowed(req, agenttool.CanvasApplyOps)
+	create := writable && (req.TargetScope == nil || req.TargetScope.Kind == "region")
+	// Only scoped edits can request a removal. The Go executor still requires
+	// approval of the exact deletion or disconnection, even in auto mode.
+	remove := writable && req.TargetScope != nil && len(req.TargetScope.NodeIDs) > 0
 	return map[string]any{
 		"canReadCanvas": allowed, "canWriteCanvas": writable,
-		"canCreateNodes": writable, "canMoveNodes": writable, "canManageRelations": writable,
-		"canDeleteNodes": false, "canDuplicateNodes": false,
+		"canCreateNodes": create, "canMoveNodes": writable, "canManageRelations": writable,
+		"canDeleteNodes": remove, "canDuplicateNodes": false,
 		"canInviteUsers": false, "canExportCanvas": false,
 		"maxTokenBudget": budget.InputBudgetTokens, "maxSteps": cloudAgentStepLimit(req),
 	}
 }
 
 // buildModelConfig 构建模型配置
-func (s *Service) buildModelConfig(modelID string, state *cloudAgentRuntime) map[string]any {
-	budget := s.cloudAgentContextBudgetForRequest(state.Request)
+func (s *Service) buildModelConfig(modelID string, state *cloudAgentRuntime, budget cloudAgentContextBudget) map[string]any {
 	return map[string]any{
 		"id":            modelID,
 		"name":          modelID,

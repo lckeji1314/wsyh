@@ -243,6 +243,21 @@ func (r *Repository) BridgeJobEventsAfter(userID, jobID string, after int64, lim
 	return rows, err
 }
 
+func (r *Repository) PendingBridgeDispatchJobs(deviceID string, ids []string) (map[string]model.BridgeJob, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var rows []model.BridgeJob
+	if err := r.db.Select("id", "user_id", "command", "agent_run_id", "operation_id", "cancel_intent", "execution_phase").Where("device_id = ? AND id IN ?", deviceID, ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]model.BridgeJob, len(rows))
+	for _, row := range rows {
+		out[row.ID] = row
+	}
+	return out, nil
+}
+
 func (r *Repository) PendingBridgeOutbox(deviceID string, limit int) ([]model.BridgeControlOutbox, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20

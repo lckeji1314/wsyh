@@ -173,7 +173,7 @@ func (s *Service) registerRecoveredMediaAssets(task model.Task) error {
 		if err != nil {
 			return err
 		}
-		usage, err := s.repo.UserStorageUsage(task.UserID)
+		usage, err := s.repo.UserStructuredStorageUsage(task.UserID)
 		if err != nil {
 			return err
 		}

@@ -1,5 +1,6 @@
+import { currentLocale, translate } from "@/i18n";
 import { modelCapabilityConfigFor, normalizeImageValue, videoDurationAllowed, type ImageCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
-import { imageHostControls, imageParameterAccepts, type ImageParameter } from "@/lib/image-parameters";
+import { imageHostControls, imageParameterAccepts, imageParameterLabel, type ImageParameter } from "@/lib/image-parameters";
 import { resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
 import type { ModelProtocol } from "@/lib/model-protocols";
 import { currentGenerationBatchLimit } from "@/lib/generation-batch-limit";
@@ -171,7 +172,7 @@ const issue = (field: string, label: string, value: string, supported: string[],
     label,
     value,
     suggested,
-    message: `${label}“${value}”待调整：${supported.length ? `当前模型支持 ${supported.join("、")}` : "当前模型未提供此设置"}`,
+    message: supported.length ? translate("create.videoOptions.adjustValue", { label, value, options: new Intl.ListFormat(currentLocale(), { type: "disjunction" }).format(supported) }) : translate("create.videoOptions.unsupported", { label, value }),
 });
 
 export function imageSettingIssues(profile: ImageCapabilityConfig, input: ImageSettings, protocol?: ModelProtocol): MediaSettingIssue[] {
@@ -183,31 +184,37 @@ export function imageSettingIssues(profile: ImageCapabilityConfig, input: ImageS
         if (present(raw) && !allowed) issues.push(issue(field, label, raw, values, defaults[field] ?? ""));
     };
     {
-        add("size", "比例/尺寸", profile.size.values, profile.size.parameter === "none" ? neutral(value.size) : profile.size.allowCustom || profile.size.values.includes(value.size));
-        add("imageResolution", "分辨率", profile.resolution.values, neutral(value.imageResolution) || Boolean(profile.resolution.supported && (!profile.resolution.values.length || match(profile.resolution.values, value.imageResolution!))));
+        add("size", translate("library.tasks.params.size"), profile.size.values, profile.size.parameter === "none" ? neutral(value.size) : profile.size.allowCustom || profile.size.values.includes(value.size));
+        add(
+            "imageResolution",
+            translate("library.tasks.params.resolution"),
+            profile.resolution.values,
+            neutral(value.imageResolution) || Boolean(profile.resolution.supported && (!profile.resolution.values.length || match(profile.resolution.values, value.imageResolution!))),
+        );
         add(
             "quality",
-            "质量",
+            translate("create.composer.imageQuality"),
             profile.quality.values,
             neutral(value.quality) ||
                 Boolean(profile.quality.supported && (!profile.quality.values.length || match(profile.quality.values, value.quality))) ||
                 Boolean(!profile.quality.supported && !profile.resolution.supported && profile.size.presets?.some((p) => p.tier === value.quality)),
         );
     }
-    add("transparentBackground", "透明背景", ["false"], value.transparentBackground === "false" || (value.transparentBackground === "true" && profile.transparentBackground.supported));
-    add("count", "生成张数", [`1–${profile.maxOutputs}`], Number.isInteger(Number(value.count)) && Number(value.count) >= 1 && Number(value.count) <= profile.maxOutputs);
+    add("transparentBackground", translate("canvasPage.imageCollage.colors.transparent"), ["false"], value.transparentBackground === "false" || (value.transparentBackground === "true" && profile.transparentBackground.supported));
+    add("count", translate("create.composer.imageCount"), [`1–${profile.maxOutputs}`], Number.isInteger(Number(value.count)) && Number(value.count) >= 1 && Number(value.count) <= profile.maxOutputs);
     let extensions: Record<string, unknown> = {};
     try {
         const parsed = JSON.parse(value.imageParameters || "{}");
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
         extensions = parsed;
     } catch {
-        issues.push({ field: "imageParameters", label: "扩展参数", value: value.imageParameters || "", message: "图片扩展参数格式无效，请重新设置", suggested: "{}" });
+        issues.push({ field: "imageParameters", label: translate("create.videoOptions.extendedParams"), value: value.imageParameters || "", message: translate("create.imageOptions.invalidExtendedParams"), suggested: "{}" });
     }
     for (const [name, raw] of Object.entries(extensions)) {
         const field = profile.parameters?.find((p) => p.name === name && p.enabled !== false);
         if (imageHostControls.has(name) && (!field || parameterTypeValid(field, raw))) continue;
-        if (!field || !imageParameterAccepts(field, raw)) issues.push({ ...issue(name, field?.label || name, String(raw), field?.values?.map(String) || [], field?.default === undefined ? undefined : String(field.default)), extension: true });
+        if (!field || !imageParameterAccepts(field, raw))
+            issues.push({ ...issue(name, field ? imageParameterLabel(field) || name : name, String(raw), field?.values?.map(String) || [], field?.default === undefined ? undefined : String(field.default)), extension: true });
     }
     for (const field of profile.parameters || []) {
         if (field.enabled === false) continue;
@@ -227,7 +234,7 @@ export function imageSettingIssues(profile: ImageCapabilityConfig, input: ImageS
                     : text
             : extensions[field.name];
         if ((field.default !== undefined && !imageParameterAccepts(field, field.default)) || (field.required && (raw === undefined || raw === "")) || (host && raw !== undefined && !imageParameterAccepts(field, raw))) {
-            issues.push({ ...issue(field.name, field.label, String(raw ?? "未填写"), field.values?.map(String) || []), extension: !host });
+            issues.push({ ...issue(field.name, imageParameterLabel(field), String(raw ?? translate("account.settings.prompts.notFilled")), field.values?.map(String) || []), extension: !host });
         }
     }
     return issues;
@@ -236,24 +243,27 @@ export function imageSettingIssues(profile: ImageCapabilityConfig, input: ImageS
 export function videoSettingIssues(profile: VideoCapabilityConfig, input: VideoSettings & { generateAudio?: string; watermark?: string; promptOptimization?: string }, protocol?: ModelProtocol): MediaSettingIssue[] {
     const value = preserveVideoSettings(profile, input, protocol);
     const issues: MediaSettingIssue[] = [];
-    if (profile.durationSupported !== false && !videoDurationAllowed(profile, Number(value.seconds)))
+    if (profile.durationSupported !== false && !videoDurationAllowed(profile, Number(value.seconds))) {
+        const min = profile.duration.min || 1;
         issues.push(
             issue(
                 "videoSeconds",
-                "时长",
+                translate("library.tasks.params.duration"),
                 value.seconds,
-                profile.duration.selection === "enum" ? (profile.duration.values || []).map(String) : [`${profile.duration.min}–${profile.duration.max} 秒（步长 ${profile.duration.step || 1}）`],
+                profile.duration.selection === "enum" ? (profile.duration.values || []).map(String) : [translate("create.videoOptions.durationRange", { min, max: profile.duration.max || min, step: profile.duration.step || 1 })],
                 String(profile.duration.default),
             ),
         );
-    if (profile.ratios.length && !profile.ratios.includes(value.ratio)) issues.push(issue("size", "比例", value.ratio, profile.ratios, profile.defaultRatio));
-    if (profile.resolutions.length && !omitsVideoResolution(value.resolution, protocol) && !compatibleVideoResolution(profile, value.resolution)) issues.push(issue("vquality", "分辨率", value.resolution, profile.resolutions, profile.defaultResolution));
+    }
+    if (profile.ratios.length && !profile.ratios.includes(value.ratio)) issues.push(issue("size", translate("canvasB.sizePicker.placeholder"), value.ratio, profile.ratios, profile.defaultRatio));
+    if (profile.resolutions.length && !omitsVideoResolution(value.resolution, protocol) && !compatibleVideoResolution(profile, value.resolution))
+        issues.push(issue("vquality", translate("library.tasks.params.resolution"), value.resolution, profile.resolutions, profile.defaultResolution));
     for (const [field, raw] of [
         ["videoGenerateAudio", input.generateAudio],
         ["videoWatermark", input.watermark],
         ["videoPromptOptimization", input.promptOptimization],
     ])
-        if (present(raw) && raw !== "true" && raw !== "false") issues.push(issue(field!, "布尔参数", raw, ["true", "false"]));
+        if (present(raw) && raw !== "true" && raw !== "false") issues.push(issue(field!, translate("create.videoOptions.booleanValue"), raw, ["true", "false"]));
     return issues;
 }
 
@@ -302,5 +312,5 @@ export function resolvedMediaConfig(config: AiConfig, capability: string, model 
 
 export function assertMediaSettings(config: AiConfig, capability: string, model = config.model) {
     const issues = mediaSettingIssues(config, capability, model);
-    if (issues.length) throw new Error(issues.map((item) => item.message).join("；"));
+    if (issues.length) throw new Error(issues.map((item) => item.message).join(translate("account.settings.channels.separator")));
 }

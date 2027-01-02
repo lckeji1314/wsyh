@@ -374,76 +374,6 @@ func encodeDramaSettings(settings DramaSettings) string {
 	return string(encoded)
 }
 
-// 仅在数据库中与制作设置一起存储。网页、创建表单与预设使用 DramaSettings，
-// 不能提交、复制或覆盖审批额度。每轮的增量额度和当时的作品总上限分别生效。
-type dramaApproval struct {
-	ID           string                      `json:"id"`
-	StartedAt    time.Time                   `json:"startedAt"`
-	Cap          int64                       `json:"capMicrocredits"`
-	ProjectLimit int64                       `json:"projectLimitMicrocredits"`
-	RetryScope   string                      `json:"retryScope,omitempty"`
-	RetryJobs    map[string]dramaRetryTarget `json:"retryJobs,omitempty"`
-}
-
-type dramaRetryTarget struct {
-	Kind     string `json:"kind"`
-	Revision int64  `json:"revision"`
-}
-
-type storedDramaSettings struct {
-	DramaSettings
-	Approval *dramaApproval `json:"_externalApproval,omitempty"`
-}
-
-func (a *dramaApproval) retrying() bool { return a != nil && a.RetryScope != "" }
-
-// 暂停后用户仍可在网页单独制作某段或改写某集。只认服务端新排入的单项作业，
-// 开工前遗留的队列、自动重试及质检续单都不能借用这份单项许可。
-func (a *dramaApproval) forJob(row *model.DramaProduction, job *model.DramaJob) *dramaApproval {
-	if a != nil && row != nil && (row.Status == model.DramaStatusPaused || row.Status == model.DramaStatusCompleted) &&
-		job.RunWhilePaused && job.CreatedAt.After(a.StartedAt) {
-		return nil
-	}
-	return a
-}
-
-func (a *dramaApproval) allows(job *model.DramaJob) bool {
-	if !a.retrying() {
-		return true
-	}
-	target, ok := a.RetryJobs[job.ID]
-	return ok && target.Kind == job.Kind && dramaRetryScopeIncludes(a.RetryScope, job.Kind)
-}
-
-func (a *dramaApproval) validate() error {
-	if a == nil {
-		return nil
-	}
-	if strings.TrimSpace(a.ID) == "" || a.StartedAt.IsZero() || a.Cap <= 0 || a.ProjectLimit <= 0 ||
-		a.retrying() != (len(a.RetryJobs) > 0) || (a.retrying() && a.RetryScope != "images" && a.RetryScope != "videos" && a.RetryScope != "all") {
-		return BadAuthRequest("短剧审批范围或积分上限无效，请重新申请")
-	}
-	return nil
-}
-
-func readStoredDramaSettings(raw string) (storedDramaSettings, error) {
-	var stored storedDramaSettings
-	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
-		return stored, err
-	}
-	stored.DramaSettings = defaultDramaSettings(stored.DramaSettings)
-	return stored, stored.Approval.validate()
-}
-
-func (stored storedDramaSettings) encode() (string, error) {
-	if err := stored.Approval.validate(); err != nil {
-		return "", err
-	}
-	stored.DramaSettings = stored.DramaSettings.normalized()
-	raw, err := json.Marshal(stored)
-	return string(raw), err
-}
-
 type dramaBibleMeta struct {
 	production.WorldAnchor
 	Logline     string `json:"logline"`
@@ -469,6 +399,8 @@ const (
 )
 
 type CreateDramaRequest struct {
+	QuoteRevision      string              `json:"quoteRevision,omitempty"`
+	BudgetMode         string              `json:"budgetMode,omitempty"`
 	Name               string              `json:"name"`
 	Chapters           []DramaChapterInput `json:"chapters"`
 	Settings           DramaSettings       `json:"settings"`
@@ -486,6 +418,7 @@ type CreateDramaRequest struct {
 
 // DramaDraftForm 是创建页里设置之外、回填所需的表单内容：导入的原始正文（按当前分集方式重新拆章）和画风 ID。
 type DramaDraftForm struct {
+	BudgetMode string `json:"budgetMode,omitempty"`
 	SourceText string `json:"sourceText"`
 	StyleID    string `json:"styleId,omitempty"`
 }
@@ -753,6 +686,7 @@ type DramaJobView struct {
 	CostMicrocredits int64      `json:"costMicrocredits"`
 	Attempt          int        `json:"attempt"`
 	Cancelable       bool       `json:"cancelable,omitempty"`
+	RunWhilePaused   bool       `json:"runWhilePaused,omitempty"`
 	CreatedAt        string     `json:"createdAt"`
 	StartedAt        string     `json:"startedAt,omitempty"`
 	FinishedAt       string     `json:"finishedAt,omitempty"`
@@ -829,18 +763,20 @@ type DramaSummary struct {
 }
 
 type DramaChapterRef struct {
-	SourceExcerpt *string `json:"sourceExcerpt,omitempty"`
-	RevisitReason string  `json:"revisitReason,omitempty"`
-	ID            string  `json:"id"`
-	Title         string  `json:"title"`
-	Position      int     `json:"position"`
-	WordCount     int     `json:"wordCount"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+	SourceExcerpt *string   `json:"sourceExcerpt,omitempty"`
+	RevisitReason string    `json:"revisitReason,omitempty"`
+	ID            string    `json:"id"`
+	Title         string    `json:"title"`
+	Position      int       `json:"position"`
+	WordCount     int       `json:"wordCount"`
 	// Reserved 表示原著章节尚未加入制作；EpisodeNumber 是使用这一章的第一集（未分到集时为 0）。只在章节目录里给出。
 	Reserved      bool `json:"reserved,omitempty"`
 	EpisodeNumber int  `json:"episodeNumber,omitempty"`
 }
 
 type DramaEpisodeDetail struct {
+	ReviewSnapshot       string                    `json:"reviewSnapshot"`
 	StoryboardCandidate  *DramaStoryboardCandidate `json:"storyboardCandidate,omitempty"`
 	CanDiscardStoryboard bool                      `json:"canDiscardStoryboard,omitempty"`
 	SourceIssue          string                    `json:"sourceIssue,omitempty"`
@@ -855,11 +791,6 @@ type DramaEpisodeDetail struct {
 	ComposeJob *DramaJobView `json:"composeJob,omitempty"`
 	// DialogueCheck 只在本集有镜头、且原文章节不与其他集共用时给出（共用时无法判断哪些台词属于本集）。
 	DialogueCheck *DramaDialogueCheck `json:"dialogueCheck,omitempty"`
-}
-
-type DramaStoryboardCandidate struct {
-	Shots      []model.DramaShot `json:"shots"`
-	DurationMs int64             `json:"durationMs"`
 }
 
 // DramaSegmentView 是一个剧情段：视频提示词、参考图、生成方式与视频结果。
@@ -981,6 +912,7 @@ type UpdateDramaSegmentRequest struct {
 
 // UpdateDramaShotRequest 修改镜头的剧本内容；镜头只是撰写视频提示词的素材，修改后本段提示词标记过期。
 type UpdateDramaShotRequest struct {
+	ExpectedUpdatedAt *time.Time `json:"expectedUpdatedAt,omitempty"`
 	// 出镜资产独立于说话人。数组省略保留、空数组清除，场景 ID 传空解除绑定并保留场景文字。
 	CastIDs     *[]string `json:"castIds"`
 	LookCastIDs *[]string `json:"lookCastIds"`
@@ -1137,6 +1069,9 @@ type DramaEstimateRequest struct {
 
 // DramaEstimate 的 Videos 是剧情段数（一段一次视频调用），Images 是参考图数。
 type DramaEstimate struct {
+	QuoteRevision     string `json:"quoteRevision"`
+	QuoteStatus       string `json:"quoteStatus"`
+	rates             map[string]dramaPriceRate
 	Episodes          int    `json:"episodes"`
 	Shots             int    `json:"shots"`
 	Images            int    `json:"images"`
@@ -1154,4 +1089,83 @@ type DramaEstimate struct {
 type ReleaseDramaMediaRequest struct {
 	Target     string   `json:"target"`
 	EpisodeIDs []string `json:"episodeIds"`
+}
+
+// 仅在数据库中与制作设置一起存储。网页、创建表单与预设使用 DramaSettings，
+// 不能提交、复制或覆盖审批额度。每轮的增量额度和当时的作品总上限分别生效。
+type dramaApproval struct {
+	Director     *directorDramaScope         `json:"director,omitempty"`
+	ID           string                      `json:"id"`
+	StartedAt    time.Time                   `json:"startedAt"`
+	Cap          int64                       `json:"capMicrocredits"`
+	ProjectLimit int64                       `json:"projectLimitMicrocredits"`
+	RetryScope   string                      `json:"retryScope,omitempty"`
+	RetryJobs    map[string]dramaRetryTarget `json:"retryJobs,omitempty"`
+}
+
+type dramaRetryTarget struct {
+	Kind     string `json:"kind"`
+	Revision int64  `json:"revision"`
+}
+
+type storedDramaSettings struct {
+	DramaSettings
+	Approval *dramaApproval `json:"_externalApproval,omitempty"`
+}
+
+func (a *dramaApproval) retrying() bool { return a != nil && a.RetryScope != "" }
+
+// 暂停后用户仍可在网页单独制作某段或改写某集。只认服务端新排入的单项作业，
+// 开工前遗留的队列、自动重试及质检续单都不能借用这份单项许可。
+func (a *dramaApproval) forJob(row *model.DramaProduction, job *model.DramaJob) *dramaApproval {
+	if a != nil && row != nil && (row.Status == model.DramaStatusPaused || row.Status == model.DramaStatusCompleted) &&
+		job.RunWhilePaused && job.CreatedAt.After(a.StartedAt) {
+		return nil
+	}
+	return a
+}
+
+func (a *dramaApproval) allows(job *model.DramaJob) bool {
+	if !a.retrying() {
+		return true
+	}
+	target, ok := a.RetryJobs[job.ID]
+	return ok && target.Kind == job.Kind && dramaRetryScopeIncludes(a.RetryScope, job.Kind)
+}
+
+func (a *dramaApproval) validate() error {
+	if a == nil {
+		return nil
+	}
+	if (a.Director != nil) != strings.HasPrefix(a.ID, "agdr-") || (a.Director != nil && (!a.Director.valid() || a.retrying())) {
+		return BadAuthRequest("导演制作范围或原授权无效，请重新审批")
+	}
+	if strings.TrimSpace(a.ID) == "" || a.StartedAt.IsZero() || a.Cap <= 0 || a.ProjectLimit <= 0 ||
+		a.retrying() != (len(a.RetryJobs) > 0) || (a.retrying() && a.RetryScope != "images" && a.RetryScope != "videos" && a.RetryScope != "all") {
+		return BadAuthRequest("短剧审批范围或积分上限无效，请重新申请")
+	}
+	return nil
+}
+
+func readStoredDramaSettings(raw string) (storedDramaSettings, error) {
+	var stored storedDramaSettings
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		return stored, err
+	}
+	stored.DramaSettings = defaultDramaSettings(stored.DramaSettings)
+	return stored, stored.Approval.validate()
+}
+
+func (stored storedDramaSettings) encode() (string, error) {
+	if err := stored.Approval.validate(); err != nil {
+		return "", err
+	}
+	stored.DramaSettings = stored.DramaSettings.normalized()
+	raw, err := json.Marshal(stored)
+	return string(raw), err
+}
+
+type DramaStoryboardCandidate struct {
+	Shots      []model.DramaShot `json:"shots"`
+	DurationMs int64             `json:"durationMs"`
 }

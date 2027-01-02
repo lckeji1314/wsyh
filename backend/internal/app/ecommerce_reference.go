@@ -12,7 +12,7 @@ import (
 
 // The materialized asset ID and source file resource ID are different IDs.
 // Only the first, persisted output of a single image task is a valid sample.
-func (s *Service) ecommerceSavedImage(task *model.Task) (string, error) {
+func ecommerceSavedImageResourceID(task *model.Task) (string, error) {
 	var result struct {
 		Images []struct {
 			ResourceID string `json:"resourceId"`
@@ -29,6 +29,14 @@ func (s *Service) ecommerceSavedImage(task *model.Task) (string, error) {
 	}
 	if id == "" {
 		return "", BadAuthRequest("作品缺少原图资源")
+	}
+	return id, nil
+}
+
+func (s *Service) ecommerceSavedImage(task *model.Task) (string, error) {
+	id, err := ecommerceSavedImageResourceID(task)
+	if err != nil {
+		return "", err
 	}
 	resource, err := s.repo.ResourceForUser(task.UserID, id)
 	if err != nil || resource.Kind != "image" || resource.Status != model.ResourceStatusReady {

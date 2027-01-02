@@ -1,7 +1,7 @@
 import { replaceEqualDeep } from "@tanstack/react-query";
-import { App, Button } from "antd";
-import { RotateCcw } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type ReactNode, type RefObject } from "react";
+import { App, Button, Popover } from "antd";
+import { ChevronDown, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type ReactNode, type RefObject } from "react";
 
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
 import { DigitalHumanPicker } from "@/components/digital-human/picker";
@@ -16,6 +16,7 @@ import { normalizeCanvasNodeMentionTokens, type CanvasResourceReference } from "
 import { audioUploadTitleFromFileName } from "@/lib/audio-upload-title";
 import { createClientUUID } from "@/lib/client-id";
 import { removeCommerceSkill } from "@/pages/ecommerce/skill-selection";
+import type { VideoReviewContext } from "@/pages/ecommerce/video-quality-panel";
 import { togglePromptPhrase } from "@/lib/prompt-phrases";
 import { compileWorkbenchTemplate, mergeWorkbenchTemplateValues } from "@/lib/workbench-template";
 import { imageQualityLabel } from "@/lib/image-quality";
@@ -32,7 +33,7 @@ import { prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { quoteModel } from "@/services/api/logical-models";
 import { ApiError } from "@/services/api/request";
 import { resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
-import { cancelGenerationTask, createGenerationTask, queryGenerationTask, retryGenerationTask, type GenerationTask } from "@/services/api/task-center";
+import { cancelGenerationTask, createGenerationTask, queryGenerationTask, retryGenerationTask, type EcommerceVideoBinding, type GenerationTask } from "@/services/api/task-center";
 import {
     capabilitySupportedModes,
     createWorkbenchTask,
@@ -89,7 +90,11 @@ const DETAIL_CONCURRENCY = 3;
 type MediaKind = WorkbenchReference["kind"];
 
 type ProductShot = Omit<ProductShotRequest, "resourceId">;
+const VideoQualityEntry = lazy(() => import("@/pages/ecommerce/video-quality-panel").then((module) => ({ default: module.VideoQualityEntry })));
 type ProductStudio = {
+    videoReview?: VideoReviewContext;
+    videoBinding?: EcommerceVideoBinding;
+    onRestoreVideoBinding?: (binding?: EcommerceVideoBinding) => void;
     works: boolean;
     collapsed: boolean;
     sources: ProductVideoSource[];
@@ -109,6 +114,7 @@ type ProductStudio = {
 type BatchRequest = WorkbenchTemplateSelection & {
     kind: WorkbenchKind;
     ecommerceProjectId?: string;
+    ecommerceVideoBinding?: EcommerceVideoBinding;
     route: "workbench" | "tasks";
     prompt: string;
     model: string;
@@ -184,7 +190,13 @@ function receiptTask(raw: Partial<GenerationTask> & { id: string }, request: Bat
         updatedAt: now,
         ...raw,
         status: raw.status || "queued",
-        clientContext: { ...(raw.clientContext || {}), batchId: batch.id, batchIndex: batch.index, batchCount: batch.count },
+        clientContext: {
+            ...(request.ecommerceVideoBinding ? { ecommerceVideoBinding: request.ecommerceVideoBinding } : {}),
+            ...raw.clientContext,
+            batchId: batch.id,
+            batchIndex: batch.index,
+            batchCount: batch.count,
+        },
     } as GenerationTask;
 }
 
@@ -217,6 +229,9 @@ export function WorkbenchPage({
     const activeTaskLimit = useUserStore((state) => state.runtimeLimits.activeTaskLimit);
     const [searchParams, setSearchParams] = useState(() => new URLSearchParams(initialParams));
     const currentEcommerceProject = useRef(ecommerceProjectId);
+    const videoBinding = kind === "video" && ecommerceProjectId ? productStudio?.videoBinding : undefined;
+    const currentBinding = useRef(videoBinding);
+    currentBinding.current = videoBinding;
     const composerEpoch = useRef(0);
     if (currentEcommerceProject.current !== ecommerceProjectId) {
         currentEcommerceProject.current = ecommerceProjectId;
@@ -252,6 +267,10 @@ export function WorkbenchPage({
     const fileRef = useRef<HTMLInputElement>(null);
     const [uploadSlotKey, setUploadSlotKey] = useState<string | undefined>();
     const [assetPicker, setAssetPicker] = useState<{ slotKey?: string } | null>(null);
+    const [specPopoverOpen, setSpecPopoverOpen] = useState(false);
+    const specTriggerRef = useRef<HTMLButtonElement>(null);
+    const specPanelRef = useRef<HTMLDivElement>(null);
+    const specPanelId = useId();
 
     const preferencesHydrated = useCreationPreferencesStore((state) => state.hydrated);
     const rememberImageSettings = useCreationPreferencesStore((state) => state.rememberImageSettings);
@@ -396,7 +415,28 @@ export function WorkbenchPage({
     useEffect(() => {
         const controller = new AbortController();
         loadDirectory(controller.signal);
-        return () => controller.abort();
+        const studioSpecSummary = (() => {
+        if (kind === "image" && imageProfile) {
+            const parts: string[] = [];
+            if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
+            if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
+            else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
+            parts.push(`${requestedCount} 张`);
+            return parts.join(" · ");
+        }
+        if (videoProfile) {
+            const parts: string[] = [];
+            if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
+            if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
+            if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
+            if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
+            parts.push(`${requestedCount} 条`);
+            return parts.join(" · ");
+        }
+        return `${requestedCount} ${unit}`;
+    })();
+
+    return () => controller.abort();
     }, [loadDirectory]);
 
     // ---------- 设置恢复：保留兼容值，按所选模型自动适配 ----------
@@ -536,7 +576,28 @@ export function WorkbenchPage({
                 if (controller.signal.aborted) return;
                 setEstimate(productPricing ? { credits: null, estimated: false, tone: "unavailable" } : { credits: localTotal, estimated: false, tone: localTotal === null ? "unavailable" : "local" });
             });
-        return () => controller.abort();
+        const studioSpecSummary = (() => {
+        if (kind === "image" && imageProfile) {
+            const parts: string[] = [];
+            if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
+            if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
+            else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
+            parts.push(`${requestedCount} 张`);
+            return parts.join(" · ");
+        }
+        if (videoProfile) {
+            const parts: string[] = [];
+            if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
+            if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
+            if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
+            if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
+            parts.push(`${requestedCount} 条`);
+            return parts.join(" · ");
+        }
+        return `${requestedCount} ${unit}`;
+    })();
+
+    return () => controller.abort();
     }, [capability, composerConfig, config, creditsEnabled, kind, plan, quoteRequirementsFor, seconds, selectedModel, estimateKey, productPricing]);
 
     // ---------- 任务列表轮询 ----------
@@ -601,7 +662,28 @@ export function WorkbenchPage({
         pollKickRef.current = schedule;
         void poll();
         document.addEventListener("visibilitychange", onVisible);
-        return () => {
+        const studioSpecSummary = (() => {
+        if (kind === "image" && imageProfile) {
+            const parts: string[] = [];
+            if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
+            if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
+            else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
+            parts.push(`${requestedCount} 张`);
+            return parts.join(" · ");
+        }
+        if (videoProfile) {
+            const parts: string[] = [];
+            if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
+            if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
+            if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
+            if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
+            parts.push(`${requestedCount} 条`);
+            return parts.join(" · ");
+        }
+        return `${requestedCount} ${unit}`;
+    })();
+
+    return () => {
             pause();
             pollKickRef.current = () => undefined;
             document.removeEventListener("visibilitychange", onVisible);
@@ -1275,7 +1357,28 @@ export function WorkbenchPage({
             if (resourceId && previewUrl) applyProductImage(resourceId, "商品图", previewUrl, "first_frame");
         };
         void receive();
-        return () => {
+        const studioSpecSummary = (() => {
+        if (kind === "image" && imageProfile) {
+            const parts: string[] = [];
+            if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
+            if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
+            else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
+            parts.push(`${requestedCount} 张`);
+            return parts.join(" · ");
+        }
+        if (videoProfile) {
+            const parts: string[] = [];
+            if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
+            if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
+            if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
+            if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
+            parts.push(`${requestedCount} 条`);
+            return parts.join(" · ");
+        }
+        return `${requestedCount} ${unit}`;
+    })();
+
+    return () => {
             current = false;
         };
         // 一个交接请求只消费一次，编辑参数和参考变化不能重新插入。
@@ -1293,6 +1396,9 @@ export function WorkbenchPage({
             ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }, [consumedFirstFrame, firstFrameRequest]);
     useEffect(() => {
+        if (!active || productStudio?.works) {
+            setSpecPopoverOpen(false);
+        }
         if (!active) {
             setLibraryOpen(false);
             setViewer(null);
@@ -1300,7 +1406,7 @@ export function WorkbenchPage({
             setPresetPending(null);
             setRestorePending(undefined);
         }
-    }, [active]);
+    }, [active, productStudio?.works]);
 
     // ---------- 提交 ----------
     const settingsError = mediaSettingIssues(composerConfig, kind, selectedModel)
@@ -1357,6 +1463,14 @@ export function WorkbenchPage({
         const missing = missingWorkbenchInput(requestTool, readyReferences);
         if (missing) return `请上传“${missing.name || "必填素材"}”`;
         if (readyReferences.some((reference) => reference.uploading || reference.error || !reference.resourceId)) return "请等待素材上传完成，或移除上传失败的素材";
+        const binding = !forSeries ? videoBinding : undefined;
+        if (binding && productStudio?.videoReview) {
+            const { draft, plan: sourcePlan } = productStudio.videoReview;
+            const images = new Set(readyReferences.filter((ref) => ref.kind === "image").map((ref) => ref.resourceId));
+            if (draft.skus.some((sku) => sku.id !== binding.skuId && sku.resourceId && images.has(sku.resourceId)) || sourcePlan?.images.some((item) => item.skuId && item.skuId !== binding.skuId && item.resourceId && images.has(item.resourceId))) {
+                return "参考图与所选 SKU 不符，请核对款式或更换参考图";
+            }
+        }
         const requestConfig =
             shot && videoProfile
                 ? creationVideoConfig(shot.independentVoice && videoProfile.generateAudio.supported ? { ...config, videoGenerateAudio: "false" } : config, selectedModel, { ...workbenchShotSettings(videoProfile, shot, ratio), videoQuality })
@@ -1397,6 +1511,7 @@ export function WorkbenchPage({
         return {
             kind,
             ...(ecommerceProjectId ? { ecommerceProjectId } : {}),
+            ...(binding ? { ecommerceVideoBinding: binding } : {}),
             route: logicalModelId || channel?.scope === "system" ? "workbench" : "tasks",
             prompt: submittedPrompt,
             model: modelOptionName(selectedModel),
@@ -1412,6 +1527,16 @@ export function WorkbenchPage({
     };
 
     const createBatchTask = async (request: BatchRequest, batchPlan: number[], index: number, batchId: string, beforeSubmit?: () => void) => {
+        const verifyTarget = () => {
+            beforeSubmit?.();
+            if (request.kind !== "video" || !request.ecommerceProjectId) return;
+            const original = request.ecommerceVideoBinding;
+            const current = currentBinding.current;
+            if (currentEcommerceProject.current !== request.ecommerceProjectId || original?.roundId !== current?.roundId || original?.skuId !== current?.skuId || original?.projectRevision !== current?.projectRevision) {
+                throw new Error("商品、轮次或目标 SKU 已更新，请重新核对后提交");
+            }
+        };
+        verifyTarget();
         const batch = { id: batchId, index, count: batchPlan.length };
         const outputs = batchPlan[index] || 1;
         const parameters = request.kind === "image" ? { ...request.parameters, count: outputs } : request.parameters;
@@ -1420,6 +1545,7 @@ export function WorkbenchPage({
             const created = await createWorkbenchTask({
                 kind: request.kind,
                 ...(request.ecommerceProjectId ? { ecommerceProjectId: request.ecommerceProjectId } : {}),
+                ...(request.ecommerceVideoBinding ? { ecommerceVideoBinding: request.ecommerceVideoBinding } : {}),
                 ...(request.toolId ? { toolId: request.toolId } : {}),
                 ...(request.presetId ? { presetId: request.presetId } : {}),
                 ...(request.templateMode ? { templateMode: request.templateMode, templateValues: request.templateValues, toolVersion: request.toolVersion, presetVersion: request.presetVersion } : {}),
@@ -1450,6 +1576,7 @@ export function WorkbenchPage({
             metadata: {
                 source: "workbench",
                 ...(request.ecommerceProjectId ? { ecommerceProjectId: request.ecommerceProjectId } : {}),
+                ...(request.ecommerceVideoBinding ? { ecommerceVideoBinding: request.ecommerceVideoBinding } : {}),
                 workbenchKind: request.kind,
                 ...(request.videoOperation ? { videoEditOperation: request.videoOperation } : {}),
                 ...Object.fromEntries(
@@ -1468,7 +1595,7 @@ export function WorkbenchPage({
                 },
             },
         });
-        beforeSubmit?.();
+        verifyTarget();
         const created = await createGenerationTask({ ...taskInput, ...(request.ecommerceProjectId ? { projectId: request.ecommerceProjectId } : {}), ...(request.videoOperation ? { operation: request.videoOperation } : {}) });
         return receiptTask(created, request, batch);
     };
@@ -1512,6 +1639,7 @@ export function WorkbenchPage({
             );
             assertOwner();
             const total = items.reduce((sum, item) => sum + (item.amount ?? 0), 0);
+            const selectedSku = videoBinding && productStudio?.videoReview?.draft.skus.find((sku) => sku.id === videoBinding.skuId);
             const confirmed = await modal.confirm({
                 title: `生成 ${items.length} 个独立镜头？`,
                 content: (
@@ -1519,6 +1647,7 @@ export function WorkbenchPage({
                         <p>
                             {modelSelectionLabel(config, selectedModel)} · {String(items[0].request.parameters.resolution || "默认画质")}
                         </p>
+                        {selectedSku && <p>目标 SKU · {[selectedSku.name, selectedSku.color, selectedSku.spec].filter(Boolean).join(" · ")}</p>}
                         {items.map(({ shot, plannedSeconds, amount }) => (
                             <div key={shot.shotId} className="flex flex-wrap justify-between gap-1">
                                 <span>
@@ -1829,6 +1958,7 @@ export function WorkbenchPage({
         setSearchParams(params);
         setViewer(null);
         setLoadedShot(undefined);
+        productStudio?.onRestoreVideoBinding?.(detail.projectId === ownerProject ? detail.clientContext?.ecommerceVideoBinding || first.clientContext?.ecommerceVideoBinding : undefined);
         productStudio?.onViewChange(false);
         message.success("参数已载入创作面板，确认后点击生成");
     };
@@ -2124,6 +2254,27 @@ export function WorkbenchPage({
             </>
         ) : null;
 
+    const studioSpecSummary = (() => {
+        if (kind === "image" && imageProfile) {
+            const parts: string[] = [];
+            if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
+            if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
+            else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
+            parts.push(`${requestedCount} 张`);
+            return parts.join(" · ");
+        }
+        if (videoProfile) {
+            const parts: string[] = [];
+            if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
+            if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
+            if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
+            if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
+            parts.push(`${requestedCount} 条`);
+            return parts.join(" · ");
+        }
+        return `${requestedCount} ${unit}`;
+    })();
+
     return (
         <div className="wb-page h-full">
             <div className="wb-shell wb-product-studio" data-kind={kind} data-works={productStudio?.works} data-collapsed={productStudio?.collapsed}>
@@ -2144,7 +2295,7 @@ export function WorkbenchPage({
                         )}
                         {productStudio.product}
                         {active && kind === "video" && targets.some((target) => target.accept.includes("image") && (!target.slotKey || target.slotName?.includes("参考"))) && (
-                            <ComposerSection title="数字人造型" hint="作为视频参考图">
+                            <ComposerSection title="数字人造型" hint="作为视频参考图" className="wb-product-persona">
                                 <DigitalHumanPicker
                                     requireImage
                                     emptyText="暂无数字人配置"
@@ -2162,25 +2313,40 @@ export function WorkbenchPage({
                 )}
                 {productStudio?.works && shotActions}
                 <aside ref={composerElement} className="wb-composer" hidden={productStudio?.works} inert={productStudio?.works} aria-label={`${kindLabel}创作面板`} onPasteCapture={handlePaste}>
-                    <header className="wb-composer-head">
+                    {productStudio ? (
                         <h1 className="sr-only">{kindLabel}生成</h1>
-                        <strong className="wb-composer-title">{kindLabel}创作</strong>
-                        <div className="wb-composer-head-actions">
-                            <Tooltip title="清空场景、素材、描述和参数（作品不受影响）">
-                                <button type="button" className="wb-icon-button" data-icon-only aria-label="重置创作面板" onClick={() => resetComposer()}>
-                                    <RotateCcw />
-                                </button>
-                            </Tooltip>
-                        </div>
-                    </header>
+                    ) : (
+                        <header className="wb-composer-head">
+                            <h1 className="sr-only">{kindLabel}生成</h1>
+                            <strong className="wb-composer-title">{kindLabel}创作</strong>
+                            <div className="wb-composer-head-actions">
+                                <Tooltip title="清空场景、素材、描述和参数（作品不受影响）">
+                                    <button type="button" className="wb-icon-button" data-icon-only aria-label="重置创作面板" onClick={() => resetComposer()}>
+                                        <RotateCcw />
+                                    </button>
+                                </Tooltip>
+                            </div>
+                        </header>
+                    )}
                     {!productStudio?.works && shotActions}
                     <div className="wb-composer-scroll">
-                        <SceneSection kind={kind} tool={tool} quickTools={quickTools} loading={directoryLoading} error={directoryError} onOpenLibrary={() => setLibraryOpen(true)} onChoose={chooseTool} onRetry={() => loadDirectory()} />
+                        <SceneSection
+                            kind={kind}
+                            tool={tool}
+                            quickTools={quickTools}
+                            loading={directoryLoading}
+                            error={directoryError}
+                            onOpenLibrary={() => setLibraryOpen(true)}
+                            onChoose={chooseTool}
+                            onRetry={() => loadDirectory()}
+                            onReset={productStudio ? () => resetComposer() : undefined}
+                        />
                         <ReferenceSection
                             kind={kind}
                             tool={tool}
                             references={references}
                             unslottedLimit={unslottedLimit}
+                            compactEmpty={Boolean(productStudio)}
                             onPick={pickFiles}
                             onDropFiles={(files, slotKey) => void addFiles(files, slotKey)}
                             onOpenLibrary={openLibrary}
@@ -2319,14 +2485,85 @@ export function WorkbenchPage({
                                             } else updateConfig(field as keyof typeof config, value);
                                         }}
                                     />
-                                    {specControls}
+                                    {productStudio ? (
+                                        <Popover
+                                            open={specPopoverOpen}
+                                            onOpenChange={setSpecPopoverOpen}
+                                            afterOpenChange={(visible) => {
+                                                if (visible) specPanelRef.current?.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled)")?.focus({ preventScroll: true });
+                                            }}
+                                            trigger="click"
+                                            placement="topRight"
+                                            arrow={false}
+                                            classNames={{ root: "wb-spec-popover", container: "wb-spec-popover-surface", content: "wb-spec-popover-content" }}
+                                            content={
+                                                <div
+                                                    ref={specPanelRef}
+                                                    id={specPanelId}
+                                                    className="wb-spec-popover-panel"
+                                                    role="dialog"
+                                                    aria-label={`${kindLabel}规格与数量设置`}
+                                                    data-canvas-no-zoom
+                                                    data-canvas-wheel-scroll
+                                                    onKeyDown={(event) => {
+                                                        if (event.key !== "Escape") return;
+                                                        event.preventDefault();
+                                                        event.stopPropagation();
+                                                        setSpecPopoverOpen(false);
+                                                        specTriggerRef.current?.focus({ preventScroll: true });
+                                                    }}
+                                                >
+                                                    <div className="wb-spec-popover-head">
+                                                        <strong>{kind === "image" ? "图片规格与数量" : "视频规格与数量"}</strong>
+                                                        <span>{modelOptionName(selectedModel)}</span>
+                                                    </div>
+                                                    {specControls}
+                                                    <div className="wb-field wb-spec-popover-count">
+                                                        <div className="wb-field-heading">
+                                                            <span className="wb-field-label">生成数量</span>
+                                                            <span className="wb-spec-popover-hint">{limitHint ? `${countHint} · ${limitHint}` : countHint}</span>
+                                                        </div>
+                                                        <CountStepper kind={kind} value={requestedCount} max={batchLimit} onChange={changeCount} />
+                                                    </div>
+                                                    <p className="wb-muted-note">{WORKBENCH_SPEC_TIPS[kind]}</p>
+                                                </div>
+                                            }
+                                        >
+                                            <button
+                                                ref={specTriggerRef}
+                                                type="button"
+                                                className={`wb-spec-trigger${settingsError ? " has-issue" : ""}`}
+                                                aria-haspopup="dialog"
+                                                aria-expanded={specPopoverOpen}
+                                                aria-controls={specPopoverOpen ? specPanelId : undefined}
+                                                aria-label={`生成参数：${studioSpecSummary}`}
+                                                onKeyDown={(event) => {
+                                                    if (event.key !== "ArrowDown") return;
+                                                    event.preventDefault();
+                                                    if (specPopoverOpen) specPanelRef.current?.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled)")?.focus({ preventScroll: true });
+                                                    else setSpecPopoverOpen(true);
+                                                }}
+                                            >
+                                                <SlidersHorizontal size={14} aria-hidden="true" />
+                                                <span className="wb-spec-trigger-label">参数</span>
+                                                <span className="wb-spec-trigger-summary" title={studioSpecSummary}>
+                                                    {studioSpecSummary}
+                                                </span>
+                                                <ChevronDown size={14} aria-hidden="true" className={specPopoverOpen ? "is-open" : ""} />
+                                            </button>
+                                        </Popover>
+                                    ) : (
+                                        specControls
+                                    )}
                                 </>
                             ) : null}
-                            {selectedModel ? <p className="wb-muted-note">{WORKBENCH_SPEC_TIPS[kind]}</p> : null}
+                            {selectedModel && !productStudio ? <p className="wb-muted-note">{WORKBENCH_SPEC_TIPS[kind]}</p> : null}
                         </ComposerSection>
-                        <ComposerSection title="生成数量" hint={limitHint ? `${countHint} · ${limitHint}` : countHint}>
-                            <CountStepper kind={kind} value={requestedCount} max={batchLimit} onChange={changeCount} />
-                        </ComposerSection>
+                        {!productStudio ? (
+                            <ComposerSection title="生成数量" hint={limitHint ? `${countHint} · ${limitHint}` : countHint}>
+                                <CountStepper kind={kind} value={requestedCount} max={batchLimit} onChange={changeCount} />
+                            </ComposerSection>
+                        ) : null}
                     </div>
                     {quoteFailed && (
                         <Button type="link" size="small" onClick={() => setQuoteAttempt((attempt) => attempt + 1)}>
@@ -2348,7 +2585,18 @@ export function WorkbenchPage({
                     <WorkbenchGallery
                         kind={kind}
                         productVideo={Boolean(productStudio && kind === "video")}
-                        seriesHistory={seriesProjectId && active ? <VideoSeriesEntry key={seriesProjectId} source="ecommerce" projectId={seriesProjectId} historyOnly compact label="本商品长视频记录" /> : undefined}
+                        seriesHistory={
+                            seriesProjectId && active ? (
+                                <>
+                                    {productStudio?.videoReview && (
+                                        <Suspense fallback={null}>
+                                            <VideoQualityEntry key={seriesProjectId} projectId={seriesProjectId} review={productStudio.videoReview} />
+                                        </Suspense>
+                                    )}
+                                    <VideoSeriesEntry key={seriesProjectId} source="ecommerce" projectId={seriesProjectId} historyOnly compact label="本商品长视频记录" />
+                                </>
+                            ) : undefined
+                        }
                         batches={galleryBatches}
                         loading={tasksLoading}
                         filter={filter}
@@ -2413,7 +2661,20 @@ export function WorkbenchPage({
                 onSoundtrack={galleryActions.soundtrack}
                 continuation={
                     active && seriesProjectId && viewerOutput?.resourceId && viewerTask?.projectId === seriesProjectId && viewerTask.status === "succeeded" ? (
-                        <VideoSeriesEntry key={viewerOutput.key} source="ecommerce" projectId={seriesProjectId} label="继续生成" buildSeed={() => continueSeries(viewerOutput)} />
+                        <>
+                            {productStudio?.videoReview && viewerOutput.kind === "video" && (
+                                <Suspense fallback={null}>
+                                    <VideoQualityEntry
+                                        key={viewerOutput.key}
+                                        projectId={seriesProjectId}
+                                        review={productStudio.videoReview}
+                                        generationBinding={viewerTask.clientContext?.ecommerceVideoBinding}
+                                        video={{ resourceId: viewerOutput.resourceId, taskId: viewerTask.id, index: viewerOutput.index, name: "商品视频作品" }}
+                                    />
+                                </Suspense>
+                            )}
+                            <VideoSeriesEntry key={viewerOutput.key} source="ecommerce" projectId={seriesProjectId} label="继续生成" buildSeed={() => continueSeries(viewerOutput)} />
+                        </>
                     ) : undefined
                 }
                 onReuse={(task) => viewerBatch && requestRestore(viewerBatch, task)}

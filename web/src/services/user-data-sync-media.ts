@@ -16,10 +16,15 @@ export function numberValue(value: unknown) {
 export const LOCAL_STORAGE_KEY_PATTERN = /^(image|video|audio|file|video-reference|audio-reference):/;
 
 export function collectLocalMediaKeys(value: unknown, set = new Set<string>()): string[] {
-    if (!value || typeof value !== "object") return [...set];
+    addLocalMediaKeys(value, set);
+    return [...set];
+}
+
+function addLocalMediaKeys(value: unknown, set: Set<string>): void {
+    if (!value || typeof value !== "object") return;
     if (Array.isArray(value)) {
-        for (const item of value) collectLocalMediaKeys(item, set);
-        return [...set];
+        for (const item of value) addLocalMediaKeys(item, set);
+        return;
     }
     const record = value as Record<string, unknown>;
     const storageKey = typeof record.storageKey === "string" ? record.storageKey : "";
@@ -30,9 +35,8 @@ export function collectLocalMediaKeys(value: unknown, set = new Set<string>()): 
         if (inline) set.add(`${inline.length}:${inline.slice(0, 64)}:${inline.slice(-64)}`);
     }
     for (const child of Object.values(record)) {
-        collectLocalMediaKeys(child, set);
+        addLocalMediaKeys(child, set);
     }
-    return [...set];
 }
 
 /**

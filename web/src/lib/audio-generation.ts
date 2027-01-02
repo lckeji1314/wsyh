@@ -2,7 +2,7 @@ import { doubaoAudioVoiceOptions, doubaoDefaultAudioVoice } from "@/lib/doubao-a
 import { modelOptionName, resolveModelChannel, resolveModelRequestConfig } from "@/stores/use-config-store";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { ReferenceAudio } from "@/types/media";
-import { translate } from "@/i18n";
+import { i18n, translate } from "@/i18n";
 import { audioOptionLabel, audioParameterIssue, audioParametersForModel, audioReferencesForModel, parseAudioParameters, type AudioCapabilityConfig } from "./audio-parameters";
 
 export { doubaoAudioVoiceOptions, doubaoDefaultAudioVoice };
@@ -68,23 +68,93 @@ export const openAIAudioVoiceOptions = [
 ];
 
 export const miniMaxAudioVoiceOptions = [
-    { value: "male-qn-qingse", label: "青涩青年" },
-    { value: "male-qn-jingying", label: "精英青年" },
-    { value: "male-qn-badao", label: "霸道青年" },
-    { value: "male-qn-daxuesheng", label: "青年大学生" },
-    { value: "female-shaonv", label: "少女" },
-    { value: "female-yujie", label: "御姐" },
-    { value: "female-chengshu", label: "成熟女性" },
-    { value: "female-tianmei", label: "甜美女性" },
+    {
+        value: "male-qn-qingse",
+        get label() {
+            return translate("create.sound.voices.shy");
+        },
+    },
+    {
+        value: "male-qn-jingying",
+        get label() {
+            return translate("create.sound.voices.polished");
+        },
+    },
+    {
+        value: "male-qn-badao",
+        get label() {
+            return translate("create.sound.voices.commanding");
+        },
+    },
+    {
+        value: "male-qn-daxuesheng",
+        get label() {
+            return translate("create.sound.voices.student");
+        },
+    },
+    {
+        value: "female-shaonv",
+        get label() {
+            return translate("create.sound.voices.girl");
+        },
+    },
+    {
+        value: "female-yujie",
+        get label() {
+            return translate("create.sound.voices.assertive");
+        },
+    },
+    {
+        value: "female-chengshu",
+        get label() {
+            return translate("create.sound.voices.mature");
+        },
+    },
+    {
+        value: "female-tianmei",
+        get label() {
+            return translate("create.sound.voices.sweet");
+        },
+    },
 ];
 
 export const qwenAudioVoiceOptions = [
-    { value: "longanhuan_v3.1", label: "龙安欢 · 女 · 多语种" },
-    { value: "xunanchuan_v3.1", label: "许南川 · 男 · 多语种" },
-    { value: "anmingyuan_v3.1", label: "安明远 · 男 · 自然旁白" },
-    { value: "yuxiaoyun_v3.1", label: "于小云 · 女 · 亲切自然" },
-    { value: "huozhuoshi_v3.1", label: "霍拙石 · 男 · 清亮旁白" },
-    { value: "longsanshu_v3.1", label: "龙三叔 · 男 · 沉稳有声书" },
+    {
+        value: "longanhuan_v3.1",
+        get label() {
+            return translate("create.sound.voices.longanhuan");
+        },
+    },
+    {
+        value: "xunanchuan_v3.1",
+        get label() {
+            return translate("create.sound.voices.xunanchuan");
+        },
+    },
+    {
+        value: "anmingyuan_v3.1",
+        get label() {
+            return translate("create.sound.voices.anmingyuan");
+        },
+    },
+    {
+        value: "yuxiaoyun_v3.1",
+        get label() {
+            return translate("create.sound.voices.yuxiaoyun");
+        },
+    },
+    {
+        value: "huozhuoshi_v3.1",
+        get label() {
+            return translate("create.sound.voices.huozhuoshi");
+        },
+    },
+    {
+        value: "longsanshu_v3.1",
+        get label() {
+            return translate("create.sound.voices.longsanshu");
+        },
+    },
 ];
 
 export const qwenDefaultAudioVoice = "longanhuan_v3.1";
@@ -220,8 +290,8 @@ export function audioVoiceRequest(config: AiConfig) {
 }
 
 export function audioVoiceLabelForConfig(config: AiConfig, value: string) {
-    if (value?.startsWith("profile:")) return "已保存音色";
-    if (isEvoLinkSeedAudioConfig(config)) return "参考音频 / 提示词";
+    if (value?.startsWith("profile:")) return translate("create.sound.savedVoice");
+    if (isEvoLinkSeedAudioConfig(config)) return translate("create.sound.voiceSource");
     const normalized = normalizeAudioVoiceForConfig(config, value);
     const options = audioVoiceOptionsForConfig(config);
     return options.find((item) => item.value === normalized)?.label || normalized;
@@ -248,10 +318,10 @@ export function canvasAudioSource(config: AiConfig, referenceLabels: string[]) {
     }
     const mode = config.audioMode === "tts" || config.audioMode === "unified_edit" ? config.audioMode : referenceLabels.length ? "unified_edit" : "tts";
     if (mode === "unified_edit" && referenceLabels.length) {
-        return { mode, label: referenceLabels.length === 1 ? `参考音色：${referenceLabels[0]}` : `参考音色：${referenceLabels.length} 段` };
+        return { mode, label: referenceLabels.length === 1 ? translate("create.sound.referenceVoice", { name: referenceLabels[0] }) : translate("create.sound.referenceCount", { amount: referenceLabels.length }) };
     }
     const voice = audioVoiceLabelForConfig(config, config.audioVoice);
-    return { mode, label: voice ? `音色：${voice}` : mode === "tts" ? "文本朗读" : "配音待选音色" };
+    return { mode, label: voice ? translate("create.audioSettings.voiceSummary", { voice }) : mode === "tts" ? translate("create.audioSettings.choices.text-reading") : translate("create.sound.chooseVoice") };
 }
 
 export function audioFormatLabelForConfig(config: AiConfig, value: string) {
@@ -287,7 +357,7 @@ export function audioFormatLabel(value: string) {
 }
 
 export function audioSpeedLabel(value: string) {
-    return `${normalizeAudioSpeedValue(value)}x`;
+    return `${Number(normalizeAudioSpeedValue(value)).toLocaleString(i18n.language)}x`;
 }
 
 export function audioMimeType(format: string) {

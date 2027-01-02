@@ -13,6 +13,39 @@ import (
 	"yingce/backend/internal/repository"
 )
 
+func TestCloudAgentProfessionalDramaStoryboard(t *testing.T) {
+	s, upstream := newDramaTestService(t)
+	if err := upstream.db.Model(&model.User{}).Where("id = ?", "usr-drama").Updates(map[string]any{"status": model.UserStatusActive, "role": model.UserRoleUser}).Error; err != nil {
+		t.Fatal(err)
+	}
+	summary := createBatchStoryboard(t, s, "镜号,时长,动作\nA1,2,开门", DramaMediaManual)
+	runDramaTicks(t, s, summary.Project.ID, 5)
+	page := &CloudAgentPageContext{Kind: "drama", ProjectID: summary.Project.ID}
+	call := cloudAgentCall{ID: "append-episode"}
+	call.Function.Name = agenttool.DramaEpisodeCreate
+	call.Function.Arguments = `{"sourceFormat":"storyboard","text":"镜号,段号,时长,画面\n03A,开场,4.5s,窗边\n03B,开场,1.25s,抬手","passthrough":true}`
+	preview, err := previewCloudAgentDramaEpisodeCreate(s.repo, "usr-drama", page, call, s)
+	if err != nil || !strings.Contains(preview.Description, "原样导入") {
+		t.Fatalf("preview: %+v %v", preview, err)
+	}
+	receipt, err := applyCloudAgentDramaEpisodeCreate(s.repo, "usr-drama", page, call, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := receipt.(map[string]any)
+	if info["passthrough"] != true || info["shotCount"] != 0 {
+		t.Fatalf("source receipt is not the completed storyboard: %v", info)
+	}
+	runDramaTicks(t, s, summary.Project.ID, 6)
+	detail, err := s.DramaEpisodeDetail("usr-drama", summary.Project.ID, stringField(info, "episodeId"))
+	if err != nil || len(detail.Shots) != 2 || detail.Shots[0].SourceNumber != "03A" || detail.Shots[1].DurationMs != 1250 || len(detail.Segments) != 1 || detail.Segments[0].DurationMs != 5750 {
+		t.Fatalf("storyboard not verified: shots=%d segments=%d err=%v", len(detail.Shots), len(detail.Segments), err)
+	}
+	if upstream.byKind["script"] != 0 {
+		t.Fatal("passthrough started a script model")
+	}
+}
+
 func cloudAgentDramaPageFixture(t *testing.T) (*Service, *gorm.DB, *CloudAgentPageContext) {
 	t.Helper()
 	s, db, _, _ := creationTestService(t)
@@ -365,7 +398,7 @@ func TestCloudAgentDramaPageUpdateUsesBusinessRulesAndRejectsStaleApproval(t *te
 		t.Fatal(err)
 	}
 	human := "人工刚刚修改的版本"
-	if _, err := s.UpdateDramaShot("user", page.ProjectID, page.ShotID, UpdateDramaShotRequest{Dialogue: &human}); err != nil {
+	if _, err := s.UpdateDramaShot("user", page.ProjectID, page.ShotID, UpdateDramaShotRequest{ExpectedUpdatedAt: testDramaShotStamp(t, s, page.ProjectID, page.ShotID), Dialogue: &human}); err != nil {
 		t.Fatal(err)
 	}
 	_, err = applyCloudAgentDramaShotUpdate(s.repo, "user", page, call, s)

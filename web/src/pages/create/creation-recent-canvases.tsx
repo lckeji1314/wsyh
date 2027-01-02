@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { App, Button } from "antd";
 import { useQuery } from "@tanstack/react-query";
@@ -18,6 +19,7 @@ import { useUserStore } from "@/stores/use-user-store";
 const RECENT_COUNT = 3;
 
 export function CreationRecentCanvases({ onRequireLogin, composer }: { onRequireLogin: () => void; composer: ReactNode }) {
+    const { t } = useTranslation();
     const { message, modal } = App.useApp();
     const navigate = useNavigate();
     const userId = useUserStore((state) => state.user?.id);
@@ -54,16 +56,16 @@ export function CreationRecentCanvases({ onRequireLogin, composer }: { onRequire
         if (!userId) return onRequireLogin();
         if (!canvasHydrated || creatingRef.current) return;
         trackSiteTrafficAction("new_canvas");
-        const id = useCanvasStore.getState().createDraftProject("未命名画布");
+        const id = useCanvasStore.getState().createDraftProject(t("create.recent.untitledCanvas"));
         navigate(workspacePath(`/canvas/${id}`), { state: canvasDraftNavigationState(id) });
     };
     const openTutorial = () => {
         if (!userId) return onRequireLogin();
         modal.confirm({
-            title: "打开新手练习画布？",
-            content: "在独立画布中学习添加节点、连接与生成。已开始的教学会继续上次进度。",
-            okText: "进入引导",
-            cancelText: "稍后再说",
+            title: t("create.flow.tutorialQuestion"),
+            content: t("create.flow.tutorialBody"),
+            okText: t("create.flow.startTutorial"),
+            cancelText: t("create.flow.later"),
             onOk: async () => {
                 if (creatingRef.current) return;
                 creatingRef.current = true;
@@ -72,7 +74,7 @@ export function CreationRecentCanvases({ onRequireLogin, composer }: { onRequire
                     const project = await ensureCanvasOnboardingProject();
                     navigate(workspacePath(`/canvas/${project.id}?onboarding=1`));
                 } catch (error) {
-                    message.error(error instanceof Error ? error.message : "练习画布打开失败");
+                    message.error(error instanceof Error ? error.message : t("create.flow.tutorialFailed"));
                     throw error;
                 } finally {
                     creatingRef.current = false;
@@ -82,29 +84,29 @@ export function CreationRecentCanvases({ onRequireLogin, composer }: { onRequire
         });
     };
     return (
-        <section className="creation-canvas-home" aria-label="画布创作">
+        <section className="creation-canvas-home" aria-label={t("create.flow.canvasRegion")}>
             <div className="creation-canvas-launch-grid" style={{ "--canvas-recent-count": rightCount } as CSSProperties} data-count={rightCount} aria-busy={loading}>
                 <button type="button" className="creation-canvas-new" onClick={createCanvas} onPointerEnter={preload} onFocus={preload} disabled={!sessionHydrated || !canvasHydrated || creating}>
                     <span>
                         <Plus aria-hidden="true" />
                     </span>
-                    <strong>新建画布</strong>
+                    <strong>{t("create.flow.newCanvas")}</strong>
                 </button>
                 {loading ? (
-                    Array.from({ length: RECENT_COUNT }, (_, index) => <div key={index} className="creation-canvas-loading" aria-label="正在加载最近画布" />)
+                    Array.from({ length: RECENT_COUNT }, (_, index) => <div key={index} className="creation-canvas-loading" aria-label={t("create.flow.loadingRecent")} />)
                 ) : failed ? (
                     <div className="creation-canvas-load-error">
-                        <Button onClick={() => void recentQuery.refetch()}>重试</Button>
+                        <Button onClick={() => void recentQuery.refetch()}>{t("common.retry")}</Button>
                     </div>
                 ) : (
                     <>
                         {recentProjects.map((project) => (
                             <Link key={project.id} to={workspacePath(`/canvas/${project.id}`)} className="creation-canvas-recent" title={project.title} onPointerEnter={preload} onFocus={preload}>
                                 <div className="creation-canvas-recent-preview">
-                                    <ProjectPreview project={{ id: project.id, nodes: project.previewNodes }} preferLatestImage />
+                                    <ProjectPreview project={{ id: project.id, nodes: project.previewNodes }} preferLatestImage quiet mosaic />
                                 </div>
                                 <div className="creation-canvas-recent-caption">
-                                    <strong>{project.title || "未命名画布"}</strong>
+                                    <strong>{project.title || t("create.recent.untitledCanvas")}</strong>
                                     <small>
                                         <RelativeTime value={project.updatedAt} />
                                     </small>
@@ -114,15 +116,15 @@ export function CreationRecentCanvases({ onRequireLogin, composer }: { onRequire
                         {showTutorial ? (
                             <button type="button" className="creation-canvas-tutorial" onClick={openTutorial} disabled={creating}>
                                 <span className="creation-tutorial-diagram" aria-hidden="true">
-                                    <i>想法</i>
+                                    <i>{t("create.flow.idea")}</i>
                                     <b />
-                                    <i>图像</i>
+                                    <i>{t("create.flow.visual")}</i>
                                     <b />
-                                    <i>故事</i>
+                                    <i>{t("account.welcome.chapters.story.label")}</i>
                                 </span>
                                 <span className="creation-canvas-recent-caption">
-                                    <strong>{creating ? "正在打开…" : "新手引导画布"}</strong>
-                                    <small>从一个节点开始</small>
+                                    <strong>{creating ? t("create.thread.opening") : t("create.flow.tutorialCanvas")}</strong>
+                                    <small>{t("create.flow.startNode")}</small>
                                 </span>
                             </button>
                         ) : null}
@@ -133,11 +135,11 @@ export function CreationRecentCanvases({ onRequireLogin, composer }: { onRequire
                 {!loading && !failed && !showTutorial ? (
                     <button type="button" onClick={openTutorial}>
                         <BookOpen aria-hidden="true" />
-                        新手引导
+                        {t("create.flow.tutorial")}
                     </button>
                 ) : null}
                 <Link to={workspacePath("/canvas")}>
-                    全部画布
+                    {t("library.tasks.page.allCanvases")}
                     <ArrowUpRight aria-hidden="true" />
                 </Link>
             </div>

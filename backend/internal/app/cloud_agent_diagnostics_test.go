@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 func TestCloudAgentCanvasArgumentFeedbackIdentifiesFailingOperation(t *testing.T) {
@@ -143,6 +145,47 @@ func TestCloudAgentMediaAdmissionReportsTaskBinding(t *testing.T) {
 	db.Model(&model.Task{}).Where("type = ?", "canvas_video").Count(&count)
 	if count != 0 {
 		t.Fatal("admission submitted task")
+	}
+}
+
+func TestCloudAgentCancellationRetriesOnlyContendedCleanup(t *testing.T) {
+	s, db, root := interjectionPiRoot(t)
+	// Only conflict the cleanup transaction, after the cancellation decision
+	// has committed. Replaying the decision itself would duplicate its event.
+	conflicted := false
+	if err := db.Callback().Update().Before("gorm:update").Register("test:cancel_cleanup_contended", func(tx *gorm.DB) {
+		if conflicted || tx.Statement.Table != "cloud_agent_executions" {
+			return
+		}
+		values, ok := tx.Statement.Dest.(map[string]any)
+		if !ok || len(values) != 1 || values["revision"] == nil {
+			return
+		}
+		var pending int64
+		if err := tx.Session(&gorm.Session{NewDB: true}).Model(&model.CloudAgentExecution{}).
+			Where("id = ? AND status = ? AND cleanup_pending = ?", root.ID, "cancelled", true).Count(&pending).Error; err != nil {
+			tx.AddError(err)
+			return
+		}
+		if pending == 1 {
+			conflicted = true
+			tx.AddError(repository.ErrCreationConflict)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CancelCloudAgent(t.Context(), "user", root.ID); err != nil {
+		t.Fatal(err)
+	}
+	run, state := agentInterjectionState(t, s, root.ID)
+	events := 0
+	for _, event := range state.Events {
+		if event.Type == "run_cancelled" {
+			events++
+		}
+	}
+	if !conflicted || run.Status != "cancelled" || run.CleanupPending || events != 1 || len(state.TaskIDs) != 1 {
+		t.Fatalf("cleanup conflict=%t status=%s pending=%t events=%d tasks=%d", conflicted, run.Status, run.CleanupPending, events, len(state.TaskIDs))
 	}
 }
 

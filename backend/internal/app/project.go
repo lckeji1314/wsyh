@@ -648,11 +648,19 @@ func IsProjectNotFound(err error) bool {
 
 // 任务仍以画布 ID 作为 projectId；写入前必须解析到业务项目并阻止归档项目继续生成。
 func (s *Service) ensureTaskProjectActive(userID string, canvasOrProjectID string) error {
+	return s.ensureTaskProjectForAdmission(userID, canvasOrProjectID, nil)
+}
+
+func (s *Service) ensureTaskProjectForAdmission(userID string, canvasOrProjectID string, task *model.Task) error {
 	id := strings.TrimSpace(canvasOrProjectID)
 	if id == "" {
 		return nil
 	}
 	if canvas, err := s.repo.CanvasProjectForUser(userID, id); err == nil {
+		if task != nil {
+			// 记录报价时的画布归属，真正预留下单时在锁内复核。
+			task.DramaBillingProjectID = &canvas.ProjectID
+		}
 		if canvas.ProjectID == "" {
 			return nil
 		}
@@ -664,7 +672,7 @@ func (s *Service) ensureTaskProjectActive(userID string, canvasOrProjectID strin
 			return BadAuthRequest("项目已归档，无法创建生成任务")
 		}
 		// 关联短剧的精修画布：生成花费计入作品预算，预算用完后画布上也不能再提交。
-		return s.ensureDramaCanvasBudget(project.ID)
+		return s.checkTaskDramaBudget(project, task)
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
@@ -684,8 +692,5 @@ func (s *Service) ensureTaskProjectActive(userID string, canvasOrProjectID strin
 	if project.Status == model.ProjectStatusArchived {
 		return BadAuthRequest("项目已归档，无法创建生成任务")
 	}
-	if project.Type == "short-drama" {
-		return s.ensureDramaCanvasBudget(project.ID)
-	}
-	return nil
+	return s.checkTaskDramaBudget(project, task)
 }

@@ -43,8 +43,10 @@ mock.module("@/components/video-player", () => ({
 }));
 const { CanvasViewport } = await import("@/components/canvas/canvas-viewport");
 const { useCanvasSelectionController } = await import("@/pages/canvas/use-canvas-selection-controller");
+const { useCanvasNodeEvent } = await import("@/components/canvas/canvas-node-action-context");
 const { useCanvasEdgePan } = await import("@/pages/canvas/use-canvas-edge-pan");
-const { subscribeCanvasNodeDragPreview, observeCanvasGestureActive, setCanvasGestureActive, applyCanvasLiveViewport, applyCanvasNodeDragPreview, refreshCanvasNodeDragPreview } = await import("@/lib/canvas/canvas-live-viewport");
+const { subscribeCanvasEdgeSelectionPreview, subscribeCanvasNodeDragPreview, observeCanvasGestureActive, setCanvasGestureActive, applyCanvasLiveViewport, applyCanvasNodeDragPreview, refreshCanvasNodeDragPreview } =
+    await import("@/lib/canvas/canvas-live-viewport");
 const { CanvasGestureRenderWindow } = await import("@/pages/canvas/canvas-gesture-render-window");
 const { filterCanvasDisplayConnections } = await import("@/lib/canvas/canvas-connection-visibility");
 const { buildCanvasSpatialIndex, canvasNodeBounds } = await import("@/lib/canvas/canvas-spatial-index");
@@ -53,6 +55,28 @@ const { ReadOnlyCanvasStage } = await import("@/components/canvas/read-only-canv
 const { App, ConfigProvider } = await import("antd");
 const { MemoryRouter } = await import("react-router");
 const noop = () => {};
+
+test("节点事件保留入口，只调用最新提交的处理函数且卸载后失效", async () => {
+    const root = createRoot(document.createElement("div"));
+    const calls: string[] = [];
+    const node: CanvasNodeData = { id: "n", type: CanvasNodeType.Text, title: "镜头", position: { x: 0, y: 0 }, width: 100, height: 80 };
+    const handlers: Array<(node: CanvasNodeData) => void> = [];
+    function Harness({ label }: { label: string }) {
+        const invoke = useCanvasNodeEvent((item) => calls.push(label + item.id));
+        useLayoutEffect(() => {
+            handlers.push(invoke);
+            invoke(node);
+        });
+        return null;
+    }
+    await act(async () => root.render(<Harness label="a" />));
+    await act(async () => root.render(<Harness label="b" />));
+    expect(handlers[1]).toBe(handlers[0]);
+    handlers[0](node);
+    await act(async () => root.unmount());
+    handlers[0](node);
+    expect(calls).toEqual(["an", "bn", "bn"]);
+});
 
 test("只读画布触摸拖动仅修改当前预览，取消和第二指不会留下拖动或打开信息", async () => {
     const source: CanvasNodeData = { id: "shared-touch", type: CanvasNodeType.Config, title: "只读配置", position: { x: 100, y: 100 }, width: 200, height: 160, metadata: {} };
@@ -203,6 +227,10 @@ test.each(["普通", "隐藏", "隐藏模式下已选"])("框选只命中可见�
     const connection = { id: "edge", fromNodeId: "100", toNodeId: "400" };
     const initial = new Set(mode === "隐藏模式下已选" ? [connection.id] : []);
     const edges = { current: initial };
+    const expected = mode === "隐藏" ? [] : ["edge"];
+    const selectedNodes = { current: new Set<string>() };
+    const previews: (string[] | null)[] = [];
+    let writes = 0;
     function Harness() {
         const containerRef = useRef<HTMLDivElement>(null);
         const selectableConnectionsRef = useRef<CanvasConnection[]>([]);
@@ -210,7 +238,7 @@ test.each(["普通", "隐藏", "隐藏模式下已选"])("框选只命中可见�
             containerRef,
             nodesRef: useRef(nodes),
             viewportRef: useRef({ x: 0, y: 0, k: 1 }),
-            selectedNodeIdsRef: useRef(new Set<string>()),
+            selectedNodeIdsRef: selectedNodes,
             historyPausedRef: useRef(false),
             screenToCanvas: (x, y) => ({ x, y }),
             setNodes: noop,
@@ -220,7 +248,7 @@ test.each(["普通", "隐藏", "隐藏模式下已选"])("框选只命中可见�
             },
             connectionsRef: selectableConnectionsRef,
             selectedConnectionIdsRef: edges,
-            setSelectedConnectionIds: noop,
+            setSelectedConnectionIds: () => writes++,
             cancelPendingConnectionCreate: noop,
             onCanvasSelectionStart: noop,
             onNodeInteractionStart: noop,
@@ -234,6 +262,7 @@ test.each(["普通", "隐藏", "隐藏模式下已选"])("框选只命中可见�
                 size={{ width: 600, height: 300 }}
                 query={() => ({ nodes: [], connections: [] })}
                 connections={[{ connection, from: nodes[0], to: nodes[1] }]}
+                sourceConnections={[connection]}
                 filterConnections={(entries) => filterCanvasDisplayConnections(entries, { enabled: mode !== "普通", selectedConnectionIds: initial })}
                 selectableConnectionsRef={selectableConnectionsRef}
             >
@@ -246,8 +275,9 @@ test.each(["普通", "隐藏", "隐藏模式下已选"])("框选只命中可见�
     const root = createRoot(host);
     try {
         await act(async () => root.render(<Harness />));
-        const viewport = host.firstElementChild!;
-        for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+        const viewport = host.firstElementChild as HTMLDivElement;
+        const stop = subscribeCanvasEdgeSelectionPreview(viewport, (ids) => previews.push(ids ? [...ids] : null));
+        for (const type of ["pointerdown", "pointermove", "pointermove", "pointercancel", "pointerdown", "pointermove", "pointerup"]) {
             await act(async () => {
                 const start = type === "pointerdown";
                 viewport.dispatchEvent(
@@ -257,8 +287,42 @@ test.each(["普通", "隐藏", "隐藏模式下已选"])("框选只命中可见�
                 frames.clear();
                 pending.forEach((callback) => callback(performance.now()));
             });
-            if (type !== "pointerdown") expect([...edges.current]).toEqual(mode === "隐藏" ? [] : ["edge"]);
+            if (type === "pointermove") expect(previews.at(-1)).toEqual(expected);
+            if (type === "pointercancel") expect(previews.at(-1)).toBeNull();
+            expect(writes).toBe(type === "pointerup" ? expected.length : 0);
+            expect([...edges.current]).toEqual(type === "pointerup" ? expected : [...initial]);
         }
+        expect(previews).toEqual([expected, null, expected, null]);
+        if (mode !== "普通") {
+            stop();
+            return;
+        }
+        const point = (type: string, x: number, y: number, modifiers: PointerEventInit = {}) =>
+            act(async () => {
+                viewport.dispatchEvent(new dom.PointerEvent(type, { pointerId: 1, isPrimary: true, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, bubbles: true, clientX: x, clientY: y, ...modifiers }) as unknown as Event);
+                const pending = [...frames.values()];
+                frames.clear();
+                pending.forEach((callback) => callback(performance.now()));
+            });
+        await point("pointerdown", 260, 110, { ctrlKey: true });
+        await point("pointermove", 340, 170);
+        expect(previews.at(-1)).toEqual([]);
+        expect([...edges.current]).toEqual(["edge"]);
+        await point("pointercancel", 340, 170);
+        expect([...edges.current]).toEqual(["edge"]);
+        expect(writes).toBe(1);
+        await point("pointerdown", 260, 110, { altKey: true });
+        await point("pointermove", 340, 170);
+        await point("pointerup", 340, 170);
+        expect(edges.current.size).toBe(0);
+        // 松手的坐标可以先于下一帧到达。最终框到节点时，不能把上一帧的连线一同选中。
+        await point("pointerdown", 260, 80);
+        await point("pointermove", 340, 170);
+        expect(previews.at(-1)).toEqual(["edge"]);
+        await point("pointerup", 520, 220);
+        expect([...selectedNodes.current]).toEqual(["400"]);
+        expect(edges.current.size).toBe(0);
+        stop();
     } finally {
         await act(async () => root.unmount());
         host.remove();
@@ -558,6 +622,7 @@ test("平移中补入新视区，折返或结束后不累积预览节点", async
                 viewport={{ x: 0, y: 0, k: 1 }}
                 size={{ width: 400, height: 200 }}
                 connections={[]}
+                sourceConnections={[connection.connection]}
                 filterConnections={(entries) => entries}
                 query={(_view, bounds, _scale, moving) => {
                     queryCount++;

@@ -77,15 +77,40 @@ func buildCloudAgentRegistry() *agenttool.Registry[cloudAgentToolHandler] {
 	return registry
 }
 
+func cloudAgentSourceKind(source AgentMemorySource) agenttool.SourceKind {
+	if source.ID == "" || source.Version == "" {
+		return 0
+	}
+	switch source.Type {
+	case "persona":
+		return agenttool.SourcePersona
+	case "ecommerce":
+		if source.VariantID != "" {
+			return agenttool.SourceProduct | agenttool.SourceDelivery
+		}
+		return agenttool.SourceProduct
+	case "remake":
+		return agenttool.SourceRemake
+	}
+	return 0
+}
+
 func cloudAgentToolScope(req CloudAgentRequest, profile bool) agenttool.Scope {
 	boundPage := req.CanvasID == "" && req.PageContext != nil && validateCloudAgentPageContextShape(*req.PageContext) == nil
 	workspacePageID := ""
 	if boundPage && req.PageContext.Kind == "workspace" {
 		workspacePageID = req.PageContext.PageID
 	}
+	var sources agenttool.SourceKind
+	for _, source := range req.ProfessionalSources {
+		sources |= cloudAgentSourceKind(source)
+	}
 	return agenttool.Scope{
 		Canvas: len(req.ContextScope) > 0, Skills: req.SkillsEnabled,
-		Vision: req.VisionEnabled, ReadOnly: req.PermissionMode == "read_only", IncludeProfile: profile,
+		Targeted: req.TargetScope != nil, Sources: sources,
+		Production: req.Production != nil,
+		Vision:     req.VisionEnabled, IncludeProfile: profile,
+		ReadOnly:         req.PermissionMode == "read_only" || (req.TargetScope != nil && req.TargetScope.Mode != "edit"),
 		Drama:            req.DramaLinked && len(req.ContextScope) > 0,
 		DramaPageContext: boundPage && req.PageContext.Kind == "drama",
 		// 工作区级工具面向登录用户本身，不应依赖浏览器恰好绑定了某个页面。

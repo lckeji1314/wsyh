@@ -22,7 +22,8 @@ func RegisterAdminSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		list, err := svc.AdminSkills(user, service.AdminSkillListRequest{
-			Page: page, PageSize: pageSize, Keyword: c.Query("keyword"), Status: c.Query("status"), SourceType: c.Query("sourceType"), Tag: c.Query("tag"),
+			Pricing: c.Query("pricing"),
+			Page:    page, PageSize: pageSize, Keyword: c.Query("keyword"), Status: c.Query("status"), SourceType: c.Query("sourceType"), Tag: c.Query("tag"),
 		})
 		if err != nil {
 			failService(c, err)
@@ -42,11 +43,41 @@ func RegisterAdminSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"skill": skill})
 	}))
 
+	r.GET("/admin/skills/:id/purchases", withUser(svc, func(c *gin.Context, user *model.User) {
+		page, pageSize, err := parsePaginationQuery(c, 20)
+		if err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		result, err := svc.AdminSkillPurchases(user, c.Param("id"), service.AdminSkillPurchaseListRequest{
+			Page: page, PageSize: pageSize, Source: c.Query("source"), Keyword: c.Query("keyword"),
+		})
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		ok(c, result)
+	}))
+
+	r.POST("/admin/skills/:id/grants", withUser(svc, func(c *gin.Context, user *model.User) {
+		var req service.AdminSkillGrantRequest
+		if err := decodeStrictJSON(c, &req, 16<<10); err != nil {
+			failBind(c, err)
+			return
+		}
+		result, err := svc.AdminGrantSkill(user, c.Param("id"), req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	}))
+
 	r.PUT("/admin/skills/:id", withUser(svc, func(c *gin.Context, user *model.User) {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 		var req service.AdminSkillInfoRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("技能信息格式无效"))
+		if err := decodeStrictJSON(c, &req, 64<<10); err != nil {
+			failBind(c, err)
 			return
 		}
 		skill, err := svc.AdminUpdateSkillInfo(user, c.Param("id"), req)

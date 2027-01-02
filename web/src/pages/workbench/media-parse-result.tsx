@@ -14,6 +14,7 @@ export type MediaParseActions = {
 function MediaActions({ actions, item, label, darkroom }: { actions?: MediaParseActions; item: ParsedMedia; label: string; darkroom?: boolean }) {
     if (!actions) return null;
     const style = darkroom ? "mp-action-btn is-darkroom" : "mp-action-btn is-default";
+    const remakeStyle = darkroom ? "mp-action-btn is-darkroom-accent" : "mp-action-btn is-accent";
     return (
         <div className="mp-handoff" role="group" aria-label={label}>
             <button type="button" className={style} disabled={actions.busy} title={`将${label}存入素材库`} onClick={() => actions.onMedia(item, "save")}>
@@ -21,7 +22,7 @@ function MediaActions({ actions, item, label, darkroom }: { actions?: MediaParse
                 <span>存入素材库</span>
             </button>
             {item.kind !== "audio" && (
-                <button type="button" className={style} disabled={actions.busy} title={`将${label}用于复刻`} onClick={() => actions.onMedia(item, "remake")}>
+                <button type="button" className={remakeStyle} disabled={actions.busy} title={`将${label}用于复刻`} onClick={() => actions.onMedia(item, "remake")}>
                     <ScanLine size={14} aria-hidden />
                     <span>用于复刻</span>
                 </button>
@@ -33,7 +34,7 @@ function MediaActions({ actions, item, label, darkroom }: { actions?: MediaParse
 function AnalyzeText({ actions, text, label }: { actions?: MediaParseActions; text: string; label: string }) {
     if (!actions || !text.trim()) return null;
     return (
-        <button type="button" className="mp-action-btn is-default" disabled={actions.busy} onClick={() => actions.onText(text)}>
+        <button type="button" className="mp-action-btn is-accent" disabled={actions.busy} onClick={() => actions.onText(text)}>
             <ScanLine size={14} aria-hidden />
             <span>{label}</span>
         </button>

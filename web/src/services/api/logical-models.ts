@@ -14,6 +14,13 @@ export type CapabilityImageSize = {
     presets?: CapabilityImageSizePreset[];
 };
 export type CapabilitySpec = {
+    combinations?: import("@/lib/model-capabilities").VideoCombination[];
+    defaultVideoResolution?: string;
+    promptMaxChars?: number;
+    promptLengthUnit?: string;
+    requiredOptions?: string[];
+    instructionsMaxChars?: number;
+    lyricsMaxChars?: number;
     audio?: import("@/lib/audio-parameters").AudioCapabilityConfig;
     imageParameters?: import("@/lib/image-parameters").ImageParameter[];
     version: 1;

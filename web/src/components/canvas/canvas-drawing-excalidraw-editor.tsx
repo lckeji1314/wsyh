@@ -1,7 +1,8 @@
 import { forwardRef, useImperativeHandle, useRef } from "react";
-import { Excalidraw, exportToBlob, getNonDeletedElements, serializeAsJSON } from "@excalidraw/excalidraw";
+import { Excalidraw, MainMenu, WelcomeScreen, exportToBlob, getNonDeletedElements, serializeAsJSON } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
 import "@excalidraw/excalidraw/index.css";
+import "./canvas-drawing-excalidraw-editor.css";
 
 import type { CanvasDrawingEditorHandle, CanvasDrawingEditorProps } from "@/components/canvas/canvas-drawing-editor-types";
 import { currentLocale, translate } from "@/i18n";
@@ -11,9 +12,12 @@ const DRAWING_RENDER_MAX_DIMENSION = 2048;
 const DRAWING_RENDER_PADDING = 24;
 const EXCALIDRAW_LANG_CODES: Record<AppLocale, string> = { "zh-CN": "zh-CN", "en-US": "en", "fr-FR": "fr-FR", "de-DE": "de-DE", "ja-JP": "ja-JP", "ko-KR": "ko-KR" };
 
-export const CanvasDrawingExcalidrawEditor = forwardRef<CanvasDrawingEditorHandle, CanvasDrawingEditorProps>(function CanvasDrawingExcalidrawEditor({ snapshot, colorScheme, onReady }, ref) {
+type ExcalidrawEditorProps = CanvasDrawingEditorProps & { onDialogChange: (open: boolean) => void };
+
+export const CanvasDrawingExcalidrawEditor = forwardRef<CanvasDrawingEditorHandle, ExcalidrawEditorProps>(function CanvasDrawingExcalidrawEditor({ snapshot, colorScheme, onReady, onDialogChange }, ref) {
     const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
     const initializedRef = useRef(false);
+    const dialogOpenRef = useRef(false);
 
     useImperativeHandle(
         ref,
@@ -54,23 +58,45 @@ export const CanvasDrawingExcalidrawEditor = forwardRef<CanvasDrawingEditorHandl
     const initialData = snapshot && typeof snapshot === "object" ? { ...(snapshot as ExcalidrawInitialDataState), scrollToContent: true } : { elements: [], appState: { viewBackgroundColor: "#ffffff" }, files: {}, scrollToContent: true };
 
     return (
-        <Excalidraw
-            initialData={initialData}
-            langCode={EXCALIDRAW_LANG_CODES[currentLocale()]}
-            theme={colorScheme}
-            autoFocus
-            excalidrawAPI={(api) => {
-                apiRef.current = api;
-            }}
-            onChange={() => {
-                const api = apiRef.current;
-                if (!api || initializedRef.current) return;
-                // 场景恢复会重置工具，首次 onChange 才表示恢复完成。
-                initializedRef.current = true;
-                api.setActiveTool({ type: "freedraw" });
-                onReady();
-            }}
-            UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false } }}
-        />
+        <div className="canvas-drawing-excalidraw" data-canvas-no-zoom data-canvas-wheel-scroll>
+            <Excalidraw
+                initialData={initialData}
+                langCode={EXCALIDRAW_LANG_CODES[currentLocale()]}
+                theme={colorScheme}
+                autoFocus
+                handleKeyboardGlobally={false}
+                excalidrawAPI={(api) => {
+                    apiRef.current = api;
+                }}
+                onChange={(_, appState) => {
+                    const dialogOpen = Boolean(appState.openDialog);
+                    if (dialogOpenRef.current !== dialogOpen) {
+                        dialogOpenRef.current = dialogOpen;
+                        onDialogChange(dialogOpen);
+                    }
+                    const api = apiRef.current;
+                    if (!api || initializedRef.current) return;
+                    // 场景恢复会重置工具，首次 onChange 才表示恢复完成。
+                    initializedRef.current = true;
+                    api.setActiveTool({ type: "freedraw" });
+                    onReady();
+                }}
+                UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, toggleTheme: false, export: { saveFileToDisk: true }, saveAsImage: true } }}
+            >
+                <MainMenu>
+                    <MainMenu.DefaultItems.SaveAsImage />
+                    <MainMenu.DefaultItems.Export />
+                    <MainMenu.Separator />
+                    <MainMenu.DefaultItems.SearchMenu />
+                    <MainMenu.DefaultItems.Help />
+                    <MainMenu.Separator />
+                    <MainMenu.DefaultItems.ClearCanvas />
+                    <MainMenu.DefaultItems.ChangeCanvasBackground />
+                </MainMenu>
+                <WelcomeScreen>
+                    <WelcomeScreen.Hints.ToolbarHint />
+                </WelcomeScreen>
+            </Excalidraw>
+        </div>
     );
 });

@@ -131,7 +131,7 @@ func (s *Service) AdminUserLedger(actor *model.User, userID string, entryType st
 		return nil, err
 	}
 	for index := range entries {
-		if strings.TrimSpace(entries[index].Note) != "" {
+		if entries[index].Type != model.CreditLedgerSkillPurchase && strings.TrimSpace(entries[index].Note) != "" {
 			entries[index].Note = userFacingTaskError(entries[index].Note)
 		}
 	}

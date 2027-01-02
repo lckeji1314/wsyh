@@ -33,7 +33,9 @@ import { useCopyText } from "@/hooks/use-copy-text";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { arkLibraryProgressMap } from "@/lib/ark-assets";
 import { ARK_ASSET_CATEGORY, ASSET_ASSIGNABLE_CATEGORY_OPTIONS, ASSET_CATEGORY_LABELS, ASSET_CATEGORY_OPTIONS, defaultAssetCategoryForKind, normalizeAssetCategory } from "@/lib/asset-category";
-import { downloadBrowserMedia } from "@/services/browser-download";
+import { deduplicateDownloadFileNames, formatAssetBatchDownloadNotice, resolveAssetMediaDownload } from "@/lib/asset-media-download";
+import { getActiveUserScope } from "@/lib/user-scope";
+import { downloadBrowserMedia, downloadBrowserMediaBatch } from "@/services/browser-download";
 import { flushAssetStorePersistence, useAssetStore, type AssetCategory, type AssetKind, type ImageAsset } from "@/stores/use-asset-store";
 import { loadAssetLibraryPage, loadAssetsForUse, saveRemoteUserDataNow, localSavedRemotePendingMessage, deleteAssetsWithRemoteSync, deleteAssetWithRemoteSync } from "@/services/user-data-sync";
 import { useUserStore } from "@/stores/use-user-store";
@@ -254,15 +256,11 @@ export default function AssetsPage() {
     const allFilteredSelected = visibleAssetIds.length > 0 && visibleAssetIds.every((id) => selectedIds.includes(id));
     const selectionMode = selecting || selectedIds.length > 0;
     const totalAssets = useRemotePage ? remoteTotal : filteredAssets.length;
-    const kindCounts = useMemo(
-        () => assetCountMap(kindOptions, useRemotePage ? assetPageQuery.data?.kindCounts : undefined, viewMode === "trash" ? trashAssets : activeAssets, (asset) => asset.kind),
-        [activeAssets, assetPageQuery.data?.kindCounts, trashAssets, useRemotePage, viewMode],
-    );
-    const categoryCounts = useMemo(
-        () => assetCountMap(categoryOptions, useRemotePage ? assetPageQuery.data?.categoryCounts : undefined, viewMode === "trash" ? trashAssets : activeAssets, (asset) => asset.category || "other"),
-        [activeAssets, assetPageQuery.data?.categoryCounts, trashAssets, useRemotePage, viewMode],
-    );
-    const folderCounts = assetPageQuery.data?.folderCounts || {};
+    const folderSelectOptions = useMemo(() => [{ label: t("library.assets.uncategorized"), value: "" }, ...folders.map((folder) => ({ label: folder.name, value: folder.id }))], [folders, t]);
+    const facets = useRemotePage ? assetPageQuery.data : undefined;
+    const kindCounts = useMemo(() => assetCountMap(kindOptions, facets?.kindCounts, validAssets, (asset) => asset.kind), [facets?.kindCounts, validAssets]);
+    const categoryCounts = useMemo(() => assetCountMap(categoryOptions, facets?.categoryCounts, validAssets, (asset) => asset.category || "other"), [facets?.categoryCounts, validAssets]);
+    const folderCounts = useMemo(() => assetCountMap(folderSelectOptions, facets?.folderCounts, validAssets, (asset) => asset.folderId || ""), [folderSelectOptions, facets?.folderCounts, validAssets]);
 
     useEffect(() => {
         const maxPage = Math.max(1, Math.ceil(totalAssets / pageSize));
@@ -296,8 +294,6 @@ export default function AssetsPage() {
         setSelectedIds((current) => selectAssetIds(current, visibleAssetIds, id, selected, anchorId));
         selectionAnchor.current = id;
     };
-
-    const folderSelectOptions = useMemo(() => [{ label: t("library.assets.uncategorized"), value: "" }, ...folders.map((folder) => ({ label: folder.name, value: folder.id }))], [folders, t]);
 
     const invalidateAssetLibrary = async () => {
         await Promise.all([queryClient.invalidateQueries({ queryKey: ASSET_LIBRARY_QUERY_KEY }), queryClient.invalidateQueries({ queryKey: ASSET_FOLDER_QUERY_KEY })]);
@@ -682,6 +678,44 @@ export default function AssetsPage() {
         }
     };
 
+    const downloadBatchRef = useRef(0);
+    useEffect(() => {
+        return () => {
+            downloadBatchRef.current += 1;
+        };
+    }, []);
+
+    const downloadSelectedAssets = async () => {
+        if (!selectedIds.length || batchWorking) return;
+        const ids = [...selectedIds];
+        const scope = getActiveUserScope();
+        const batchId = ++downloadBatchRef.current;
+        const isCurrent = () => batchId === downloadBatchRef.current && scope === getActiveUserScope();
+        setBatchWorking(true);
+        try {
+            await loadAssetsForUse(ids);
+            if (!isCurrent()) return;
+            const byId = new Map(useAssetStore.getState().assets.map((asset) => [asset.id, asset]));
+            const selectedAssets = ids.map((id) => byId.get(id)).filter((asset): asset is NonNullable<typeof asset> => Boolean(asset));
+            const downloads = selectedAssets.map((asset) => resolveAssetMediaDownload({ title: asset.title, asset })).filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+            if (!downloads.length) {
+                message.warning("所选素材没有可下载的媒体文件");
+                return;
+            }
+            const skipped = ids.length - downloads.length;
+            const result = await downloadBrowserMediaBatch(deduplicateDownloadFileNames(downloads), isCurrent);
+            if (result.cancelled || !isCurrent()) return;
+            const notice = formatAssetBatchDownloadNotice({ started: result.started, failures: result.failures, skipped });
+            message[notice.level]?.(notice.text);
+        } catch (error) {
+            if (isCurrent()) {
+                message.error(error instanceof Error ? error.message : t("library.assets.downloadFailed"));
+            }
+        } finally {
+            if (batchId === downloadBatchRef.current) setBatchWorking(false);
+        }
+    };
+
     const exportSelectedAssets = async () => {
         if (!selectedIds.length || batchWorking) return;
         const ids = [...selectedIds];
@@ -718,9 +752,33 @@ export default function AssetsPage() {
             <WorkspacePage className="asset-workspace-page">
                 <header className="asset-workspace-header">
                     <div className="asset-workspace-heading">
+                        {!workspaceTeamId ? (
+                            <div className="asset-workspace-source">
+                                <SegmentedControl
+                                    value={source}
+                                    ariaLabel="素材来源"
+                                    disabled={batchWorking}
+                                    options={[
+                                        { value: "personal", label: "我的素材" },
+                                        { value: "official", label: "官方素材" },
+                                    ]}
+                                    onChange={(value) => {
+                                        setSource(value);
+                                        setSelectedIds([]);
+                                        setSelecting(false);
+                                        selectionAnchor.current = undefined;
+                                        setFoldersOpen(false);
+                                    }}
+                                />
+                            </div>
+                        ) : null}
                         <div className="asset-workspace-title">
-                            <h1>{source === "personal" && viewMode === "trash" ? t("library.assets.page.trashTitle") : t("library.assets.page.title")}</h1>
-                            {source === "personal" ? <span aria-live="polite">{assetPageQuery.isPending && assetPageQuery.isFetching && !totalAssets ? "—" : t("library.assets.page.count", { count: totalAssets })}</span> : null}
+                            <h1 className={source === "personal" && viewMode === "trash" ? "asset-workspace-trash-heading" : workspaceTeamId ? undefined : "sr-only"}>
+                                {source === "personal" && viewMode === "trash" ? t("library.assets.page.trashTitle") : t("library.assets.page.title")}
+                            </h1>
+                            {(source === "personal" && viewMode === "trash") || workspaceTeamId ? (
+                                <span aria-live="polite">{assetPageQuery.isPending && assetPageQuery.isFetching && !totalAssets ? "—" : t("library.assets.page.count", { count: totalAssets })}</span>
+                            ) : null}
                         </div>
                         {source === "personal" ? <AssetStorageUsage /> : null}
                     </div>
@@ -778,27 +836,6 @@ export default function AssetsPage() {
                     ) : null}
                 </header>
 
-                {!workspaceTeamId ? (
-                    <div className="asset-workspace-source">
-                        <SegmentedControl
-                            value={source}
-                            ariaLabel="素材来源"
-                            disabled={batchWorking}
-                            options={[
-                                { value: "personal", label: "我的素材" },
-                                { value: "official", label: "官方素材" },
-                            ]}
-                            onChange={(value) => {
-                                setSource(value);
-                                setSelectedIds([]);
-                                setSelecting(false);
-                                selectionAnchor.current = undefined;
-                                setFoldersOpen(false);
-                            }}
-                        />
-                    </div>
-                ) : null}
-
                 {source === "official" && !workspaceTeamId ? (
                     <OfficialAssetsPanel
                         key={userId}
@@ -840,7 +877,7 @@ export default function AssetsPage() {
                                     isTrash={viewMode === "trash"}
                                     allSelected={allFilteredSelected}
                                     busy={batchWorking}
-                                    pageLoading={assetPageQuery.isFetching}
+                                    pageLoading={assetPageQuery.isFetching || visibleAssetIds.length === 0}
                                     onSelectAll={() => setSelectedIds((current) => Array.from(new Set([...current, ...visibleAssetIds])))}
                                     onClear={() => {
                                         toolbarFocusTarget.current = "entry";
@@ -848,6 +885,7 @@ export default function AssetsPage() {
                                         setSelecting(false);
                                         selectionAnchor.current = undefined;
                                     }}
+                                    onDownloadOriginal={() => void downloadSelectedAssets()}
                                     onExport={() => void exportSelectedAssets()}
                                     onShareTeam={userId && teamsEnabled ? () => setTeamShareIds([...selectedIds]) : undefined}
                                     onRestore={() => void changeAssetStatus(selectedIds, "confirmed")}
@@ -894,6 +932,7 @@ export default function AssetsPage() {
                                                                 <button
                                                                     type="button"
                                                                     className="asset-folder-option"
+                                                                    title={folder.name}
                                                                     aria-pressed={folderFilter === folder.id}
                                                                     onClick={() => {
                                                                         setFolderFilter(folder.id);
@@ -903,11 +942,7 @@ export default function AssetsPage() {
                                                                 >
                                                                     <FolderOpen aria-hidden="true" />
                                                                     <span>{folder.name}</span>
-                                                                    <small>
-                                                                        {folder.id === "all"
-                                                                            ? (kindCounts.get("all") ?? 0)
-                                                                            : (folderCounts[folder.id === "uncategorized" ? "" : folder.id] ?? validAssets.filter((asset) => (asset.folderId || "uncategorized") === folder.id).length)}
-                                                                    </small>
+                                                                    <small>{folder.id === "all" ? (kindCounts.get("all") ?? 0) : (folderCounts.get(folder.id === "uncategorized" ? "" : folder.id) ?? 0)}</small>
                                                                 </button>
                                                                 {folder.id !== "all" && folder.id !== "uncategorized" ? (
                                                                     <>

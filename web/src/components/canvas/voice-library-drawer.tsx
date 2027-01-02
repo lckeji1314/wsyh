@@ -16,11 +16,14 @@ const actions = [
     { value: "clone", label: "上传克隆" },
 ] as const;
 
-export function VoiceLibraryDrawer({ selection, targetId, view, onClose, onSelect, selectedId }: LibraryProps & { onClose: () => void; onSelect: (id: string) => void; selectedId?: string }) {
+type LibraryTab = "list" | VoiceAction;
+type DrawerProps = LibraryProps & { onClose: () => void; onSelect: (id: string) => void; selectedId?: string; initialTab?: LibraryTab };
+
+export function VoiceLibraryDrawer({ selection, targetId, view, onClose, onSelect, selectedId, initialTab = "list" }: DrawerProps) {
     const client = useQueryClient();
     const { message } = App.useApp();
     const refresh = () => client.invalidateQueries({ queryKey: ["voice-profiles"] });
-    const [tab, setTab] = useState<"list" | VoiceAction>("list");
+    const [requestedTab, setTab] = useState<LibraryTab>(initialTab);
     const sync = useMutation({
         mutationFn: () => syncVoiceLibrary(selection, targetId),
         onSuccess: async () => {
@@ -30,6 +33,7 @@ export function VoiceLibraryDrawer({ selection, targetId, view, onClose, onSelec
         onError: (error) => message.error(error.message),
     });
     const supported = actions.filter((item) => view.previewLimits?.[item.value]);
+    const tab = supported.some((item) => item.value === requestedTab) ? requestedTab : "list";
     return (
         <AppDrawer open size={448} title="音色库" onClose={onClose}>
             <section className="space-y-5 text-sm" data-canvas-no-zoom data-canvas-wheel-scroll onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
@@ -82,7 +86,7 @@ function VoiceCreator({ selection, view, targetId, action, onCompleted }: Librar
     const client = useQueryClient();
     const [name, setName] = useState("");
     const [description, setDescription] = useState("");
-    const [previewText, setPreviewText] = useState("你好，欢迎来到影策。让我们一起听听这个故事。");
+    const [previewText, setPreviewText] = useState("你好，欢迎来到万世映画。让我们一起听听这个故事。");
     const [file, setFile] = useState<File>();
     const [consent, setConsent] = useState(false);
     const [submissionId, setSubmissionId] = useState(createClientUUID);

@@ -33,19 +33,23 @@ const (
 )
 
 type SkillInstallRequest struct {
-	Name        string
-	Description string
-	Tag         string
-	IsPrivate   bool
+	Name              string
+	Description       string
+	Tag               string
+	IsPrivate         bool
+	IsPaid            *bool
+	PriceMicrocredits *int64
 }
 
 type SkillGitHubInstallRequest struct {
-	URL        string `json:"url"`
-	Ref        string `json:"ref"`
-	Subdir     string `json:"subdir"`
-	Tag        string `json:"tag"`
-	IsPrivate  bool   `json:"isPrivate"`
-	AutoUpdate bool   `json:"autoUpdate"`
+	URL               string `json:"url"`
+	Ref               string `json:"ref"`
+	Subdir            string `json:"subdir"`
+	Tag               string `json:"tag"`
+	IsPrivate         bool   `json:"isPrivate"`
+	AutoUpdate        bool   `json:"autoUpdate"`
+	IsPaid            *bool  `json:"isPaid"`
+	PriceMicrocredits *int64 `json:"priceMicrocredits"`
 }
 
 type SkillPackageFileItem struct {
@@ -53,7 +57,7 @@ type SkillPackageFileItem struct {
 	Kind     string `json:"kind"`
 	MimeType string `json:"mimeType"`
 	Size     int64  `json:"size"`
-	SHA256   string `json:"sha256"`
+	SHA256   string `json:"sha256,omitempty"`
 }
 
 type SkillPackageFileContent struct {
@@ -72,9 +76,9 @@ type SkillPackageBundle struct {
 	SkillID     string                   `json:"skillId"`
 	Name        string                   `json:"name"`
 	Description string                   `json:"description"`
-	VersionID   string                   `json:"versionId"`
-	Version     string                   `json:"version"`
-	ContentHash string                   `json:"contentHash"`
+	VersionID   string                   `json:"versionId,omitempty"`
+	Version     string                   `json:"version,omitempty"`
+	ContentHash string                   `json:"contentHash,omitempty"`
 	Files       []SkillPackageBundleFile `json:"files"`
 }
 
@@ -217,6 +221,9 @@ func (s *Service) InstallGitHubSkill(userID string, req SkillGitHubInstallReques
 	if err := s.RequireAdministrator(userID); err != nil {
 		return nil, err
 	}
+	if _, err := normalizeSkillPrice(nil, req.IsPaid, req.PriceMicrocredits); err != nil {
+		return nil, err
+	}
 	spec, err := parseGitHubSkillURL(req.URL, req.Ref, req.Subdir)
 	if err != nil {
 		return nil, err
@@ -229,7 +236,9 @@ func (s *Service) InstallGitHubSkill(userID string, req SkillGitHubInstallReques
 		}
 		return nil, kernel.WrapAppError(http.StatusBadGateway, "GitHub 技能读取失败，请检查仓库地址和网络", err)
 	}
-	return s.createSkillFromArchive(userID, archive, SkillInstallRequest{Tag: req.Tag, IsPrivate: req.IsPrivate}, "github", canonicalURL, resolvedRef, spec.Subdir, commit, req.AutoUpdate)
+	return s.createSkillFromArchive(userID, archive, SkillInstallRequest{
+		Tag: req.Tag, IsPrivate: req.IsPrivate, IsPaid: req.IsPaid, PriceMicrocredits: req.PriceMicrocredits,
+	}, "github", canonicalURL, resolvedRef, spec.Subdir, commit, req.AutoUpdate)
 }
 
 func (s *Service) SyncGitHubSkill(userID string, skillID string) (*SkillItem, error) {
@@ -262,6 +271,10 @@ func (s *Service) SyncGitHubSkill(userID string, skillID string) (*SkillItem, er
 
 func (s *Service) StartSyncWorker(ctx context.Context) {
 	s.runWorkerLoop(func(ctx context.Context) {
+		// 启动后先检查一次，之后每 6 小时检查；只发现候选并提醒管理员，不自动切换版本。
+		if err := s.syncGitHubSkillsBatch(ctx); err != nil {
+			log.Printf("检查 GitHub 技能更新失败：%v", err)
+		}
 		ticker := time.NewTicker(6 * time.Hour)
 		defer ticker.Stop()
 		for {
@@ -270,7 +283,7 @@ func (s *Service) StartSyncWorker(ctx context.Context) {
 				return
 			case <-ticker.C:
 				if err := s.syncGitHubSkillsBatch(ctx); err != nil {
-					log.Printf("读取自动同步的 GitHub 技能失败：%v", err)
+					log.Printf("检查 GitHub 技能更新失败：%v", err)
 				}
 			}
 		}
@@ -287,7 +300,9 @@ func (s *Service) syncGitHubSkillsBatch(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
-		_ = s.syncGitHubSkillWithContext(ctx, &rows[index], heads)
+		if err := s.syncGitHubSkillWithContext(ctx, &rows[index], heads); err != nil {
+			log.Printf("检查 GitHub 技能 %s 更新失败：%v", rows[index].ID, err)
+		}
 	}
 	return nil
 }
@@ -317,7 +332,10 @@ func (s *Service) createSingleMarkdownSkill(userID string, req SkillMutationRequ
 	if err != nil {
 		return nil, err
 	}
-	return s.createSkillFromArchive(userID, archive, SkillInstallRequest{Name: req.SkillName, Description: req.Description, Tag: req.Tag, IsPrivate: req.IsPrivate}, "markdown", req.MarkdownURL, "", "", "", false)
+	return s.createSkillFromArchive(userID, archive, SkillInstallRequest{
+		Name: req.SkillName, Description: req.Description, Tag: req.Tag, IsPrivate: req.IsPrivate,
+		IsPaid: req.IsPaid, PriceMicrocredits: req.PriceMicrocredits,
+	}, "markdown", req.MarkdownURL, "", "", "", false)
 }
 
 func (s *Service) updateSingleMarkdownSkill(skill *model.Skill, req SkillMutationRequest, info repository.SkillInfoUpdate) error {
@@ -331,6 +349,10 @@ func (s *Service) updateSingleMarkdownSkill(skill *model.Skill, req SkillMutatio
 
 func (s *Service) createSkillFromArchive(userID string, archive skillPackageArchive, req SkillInstallRequest, sourceType string, sourceURL string, sourceRef string, sourceSubdir string, sourceCommit string, autoUpdate bool) (*SkillItem, error) {
 	if err := s.RequireAdministrator(userID); err != nil {
+		return nil, err
+	}
+	price, err := normalizeSkillPrice(nil, req.IsPaid, req.PriceMicrocredits)
+	if err != nil {
 		return nil, err
 	}
 	name := strings.TrimSpace(req.Name)
@@ -372,6 +394,9 @@ func (s *Service) createSkillFromArchive(userID string, archive skillPackageArch
 		SourceType: sourceType, SourceURL: sourceURL, SourceRef: sourceRef, SourceSubdir: sourceSubdir, SourceCommit: sourceCommit,
 		SyncStatus: "synced", AutoUpdate: autoUpdate, LastCheckedAt: &now, LastSyncedAt: &now,
 		Status: skillStatusEnabled, Source: skillSourceUser, Tag: tag, IsPrivate: req.IsPrivate, MarkdownURL: sourceURL, ShowcaseMediaJSON: "[]",
+	}
+	if price != nil {
+		skill.IsPaid, skill.PriceMicrocredits = *price > 0, *price
 	}
 	state := &model.UserSkillState{ID: kernel.NewID(), UserID: userID, SkillID: skillID, Added: true, InstalledVersionID: versionID, AutoUpdate: autoUpdate}
 	if err := s.repo.CreateSkillWithPackage(skill, version, files, state); err != nil {
@@ -469,14 +494,19 @@ func (s *Service) persistSkillArchive(skillID string, versionID string, archive 
 		return "", nil, nil, err
 	}
 	version := &model.SkillVersion{ID: versionID, SkillID: skillID, ContentHash: archive.ContentHash, EntryPath: "SKILL.md", PackageKey: packageKey, FileCount: len(archive.Files), TotalBytes: archive.TotalBytes, SourceCommit: sourceCommit}
-	paths := sortedSkillPaths(archive.Files)
+	return packageKey, version, skillVersionFiles(versionID, archive.Files), nil
+}
+
+// skillVersionFiles 按稳定顺序为文件包生成 SkillFile 行，版本持久化和候选应用共用同一套摘要计算。
+func skillVersionFiles(versionID string, contents map[string][]byte) []model.SkillFile {
+	paths := sortedSkillPaths(contents)
 	files := make([]model.SkillFile, 0, len(paths))
 	for _, filePath := range paths {
-		content := archive.Files[filePath]
+		content := contents[filePath]
 		digest := sha256.Sum256(content)
 		files = append(files, model.SkillFile{ID: kernel.NewID(), SkillVersionID: versionID, Path: filePath, Kind: skillFileKind(filePath), MimeType: skillFileMime(filePath, content), Size: int64(len(content)), SHA256: hex.EncodeToString(digest[:])})
 	}
-	return packageKey, version, files, nil
+	return files
 }
 
 func normalizeSkillPath(value string) (string, error) {

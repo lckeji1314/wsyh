@@ -134,6 +134,7 @@ beforeEach(async () => {
                 imagePrompt: "夜市",
                 videoPrompt: "转身",
                 sourceQuote: "主角转身",
+                updatedAt: "2026-11-26T08:54:00Z",
             },
         ],
         segments: [

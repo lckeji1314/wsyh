@@ -8,12 +8,14 @@ import { RequireSkillAdmin } from "@/components/auth/require-skill-admin";
 // 功能开关守卫包在页面 Suspense 之外，懒加载会让整个工作区退回全屏加载页；体积很小，直接静态引入。
 import { RequireFeature } from "@/components/auth/require-feature";
 import { FullScreenLoader, WorkspaceRouteLoader } from "@/components/ui/aceternity/full-screen-loader";
+import { translate } from "@/i18n";
 import { UserLayout, workspaceRoutePages } from "@/lib/workspace-route-modules";
 import { preloadableLazy } from "@/lib/preloadable-lazy";
 import RouteErrorPage from "@/pages/route-error";
 import { isGuestWorkspacePath } from "@/lib/guest-workspace";
 import { teamIdFromPath } from "@/lib/team-query-keys";
 import { mcpDevicesPath, workspacePagePath, workspaceTeamId } from "@/lib/workspace-routes";
+import { bindAuthCallbackHistory } from "@/stores/use-auth-dialog-store";
 
 const AuthScene = preloadableLazy<object>(() => import("@/pages/auth/auth-scene").then((module) => ({ default: module.AuthScene })));
 const StudioOpening = preloadableLazy<object>(() => import("@/pages/projects/studio/studio-opening").then((module) => ({ default: module.StudioOpening })));
@@ -24,6 +26,7 @@ const EcommerceManagementPage = lazyAdminPage(() => import("@/pages/admin/ecomme
 const EcommerceAgentConfigPage = lazyAdminPage(() => import("@/pages/admin/ecommerce-agent-config-page"));
 const AnalyticsPage = lazyAdminPage(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.AnalyticsPage })));
 const TrafficPage = lazyAdminPage(() => import("@/pages/admin/traffic/traffic-page"));
+const AdminQualityIssuesPage = lazyAdminPage(() => import("@/pages/admin/quality/quality-issues-page"));
 const AnnouncementsPage = lazyAdminPage(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.AnnouncementsPage })));
 const BannerAnnouncementsPage = lazyAdminPage(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.BannerAnnouncementsPage })));
 const StorageResourcesPage = lazyAdminPage(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.StorageResourcesPage })));
@@ -42,6 +45,7 @@ const AdminOfficialAssetRecommendationsPage = lazyAdminPage(() => import("@/page
 const AdminMCPPage = lazyAdminPage(() => import("@/pages/admin/mcp/mcp-page"));
 const SkillCurationPage = lazyAdminPage(() => import("@/pages/admin/skill-curation-page"));
 const AdminSkillsPage = lazyAdminPage(() => import("@/pages/admin/skills/skills-page"));
+const AdminSkillUpdatesPage = lazyAdminPage(() => import("@/pages/admin/skills/skill-updates-page"));
 const AdminSkillWorkbenchPage = lazyAdminPage(() => import("@/pages/admin/skills/admin-skill-workbench-page"));
 const AdminPaymentsPage = lazyAdminPage(() => import("@/pages/admin/payments/payments-page"));
 const LogsPage = lazyAdminPage(() => import("@/pages/admin/logs/logs-page"));
@@ -65,9 +69,6 @@ const AdminFeedbacksPage = lazyAdminPage(() => import("@/pages/admin/feedbacks/f
 const UsersPage = lazyAdminPage(() => import("@/pages/admin/users/users-page"));
 const UserGroupsPage = lazyAdminPage(() => import("@/pages/admin/user-groups/user-groups-page"));
 const AssetsPage = workspaceRoutePages.assets;
-const LoginPage = preloadableLazy(() => import("@/pages/auth/login"));
-const RegisterPage = preloadableLazy(() => import("@/pages/auth/register"));
-const ForgotPasswordPage = preloadableLazy(() => import("@/pages/auth/forgot-password"));
 const CanvasPage = workspaceRoutePages.canvas;
 const CanvasProjectPage = workspaceRoutePages.canvasProject;
 const SharedCanvasPage = preloadableLazy(() => import("@/pages/canvas/shared"));
@@ -96,6 +97,7 @@ const AdminReferralPage = lazyAdminPage(() => import("@/pages/admin/referral/ref
 registerAdminRoutePreloaders({
     "/admin": AnalyticsPage,
     "/admin/traffic": TrafficPage,
+    "/admin/quality-issues": AdminQualityIssuesPage,
     "/admin/settings/system-performance": SystemPerformancePage,
     "/admin/logs": LogsPage,
     "/admin/login-logs": LoginLogsPage,
@@ -110,6 +112,7 @@ registerAdminRoutePreloaders({
     "/admin/request-protocols": RequestProtocolsPage,
     "/admin/models": LogicalModelsPage,
     "/admin/skills": AdminSkillsPage,
+    "/admin/skill-updates": AdminSkillUpdatesPage,
     "/admin/skill-curation": SkillCurationPage,
     "/admin/agent-lessons": AgentLessonsPage,
     "/admin/plugins": AdminPluginsPage,
@@ -153,7 +156,11 @@ function deferred(element: ReactNode, fallback: ReactNode = <WorkspaceRouteLoade
 }
 
 function fullScreenDeferred(element: ReactNode) {
-    return <Suspense fallback={<FullScreenLoader label="正在打开创作空间" detail="准备当前页面" />}>{element}</Suspense>;
+    return <Suspense fallback={<WorkspaceOpening />}>{element}</Suspense>;
+}
+
+function WorkspaceOpening() {
+    return <FullScreenLoader label={translate("create.shell.openingWorkspace")} detail={translate("create.shell.preparingPage")} />;
 }
 
 function redirectWorkbench(request: Request, mode: "image-tools" | "video") {
@@ -178,7 +185,7 @@ function AuthenticatedWorkspaceLayout() {
         return <Navigate to={`/inspirations/${encodeURIComponent(sharedInspiration)}`} replace />;
     }
     const isCanvasProjectRoute = workspacePagePath(pathname).startsWith("/canvas/");
-    const fallback = isCanvasProjectRoute ? <CanvasRefreshShell /> : <FullScreenLoader label="正在打开创作空间" detail="准备当前页面" />;
+    const fallback = isCanvasProjectRoute ? <CanvasRefreshShell /> : <WorkspaceOpening />;
     return (
         <RequireAuth allowAnonymous={isGuestWorkspacePath(pathname)}>
             <Suspense fallback={fallback}>
@@ -219,17 +226,11 @@ function devRoutes() {
 }
 
 const routes: RouteObject[] = [
-    {
-        element: fullScreenDeferred(<AuthScene />),
-        errorElement: <RouteErrorPage />,
-        children: [
-            { path: "/login", element: fullScreenDeferred(<LoginPage />) },
-            { path: "/register", element: fullScreenDeferred(<RegisterPage />) },
-            { path: "/forgot-password", element: fullScreenDeferred(<ForgotPasswordPage />) },
-        ],
-    },
+    { path: "/login", element: fullScreenDeferred(<AuthScene />), errorElement: <RouteErrorPage /> },
+    { path: "/register", element: fullScreenDeferred(<AuthScene />), errorElement: <RouteErrorPage /> },
+    { path: "/forgot-password", element: fullScreenDeferred(<AuthScene />), errorElement: <RouteErrorPage /> },
     { path: "/share/canvas/:token", element: fullScreenDeferred(<SharedCanvasPage />), errorElement: <RouteErrorPage /> },
-    { path: "/inspirations/:inspirationId", element: deferred(<SharedInspirationPage />, <FullScreenLoader label="正在打开灵感作品" />), errorElement: <RouteErrorPage /> },
+    { path: "/inspirations/:inspirationId", element: deferred(<SharedInspirationPage />, <FullScreenLoader label={translate("create.hall.shared.opening")} />), errorElement: <RouteErrorPage /> },
     { path: "/inspirations/:inspirationId/canvas", element: fullScreenDeferred(<SharedCanvasPage />), errorElement: <RouteErrorPage /> },
     // H5 真人认证回跳页：多在未登录的手机上打开，不进入工作区登录守卫。
     { path: "/ark-portrait/result", element: fullScreenDeferred(<ArkPortraitResultPage />), errorElement: <RouteErrorPage /> },
@@ -372,6 +373,7 @@ const routes: RouteObject[] = [
                 children: [
                     { index: true, element: <AnalyticsPage /> },
                     { path: "traffic", element: <TrafficPage /> },
+                    { path: "quality-issues", element: <AdminQualityIssuesPage /> },
                     { path: "users", element: <UsersPage /> },
                     { path: "user-groups", element: <UserGroupsPage /> },
                     { path: "login-logs", element: <LoginLogsPage /> },
@@ -400,6 +402,7 @@ const routes: RouteObject[] = [
                     { path: "inspirations", element: <AdminInspirationsPage /> },
                     { path: "pose-library", element: <PoseLibraryAdminPage /> },
                     { path: "skills", element: <AdminSkillsPage /> },
+                    { path: "skill-updates", element: <AdminSkillUpdatesPage /> },
                     { path: "skills/:skillId/edit", element: <AdminSkillWorkbenchPage /> },
                     { path: "skill-curation", element: <SkillCurationPage /> },
                     { path: "payments", element: <AdminPaymentsPage /> },
@@ -445,3 +448,6 @@ export const router = createBrowserRouter([
         shouldRevalidate: ({ nextUrl }) => teamIdFromPath(nextUrl.pathname) !== workspaceTeamId,
     },
 ]);
+
+const unsubscribeAuthCallback = bindAuthCallbackHistory(router);
+if (import.meta.hot) import.meta.hot.dispose(unsubscribeAuthCallback);

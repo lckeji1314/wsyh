@@ -56,9 +56,11 @@ const sendInputs: Array<Record<string, any>> = [];
 let sendFailure: Error | undefined;
 let capabilitiesOverride: (() => Promise<unknown>) | undefined;
 let sendOverride: (() => Promise<{ run: AgentRun }>) | undefined;
+let branchSource: AgentRun | undefined;
 // 新建画布首次保存前服务端没有这块画布：偏好要等 prepareCanvasForCloudAction 落库后才读得到。
 let draftCanvasUntilPrepared = false;
 let canvasPrepared = false;
+let confirmedRevision = 7;
 const cloudCalls: string[] = [];
 const skillRequests: string[] = [];
 const refreshRequests: Array<{ observedConversationIds?: string[]; canvasId?: string }> = [];
@@ -122,8 +124,17 @@ mock.module("@/services/api/agent", () => ({
         if (sendOverride) return sendOverride();
         return { run: { ...makeRun("submitted-child"), canvasId: input.canvasId, pageContext: input.pageContext, parentId: id, userPrompt: input.prompt, idempotencyKey: input.idempotencyKey } };
     },
-    createAgentRun: async () => {
+    getAgentRun: async (id: string) => {
+        if (branchSource?.id !== id) throw new Error("测试没有可读取的来源轮");
+        return { run: branchSource };
+    },
+    createAgentRun: async (input: any) => {
         generated++;
+        if (branchSource && input.branchFrom) {
+            sendInputs.push(input);
+            if (sendFailure) throw sendFailure;
+            return { run: { ...makeRun("branch"), conversationId: "branch", branchId: "branch", branchFrom: input.branchFrom, userPrompt: input.prompt, idempotencyKey: input.idempotencyKey } };
+        }
         throw new Error("不应新建独立轮次");
     },
     decideAgentApproval: async () => {
@@ -185,6 +196,7 @@ mock.module("@/services/api/skills", () => ({
     },
 }));
 mock.module("@/services/user-data-sync", () => ({
+    confirmedAgentCanvasRevision: () => confirmedRevision,
     prepareCanvasForCloudAction: async (canvasId: string) => {
         cloudCalls.push("prepare");
         canvasPrepared = true;
@@ -206,6 +218,7 @@ mock.module("@/components/canvas/canvas-cloud-agent-chat-ui", () => ({
         composer = props;
         return (
             <>
+                {props.targetBar}
                 {props.left}
                 {props.submitAccessory}
                 <textarea aria-label="草稿" value={props.prompt} readOnly />
@@ -217,6 +230,7 @@ mock.module("@/components/canvas/canvas-cloud-agent-chat-ui", () => ({
     AgentSceneCapsules: () => null,
 }));
 mock.module("@/components/canvas/canvas-agent-launcher", () => ({ AgentLauncher: () => null }));
+mock.module("@/components/canvas/canvas-cloud-agent-project-memory", () => ({ CanvasCloudAgentProjectMemory: () => null, AgentProfessionalSourcePicker: () => null }));
 mock.module("@/components/canvas/canvas-cloud-agent-panel-parts", () => ({
     AgentContextRing: () => null,
     ComposerControls: (props: any) => {
@@ -310,6 +324,7 @@ async function mount(
     sendFailure = undefined;
     capabilitiesOverride = undefined;
     sendOverride = undefined;
+    branchSource = undefined;
     generated = 0;
     subscriptions.length = 0;
     refreshRequests.length = 0;
@@ -344,6 +359,52 @@ async function mount(
     };
 }
 afterAll(() => dom.happyDOM.abort());
+
+test("锁定框选目标后切换当前选区，仍提交锁定时的版本和范围", async () => {
+    const initial = chat("current-scope", makeRun("last"));
+    const mounted = await mount(initial, [initial]);
+    try {
+        const rect = { x: 0, y: 0, width: 30, height: 25 };
+        await act(async () => {
+            const current = useGlobalAgentStore.getState().canvas!;
+            useGlobalAgentStore.getState().setCanvas({
+                ...current,
+                selectedNodeIds: ["a", "b"],
+                selectedRect: rect,
+                canvasNodes: ["a", "b", "c"].map((id, i) => ({ id, title: id, type: "text" as const, position: { x: i * 18, y: 0 }, width: 9, height: 14 })) as typeof current.canvasNodes,
+            });
+            await settle();
+        });
+        await act(async () => {
+            mounted.host.querySelector<HTMLButtonElement>('button[aria-label="锁定选区修改"]')!.click();
+            await settle();
+        });
+        expect(mounted.host.textContent).toContain("已锁定 2 个节点");
+        await act(async () => {
+            const current = useGlobalAgentStore.getState().canvas!;
+            useGlobalAgentStore.getState().setCanvas({ ...current, selectedNodeIds: ["c"], selectedRect: undefined });
+            composer.onPromptChange("调整标题");
+        });
+        confirmedRevision = 8;
+        await act(async () => {
+            composer.onSubmit();
+            await settle();
+        });
+        expect(sendInputs).toHaveLength(0);
+        expect(composer.prompt).toBe("调整标题");
+        confirmedRevision = 7;
+        await act(async () => {
+            composer.onSubmit();
+            await settle();
+        });
+        expect(sendInputs).toHaveLength(1);
+        expect(sendInputs[0].targetScope).toEqual({ kind: "region", mode: "edit", canvasRevision: 7, nodeIds: ["a", "b"], rect });
+        expect(sendInputs[0].focusNodeIds).toEqual(["a", "b"]);
+    } finally {
+        confirmedRevision = 7;
+        await mounted.close();
+    }
+});
 function configureModels(ambiguous: boolean, thinking?: TextThinkingConfig) {
     const entry = (id: string, model: string, price: number) =>
         createModelChannel({
@@ -424,6 +485,103 @@ test("手机空缓存接续同画布桌面会话，审批被另一端处理后�
         await persist();
         expect(local.find((item) => item.id === "server")?.lastEventSeq).toBe(6);
         expect(generated).toBe(0);
+    } finally {
+        await mounted.close();
+    }
+});
+
+test("重验后仅更新当前正式答复的分支版本，拒绝迟到快照与旧按钮", async () => {
+    const prior = { ...makeRun("checked"), revision: 23 };
+    const priorSource = { runId: prior.id, revision: 23 };
+    const accepted = { ...prior, revision: 24 };
+    const original = chat("checked-conversation", prior);
+    original.messages = [
+        { id: "previous", role: "assistant", text: "上一轮", answerRunId: "previous", branchFrom: { runId: "previous", revision: 4 } },
+        { id: "answer", role: "assistant", text: "正式答复", answerRunId: prior.id, branchFrom: priorSource },
+        { id: "snapshot", role: "assistant", text: "临时投影" },
+    ];
+    const mounted = await mount(original, []);
+    try {
+        branchSource = accepted;
+        const entry = (id: string) => conversationUI.messages.find((item: { id: string }) => item.id === id);
+        await act(async () => {
+            conversationUI.onRecoverySnapshot({ ...prior, revision: 24, cleanupPending: true }, "recheck");
+            await settle();
+        });
+        expect(entry("answer").branchFrom).toEqual(priorSource);
+        await act(async () => {
+            conversationUI.onRecoverySnapshot(accepted, "recheck");
+            await settle();
+        });
+        await act(async () => {
+            conversationUI.onRecoverySnapshot(prior, "recheck");
+            conversationUI.onRecoverySnapshot({ ...accepted, id: "other", revision: 88 }, "recheck");
+            await settle();
+        });
+        expect(entry("previous").branchFrom).toEqual({ runId: "previous", revision: 4 });
+        expect(entry("snapshot").branchFrom).toBeUndefined();
+        expect(entry("answer").branchFrom).toEqual({ runId: prior.id, revision: 24 });
+        await act(async () => {
+            conversationUI.onBranch(priorSource);
+            await settle();
+        });
+        expect(activeId).toBe(original.id);
+        await act(async () => {
+            conversationUI.onBranch(entry("answer").branchFrom);
+            await settle();
+        });
+        expect(activeId).not.toBe(original.id);
+        expect(local.find((item) => item.id === activeId)?.branchDraft?.source).toEqual({ runId: prior.id, revision: 24 });
+        expect(generated).toBe(0);
+    } finally {
+        await mounted.close();
+    }
+});
+
+test("从旧答复开分支先建立独立草稿，首次提交断线按同一身份恢复，续写只跟随分支", async () => {
+    const source = { runId: "first", revision: 6 };
+    const original = chat("desktop", makeRun("later"));
+    original.messages.unshift({ id: "old-answer", role: "assistant", text: "旧答复", answerRunId: source.runId, branchFrom: source });
+    original.permissionMode = "auto";
+    original.draft = "原稿";
+    const mounted = await mount(original, []);
+    try {
+        branchSource = { ...makeRun("first"), permissionMode: "auto", revision: 6, idempotencyKey: "old-key" };
+        await act(async () => modelPicker.onChange("local-test::local-agent-test"));
+        await act(async () => {
+            conversationUI.onBranch(source);
+            await settle();
+        });
+        expect(activeId).not.toBe(original.id);
+        expect(local.find((item) => item.id === original.id)?.draft).toBe("原稿");
+        expect(local.find((item) => item.id === activeId)).toMatchObject({ branchDraft: { source }, run: null, permissionMode: "request_approval" });
+        expect(conversationUI.messages).toHaveLength(0);
+        expect(composer.prompt).toBe("");
+        expect(generated).toBe(0);
+        await act(async () => composer.onPromptChange("试试新的方向"));
+        sendFailure = new TypeError("响应中断");
+        await act(async () => {
+            composer.onSubmit();
+            await settle();
+        });
+        expect(pending?.parentRunId).toBeUndefined();
+        expect(pending?.request).toMatchObject({ branchFrom: source, prompt: "试试新的方向", permissionMode: "request_approval", pinnedSkillIds: [] });
+        expect(pending?.request?.idempotencyKey).not.toBe("old-key");
+        sendFailure = undefined;
+        await act(async () => {
+            composer.onSubmit();
+            await settle();
+        });
+        expect(sendInputs[1]).toEqual(sendInputs[0]);
+        expect(pending).toBeNull();
+        expect(sent).toEqual([]);
+        await act(async () => composer.onPromptChange("继续分支"));
+        await act(async () => {
+            composer.onSubmit();
+            await settle();
+        });
+        expect(sent).toEqual(["branch"]);
+        expect(sendInputs[2].branchFrom).toBeUndefined();
     } finally {
         await mounted.close();
     }

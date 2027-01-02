@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"yingce/backend/internal/app"
+	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -53,6 +55,59 @@ func TestAppearanceRoutesAreRegistered(t *testing.T) {
 		if !found {
 			t.Errorf("route %s is not registered", route)
 		}
+	}
+}
+
+func TestAppearanceRejectsRetiredSkinSettings(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := database.MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []model.UserRole{model.UserRoleAdmin, model.UserRoleUser} {
+		if err := db.Create(&model.User{ID: string(role), Username: string(role), Role: role, Status: model.UserStatusActive}).Error; err != nil {
+			t.Fatal(err)
+		}
+		session := model.AuthSession{ID: string(role), UserID: string(role), TokenHash: auth.HashToken("appearance-test"), ExpiresAt: time.Now().Add(time.Hour)}
+		if err := db.Create(&session).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := service.New(repository.New(db), t.TempDir())
+	t.Cleanup(func() { _ = svc.Close() })
+	router := gin.New()
+	RegisterAppearanceRoutes(router.Group("/api"), svc)
+	patch := func(role model.UserRole, body string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPatch, "/api/admin/settings/appearance", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if role != "" {
+			req.AddCookie(&http.Cookie{Name: service.SessionCookieName, Value: string(role) + ".appearance-test"})
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("appearance update: got %d, want %d: %s", rec.Code, want, rec.Body.String())
+		}
+	}
+	patch("", `{}`, http.StatusUnauthorized)
+	patch(model.UserRoleUser, `{}`, http.StatusForbidden)
+	patch(model.UserRoleAdmin, `{"brandName":"原品牌"}`, http.StatusOK)
+	patch(model.UserRoleAdmin, `{"brandName":"不能写入","skinId":"custom"}`, http.StatusBadRequest)
+	patch(model.UserRoleAdmin, `{"skinThemes":[]}`, http.StatusBadRequest)
+	patch(model.UserRoleAdmin, `{"activeSkin":{}}`, http.StatusBadRequest)
+	public, err := svc.Appearance()
+	if err != nil || public.BrandName != "原品牌" {
+		t.Fatalf("failed update changed appearance: %+v, %v", public, err)
 	}
 }
 

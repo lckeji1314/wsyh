@@ -1,12 +1,17 @@
 import { useUserStore } from "@/stores/use-user-store";
 import { useSkillAdministrationAccess, useSkillLibraryAccess } from "@/lib/skill-access";
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "antd";
-import { BookMarked, FileText, PenLine, X } from "lucide-react";
+import { BookMarked, FileText, Lock, PenLine, X } from "lucide-react";
 import { Link } from "react-router";
 
+import { SkillUnlockModal } from "@/components/skills/skill-unlock-modal";
 import { AppModal } from "@/components/ui/product/app-modal";
+import { formatCredits } from "@/constant/credits";
 import type { DramaSkillRef } from "@/services/api/drama";
+import { ApiError } from "@/services/api/request";
+import { SKILL_PURCHASE_REQUIRED_REASON, isSkillPaid, isSkillUnlocked, skillPriceMicrocredits } from "@/services/api/skills";
 import { SkillLibraryColumn, type SkillChoice } from "./skill-library-column";
 import { useSkillMethodFile } from "./use-skill-method-file";
 
@@ -101,20 +106,28 @@ function AuthorizedPromptSkillField({ value, onChange, step = "prompt", compact 
 
 function PromptSkillModal({ open, step, initial, onClose, onPick }: { open: boolean; step: DramaSkillStep; initial?: DramaSkillRef; onClose: () => void; onPick: (value: DramaSkillRef) => void }) {
     const copy = STEP_COPY[step];
+    const isAdmin = useSkillAdministrationAccess();
+    const queryClient = useQueryClient();
     const [skill, setSkill] = useState<SkillChoice | undefined>(initial);
+    const [unlockOpen, setUnlockOpen] = useState(false);
     const skillId = skill?.skillId || "";
     const [path, setPath] = useState(initial?.path || "");
     useEffect(() => {
         if (!open) return;
         setSkill(initial);
         setPath(initial?.path || "");
+        setUnlockOpen(false);
     }, [initial, open]);
-    const { filesQuery, files, largeFile, content, preview, canReference } = useSkillMethodFile(open, skillId, path);
+    const lockedByMeta = Boolean(skill && isSkillPaid(skill) && !isSkillUnlocked(skill, isAdmin));
+    const { filesQuery, files, largeFile, content, preview, canReference } = useSkillMethodFile(open, skillId, path, lockedByMeta);
+    const lockedByError = filesQuery.error instanceof ApiError && filesQuery.error.reason === SKILL_PURCHASE_REQUIRED_REASON;
+    const isLocked = lockedByMeta || lockedByError;
+    const priceMicro = skill ? skillPriceMicrocredits(skill) : 0;
     // 选中技能后默认定位到 SKILL.md，这是技能的主说明。
     useEffect(() => {
-        if (!skillId || path || !files.length) return;
+        if (!skillId || path || !files.length || isLocked) return;
         setPath((files.find((file) => file.path.toLowerCase() === "skill.md") || files[0]).path);
-    }, [files, path, skillId]);
+    }, [files, isLocked, path, skillId]);
     const charCount = [...content].length;
     return (
         <AppModal open={open} onCancel={onClose} footer={null} width={1080} flush title={null} centered>
@@ -143,12 +156,21 @@ function PromptSkillModal({ open, step, initial, onClose, onPick }: { open: bool
                                     <span title={file.path}>{file.path}</span>
                                 </button>
                             ))}
-                            {filesQuery.isError && (
+                            {isLocked ? (
+                                <div className="drama-skill-import-empty flex flex-col items-center gap-2.5">
+                                    <Lock className="size-4 text-[var(--user-studio-accent)]" aria-hidden="true" />
+                                    <span>该精品技能需实付充值积分解锁后才可查看与选用文件。</span>
+                                    <Button size="small" type="primary" onClick={() => setUnlockOpen(true)}>
+                                        {priceMicro > 0 ? `${formatCredits(priceMicro, 2)} 积分解锁` : "解锁此技能"}
+                                    </Button>
+                                </div>
+                            ) : null}
+                            {!isLocked && filesQuery.isError && (
                                 <div role="alert" className="drama-skill-import-empty">
                                     {filesQuery.error.message}
                                 </div>
                             )}
-                            {skillId && filesQuery.isSuccess && !files.length ? <div className="drama-skill-import-empty">这个技能没有文本文件。</div> : null}
+                            {!isLocked && skillId && filesQuery.isSuccess && !files.length ? <div className="drama-skill-import-empty">这个技能没有文本文件。</div> : null}
                             {!skillId ? <div className="drama-skill-import-empty">先在左侧选择技能</div> : null}
                         </div>
                     </aside>
@@ -157,17 +179,28 @@ function PromptSkillModal({ open, step, initial, onClose, onPick }: { open: bool
                             {path || "原文"}
                             {content ? <span>原文 {charCount.toLocaleString("zh-CN")} 字</span> : null}
                         </div>
-                        <pre className="drama-skill-import-content thin-scrollbar">{largeFile ? "文件超过在线预览大小，可直接选用。" : preview || "选择文件后在这里查看全文。"}</pre>
+                        <pre className="drama-skill-import-content thin-scrollbar">{isLocked ? "解锁后即可阅读完整技能正文与附属手册，一次购买永久可用。" : largeFile ? "文件超过在线预览大小，可直接选用。" : preview || "选择文件后在这里查看全文。"}</pre>
                     </section>
                 </div>
                 <footer className="drama-skill-import-foot">
                     <span>{copy.foot}</span>
                     <Button onClick={onClose}>取消</Button>
-                    <Button type="primary" disabled={!canReference} onClick={() => skill && onPick({ skillId: skill.skillId, skillName: skill.skillName, path })}>
+                    <Button type="primary" disabled={isLocked || !canReference} onClick={() => skill && onPick({ skillId: skill.skillId, skillName: skill.skillName, path })}>
                         使用这个文件
                     </Button>
                 </footer>
             </div>
+            {unlockOpen && skill ? (
+                <SkillUnlockModal
+                    skill={skill}
+                    onClose={() => setUnlockOpen(false)}
+                    onUnlocked={(result) => {
+                        setSkill(result.skill);
+                        setUnlockOpen(false);
+                        void queryClient.invalidateQueries({ queryKey: ["skills"] });
+                    }}
+                />
+            ) : null}
         </AppModal>
     );
 }

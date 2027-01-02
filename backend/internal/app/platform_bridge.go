@@ -237,6 +237,7 @@ func (s *Service) Close() error {
 	s.closeCloudAgentApprovalFollowUps()
 	s.closeCloudAgentPiRunners()
 	s.closeApprovedCloudAgentMediaWaiters()
+	s.agentStream.close()
 	if s.coordinator == nil {
 		return nil
 	}

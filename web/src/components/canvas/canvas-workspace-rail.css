@@ -1,311 +1,598 @@
-/* 预览只覆盖画布，点击选中后才在宽屏保留布局空间。 */
-.canvas-main-with-workspace {
-    --canvas-rail-surface: #111111;
-    --canvas-rail-accent: #098ca6;
-    --canvas-rail-tint: color-mix(in srgb, var(--canvas-rail-accent) 8%, transparent);
+/* 万世映画 · 暗房导演画布（Editorial Cinema Darkroom Canvas）：无外框全屏舞台 + 顶部悬浮建筑岛 + 左侧居中图文导演工具坞 */
+:is(#canvas-main, .canvas-main-with-workspace) {
+    --canvas-rail-surface: #16181f;
+    --canvas-rail-accent: var(--user-studio-accent, #b45309);
+    --canvas-rail-tint: color-mix(in srgb, currentColor 8%, transparent);
+    --canvas-island-surface: #ffffff;
+    --canvas-island-border: #e4e4e7;
+    --canvas-island-shadow: 0 4px 18px -6px rgb(20 21 24 / 9%), 0 1px 3px -1px rgb(20 21 24 / 5%);
+    --canvas-island-highlight: inset 0 1px 0 rgb(255 255 255 / 70%);
 }
-.canvas-main-with-workspace[data-canvas-theme="dark"] {
-    --canvas-rail-accent: #64d5e4;
+
+:is(#canvas-main, .canvas-main-with-workspace)[data-canvas-theme="dark"] {
+    --canvas-rail-accent: var(--user-studio-accent, #f59e0b);
+    --canvas-island-surface: #16181f;
+    --canvas-island-border: rgb(255 255 255 / 9%);
+    --canvas-island-shadow: 0 10px 28px -10px rgb(0 0 0 / 56%), 0 2px 6px -2px rgb(0 0 0 / 36%);
+    --canvas-island-highlight: inset 0 1px 0 rgb(255 255 255 / 6%);
 }
-/* 顶栏和侧栏共享外框。面板和画布是同级，画布边界不能依赖侧栏内部的变量。 */
+
 @media (min-width: 768px) {
-    .canvas-main-with-workspace[data-canvas-theme="light"] {
-        --canvas-frame: #fff;
-        --canvas-frame-ink: #242424;
-        --canvas-frame-muted: #727272;
-        --canvas-frame-hairline: rgb(0 0 0 / 8%);
-        --canvas-paper: #f6f6f6;
-        --canvas-paper-dot: rgb(0 0 0 / 13%);
-        --canvas-frame-selected: rgb(0 0 0 / 8%);
+    :is(#canvas-main, .canvas-main-with-workspace)[data-canvas-theme="light"] {
+        --canvas-frame: #f4f5f7;
+        --canvas-frame-ink: #141518;
+        --canvas-frame-muted: #52525b;
+        --canvas-frame-hairline: rgb(20 21 24 / 8%);
+        --canvas-paper: #f4f5f7;
+        --canvas-paper-dot: rgb(20 21 24 / 14%);
+        --canvas-frame-selected: rgb(20 21 24 / 7%);
     }
-    .canvas-main-with-workspace[data-canvas-theme="dark"] {
-        --canvas-frame: var(--canvas-rail-surface);
-        --canvas-frame-ink: #f5f5f5;
-        --canvas-frame-muted: #b5b5b5;
-        --canvas-frame-hairline: rgb(255 255 255 / 22%);
-        --canvas-frame-selected: rgb(255 255 255 / 10%);
+    :is(#canvas-main, .canvas-main-with-workspace)[data-canvas-theme="dark"] {
+        --canvas-frame: #0e1014;
+        --canvas-frame-ink: #f4f4f6;
+        --canvas-frame-muted: #a1a1aa;
+        --canvas-frame-hairline: rgb(255 255 255 / 9%);
+        --canvas-paper: #0e1014;
+        --canvas-paper-dot: rgb(255 255 255 / 16%);
+        --canvas-frame-selected: rgb(255 255 255 / 9%);
     }
 }
+
+.canvas-topbar-view-switch::before {
+    content: none !important;
+}
+
 .canvas-topbar-action.canvas-topbar-share {
-    color: var(--canvas-frame, var(--share-ink));
-    background: var(--canvas-frame-ink, var(--share-bg));
+    color: var(--share-ink, #0c0e13);
+    background: var(--share-bg, #f4f4f6);
     min-width: 84px;
+    font-weight: 600;
 }
+
+:is(#canvas-main, .canvas-main-with-workspace)[data-canvas-theme="light"] .canvas-topbar-action.canvas-topbar-share {
+    color: #fafafa;
+    background: #141518;
+}
+
+:is(#canvas-main, .canvas-main-with-workspace)[data-canvas-theme="dark"] .canvas-topbar-action.canvas-topbar-share {
+    color: #0c0e13;
+    background: #f4f4f6;
+}
+
 .canvas-workspace-rail a:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
 }
+
 .canvas-workspace-rail .canvas-workspace-rail-button:is(:hover, [aria-expanded="true"], [aria-pressed="true"]) {
     color: var(--canvas-workspace-ink);
-    background: transparent;
+    background: var(--canvas-frame-selected, var(--dock-command-hover));
 }
-.canvas-workspace-rail .canvas-workspace-rail-button:is(:hover, [aria-expanded="true"], [aria-pressed="true"]) > svg {
-    color: var(--canvas-rail-accent);
-    background: var(--canvas-rail-tint);
+
+.canvas-workspace-rail .canvas-workspace-rail-button[aria-pressed="true"] {
+    background: var(--dock-command-active);
+    color: var(--canvas-workspace-ink);
 }
+
 @media (min-width: 768px) {
-    /* 停靠面板从顶栏下方开始。保留主画布的实际可用宽度，顶栏向右覆盖预留区域。 */
+    /* 右侧停靠 Agent 时保留主画布实际宽度，顶栏切换为 48px 全宽建筑顶栏并与右侧面板构成 1px T 字接缝。 */
     .app-user-workspace[data-agent-docked="true"] #canvas-main {
         margin-right: var(--agent-dock-width);
         overflow: visible;
     }
+    .app-user-workspace[data-agent-docked="true"] .canvas-main-with-workspace {
+        --canvas-topbar-h: 48px;
+        --canvas-topbar-offset: 56px;
+    }
     .app-user-workspace[data-agent-docked="true"] .canvas-editor-shell > .canvas-topbar {
         right: calc(-1 * var(--agent-dock-width));
     }
-    .app-user-workspace[data-agent-docked="true"] .canvas-editor-shell > [data-canvas-editor] {
-        margin-right: 4px;
-    }
+
+    /* 无外框全屏无限舞台：不再使用 56x48 L 型外框和内嵌大圆角盒 */
     .canvas-main-with-workspace {
-        --canvas-workspace-edge: 0px;
-        --canvas-workspace-left: 0px;
+        --canvas-workspace-edge: 12px;
+        --canvas-workspace-left: max(12px, env(safe-area-inset-left));
         --canvas-workspace-rail-width: 56px;
-        --canvas-workspace-inset: 0px;
-        --canvas-workspace-open-width: 376px;
-        --canvas-topbar-h: 48px;
+        --canvas-workspace-inset: 76px;
+        --canvas-workspace-open-width: 384px;
+        --canvas-topbar-h: 54px;
+        --canvas-topbar-offset: 58px;
         container: canvas-workspace / inline-size;
         display: grid;
-        grid-template-columns: 56px minmax(0, 1fr);
-        grid-template-rows: 48px minmax(0, 1fr);
-        padding-bottom: 4px;
-        overflow: hidden;
-    }
-    .canvas-main-with-workspace > .canvas-workspace-corner {
-        grid-column: 1 / -1;
-        grid-row: 1 / -1;
-        margin-bottom: -4px;
-    }
-    .canvas-workspace-corner > .canvas-workspace-shell,
-    .canvas-workspace-corner.is-expanded > .canvas-workspace-shell {
-        height: 100%;
-        max-height: none;
-        width: 56px;
-        border: 0;
-        border-radius: 0;
-        overflow: visible;
-        contain: layout;
-        background: transparent;
-        pointer-events: none;
-    }
-    .canvas-workspace-corner.is-expanded > .canvas-workspace-shell {
-        width: min(100%, calc(var(--canvas-workspace-open-width) + 4px));
-    }
-    .canvas-workspace-shell > .canvas-workspace-rail {
-        width: 56px;
-        padding: 0 0 var(--space-3);
-        align-items: center;
-        pointer-events: auto;
-        background: var(--canvas-frame, var(--canvas-workspace-material));
-        --canvas-workspace-ink: var(--canvas-frame-ink);
-    }
-    .canvas-workspace-rail > .canvas-workspace-rail-home {
-        position: relative;
-        display: grid;
-        flex: none;
-        width: 48px;
-        height: 48px;
-        margin-bottom: 15px;
-        place-items: center;
-        color: var(--canvas-workspace-ink);
-    }
-    .canvas-workspace-rail-home:after,
-    .canvas-workspace-rail-button[data-group-start]::before {
-        content: "";
-        position: absolute;
-        width: 16px;
-        height: 1px;
-        background: var(--canvas-workspace-outline);
-    }
-    .canvas-workspace-rail-home:after {
-        top: 55px;
-    }
-    .canvas-workspace-rail-button[data-group-start] {
-        position: relative;
-        margin-top: 12px;
-    }
-    .canvas-workspace-rail-button[data-group-start]::before {
-        top: -12px;
-    }
-    .canvas-workspace-rail .canvas-workspace-rail-items {
-        gap: 12px;
-    }
-    .canvas-workspace-rail .canvas-workspace-rail-button {
-        width: 56px;
-        height: 57px;
-        gap: 3px;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
         padding: 0;
-        border-radius: 0;
-        font-size: calc(var(--fs-label) - 1px);
-        line-height: 14px;
-        white-space: nowrap;
-        color: color-mix(in srgb, var(--canvas-workspace-ink) 75%, transparent);
-    }
-    .canvas-workspace-rail .canvas-workspace-rail-button > svg {
-        flex: none;
-        width: 40px;
-        height: 40px;
-        padding: 10px;
-        stroke-width: 1.3;
-        color: var(--canvas-workspace-ink);
-        border-radius: calc(var(--r-lg) - 2px);
-        transform: none;
-        transition:
-            padding 180ms cubic-bezier(0.22, 1, 0.36, 1),
-            background-color 100ms ease,
-            color 100ms ease;
-    }
-    @media (hover: hover) and (pointer: fine) {
-        .canvas-workspace-rail .canvas-workspace-rail-button:hover > svg {
-            padding: 9px;
-        }
-    }
-    .canvas-workspace-rail .canvas-workspace-rail-toggle {
-        min-height: 44px;
-        height: 44px;
-    }
-    .canvas-workspace-shell > aside {
-        display: flex;
-        min-height: 0;
-        min-width: 0;
-        margin: calc(var(--canvas-topbar-h) + 4px) 0 8px 4px;
-        background: var(--canvas-workspace-panel-bg);
-        border-radius: var(--r-2xl);
-        box-shadow:
-            0 0 0 1px var(--canvas-workspace-outline),
-            var(--shadow-sm);
         overflow: hidden;
-        pointer-events: auto;
-        isolation: isolate;
     }
-    .canvas-workspace-shell > aside > .canvas-workspace-panel {
+
+    .canvas-main-with-workspace > .canvas-editor-shell {
+        grid-column: 1;
+        grid-row: 1;
+        margin: 0;
         width: 100%;
         min-width: 0;
-    }
-    .canvas-workspace-corner .canvas-workspace-resize {
-        top: calc(var(--canvas-topbar-h) + 8px);
-        bottom: var(--space-3);
-        margin-left: 4px;
-    }
-    .canvas-workspace-shell .canvas-workspace-close {
-        width: 24px;
-        height: 24px;
-        top: 16px;
-        right: 10px;
-        opacity: 0.72;
-    }
-    .canvas-workspace-close > svg {
-        stroke-width: 1.4;
-    }
-    .canvas-main-with-workspace > .canvas-editor-shell {
-        grid-column: 2;
-        grid-row: 2;
-        margin-right: 3px;
-        width: auto;
-        min-width: 0;
         min-height: 0;
     }
+
     .canvas-main-with-workspace .canvas-editor-shell > [data-canvas-editor] {
-        border-radius: calc(var(--r-2xl) + 4px);
+        border-radius: 0;
         background: var(--canvas-paper, var(--canvas-frame));
         overflow: hidden;
-        isolation: isolate;
     }
+
     .canvas-main-with-workspace .canvas-editor-shell > [data-canvas-editor]::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        z-index: var(--z-toolbar);
-        border-radius: inherit;
-        box-shadow: inset 0 0 0 0.5px var(--canvas-frame-hairline);
-        pointer-events: none;
+        content: none;
     }
+
     .canvas-main-with-workspace .canvas-asset-view-layer,
     .canvas-main-with-workspace.canvas-workspace-expanded .canvas-asset-view-layer {
         left: 0;
     }
-    .canvas-main-with-workspace .canvas-editor-shell > .canvas-topbar {
-        top: calc(-1 * var(--canvas-topbar-h));
-        height: 48px;
-        padding: 0 3px 0 var(--space-4);
-        background: var(--canvas-frame);
-        color: var(--canvas-frame-ink);
-        /* 长积分数字需要额外宽度时，优先收窄可滚动的项目页签。 */
-        grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
-        column-gap: var(--space-3);
+
+    /* 左侧垂直居中悬浮「导演工具坞」+ 独立悬浮工作区抽屉。
+       折叠态位于普通节点之上、节点浮动工具条与打开的节点编辑面板之下；
+       展开或悬停预览抽屉时主动抬升到节点面板之上，避免互相遮挡。 */
+    .canvas-main-with-workspace > .canvas-workspace-corner {
+        grid-column: 1;
+        grid-row: 1;
+        position: absolute;
+        inset: 0;
+        z-index: var(--z-toolbar);
+        margin: 0;
+        pointer-events: none;
     }
-    .canvas-main-with-workspace .canvas-topbar > .canvas-topbar-tools-cluster {
+
+    .canvas-main-with-workspace > .canvas-workspace-corner.is-expanded {
+        z-index: calc(var(--z-canvas-overlay-active) + 1);
+    }
+
+    .canvas-workspace-corner > .canvas-workspace-shell,
+    .canvas-workspace-corner.is-expanded > .canvas-workspace-shell {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        max-height: none;
+        border: 0;
+        border-radius: 0;
+        overflow: visible;
+        contain: none;
+        background: transparent;
+        pointer-events: none;
+    }
+
+    .canvas-workspace-shell > .canvas-workspace-rail {
+        position: absolute;
+        left: var(--canvas-workspace-left, 12px);
+        top: 50%;
+        transform: translateY(-50%);
+        width: 56px;
+        flex: none;
+        height: auto;
+        max-height: calc(100dvh - 124px);
+        padding: 6px 4px;
+        gap: 2px;
+        align-items: center;
+        pointer-events: auto;
+        border: 1px solid var(--canvas-island-border, var(--canvas-workspace-outline));
+        border-radius: 14px;
+        background: var(--canvas-island-surface, var(--canvas-workspace-panel-bg));
+        box-shadow: var(--canvas-island-highlight), var(--canvas-island-shadow);
+        --canvas-workspace-ink: var(--canvas-frame-ink);
+    }
+
+    .canvas-workspace-rail > .canvas-workspace-rail-home {
+        display: none;
+    }
+
+    .canvas-workspace-rail .canvas-workspace-rail-items {
+        gap: 2px;
+        width: 100%;
+    }
+
+    .canvas-workspace-rail-button[data-group-start] {
+        position: relative;
+        margin-top: 6px;
+    }
+
+    .canvas-workspace-rail-button[data-group-start]::before {
+        content: "";
+        position: absolute;
+        top: -3.5px;
+        left: 8px;
+        right: 8px;
+        height: 1px;
+        background: var(--canvas-island-border, var(--canvas-workspace-outline));
+    }
+
+    .canvas-workspace-rail .canvas-workspace-rail-button {
+        position: relative;
+        width: 48px;
+        min-width: 48px;
+        height: 42px;
+        min-height: 42px;
+        gap: 2px;
+        padding: 3px 2px;
+        border-radius: 9px;
+        color: var(--canvas-frame-muted, color-mix(in srgb, var(--canvas-workspace-ink) 72%, transparent));
+        transition:
+            background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+            color 140ms cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    /* 桌面图文直显导演坞：图标下常驻清晰短名，一眼可辨用途，无需盲猜图标 */
+    .canvas-workspace-rail .canvas-workspace-rail-button > span {
+        display: block;
+        width: 100%;
+        color: currentColor;
+        font-size: 10.5px;
+        font-weight: 500;
+        line-height: 12px;
+        letter-spacing: -0.01em;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        pointer-events: none;
+    }
+
+    /* 固定选中态左侧 2x14px 影棚琥珀短指示线，呼应全站侧栏规范 */
+    .canvas-workspace-rail .canvas-workspace-rail-button[aria-pressed="true"]::after {
+        content: "";
+        position: absolute;
+        left: -1px;
+        top: 50%;
+        width: 2px;
+        height: 14px;
+        border-radius: 999px;
+        transform: translateY(-50%);
+        background: var(--canvas-rail-accent);
+    }
+
+    .canvas-workspace-rail .canvas-workspace-rail-button > svg {
+        flex: none;
+        width: 17px;
+        height: 17px;
+        padding: 0;
+        stroke-width: 1.65;
+        color: currentColor;
+        border-radius: 0;
+        transform: none;
+        transition: color 120ms ease;
+    }
+
+    .canvas-workspace-rail > .canvas-workspace-rail-toggle {
+        position: relative;
+        margin-top: 6px;
+        min-height: 40px;
+        height: 40px;
+    }
+
+    .canvas-workspace-rail > .canvas-workspace-rail-toggle::before {
+        content: "";
+        position: absolute;
+        top: -3.5px;
+        left: 8px;
+        right: 8px;
+        height: 1px;
+        background: var(--canvas-island-border, var(--canvas-workspace-outline));
+    }
+
+    /* 独立悬浮工作区面板：位于悬浮图文坞右侧 */
+    .canvas-workspace-shell > aside {
+        position: absolute;
+        left: calc(var(--canvas-workspace-left, 12px) + var(--canvas-workspace-rail-width, 56px) + 8px);
+        top: 58px;
+        bottom: 12px;
+        width: calc(var(--canvas-workspace-open-width, 376px) - var(--canvas-workspace-rail-width, 56px));
+        max-width: calc(100vw - 80px);
+        display: flex;
+        min-height: 0;
+        min-width: 0;
+        margin: 0;
+        background: var(--canvas-island-surface, var(--canvas-workspace-panel-bg));
+        border: 1px solid var(--canvas-island-border, var(--canvas-workspace-outline));
+        border-radius: 16px;
+        box-shadow: var(--canvas-island-highlight), var(--canvas-island-shadow);
+        overflow: hidden;
+        pointer-events: auto;
+        isolation: isolate;
+    }
+
+    .canvas-workspace-shell > aside > .canvas-workspace-panel {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .canvas-workspace-corner .canvas-workspace-resize {
+        top: 66px;
+        bottom: 20px;
+        margin-left: calc(var(--canvas-workspace-left, 12px) + 8px);
+    }
+
+    .canvas-workspace-shell .canvas-workspace-close {
+        width: 26px;
+        height: 26px;
+        top: 14px;
+        right: 10px;
+        opacity: 0.72;
+    }
+
+    .canvas-workspace-close > svg {
+        stroke-width: 1.5;
+    }
+
+    /* 顶部悬浮三区建筑胶囊栏（左上场记项目岛 + 中央画布/资产切换器 + 右上制片控制台） */
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-editor-shell > .canvas-topbar {
+        top: 10px;
+        height: 38px;
+        padding: 0 12px;
+        background: transparent;
+        color: var(--canvas-frame-ink);
+        grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+        column-gap: 12px;
+    }
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-heading-track {
+        grid-area: 1 / 1;
+        min-width: 0;
+        width: 100%;
+        display: flex;
+        align-items: center;
+        container: canvas-heading / inline-size;
+    }
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar .canvas-project-title-slot,
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar > .canvas-topbar-view-switch,
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-island {
+        height: 38px;
+        border: 1px solid var(--canvas-island-border);
+        border-radius: 12px;
+        background: var(--canvas-island-surface);
+        box-shadow: var(--canvas-island-highlight), var(--canvas-island-shadow);
+        color: var(--canvas-frame-ink);
+    }
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar .canvas-project-title-slot {
+        width: max-content;
+        max-width: 100%;
+        padding: 0 6px;
+        gap: 2px;
+        container: none;
+    }
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar .canvas-project-tabs {
+        flex: 0 1 auto;
+        container: none;
+    }
+
+    .canvas-topbar-home-link {
+        display: inline-grid;
+        place-items: center;
+        flex: none;
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        color: var(--canvas-frame-ink);
+        transition: background-color 140ms ease;
+    }
+
+    .canvas-topbar-home-link:hover {
+        background: var(--canvas-frame-selected);
+    }
+
+    /* 中央「画布 / 资产」双态分段胶囊 */
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar > .canvas-topbar-view-switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 3px;
+    }
+
+    .canvas-topbar-view-segment {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        height: 30px;
+        padding: 0 10px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--canvas-frame-muted);
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1;
+        cursor: pointer;
+        transition:
+            background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+            color 140ms cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    .canvas-topbar-view-segment:hover:not([aria-pressed="true"]) {
+        color: var(--canvas-frame-ink);
+        background: var(--canvas-frame-selected);
+    }
+
+    .canvas-topbar-view-segment[aria-pressed="true"] {
+        color: var(--canvas-frame-ink);
+        background: var(--canvas-frame-selected);
+        font-weight: 600;
+    }
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar > .canvas-topbar-tools-cluster {
         min-width: 0;
         max-width: 100%;
         flex-wrap: nowrap;
         overflow-x: auto;
         scrollbar-width: none;
         padding: 0;
-        min-height: 28px;
-        border: none;
+        min-height: 38px;
+        border: 0;
         border-radius: 0;
-        gap: var(--space-2);
+        background: transparent;
+        box-shadow: none;
+        gap: 8px;
     }
+
+    .canvas-topbar-island {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 0 5px;
+        flex: none;
+    }
+
     .canvas-topbar-tools-cluster .canvas-topbar-desktop-actions {
         display: contents;
     }
-    .canvas-main-with-workspace .canvas-topbar-tools-cluster .canvas-topbar-action {
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-tools-cluster .canvas-topbar-action {
         font-size: 12px;
-        font-weight: 400;
+        font-weight: 500;
         line-height: 18px;
     }
-    .canvas-main-with-workspace .canvas-topbar-tools-cluster .canvas-topbar-wallet {
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-tools-cluster .canvas-topbar-wallet {
         color: var(--canvas-frame-ink);
+        padding-inline: 8px;
     }
-    .canvas-main-with-workspace .canvas-topbar-tools-cluster .ant-btn.canvas-topbar-action.ant-btn-icon-only {
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-tools-cluster .ant-btn.canvas-topbar-action.ant-btn-icon-only {
         width: 28px;
     }
-    .canvas-main-with-workspace .canvas-topbar-tools-cluster :is(.ant-btn.canvas-topbar-action, .app-workspace-account-trigger) {
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-tools-cluster :is(.ant-btn.canvas-topbar-action, .app-workspace-account-trigger) {
         height: 28px;
         min-width: 28px;
         padding: 0;
-        border-radius: var(--r-md);
+        border-radius: 8px;
         background: transparent;
         box-shadow: none;
         font-size: var(--fs-caption);
         color: var(--canvas-frame-ink);
     }
-    .canvas-main-with-workspace .canvas-topbar-tools-cluster .ant-btn.canvas-topbar-import-button {
-        padding-inline: var(--space-1);
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-tools-cluster .ant-btn.canvas-topbar-import-button {
+        padding-inline: 8px;
     }
-    .canvas-main-with-workspace .canvas-topbar-import-button .ant-btn-icon,
-    .canvas-main-with-workspace .canvas-topbar-action[aria-label="搜索画布节点"] .ant-btn-icon {
-        color: var(--canvas-rail-accent);
+
+    /* 移除旧版青蓝色高亮，工具图标保持沉稳中性墨色 */
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-import-button .ant-btn-icon,
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-action[aria-label="搜索画布节点"] .ant-btn-icon {
+        color: var(--canvas-frame-muted);
     }
-    .canvas-main-with-workspace .canvas-topbar-tools-cluster .app-workspace-account-trigger {
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-import-button:hover .ant-btn-icon,
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-action[aria-label="搜索画布节点"]:hover .ant-btn-icon {
+        color: var(--canvas-frame-ink);
+    }
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-tools-cluster .app-workspace-account-trigger {
         width: 28px;
         border-radius: 50%;
     }
-    .canvas-main-with-workspace .canvas-topbar .canvas-topbar-action:hover:not(:disabled),
-    .canvas-main-with-workspace .canvas-topbar .canvas-topbar-action.ant-dropdown-open,
-    .canvas-main-with-workspace .canvas-topbar-view-switch:hover {
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar .canvas-topbar-action:not(.canvas-topbar-share):hover:not(:disabled),
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar .canvas-topbar-action:not(.canvas-topbar-share).ant-dropdown-open {
         background: var(--canvas-frame-selected);
     }
-    .canvas-main-with-workspace .canvas-topbar .canvas-topbar-share:hover:not(:disabled) {
-        background: color-mix(in srgb, var(--canvas-frame-ink) 90%, var(--canvas-frame));
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar .canvas-topbar-share {
+        height: 28px;
+        padding-inline: 11px;
+        border-radius: 8px;
     }
-    .canvas-main-with-workspace .canvas-topbar :is(button, a):focus-visible {
-        outline: 2px solid var(--canvas-rail-accent);
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar .canvas-topbar-share:hover:not(:disabled) {
+        opacity: 0.9;
+    }
+
+    :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar :is(button, a):focus-visible {
+        outline: 2px solid var(--ring);
         outline-offset: -2px;
     }
-}
-@container canvas-workspace (width >= 992px) {
-    .canvas-main-with-workspace.canvas-workspace-expanded > .canvas-editor-shell {
-        --canvas-panel-inset: calc(var(--canvas-workspace-open-width) + 8px - var(--canvas-workspace-rail-width));
-        margin-left: var(--canvas-panel-inset);
+
+    /* Agent 右侧停靠态：顶部三岛收拢为 48px 全宽实色建筑顶栏，消除内嵌浮岛套娃框，与下方停靠列严丝合缝对齐 */
+    .app-user-workspace[data-agent-docked="true"] :is(#canvas-main, .canvas-main-with-workspace) .canvas-editor-shell > .canvas-topbar {
+        top: 0;
+        height: 48px;
+        padding: 0 12px;
+        pointer-events: auto;
+        background: var(--canvas-island-surface);
+        border-bottom: 1px solid var(--canvas-island-border);
+        box-shadow: none;
     }
-    .canvas-main-with-workspace.canvas-workspace-expanded .canvas-editor-shell > .canvas-topbar {
-        left: calc(-1 * var(--canvas-panel-inset));
+
+    .app-user-workspace[data-agent-docked="true"] :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar :is(.canvas-project-title-slot, .canvas-topbar-island) {
+        height: 34px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        box-shadow: none;
+    }
+
+    .app-user-workspace[data-agent-docked="true"] :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar .canvas-project-title-slot {
+        padding: 0 2px;
+    }
+
+    .app-user-workspace[data-agent-docked="true"] :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar > .canvas-topbar-tools-cluster {
+        min-height: 34px;
+        gap: 4px;
+    }
+
+    .app-user-workspace[data-agent-docked="true"] :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-island + .canvas-topbar-island {
+        position: relative;
+        margin-left: 4px;
+        padding-left: 9px;
+    }
+
+    .app-user-workspace[data-agent-docked="true"] :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar-island + .canvas-topbar-island::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 50%;
+        width: 1px;
+        height: 16px;
+        transform: translateY(-50%);
+        background: var(--canvas-island-border);
+    }
+
+    .app-user-workspace[data-agent-docked="true"] :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar > .canvas-topbar-view-switch {
+        height: 32px;
+        padding: 2px;
+        border: 1px solid var(--canvas-island-border);
+        border-radius: 9px;
+        background: var(--canvas-paper, var(--canvas-frame));
+        box-shadow: none;
+    }
+
+    .app-user-workspace[data-agent-docked="true"] :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar .canvas-topbar-view-segment {
+        height: 26px;
+        border-radius: 7px;
+    }
+
+    .app-user-workspace[data-agent-docked="true"] :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar .canvas-topbar-view-segment[aria-pressed="true"] {
+        background: var(--canvas-island-surface);
+        box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
     }
 }
+
+@media (min-width: 1200px) {
+    .app-user-workspace[data-agent-docked="true"] :is(#canvas-main, .canvas-main-with-workspace) .canvas-editor-shell > .canvas-topbar {
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) calc(var(--agent-dock-width) - 12px);
+    }
+
+    .app-user-workspace[data-agent-docked="true"] :is(#canvas-main, .canvas-main-with-workspace) .canvas-topbar > .canvas-topbar-tools-cluster {
+        grid-column: 3 / 5;
+    }
+}
+
 @container canvas-workspace (width < 992px) {
     .canvas-main-with-workspace.canvas-workspace-expanded .canvas-workspace-zoom-controls {
         visibility: hidden;
     }
 }
+
 @media (max-width: 767px) {
     .canvas-main-with-workspace .canvas-workspace-corner {
         position: absolute;
@@ -348,9 +635,22 @@
     .canvas-main-with-workspace .canvas-topbar {
         grid-template-columns: minmax(0, 1fr) auto auto;
     }
+    .canvas-topbar-home-link {
+        display: none;
+    }
+    .canvas-topbar-island {
+        display: contents;
+    }
+    .canvas-topbar-view-segment > span {
+        display: none;
+    }
 }
+
 @media (prefers-reduced-motion: reduce) {
-    .canvas-workspace-rail .canvas-workspace-rail-button > svg {
+    .canvas-workspace-rail .canvas-workspace-rail-button,
+    .canvas-workspace-rail .canvas-workspace-rail-button > svg,
+    .canvas-workspace-rail .canvas-workspace-rail-button > span,
+    .canvas-topbar-view-segment {
         transition: none;
     }
 }
@@ -359,7 +659,7 @@
     display: flex;
     flex: none;
     align-items: center;
-    height: 56px;
+    height: 52px;
     padding-inline: var(--space-4);
     font-size: var(--fs-body);
     font-weight: 600;
@@ -382,7 +682,7 @@
     align-items: center;
     text-align: start;
     padding: var(--space-2);
-    min-height: 40px;
+    min-height: 38px;
     font-size: var(--fs-ui);
     border-radius: var(--r-md);
 }

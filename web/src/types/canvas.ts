@@ -7,7 +7,9 @@ import type { ArtCritiqueNodeState } from "@/lib/art-critique/contracts";
 import type { CameraControlOptions } from "@/lib/canvas/camera-prompt-library";
 import type { SrtEntry, SubtitleHighlight, SubtitleStyle } from "@/types/timeline";
 import type { GenerationSpec } from "@/lib/canvas/generation-contract.generated";
+import type { ThinkingRequest } from "@/lib/text-thinking";
 import type { GenerationTask } from "@/services/api/task-center";
+import type { SkillRuntimeFile, SkillRuntimeVersion } from "@/services/skill-runtime";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 
@@ -397,6 +399,7 @@ export type CanvasNodeMetadata = {
     transparentBackground?: string;
     count?: number;
     textCount?: number;
+    thinkingLevel?: ThinkingRequest;
     seconds?: string;
     vquality?: string;
     generateAudio?: string;
@@ -511,8 +514,8 @@ export type CanvasNodeMetadata = {
     styleProfileJson?: string;
     styleExecutionPlan?: StyleExecutionPlan;
     skillIds?: string[];
-    skillVersions?: Array<{ skillId: string; versionId: string; version: string }>;
-    skillFiles?: Array<{ skillId: string; path: string; sha256?: string }>;
+    skillVersions?: SkillRuntimeVersion[];
+    skillFiles?: SkillRuntimeFile[];
     chapterId?: string;
     chapterTitle?: string;
     shotIndex?: number;
@@ -572,6 +575,15 @@ export type CanvasNodeMetadata = {
     taskUpdatedAt?: string;
     generationEffectKeys?: string[];
     generationOutputCount?: number;
+    imageGrid?: {
+        mode?: "detect-panels";
+        status?: "tile" | "not-detected";
+        rows?: number;
+        columns?: number;
+        index?: number;
+        notice?: string;
+    };
+    sourceGrid?: { resourceId: string; storageKey: string };
     agentGenerationContinuation?: {
         id: string;
         taskId: string;
@@ -595,7 +607,17 @@ export type CanvasNodeMetadata = {
     videoDepth?: { sourceNodeId: string; model: string };
     videoEditOperation?: CanvasVideoEditOperation;
     videoReferenceMode?: CanvasVideoReferenceMode;
+    /** 复刻草稿换图时只改接当前分支，保留原始素材。 */
+    imageRemake?: boolean;
     videoRemake?: boolean;
+    /** 只绑定已采用的原片。片段在画布上有独立资源编号。 */
+    videoRemakeSource?: { nodeId: string; resourceId: string; mediaKey?: string; versionId?: string; inlineIdentity?: string };
+    /** 仅画布反推的空结果节点设置，首次成功后消费。 */
+    imageReverseSourceId?: string;
+    /** 仅标记视频复刻自动创建的空图，普通空图片不参与自动替换。 */
+    videoRemakePlaceholder?: boolean;
+    /** 用户已将风格展开为可编辑正文，不再额外应用项目画风。 */
+    expandedStylePrompt?: boolean;
     arkPrivateAssetUpload?: string;
     videoCameraMoveId?: string;
     videoCameraMovePrompt?: string;

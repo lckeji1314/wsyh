@@ -1,8 +1,10 @@
 import { localForageStorageForScope } from "@/lib/localforage-storage";
+import { validProductionInput } from "@/lib/canvas/agent-production";
+import { isAgentTargetScope, isProfessionalSources } from "@/lib/canvas/agent-target-scope";
 import { markdownPlainText } from "@/lib/markdown-plain-text";
 import { getActiveUserScope } from "@/lib/user-scope";
-import type { AgentPermissionMode, AgentRun } from "@/services/api/agent";
-import { isAgentPageContext, type AgentRequestTarget } from "@/lib/agent-page-context";
+import type { AgentBranchSource, AgentPermissionMode, AgentRun, AgentTargetScope } from "@/services/api/agent";
+import { isAgentPageContext, sameAgentRequestTarget, type AgentRequestTarget } from "@/lib/agent-page-context";
 
 export type CloudAgentMessagePresentation = {
     displayText?: string;
@@ -15,27 +17,77 @@ export type CloudAgentDraftPrefill = CloudAgentMessagePresentation & {
     requiresVision?: boolean;
 };
 
-export type CloudAgentConversationMessage = {
+export type CloudAgentPlanItem = {
     id: string;
-    role: "user" | "assistant" | "system" | "tool" | "error";
-    title?: string;
-    text: string;
-    streaming?: boolean;
-    reasoning?: boolean;
-    planItems?: Array<{ id: string; title: string; status: "pending" | "doing" | "done" }>;
-    planTerminal?: boolean;
-    question?: { question: string; options: Array<{ label: string; detail?: string }>; allowFreeform?: boolean };
-    meta?: string;
-    detail?: unknown;
-    attachments?: Array<{ id: string; name: string; url: string }>;
-    interjection?: CloudAgentInterjectionState;
+    title: string;
+    status: "pending" | "doing" | "done";
+    dependsOn?: string[];
+    blockedReason?: string;
+    ready?: boolean;
+    role?: string;
+    delegate?: boolean;
+    toolName?: string;
+    resultRefs?: string[];
+    approvalId?: string;
+    verification?: "verified" | "reported" | "unverified";
 };
+
+export type CloudAgentPlanState = {
+    planItems?: CloudAgentPlanItem[];
+    planRevision?: number;
+    planEventSeq?: number;
+    replanRequired?: boolean;
+    /** 本轮已经结束。历史恢复时不能把未完成的步骤重新显示为执行中。 */
+    planTerminal?: boolean;
+};
+
+/** 协作进度按父轮次与子任务或读取组归并，历史与实时事件共用。 */
+export type CloudAgentCollaboration = {
+    runId: string;
+    seq: number;
+    active: boolean;
+    label: string;
+    title?: string;
+    count?: number;
+};
+
+export type CloudAgentAnswerSource = {
+    /** 仅由持久化的正式答复提供，不能从消息 ID 或活动快照猜测。 */
+    answerRunId?: string;
+    branchFrom?: AgentBranchSource;
+};
+
+export type CloudAgentConversationMessage = CloudAgentPlanState &
+    CloudAgentAnswerSource & {
+        collaboration?: CloudAgentCollaboration;
+        id: string;
+        role: "user" | "assistant" | "system" | "tool" | "error";
+        title?: string;
+        text: string;
+        streaming?: boolean;
+        reasoning?: boolean;
+        question?: { question: string; options: Array<{ label: string; detail?: string }>; allowFreeform?: boolean };
+        meta?: string;
+        detail?: unknown;
+        attachments?: Array<{ id: string; name: string; url: string }>;
+        interjection?: CloudAgentInterjectionState;
+    };
 
 /**
  * 插话气泡状态。sending：请求还没返回（只在内存里，不写入本机快照）；
  * requeued：未送达后已转为下一轮（重新进入队列），不再提供转发入口。
  */
 export type CloudAgentInterjectionState = "sending" | "sent" | "delivered" | "undelivered" | "withdrawn" | "requeued";
+
+export type CloudAgentBranchDraft = { source: AgentBranchSource; target: AgentRequestTarget };
+
+/** 只冻结定位信息。历史文本和可用权限由服务端在首发时重新校验。 */
+export function cloudAgentBranchDraft(source: AgentBranchSource, run: AgentRun, conversationId: string | undefined, target: AgentRequestTarget): CloudAgentBranchDraft {
+    if (!isBranchSource(source) || run.id !== source.runId || !conversationId || conversationId !== run.conversationId || run.status !== "completed" || run.cleanupPending || run.revision !== source.revision)
+        throw new Error("这轮答复已变化或尚未完成，请重新打开历史对话后选择");
+    if (!sameAgentRequestTarget(run, target)) throw new Error("请回到这轮答复所在的画布或页面再创建分支");
+    return { source: { runId: run.id, revision: source.revision }, target: { canvasId: run.canvasId, ...(run.pageContext ? { pageContext: run.pageContext } : {}) } };
+}
 
 export type CloudAgentConversation = {
     id: string;
@@ -45,8 +97,10 @@ export type CloudAgentConversation = {
     lastEventSeq?: number;
     /** 未发送草稿和主动选中的会话只属于本机，不由云端覆盖。 */
     draft?: string;
+    draftTarget?: { canvasId: string; targetScope: AgentTargetScope };
     /** 页面讨论的完整要求与原目标，随本机草稿保存，刷新不能改投当前页。 */
     draftPrefill?: CloudAgentDraftPrefill;
+    branchDraft?: CloudAgentBranchDraft;
     localNewCanvasId?: string;
     localSelectedCanvasId?: string;
     title: string;
@@ -95,6 +149,19 @@ async function readConversationDocument(scope: string): Promise<CloudAgentConver
         throw new Error("Agent 对话历史已损坏");
     }
     if (!isConversationDocument(parsed)) throw new Error("Agent 对话历史格式无效");
+    for (const conversation of parsed.conversations) {
+        const target = conversation.draftTarget;
+        if (target === undefined || (target && typeof target.canvasId === "string" && target.canvasId.trim() && isAgentTargetScope(target.targetScope))) continue;
+        // Keep a damaged selection from turning a scoped draft into an
+        // unrestricted request. Only visible draft text may be recovered.
+        const draft = typeof conversation.draft === "string" ? conversation.draft : "";
+        delete conversation.draftTarget;
+        delete conversation.draft;
+        delete conversation.draftPrefill;
+        const id = `invalid-target-${conversation.id}`;
+        conversation.messages = conversation.messages.filter((message) => message.id !== id);
+        conversation.messages.push({ id, role: "error", text: "草稿的操作范围已损坏，请重新锁定后再发送。" + (draft ? "\n原草稿：" + draft : "") });
+    }
     return parsed;
 }
 
@@ -175,6 +242,10 @@ export async function loadCloudAgentPendingSubmission(conversationId: string, sc
         if (!parsed || typeof parsed.fingerprint !== "string" || typeof parsed.key !== "string" || parsed.key.length < 8) throw new Error("invalid identity");
         if (parsed.request !== undefined && (!parsed.request || parsed.request.idempotencyKey !== parsed.key || typeof parsed.request.canvasId !== "string" || typeof parsed.request.prompt !== "string")) throw new Error("invalid request");
         if (parsed.parentRunId !== undefined && typeof parsed.parentRunId !== "string") throw new Error("invalid parent");
+        if (parsed.request?.branchFrom !== undefined && (parsed.parentRunId || !isBranchSource(parsed.request.branchFrom))) throw new Error("invalid branch source");
+        if (parsed.request?.targetScope !== undefined && (!parsed.request.canvasId.trim() || !isAgentTargetScope(parsed.request.targetScope))) throw new Error("invalid frozen target");
+        if (parsed.request?.professionalSources !== undefined && !isProfessionalSources(parsed.request.professionalSources)) throw new Error("invalid frozen sources");
+        if (parsed.request?.production !== undefined && !validProductionInput(parsed.request.production)) throw new Error("invalid frozen production");
         if (parsed.messageId !== undefined && typeof parsed.messageId !== "string") throw new Error("invalid message");
         return {
             fingerprint: parsed.fingerprint,
@@ -228,9 +299,10 @@ export function reconcileAgentSubmissionErrors<Message extends Pick<CloudAgentCo
     });
 }
 
-export function cloudAgentConversationTitle(messages: CloudAgentConversationMessage[]) {
+export function cloudAgentConversationTitle(messages: CloudAgentConversationMessage[], branch = false) {
     const firstPrompt = displayConversationTitle(messages.find((message) => message.role === "user")?.text || "");
-    return firstPrompt.length > 28 ? `${firstPrompt.slice(0, 28)}...` : firstPrompt;
+    const title = firstPrompt.length > 28 ? `${firstPrompt.slice(0, 28)}...` : firstPrompt;
+    return branch ? `分支 · ${title}` : title;
 }
 
 function displayConversationTitle(value: string) {
@@ -264,9 +336,18 @@ function isConversationDocument(value: unknown): value is CloudAgentConversation
             typeof candidate.createdAt === "string" &&
             typeof candidate.updatedAt === "string" &&
             (candidate.draftPrefill === undefined || isDraftPrefill(candidate.draftPrefill)) &&
+            (candidate.branchDraft === undefined || (isBranchSource(candidate.branchDraft?.source) && isDraftTarget(candidate.branchDraft.target))) &&
             ["read_only", "auto", "request_approval"].includes(candidate.permissionMode || "")
         );
     });
+}
+
+function isBranchSource(source?: AgentBranchSource) {
+    return Boolean(source && typeof source.runId === "string" && source.runId.trim() && Number.isSafeInteger(source.revision) && source.revision > 0);
+}
+
+function isDraftTarget(target?: AgentRequestTarget) {
+    return Boolean(target && typeof target.canvasId === "string" && (target.pageContext === undefined || (!target.canvasId && isAgentPageContext(target.pageContext))));
 }
 
 function isDraftPrefill(value: unknown): value is CloudAgentDraftPrefill {
@@ -276,7 +357,7 @@ function isDraftPrefill(value: unknown): value is CloudAgentDraftPrefill {
     return (
         typeof candidate.text === "string" &&
         typeof candidate.displayText === "string" &&
-        Boolean(target && typeof target.canvasId === "string" && (target.pageContext === undefined || (!target.canvasId && isAgentPageContext(target.pageContext)))) &&
+        isDraftTarget(target) &&
         (candidate.requiresVision === undefined || typeof candidate.requiresVision === "boolean") &&
         (candidate.canvasReferenceNodeId === undefined || typeof candidate.canvasReferenceNodeId === "string")
     );

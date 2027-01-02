@@ -19,10 +19,15 @@ func mcpPersonaTools() []MCPServerTool {
 	profile := mcpObject(map[string]any{
 		"source":   map[string]any{"type": "string", "enum": []string{"original", "authorized"}},
 		"identity": mcpString("身份与性格"), "appearance": mcpString("形象特征"),
-		"performance": mcpString("动作、表情与视线习惯"), "camera": mcpString("摄影偏好"),
+		"identityLocked": map[string]any{"type": "boolean", "description": "锁定形象、身份和背景。修改前须显式解锁。"},
+		"voiceLocked":    map[string]any{"type": "boolean", "description": "锁定配音模型、音色和声音样本。修改前须显式解锁。"},
+		"performance":    mcpString("动作、表情与视线习惯"), "camera": mcpString("摄影偏好"),
 		"lockBackground": map[string]any{"type": "boolean"}, "background": mcpString("未锁定造型原背景时使用的场景描述"),
 		"outfits": map[string]any{"type": "array", "description": "提供时整体替换造型。id 可沿用原值，新增可省略。", "items": mcpObject(map[string]any{
 			"id": id, "name": name, "imageResourceId": id, "clothing": mcpString("服饰细节"),
+			"hairstyle": mcpString("发型与发色"), "posture": mcpString("起始姿态"),
+			"frontResourceId": id, "sideResourceId": id, "backResourceId": id,
+			"useAngles": map[string]any{"type": "boolean", "description": "在网页数字人制作时附加同一造型的多角度图，MCP 生成仍使用主形象。"},
 		}, "name", "imageResourceId")},
 		"imageResourceId":  mcpString("主形象，须属于 outfits。传空串取消主形象"),
 		"motionResourceId": mcpString("动作参考视频 ID，传空串移除"),
@@ -143,14 +148,21 @@ func (p mcpPersona) change(repo *repository.Repository, userID string) (*mcpReco
 		item: mcpRecordType{kind: "persona", label: "数字人"}, id: p.ID, consent: p.requiresConsent(), details: p.approval(),
 		req: CreativeRecordInput{Kind: "persona", Name: p.Name, Version: p.Version, Data: raw},
 	}
-	for _, o := range p.Outfits {
-		c.resourceIDs = append(c.resourceIDs, o.ImageID)
-	}
-	for _, id := range []string{p.SampleID, p.MotionID} {
-		if id != "" {
+	seen := map[string]bool{}
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
 			c.resourceIDs = append(c.resourceIDs, id)
 		}
 	}
+	for _, o := range p.Outfits {
+		add(o.ImageID)
+		add(o.FrontID)
+		add(o.SideID)
+		add(o.BackID)
+	}
+	add(p.SampleID)
+	add(p.MotionID)
 	c.resources, err = mcpCreativeResourceSnapshot(repo, userID, c.resourceIDs)
 	return c, err
 }

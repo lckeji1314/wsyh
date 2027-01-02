@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useRef, useState, type DragEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Dropdown } from "antd";
 import { ArrowUpRight, BookOpenText, ClipboardPaste, Clapperboard, ExternalLink, FileUp, MoreHorizontal, Plus, Trash2 } from "lucide-react";
@@ -7,11 +8,11 @@ import { agentCommandRef } from "@/lib/agent-page-controls";
 import { Link, useNavigate } from "react-router";
 
 import { CollectionToolbar } from "@/components/layout/collection-toolbar";
-import { PageHeader, PaginationBar, WorkspacePage } from "@/components/layout/workspace-page";
+import { PaginationBar, WorkspacePage } from "@/components/layout/workspace-page";
 import { WorkspaceErrorState, WorkspaceLoadingState, WorkspaceNoResultsState } from "@/components/layout/workspace-state";
 import { deleteDrama, listDramas, type DramaListItem, type DramaStatus } from "@/services/api/drama";
 
-import { DRAMA_SOURCE_ACCEPT, formatCredits, MediaThumb, STATUS_LABEL } from "./drama-shared";
+import { DRAMA_SOURCE_ACCEPT, formatCredits, MediaThumb, onDramaRadioKeyDown, STATUS_LABEL } from "./drama-shared";
 import { dramaSummaryQuery } from "@/lib/drama/drama-summary-query";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { MagnetDotField } from "@/components/ui/product/magnet-dot-field";
@@ -29,6 +30,7 @@ const STATUS_FILTERS: Array<{ value: DramaStatus | "all"; label: string }> = [
 ];
 
 export default function DramaListPage() {
+    const { t } = useTranslation();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { message, modal } = App.useApp();
@@ -104,12 +106,39 @@ export default function DramaListPage() {
     return (
         <WorkspacePage className="studio-collection-page drama-library">
             <div className="drama-root" {...dragProps}>
-                <div className="studio-band">
-                    <PageHeader
-                        title="短剧工坊"
-                        meta={query.isLoading || (query.isError && !data) ? undefined : <span className="app-projects-header-meta">{total} 部</span>}
-                        actions={query.isLoading || (query.isError && !data) || total ? actions : undefined}
-                    />
+                <header className="studio-command-bar" aria-label="短剧工坊顶栏">
+                    <div className="studio-command-left">
+                        <h1 className="studio-command-title">
+                            {t("nav.tools.projects")}
+                            <span className="studio-command-divider" aria-hidden="true" />
+                        </h1>
+                        {!query.isLoading && total ? (
+                            <div className="drama-library-status" role="radiogroup" aria-label="按状态筛选" onKeyDown={onDramaRadioKeyDown}>
+                                {STATUS_FILTERS.map((item) => {
+                                    const count = item.value === "all" ? total : counts[item.value] || 0;
+                                    if (item.value !== "all" && !count && status !== item.value) return null;
+                                    return (
+                                        <button
+                                            key={item.value}
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={status === item.value}
+                                            tabIndex={status === item.value ? 0 : -1}
+                                            className={`drama-library-status-item is-${item.value}`}
+                                            onClick={() => setStatus(item.value)}
+                                        >
+                                            {item.value !== "all" ? <span className="drama-dot" /> : null}
+                                            {item.label}
+                                            <b>{count}</b>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        ) : (
+                            <span className="drama-command-note">长篇改编、角色定妆与分集成片流水线</span>
+                        )}
+                    </div>
+
                     {!query.isLoading && total ? (
                         <CollectionToolbar
                             label="短剧浏览工具"
@@ -118,24 +147,33 @@ export default function DramaListPage() {
                                 setKeyword("");
                                 setStatus("all");
                             }}
+                            trailing={
+                                <div className="collection-header-actions">
+                                    <span className="studio-command-divider" aria-hidden="true" />
+                                    <Button ref={agentCommandRef("pasteScript")} icon={<ClipboardPaste />} onClick={() => navigate("/projects/new?paste=1")}>
+                                        粘贴正文
+                                    </Button>
+                                    <Button type="primary" icon={<Plus />} onClick={() => fileRef.current?.click()}>
+                                        导入文件
+                                    </Button>
+                                </div>
+                            }
                         >
                             <ListSearchInput value={keyword} placeholder="搜索作品名" aria-label="搜索作品名" onValueChange={setKeyword} />
-                            <div className="drama-library-status" role="radiogroup" aria-label="按状态筛选">
-                                {STATUS_FILTERS.map((item) => {
-                                    const count = item.value === "all" ? total : counts[item.value] || 0;
-                                    if (item.value !== "all" && !count && status !== item.value) return null;
-                                    return (
-                                        <button key={item.value} type="button" role="radio" aria-checked={status === item.value} className={`drama-library-status-item is-${item.value}`} onClick={() => setStatus(item.value)}>
-                                            {item.value !== "all" ? <span className="drama-dot" /> : null}
-                                            {item.label}
-                                            <b>{count}</b>
-                                        </button>
-                                    );
-                                })}
-                            </div>
                         </CollectionToolbar>
-                    ) : null}
-                </div>
+                    ) : query.isLoading || (query.isError && !data) ? (
+                        actions
+                    ) : (
+                        <div className="collection-header-actions">
+                            <Button ref={agentCommandRef("pasteScript")} icon={<ClipboardPaste />} onClick={() => navigate("/projects/new?paste=1")}>
+                                粘贴正文
+                            </Button>
+                            <Button type="primary" icon={<Plus />} onClick={() => fileRef.current?.click()}>
+                                导入文件
+                            </Button>
+                        </div>
+                    )}
+                </header>
 
                 {query.isLoading ? (
                     <WorkspaceLoadingState label="正在读取作品" variant="projects" gridClassName="drama-library-grid" rows={6} />
@@ -233,10 +271,16 @@ function UploadHero({ onPick, onPaste }: { onPick: () => void; onPaste: () => vo
 function DramaCover({ item }: { item: DramaListItem }) {
     const covers = (item.coverResourceIds?.length ? item.coverResourceIds : item.coverResourceId ? [item.coverResourceId] : []).slice(0, 4);
     if (!covers.length) {
+        const cleanTitle = item.project.name.replace(/^[\s【\[《「『(（"'“‘]+/, "").trim();
+        const slateMark = cleanTitle.slice(0, 1) || "剧";
         return (
             <div className="drama-library-cover is-empty">
-                <span className="drama-library-glyph">{item.project.name.slice(0, 1)}</span>
-                <Clapperboard className="drama-library-empty-icon" />
+                <div className="drama-library-slate" aria-hidden="true">
+                    <span className="drama-library-slate-tile">
+                        <Clapperboard className="size-5" />
+                    </span>
+                    <span className="drama-library-slate-caption">{item.aspectRatio ? `SLATE · ${item.aspectRatio}` : `SLATE · ${slateMark}`}</span>
+                </div>
             </div>
         );
     }
@@ -271,7 +315,10 @@ function DramaCard({ item, onDelete }: { item: DramaListItem; onDelete: () => vo
                     {needsAction ? "需要处理" : STATUS_LABEL[item.status]}
                 </span>
                 <div className="drama-library-body">
-                    <h3 title={item.project.name}>{item.project.name}</h3>
+                    <div className="drama-library-title-row">
+                        <h3 title={item.project.name}>{item.project.name}</h3>
+                        <ArrowUpRight className="drama-library-arrow size-3.5" aria-hidden="true" />
+                    </div>
                     <div className="drama-library-meta">
                         {item.styleName ? <span>{item.styleName}</span> : null}
                         <span>{item.aspectRatio}</span>
@@ -297,10 +344,6 @@ function DramaCard({ item, onDelete }: { item: DramaListItem; onDelete: () => vo
                             {item.pauseReason}
                         </p>
                     ) : null}
-                    <span className="drama-library-entry">
-                        {item.hasDraftForm ? "继续编辑草稿" : "进入制作台"}
-                        <ArrowUpRight className="size-3.5" />
-                    </span>
                 </div>
             </Link>
             <div className="drama-library-menu">

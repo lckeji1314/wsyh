@@ -1,0 +1,22 @@
+{
+  "repository": "https://github.com/nexu-io/openmotion",
+  "commit": "7390abc9237e80bf1846d5975f00a532c5c5466c",
+  "upstream_sha256": {
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "library/design/LICENSE-open-design": "9d95806a26532623360eb84bb17d298f394b55ef73fb4c0796d99b4319b2b0da",
+    "library/design/NOTICE.md": "b9114162590ee1c1cddbd6f6e575730eae8ee3e1a0f3c098d003d5114771eef7",
+    "library/design/skills/ui-animation/LICENSE": "81ac64b19ea7ae7f9a8d197705df58f48ffca02c74fca13e565dedf4f7595b46",
+    "library/design/skills/ui-animation/SOURCES.md": "d23005a7bd84a1386f68acc6941d0daa5ee786be823bb348e4c110e5c522da95",
+    "skills/openmotion-recreate/scripts/measure_motion.py": "a2a3ad11c31cda98219fb592361553efec52112851e6b3b0891431fe070cc7e7",
+    "library/design/skills/ui-animation/scripts/track_motion.py": "a8b5c60c1da1cea05e6e21307021d6e9369e76388a50c16293ff18eebe35dda7"
+  },
+  "private_sha256": {
+    "licenses/openmotion.LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "licenses/LICENSE-open-design": "9d95806a26532623360eb84bb17d298f394b55ef73fb4c0796d99b4319b2b0da",
+    "licenses/NOTICE.md": "b9114162590ee1c1cddbd6f6e575730eae8ee3e1a0f3c098d003d5114771eef7",
+    "licenses/ui-animation.LICENSE": "81ac64b19ea7ae7f9a8d197705df58f48ffca02c74fca13e565dedf4f7595b46",
+    "licenses/SOURCES.md": "d23005a7bd84a1386f68acc6941d0daa5ee786be823bb348e4c110e5c522da95",
+    "motion04/roi_lk.py": "d47bbb136f6e12525a77d829cc0f01ee7a97ad52c2acaf1126401efbedc2469c",
+    "motion04/ui_mask.py": "a4dccb1f3e8e6cac8e7634298d02c672ead7d1ef601989981c28da3cbc511a75"
+  }
+}

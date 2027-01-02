@@ -44,7 +44,7 @@ import type { ContextMenuState } from "@/types/canvas";
 const noop = () => {};
 afterAll(() => dom.happyDOM.abort());
 
-const commandNames = ["text", "drawing", "script", "frame", "folder", "image", "project-character", "video", "preview", "audio", "workflow", "upload", "assets"];
+const commandNames = ["text", "drawing", "script", "frame", "folder", "image", "project-character", "video", "preview", "audio", "batch-table", "workflow", "upload", "assets"];
 const commands = commandNames.map((id, index) => ({ id, label: `命令${index}`, icon: null, section: id === "workflow" || id === "upload" || id === "assets" ? "resource" : "node", onClick: noop }));
 
 test("入口配置只接受四张合规卡，坏配置整组拒绝", () => {
@@ -61,15 +61,15 @@ test("入口配置只接受四张合规卡，坏配置整组拒绝", () => {
     expect(resolveCanvasEntryCards({ ...base, items: [{ id: "a", title: "甲", icon: "script", action: "audio" }] }, { audio: true })).toHaveLength(1);
 });
 
-test("创建菜单四卡引领、全部影策命令保留并由更多与搜索到达", () => {
+test("创建菜单八宫格高频节点引领、全部影策命令保留并由更多与搜索到达", () => {
     const full = resolveCanvasCreateGroups(commands, undefined, "");
-    expect(full.primary.map((item) => item.id)).toEqual(["text", "image", "video", "audio"]);
+    expect(full.primary.map((item) => item.id)).toEqual(["text", "image", "video", "audio", "script", "project-character", "drawing", "batch-table"]);
     expect([...full.primary, ...full.moreNodes]).toHaveLength(commands.filter((item) => item.section === "node").length);
     expect(new Set([...full.primary, ...full.moreNodes].map((item) => item.id)).size).toBe(commands.filter((item) => item.section === "node").length);
     expect(full.secondary.map((item) => item.id)).toEqual(["workflow", "upload", "assets"]);
-    const hit = resolveCanvasCreateGroups(commands, undefined, "命令6");
+    const hit = resolveCanvasCreateGroups(commands, undefined, "命令3");
     expect(hit.primary).toEqual([]);
-    expect(hit.moreNodes.map((item) => item.id)).toEqual(["project-character"]);
+    expect(hit.moreNodes.map((item) => item.id)).toEqual(["frame"]);
     expect(hit.secondary).toEqual([]);
     expect(resolveCanvasCreateGroups(commands, undefined, "不存在").moreNodes).toEqual([]);
 });
@@ -121,7 +121,7 @@ test("自由画布创建菜单打开后四卡仍在、更多可展开所有命�
     }
     await act(async () => root.render(<Harness />));
     const menu = document.querySelector<HTMLElement>(".canvas-create-menu")!;
-    expect(menu.querySelectorAll(".canvas-create-pinned")).toHaveLength(4);
+    expect(menu.querySelectorAll(".canvas-create-pinned")).toHaveLength(8);
     expect(menu.querySelector<HTMLButtonElement>("[data-menu-primary]")!.textContent).toContain("命令0");
     expect(document.activeElement === menu.querySelector("[data-menu-primary]")).toBe(true);
     const toggle = menu.querySelector<HTMLButtonElement>(".canvas-create-menu__more-toggle")!;

@@ -1,30 +1,47 @@
-.canvas-topbar > .canvas-project-title-slot {
+.canvas-topbar .canvas-project-title-slot {
+    grid-area: 1 / 1;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    font-size: var(--fs-ui);
+    line-height: 20px;
+}
+
+.canvas-topbar-heading-track {
     grid-area: 1 / 1;
     display: flex;
     align-items: center;
     min-width: 0;
     container: canvas-heading / inline-size;
-    font-size: var(--fs-ui);
-    line-height: 20px;
 }
 
 .canvas-project-title-slot > .canvas-topbar-project-name {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex: 0 1 auto;
+    min-width: 0;
     height: 28px;
-    max-width: min(168px, 26%);
+    max-width: 148px;
+    padding-inline: 6px;
+    border-radius: 7px;
     color: var(--canvas-project-muted);
-    font-weight: 400;
+    font-weight: 500;
+    transition:
+        background-color 120ms ease,
+        color 120ms ease;
 }
 .canvas-topbar-project-name > svg {
     display: none;
 }
 .canvas-project-title-slot > .canvas-topbar-project-divider {
     flex: 0 0 1px;
-    height: 12px;
-    margin-inline: 14px 6px;
+    height: 14px;
+    margin-inline: 4px;
     background: var(--canvas-project-divider);
+}
+.canvas-project-title-slot > .canvas-topbar-project-divider.is-home {
+    margin-inline: 2px 4px;
 }
 .canvas-project-title-slot > .canvas-topbar-sync {
     display: flex;
@@ -39,8 +56,8 @@
 }
 .canvas-project-title-slot > :is(.canvas-topbar-project-name, .canvas-topbar-project-context):hover:not(:disabled) {
     color: inherit;
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    background: var(--dock-command-hover);
+    text-decoration: none;
 }
 .canvas-topbar-project-name > span,
 .canvas-topbar-project-context,
@@ -265,6 +282,11 @@
 }
 @container canvas-heading (width < 192px) {
     .canvas-project-title-slot > :is(.canvas-topbar-project-name, .canvas-topbar-project-divider) {
+        display: none;
+    }
+}
+@container canvas-heading (width < 220px) {
+    .canvas-project-tabs > .canvas-project-tab-new {
         display: none;
     }
 }

@@ -11,10 +11,12 @@ import (
 // Clients can project it without fetching the entire canvas for every task.
 func cloudAgentCanvasEventRecorder(runID string, state *cloudAgentRuntime) cloudAgentMutationRecorder {
 	return func(repo *repository.Repository, input cloudAgentMutationInput) error {
-		if err := cloudAgentMutationRecorderForRun(runID)(repo, input); err != nil {
-			return err
+		if !input.HasSubmittedTask && input.BeforeSnapshotHash != "" && input.BeforeSnapshotHash == input.AfterSnapshotHash {
+			// Other specialized editors can also normalize a patch to the
+			// current values. Do not advertise a new mutation or evict undo.
+			return nil
 		}
-		return emitCloudAgentCanvasChange(repo, runID, state, input)
+		return emitAgentCanvasResult(repo, runID, state, input, true)
 	}
 }
 
@@ -89,6 +91,10 @@ func cloudAgentShrinkChange(before, after map[string]any) (map[string]any, map[s
 // emitCloudAgentCanvasChange 生成与画布写入同事务保存的事件。
 // 增量无法完整表达变更或超过事件上限时通知客户端重新读取，不截断真实画布内容。
 func emitCloudAgentCanvasChange(repo *repository.Repository, runID string, state *cloudAgentRuntime, input cloudAgentMutationInput) error {
+	return emitAgentCanvasResult(repo, runID, state, input, false)
+}
+
+func emitAgentCanvasResult(repo *repository.Repository, runID string, state *cloudAgentRuntime, input cloudAgentMutationInput, record bool) error {
 	before, err := creationDocument(input.BeforeJSON)
 	if err != nil {
 		return err
@@ -101,11 +107,45 @@ func emitCloudAgentCanvasChange(repo *repository.Repository, runID string, state
 	if err != nil {
 		return err
 	}
+	afterHash := cloudAgentCanvasHash(after)
+	if input.AfterSnapshotHash != "" && input.AfterSnapshotHash != afterHash {
+		return creationConflict("回读的画布内容已变化，本次操作无法确认")
+	}
+	input.Scoped = state.Request.TargetScope != nil
+	if record {
+		var local *cloudAgentTargetUndo
+		if input.Scoped {
+			local = prepareAgentTargetUndo(state, input, before, after)
+			input.LocalUndo = local != nil
+		}
+		if err := cloudAgentMutationRecorderForRun(runID)(repo, input); err != nil {
+			return err
+		}
+		state.TargetUndo = local
+	}
+	withEvidence := func(payload map[string]any) map[string]any {
+		if input.Scoped {
+			payload["preserveViewport"] = true
+		}
+		if input.StepID != "" && input.AfterSnapshotHash != "" {
+			payload["deliveryVerified"] = true
+			payload["snapshotHash"] = afterHash
+			payload["callId"] = input.StepID
+		}
+		return payload
+	}
+	refresh := func() map[string]any {
+		return withEvidence(map[string]any{"canvasId": input.CanvasID, "callId": input.StepID, "operation": input.Operation, "requiresRefresh": true, "undo": cloudAgentUndoReceipt(runID, input)})
+	}
 	nodes := cloudAgentObjectChanges(before["nodes"], after["nodes"])
 	edges := cloudAgentObjectChanges(before["connections"], after["connections"])
 	if !cloudAgentPatchCoversDocument(before, after) {
 		// A partial delta must never acknowledge a revision containing omitted edits.
-		state.event(runID, "canvas_updated", map[string]any{"canvasId": input.CanvasID, "callId": input.StepID, "operation": input.Operation, "requiresRefresh": true, "undo": cloudAgentUndoReceipt(runID, input)})
+		payload := refresh()
+		if input.Preview != nil {
+			payload["text"] = truncateRunes(input.Preview.Description, 512)
+		}
+		state.event(runID, "canvas_updated", payload)
 		return nil
 	}
 	actions := []map[string]any{}
@@ -194,6 +234,7 @@ func emitCloudAgentCanvasChange(repo *repository.Repository, runID string, state
 	if state.CallIndex >= 0 && state.CallIndex < len(state.Calls) {
 		payload["callId"] = state.Calls[state.CallIndex].ID
 	}
+	withEvidence(payload)
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -209,7 +250,7 @@ func emitCloudAgentCanvasChange(repo *repository.Repository, runID string, state
 		}
 		if len(raw) > cloudAgentEventPayloadLimit {
 			// 摘要本身也超限时不截断字段，退回既有的完整刷新通知。
-			payload = map[string]any{"canvasId": input.CanvasID, "callId": input.StepID, "operation": input.Operation, "requiresRefresh": true, "undo": cloudAgentUndoReceipt(runID, input)}
+			payload = refresh()
 		}
 	}
 	state.event(runID, "canvas_updated", payload)

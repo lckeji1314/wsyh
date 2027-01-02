@@ -36,6 +36,63 @@ func saveAdmissionFeatures(t *testing.T, s *Service, value FeatureAvailability) 
 	}
 }
 
+func TestEcommercePlanningReceiptMustMatchStageAndOwner(t *testing.T) {
+	s, db, _, _ := ecommerceCreationTestService(t)
+	for _, c := range []struct {
+		id, owner, project, source, stage, linked string
+		want                                      bool
+	}{
+		{"valid", "user", "shop", "ecommerce-agent", "planning", "shop", true},
+		{"other-owner", "other", "shop", "ecommerce-agent", "planning", "shop", false},
+		{"other-project", "user", "other", "ecommerce-agent", "planning", "shop", false},
+		{"mislinked", "user", "shop", "ecommerce-agent", "planning", "other", false},
+		{"non-commerce", "user", "shop", "workbench", "planning", "shop", false},
+		{"quality", "user", "shop", "ecommerce-agent", "consistency-review", "shop", false},
+		{"script", "user", "shop", "ecommerce-agent", "video-script", "shop", false},
+		{"analysis", "user", "shop", "ecommerce-agent", "creative-directions", "shop", false},
+	} {
+		t.Run(c.id, func(t *testing.T) {
+			input, err := json.Marshal(map[string]any{"metadata": map[string]string{"source": c.source, "stage": c.stage, "ecommerceProjectId": c.linked}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			task := model.Task{ID: c.id, Type: ecommercePlanningTaskType, UserID: c.owner, ProjectID: c.project, InputJSON: string(input)}
+			if err := db.Create(&task).Error; err != nil {
+				t.Fatal(err)
+			}
+			err = s.validateEcommerceDraftTasks("user", "shop", &EcommerceDraft{PlanningTaskID: c.id})
+			if (err == nil) != c.want {
+				t.Fatalf("receipt %s: %v", c.id, err)
+			}
+		})
+	}
+}
+
+func TestEcommerceSlotLimitBeforeTaskCreation(t *testing.T) {
+	input := map[string]any{"metadata": map[string]any{"ecommerceProjectId": "shop"}}
+	for _, tc := range []struct {
+		project, kind string
+		status        int
+	}{
+		{"shop", WorkbenchKindImage, 429},
+		{"shop", WorkbenchKindVideo, 400},
+		{"other", WorkbenchKindImage, 400},
+		{"", WorkbenchKindImage, 400},
+	} {
+		err := taskAdmissionLimitError(CreateTaskRequest{ProjectID: tc.project, workbenchKind: tc.kind}, input, 2)
+		var limit *AppError
+		if !errors.As(err, &limit) || limit.Status != tc.status {
+			t.Fatalf("wrong limit for %+v: %#v", tc, err)
+		}
+		if tc.status == 429 && (limit.Reason != "rate_limited" || limit.Details["scope"] != "active_tasks" || limit.Details["taskCreated"] != false) {
+			t.Fatalf("unsafe wait response: %#v", limit)
+		}
+		if tc.status == 400 && len(limit.Details) != 0 {
+			t.Fatalf("non-image workbench requests cannot signal safe resubmission: %#v", limit)
+		}
+	}
+}
+
 func TestEcommerceFeatureAliasesAndJSONSchema(t *testing.T) {
 	s, _ := newFeatureAvailabilityTestService(t)
 	features := defaultFeatureAvailability()

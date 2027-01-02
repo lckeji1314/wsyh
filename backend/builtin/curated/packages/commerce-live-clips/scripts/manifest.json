@@ -1,0 +1,12 @@
+{
+  "protocol": "1",
+  "scripts": [
+    {
+      "path": "scripts/live_clip.py",
+      "title": "直播切片剪辑",
+      "type": "live_clip",
+      "requires": ["ffmpeg", "ffprobe"],
+      "readPackageFiles": []
+    }
+  ]
+}

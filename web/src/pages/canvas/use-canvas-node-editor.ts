@@ -20,6 +20,10 @@ import { CanvasNodeType, type CanvasFolderStyle, type CanvasFolderTheme, type Ca
 // Chrome 对同一页面连续触发的下载会先询问一次「下载多个文件」，间隔过短时后续点击可能被丢弃。
 const BATCH_DOWNLOAD_INTERVAL_MS = 400;
 
+function hasAssetContent(node: CanvasNodeData) {
+    return Boolean(node.metadata?.content?.trim() || (node.type !== CanvasNodeType.Text && node.metadata?.storageKey?.trim()));
+}
+
 type UseCanvasNodeEditorOptions = {
     config: AiConfig;
     canvasId: string;
@@ -245,7 +249,8 @@ export function useCanvasNodeEditor({ config, canvasId, canvasTitle, domainProje
             });
             if (!patch.assetCategory) return true;
             const node = nodesRef.current.find((item) => item.id === nodeId);
-            if (!node?.metadata?.content?.trim()) return true;
+            // 直引官方素材只改画布中的分类，不能借分类操作转存为个人素材。
+            if (!node || !hasAssetContent(node) || (node.metadata?.officialAssetId && !node.metadata.assetId)) return true;
             const updatedNode = applyNodeConfigPatch(node, patch, config);
             void ensureCanvasNodeAsset({ canvasId, domainProjectId, node: updatedNode, source: "canvas-manual", category: patch.assetCategory })
                 .then(async (result) => {
@@ -350,9 +355,10 @@ export function useCanvasNodeEditor({ config, canvasId, canvasTitle, domainProje
             }
             if (node.type !== CanvasNodeType.Text && node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio && node.type !== CanvasNodeType.Model)
                 return message.error(translate("canvasPage.nodeEditor.typeNotSavable"));
-            if (!node.metadata?.content?.trim()) return message.error(translate("canvasPage.nodeEditor.nothingToSave"));
+            if (node.metadata?.officialAssetId && !node.metadata.assetId) return message.info("请在素材库中导入这份官方素材");
+            if (!hasAssetContent(node)) return message.error(translate("canvasPage.nodeEditor.nothingToSave"));
             try {
-                const result = await ensureCanvasNodeAsset({ canvasId, domainProjectId, node, source: "canvas-manual" });
+                const result = await ensureCanvasNodeAsset({ canvasId, domainProjectId, node, source: "canvas-manual", saveTextEdits: node.type === CanvasNodeType.Text });
                 setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, assetId: result.assetId } } : item)));
                 if (domainProjectId) await queryClient.invalidateQueries({ queryKey: ["project", domainProjectId] });
                 if (result.syncPending) message.info(domainProjectId ? translate("canvasPage.nodeEditor.savedLocalProjectSync") : translate("canvasPage.nodeEditor.savedLocalAssetSync"));

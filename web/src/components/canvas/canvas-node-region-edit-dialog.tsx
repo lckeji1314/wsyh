@@ -480,7 +480,7 @@ function RegionEditor({ image, config, onClose, onConfirm }: RegionEditorProps) 
                     ) : null}
                     <footer className="rgn-footer">
                         <ModelPicker
-                            className="!h-9 !w-full !min-w-0 !justify-start !rounded-[var(--r-lg)] !text-[var(--fs-label)] !font-normal"
+                            className="!h-9 !w-full !min-w-0 !justify-start !rounded-[var(--r-md)] !text-[var(--fs-label)] !font-normal"
                             fullWidth
                             config={settings}
                             value={settings.model}
@@ -494,11 +494,11 @@ function RegionEditor({ image, config, onClose, onConfirm }: RegionEditorProps) 
                             <CanvasImageSettingsPopover
                                 config={settings}
                                 placement="topLeft"
-                                buttonClassName="!h-9 !max-w-[220px] !justify-start !rounded-[var(--r-lg)] !px-3 !text-[var(--fs-label)]"
+                                buttonClassName="!h-9 !max-w-[220px] !justify-start !rounded-[var(--r-md)] !px-3 !text-[var(--fs-label)]"
                                 onConfigChange={(key, value) => setSettings((previous) => ({ ...previous, [key]: value }))}
                             />
                             <span className="rgn-footer-spacer" />
-                            <Button className="rgn-submit" type="primary" shape="round" icon={<ArrowUp className="size-4" strokeWidth={2.4} />} disabled={!canSubmit} onClick={submit}>
+                            <Button className="rgn-submit" type="primary" icon={<ArrowUp className="size-4" strokeWidth={2.4} />} disabled={!canSubmit} onClick={submit}>
                                 生成
                             </Button>
                         </div>

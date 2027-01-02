@@ -1,0 +1,29 @@
+.canvas-drawing-excalidraw {
+    height: 100%;
+}
+
+.canvas-drawing-excalidraw .excalidraw.excalidraw-container {
+    --island-bg-color: var(--user-surface-raised, var(--card));
+    --color-on-surface: var(--foreground);
+    --color-surface-high: var(--user-surface-hover, var(--muted));
+    --color-surface-primary-container: var(--control-selected-bg);
+    --color-on-primary-container: var(--control-selected-fg);
+    --color-brand-active: var(--control-selected-border);
+    --shadow-island: var(--shadow-sm);
+    --border-radius-lg: var(--control-radius);
+}
+
+/* 0.18.1 将「发布到公共素材库」标作 lib-dropdown--remove。本地导入、导出和删除保留。 */
+.canvas-drawing-excalidraw .library-menu-browse-button,
+.canvas-drawing-excalidraw .library-menu [data-testid="lib-dropdown--remove"] {
+    display: none;
+}
+
+/* 二级对话框挂在 body 下。只在绘图期间抬高层级，并收起内置的站外导航，保留快捷键表。 */
+body:has(.canvas-drawing-excalidraw) > .excalidraw-modal-container {
+    --zIndex-modal: var(--z-dialog-menu);
+}
+
+body:has(.canvas-drawing-excalidraw) > .excalidraw-modal-container :is(.HelpDialog__header, .ttd-dialog-desc, [data-testid="brave-measure-text-error"] p:has(a)) {
+    display: none;
+}

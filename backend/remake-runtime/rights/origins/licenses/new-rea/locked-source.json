@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/JuneYaooo/rea-video",
+  "commit": "fc2879f92e7392311aa312bbba2fe5c1a7c30362",
+  "source": "rea_video/shots.py",
+  "source_sha256": "cb5076479fbb8f82e1e733550b5a7d701287f2d2fa0497d8c900c6a5e6b51945",
+  "license": "Apache-2.0",
+  "copyright": "Copyright 2026 JuneYaooo",
+  "changes": "Subset of constants and two unmodified functions, local imports, no upstream frame decoding. This project supplies a bounded window of 18 grayscale observations, checks the temporal flanks in source milliseconds and uses the rest test on eligible discontinuities at other frame rates too. No edits to the selected function bodies or their constants.",
+  "parts": {
+    "LOCKED_MAX_FPS": "4fe064f5a647ed89d97b15ea7f3e02b511f895f2a68b37bfc02dda30598783f5",
+    "LOCKED_REST": "68f35bcc37fe9de260cfd2949e3e116b20dcff09f9b221c56ec7ad652af754b3",
+    "LOCKED_MIN_REST": "9868ca94c840c3a71bf28f3c433b2bff4889f08d7c8df069bc6635cf5c17cc94",
+    "_rest_breaks": "6cb770870d796e5da073bcb618dbb1e5ed83e275adfa46154a48b85c7bf04822",
+    "_locked_jump": "38f4d2668552a3f2255679b8c76991cc0f59545ead86895a8999687399a83ce7"
+  },
+  "target": "engine/detection/support_locked.py"
+}

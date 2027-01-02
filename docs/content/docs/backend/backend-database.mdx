@@ -1,9 +1,157 @@
 ---
 title: 后端数据库
-description: 影策后端核心持久化表与状态边界
+description: 万世映画后端核心持久化表与状态边界
 ---
 
 # 后端数据库
+
+## 电商翻译及商品编码
+
+- `ecommerce_translations` 按用户保存批次名称、原图和逐语言译稿快照、任务绑定、创建和修改时间。创建按用户与操作键摘要去重，并核对输入摘要。更新用 `revision` 校验版本。费用与任务是否完成以原任务和订单为准。
+- `ecommerce_translation_resources` 用批次和资源作为联合主键，保存归属用户与资源版本。更新批次时同步核对和维护资源引用。移除翻译记录只释放该记录的引用，不删除资源文件或制作任务。
+- 商品货号 `productCode` 和款式编码 `skus[].skuCode` 在商品项目的 `draft_json` 中按文本存储。已有项目允许缺少编码。原始 Excel、CSV 表格无需上传，没有原表存储表。
+
+## 充值套餐营销展示（定制迁移 170）
+
+`170 topup_product_marketing` 为 `topup_products` 补充营销展示字段，并在 PostgreSQL 将 `subtitle` 扩宽至 `varchar(48)`；已有商品保持默认配置，不改写历史订单与历史迁移 161。
+
+| 新增列 | 默认值与用途 |
+| --- | --- |
+| `card_theme` | 默认 `'standard'`，支持 `standard`（标准简约）、`popular`（主推优选）、`flash`（限时特惠）、`vip`（尊享黑金）。 |
+| `urgency_text` | 默认空串，最多 28 字，卡片底部按钮上方的营销/紧迫感提示。 |
+| `show_unit_value` | 默认 `false`，开启后在卡片展示折算单价胶囊（如 `约 ¥0.092/积分`）。 |
+
+## 质量问题单（定制迁移 169）
+
+`169 quality_issues` 创建 `quality_issues`。`(source, fingerprint)` 唯一，按来源、账号、项目、业务对象及问题码归并异常。`last_event_hash` 和 `last_seen_at` 区分重复或过期的检测结果。`occurrences` 记录异常出现次数。管理员写入需匹配当前 `revision`。
+
+| 字段 | 含义 |
+| --- | --- |
+| `source`、`user_id`、`project_id`、`ref_type`、`ref_id` | 确定检测对象和复核范围。按同一范围建索引。 |
+| `code`、`severity`、`safe_summary`、`evidence_ref_json` | 记录问题码、严重度、摘要和证据引用。证据只存 ID，不复制媒体、提示词或上游原文。 |
+| `status`、`last_seen_at` | 支持按状态和最近发现时间检索。处理状态包括 `open`、`acknowledged`、`fixing`、`verifying`、`resolved` 和 `dismissed`。 |
+| `fix_action`、`fix_note`、`fix_ref_id` | 登记修复方式、说明与关联记录。确认、登记修复、提交复核和忽略各有操作人及时间。`resolved_at` 记录后续检测通过的时间。 |
+
+只有处于 `verifying` 的问题单可以由后续检测自动结案。已通过的检测必须属于同一范围，时间晚于送验和最近一次异常。操作和复核规则见[质量问题管理](./http-api#质量问题管理)。
+
+## 技能审核与管理员提醒（定制迁移 168）
+
+`168 skill_governance` 创建下列四张表。技能版本审核和回滚继续使用。技能包程序已暂停，原有脚本审批和运行记录保留用于审计。
+
+| 表 | 关键字段和约束 |
+| --- | --- |
+| `skill_update_candidates` | `skill_id` 与 `source` 标识来源。`current_version_id`、`current_content_hash` 记录检测时的在线版本。候选记录保存目标版本、内容摘要、来源提交、暂存包键和差异摘要。电商条目用 `payload_json` 保留待审材料。`status` 可为 `pending`、`applying`、`applied`、`rejected`、`superseded`。审核人、时间与备注随决定记录。 |
+| `admin_notifications` | `dedupe_key` 唯一。`target_type`、`target_id` 和 `link` 指向处理对象。管理员共享 `unread` 或 `read` 状态。`pushed_at`、`push_error` 记录可选飞书推送的结果。 |
+| `skill_script_approvals` | `(skill_id, version_id, path, sha256)` 唯一。`manifest_sha256` 记录包内脚本清单摘要。`approved`、`rejected` 分别代表批准和拒绝，无记录时视为待审核。电商专用包的脚本版本以 `ec-` 开头，绑定采用记录、原包和来源。历史批准记录不能授予执行权限。 |
+| `skill_script_runs` | `approval_id` 唯一，标识一次领取。历史助手调用按 `run_id` 关联会话运行，业务检查按该字段关联任务。`status` 记录预检拒绝、用户拒绝、已领取、运行完成或失败。`output_status` 单独记录业务结果。本表只保存审计信息，不保存输入输出原文。 |
+
+SQLite 转 PostgreSQL 的复制清单包含定制迁移 168 和 169 的五张表。升级前备份数据库及技能包数据目录，再运行 `migrate-schema up` 和 `migrate-schema verify`。若需回退程序版本，恢复匹配的数据库和文件备份。
+
+## 技能作者和初始人数（定制迁移 167）
+
+定制迁移 167 为 `skills` 新增两列。已有技能的作者和统计显示保持原值。
+
+| 新增列 | 默认值与用途 |
+| --- | --- |
+| `custom_author_name` | 默认空串，最多 120 个字符。非空时优先用作展示名称，清空后恢复原来的取名规则。`owner_id` 与 `author_name` 保持原值。 |
+| `initial_purchase_count` | 默认 0。后台将初始人数与 `skill_entitlements` 中来源为 `purchase` 的人数相加，单独展示合计。设置初始值不会写入解锁记录、账单或积分流水。 |
+
+初始加入人数、初始收藏人数和公开状态沿用 `initial_added_count`、`initial_like_count` 和 `is_private`。加入数和收藏数分别按初始值加 `user_skill_states` 中相应标记为真的人数计算。切换公开状态保留原有用户关系和权益。
+
+## 付费技能与永久解锁（定制迁移 166）
+
+定制迁移 `166 skill_entitlements` 为 `skills` 增加 `is_paid` 和 `price_microcredits`。已有技能默认为免费、价格为 0。付费价格为正整数，1 积分等于 1,000,000 微积分。迁移不把旧的安装或收藏记录转成永久权益。
+
+`skill_entitlements` 用 `id` 标识记录，`(user_id, skill_id)` 唯一。`created_at` 记录首次解锁时间，权益跟随账号和技能，与版本及 `user_skill_states` 的安装状态无关。卸载、重新安装或后续调价均不改写成交记录。
+
+| `source` | 写入规则 |
+| --- | --- |
+| `purchase` | `paid_microcredits` 保存成交金额，`ledger_entry_id` 关联 `credit_ledger_entries` 的 `skill_purchase` 流水。个人账户的 `topup_available_microcredits` 和 `available_microcredits` 等额扣减，写流水、授予权益及可选安装与扣款在同一事务中提交。 |
+| `admin_grant` | `paid_microcredits` 为 0，`granted_by_user_id` 记录授权管理员，`note` 保存可选备注。授权不产生消费流水，不计入实付收入。 |
+
+SQLite 转 PostgreSQL 时一并迁移技能价格和权益表。升级前备份整库，运行新版 `migrate-schema up` 和 `migrate-schema verify`。回退时恢复版本匹配的整库备份。
+
+## 助手专业制作（定制迁移 165）
+
+`165 agent_productions` 在 `custom_schema_migrations` 增加一项，创建两张表。迁移不转换旧对话，也不复制各工作台的项目、素材或订单。SQLite 转 PostgreSQL 时须连同这两张表一起复制和校验。
+
+| 表 | 保存内容 | 关键约束 |
+| --- | --- | --- |
+| `agent_productions` | 作品类型、目标 `goal_json`、计划窗口 `window_json`、会话、分支、范围摘要、总额上限 `budget_limit_microcredits`、暂停和停止意图、选定交付的绑定 ID | `(user_id, root_run_id)` 唯一。控制修订 `control_revision` 与授权修订 `authorization_revision` 从 1 开始。按用户和会话查找，用户列表按 ID 倒序翻页。 |
+| `agent_production_bindings` | 作品、轮次、计划步骤、代次、动作、对象与版本、输入摘要、批准上限、审批 ID、原作业、任务、订单、结果引用及动作详情 | `(user_id, operation_key)` 唯一。以用户为前缀，分别按作品与步骤代次、轮次、专业模块与作业 ID、项目与对象版本反查。更新需匹配原动作身份和 `revision`。 |
+
+保存控制变更时按用户锁定作品，比较当前修订后递增。PostgreSQL 使用行锁，SQLite 先取得写锁。动作登记后，已有的原生作业、任务、订单及结果标识不能改绑到另一条记录。执行器写入仍核验原运行租约和会话归属。实际执行、结算及素材采用以对应专业模块的持久记录为准。对话侧只按需读取关联，内部的预算与控制记录不进入制作步骤列表。
+
+单会话删除和管理员批量清理均在事务内检查关联作品。已批准的原生作业还缺回执、任务在排队或执行、关联订单缺失或尚未结清时，拒绝清理。仅在未获批的报价里预分配了作业 ID，不会据此阻止清理。可清理时停止该范围的作品，清空目标、计划窗口与非预算动作详情，保留原任务、作品关联、订单和必要核账依据。清理后的作品不再列出。
+
+升级前备份并确认没有仍可派单的旧实例。仅支持定制版本 164 的程序会拒绝连接 165 版数据库。需要回退时先停接新制作，核对已提交业务和账务，再使用匹配的程序与数据库备份。不得仅调低账本版本。
+
+## 助手运行租约（定制迁移 164）
+
+`164 cloud_agent_runner_lease` 在 `custom_schema_migrations` 追加一条记录，只给 `cloud_agent_executions` 补充两列。官方账本保持 133，影策独立账本保持 9。两个字段只用于服务端协调，不出现在 HTTP 响应或 SSE 事件中。
+
+| 字段 | 含义 |
+| --- | --- |
+| `runner_token` | 本次取得执行权时生成的标识，最长 120 字符，非空列，默认空串。 |
+| `runner_expires_at` | 按数据库时钟计算的 Unix 毫秒到期时间，非空列，默认 0。 |
+
+只有未归档的待运行、运行中或待收尾轮次可被接管。领取以用户、轮次和原租约到期为条件，有效期 30 秒，通常每 8 秒续租。续租须匹配当前标识且仍在有效期内。释放也要匹配当前标识，避免上一个实例释放新实例的租约。租约维护本身不推进业务 `revision`，也不刷新 `updated_at`。用户在等待审批或补充信息时无需保留执行进程。
+
+运行器提交检查点或保存 Pi 会话时重新核对执行权。续租失败时旧运行器停止，不能代替后续实例将该轮标记为失败。PostgreSQL 模式需要 Redis 协调跨实例竞争，实际写入仍受数据库租约和修订号校验。协调不可用时不切换到进程内协调重试。SQLite 到 PostgreSQL 的复制保留执行检查点，将来源行的运行租约按未持有处理。跨库比对不会改写目标端已有的租约。
+
+### 历史清理与孤立分支核查
+
+管理员清理账号历史时，服务端先锁定准入与历史存储，再核对用户的执行记录。PostgreSQL 按执行 ID 顺序加行锁，SQLite 先取得写锁。发现非终态、待收尾、尚未建立执行行的在途预留，或同账号通过 `tasks.agent_run_id` 关联到本次范围的任务仍为 `queued`、`running` 时，整次清理返回冲突。终态轮次也可能有用户另行授权的视觉核验在途。
+
+历史、所属分支的记忆与修订、热历史账本及管理审计在同一事务内处理。只有非空 `branch_id` 在本次清理的同账号会话中有对应记录时，才一并清理分支记忆。主范围的项目和画布记忆、个人记忆及此前已无对应会话的记录保留。`freedBytes` 只反映热历史账本中的执行状态、Pi 会话、事件、消息与撤销前快照，不计冷归档和项目记忆。
+
+如需核查历史遗留的孤立分支，可在经授权的只读快照上按单个账号统计候选记忆条数。示例中 `?` 为 GORM 的参数占位符，由查询工具按数据库方言绑定账号 ID。
+
+```sql
+SELECT COUNT(*) AS candidate_memories
+FROM agent_project_memories m
+WHERE m.user_id = ?
+  AND m.branch_id <> ''
+  AND NOT EXISTS (
+    SELECT 1
+    FROM cloud_agent_executions e
+    WHERE e.user_id = m.user_id
+      AND COALESCE(NULLIF(e.conversation_id, ''), e.id) = m.branch_id
+  )
+```
+
+统计结果仅供复核。冷归档保留执行行，不能根据 `state_json` 为空、原会话已删除、修订中的来源轮次或任务缺失判定分支孤立。后续处置须单独核实备份、迁移完整性、在途任务和待核账单，并另行确认。
+
+## 助手分支与项目记忆（定制迁移 163）
+
+`163 agent_project_memories` 追加到 `custom_schema_migrations`。官方主账本 `schema_migrations` 保持 133，影策独立账本 `yingce_schema_migrations` 保持 9。新库模型清单、已有库迁移以及 SQLite 到 PostgreSQL 的复制清单都包含下列结构。
+
+| 持久化对象 | 字段与索引 |
+| --- | --- |
+| `cloud_agent_executions` | 新增带索引的 `memory_scope`，最长 128 字符，非空，默认空串。新轮次由服务端根据画布、项目、授权上下文、页面对象和分支计算。历史记录不从正文猜测归属。 |
+| `agent_project_memories` | 每个对象属性对应一个主记录。`ux_agent_memory_subject` 唯一约束六个作用域字段和 `subject_kind`、`subject_id`、`facet`。`idx_agent_memory_scope` 按作用域与 `updated_at` 倒序检索。主记录保存 `state`、正式版本指针 `confirmed_revision_id`、修订号 `sequence` 和删除边界 `deleted_through`。 |
+| `agent_project_memory_revisions` | `ux_agent_memory_sequence` 约束同一记忆的修订号，`ux_agent_memory_operation` 约束同一记忆的幂等操作。`request_hash` 校验重放参数。`idx_agent_memory_source` 按来源类型和 ID 定位，`resource_id` 单独建索引。每次修订记录操作、目标版本、上次正式版本、来源版本、证据及时间。 |
+
+**作用域与归档。** 项目记忆精确匹配 `user_id`、`owner_key`、`project_kind`、`project_id`、`canvas_id` 和 `branch_id`。操作者和内容归属分别保存。团队页仍未开放助手，不允许把团队内容键当成个人身份。项目类型区分普通项目、独立画布和短剧作品。未绑定项目的画布以自身 ID 隔离。空画布表示该项位于项目层，空分支表示主范围，两者均不匹配任意其他范围。
+
+独立分支使用新的会话身份。来源轮次、修订及限长问答摘录保存在运行检查点中，不复制原 Pi 会话、审批、授权或在途任务。冷归档后控制列仍可用于权限和范围过滤，正文由归档恢复。自动工作回忆与手动历史搜索都限定 `user_id` 和 `memory_scope`。旧行保留空串，不能据此取得一个项目的长期记忆。
+
+**写入和撤销。** PostgreSQL 在事务内按操作人加咨询锁，SQLite 在读取并校验修订前取得写锁。更新会复核项目、画布关联和分支归属，以预期修订号为条件更新主记录并追加修订。候选和模型观察不移动正式版本指针。采纳时检查目标版本，撤销时重新检查此前正式版本的可用性。重复操作使用已有记录，参数变化或并发覆盖返回冲突。
+
+每个作用域最多保留 256 项未删除记忆。单项自上次删除后最多接受 100 条常规修订，达到上限仍允许删除。单条正文最多 400 个 Unicode 字符，证据 JSON 最多 4096 字节。`payload_bytes` 记录两者的实际字节数。视觉证据保存任务和模型标识、实际发送图像的摘要及适用的帧时间，不写入原始媒体。关联资料仍由各专业模块维护。每次使用重新检查来源版本、采用状态、素材签名和权限，失效时不再提供正文或素材引用。
+
+**删除与恢复。** 用户删除单项时清空正式版本指针，擦除历史正文、来源、素材、视觉证据及运行引用，保留防重摘要、修订链和删除边界。重新登记同一属性继续递增版本，不能恢复删除前的内容。删除项目、画布或分支会话时在相应事务内清理该范围的修订和主记录。删除分支不删除原会话、共享素材或账务记录。
+
+升级前备份数据库及配套密钥。已执行迁移的库须使用能识别其最新账本版本的程序。需要停用新功能时保留迁移和范围过滤。若必须回退至旧二进制，应同步恢复匹配的升级前备份，核对备份后新增任务及账务，禁止只删除迁移记录或清空作用域。
+
+## 积分充值与存储扩容（定制迁移 161）
+
+`161 wallet_pricing_cards` 更新套餐字段和索引。商品表 `topup_products` 的 `kind` 只提供 `credits` 与 `storage`。新库直接建立当前结构。升级已有开发库时按以下规则处理。
+
+- `subtitle` 最长 24 字，超过时截取前 24 字。新增 `usage_estimate` 保存最多 28 字的创作产出估算，默认空串。保留 `badge_text`（最多 12 字）和 `perks_json`（最多 4 条，每条最多 24 字）。
+- 部分唯一索引 `idx_topup_products_featured_kind` 仅约束 `featured = TRUE` 的 `kind`。同类存在多款主推时优先上架商品，再按 `sort_order`、`amount_fen`、`created_at`、`id` 升序保留第一款。截短定位或取消主推时递增商品 `revision`。
+- 删除商品的 `badge_color`、`card_theme`、`urgency_text`、`show_unit_value` 以及商品和订单的 `promotion_display`。优惠由同币种参考价和售价计算。
+- 删除会员卡商品和销售开关，移除 `users.membership_until`、商品及订单的 `membership_days` 和 `membership_group`、订单的 `membership_starts_at` 和 `membership_ends_at` 及到期索引。普通用户组和团队成员关系保留。该变更以开发库没有会员订单为前提，不提供历史会员权益转换。
 
 ## 电商与数字人长视频（定制迁移 159）
 
@@ -62,11 +210,44 @@ description: 影策后端核心持久化表与状态边界
 | `creative_records` | 主键 `id`，索引 `(user_id, kind, updated_at)` | 记录类型、当前 `version` 和创建、更新时间。首版为 1。 |
 | `creative_revisions` | 联合主键 `(record_id, version)`，按 `user_id` 统计用量 | 该版本的 `name`、`data_json`、`created_at`。名称和正文的字节数计入 `byte_count`，保存时纳入结构化数据配额校验。 |
 | `creative_resources` | 联合主键 `(record_id, version, resource_id)`，索引 `(user_id, resource_id)` | 每个保留版本引用的素材。普通素材删除检查可按引用定位记录及其名称。 |
-| `remake_media_jobs` | 主键 `id`，`(user_id, resource_id, variant)` 唯一，索引 `(status, lease_until)` | 原视频、算法和音频选项对应的分析作业。`stage` 保存进度或失败提示，`result_json` 保存时间轴和派生资源编号。 |
+| `remake_media_jobs` | 主键 `id`，`(user_id, resource_id, variant)` 唯一，索引 `(status, lease_until)` | 标准分析保留 `shots-v2`，专业分析按运行包、媒体工具及两侧来源生成独立版本，音轨选项使用 `-audio` 后缀，合计不超过 32 字符。`stage` 保存进度或失败提示。仅比较作业运行期间，`result_json` 暂存成片编号的 JSON 字符串，与原片共用租约。完成后保存时间轴、派生资源编号及可选分析观测。 |
 
 保存记录时在同一事务核对所有者、类型、当前版本和资源状态，更新当前版本指针并写入新版本及引用。数字人档案 `persona` 和复刻模板 `template` 保留历史。数字人作品 `performance` 和复刻记录 `remake` 每次更新替换上次正文及引用，版本号仍递增。删除记录时按当前版本一并清除正文和引用，保留素材文件及生成任务。素材删除按档案当前名称合并显示占用，仍检查所有保留版本。普通删除、彻底删除、管理员删除和后台清理在删除事务内复查档案引用及有效的拆镜原片租约。
 
 后台抽帧按作业 ID 和运行状态续租。租约为 45 秒，工作进程每 3 秒或在阶段变化时更新。重新领取会更换作业 ID，旧进程不能覆盖新结果。作业结束时尝试清理 `lease_until` 早于 30 天前的分析记录。缓存清理仅删除作业记录，保存到个人档案或复刻记录的素材仍按各自引用管理。
+
+## 电商批量生产、成品与质检
+
+独立迁移 `yingceSchemaMigrations` v8 `ecommerce_production` 新增六张表，均纳入 SQLite 迁往 PostgreSQL 的复制清单。商品身份、SKU、图片角度随项目和历史轮次的 `draft_json` 保存，图位的排版模式随 `plan_json` 保存。旧作品没有检查记录时表示未检查。
+
+| 表 | 关键约束 | 保存内容 |
+| --- | --- | --- |
+| `ecommerce_planning_admissions` | 主键 `(user_id, key_hash)`，`(user_id, project_id, project_revision)` 和 `task_id` 分别唯一 | 记录策划请求摘要 `request_hash` 和任务回执，防止同一商品修订重复派单。 |
+| `ecommerce_batches` | `(user_id, idempotency_key)` 唯一，按 `(status, next_run_at)` 调度 | `input_hash` 校验提交内容，`version` 控制并发写入，`lease_id` 和 `lease_until` 标识后台领取。保存并发数、样稿确认状态和费用上限。 |
+| `ecommerce_batch_items` | `(batch_id, project_id, image_id)` 唯一，按批次和 `ordinal` 排序 | 关联项目修订、轮次、SKU、语言和用途。`request_json`、`binding` 和 `history_json` 用于复核请求、报价及既有回执。`task_id` 和 `resource_id` 指向本次任务和成图。 |
+| `ecommerce_batch_resources` | 主键 `(batch_id, project_id, resource_id)`，按用户和资源反查 | 在图位进入任务队列前保护批次占用的参考素材。 |
+| `ecommerce_deliverables` | `(task_id, version)` 唯一 | `source_resource_id` 标识原图，`resource_id` 和 `asset_id` 指向合成文件及素材。`layout_json` 保存排版快照。任务内的版本号递增，v9 起由图位采用记录区分同一任务在不同轮次的选择。 |
+| `ecommerce_quality_reviews` | `(fingerprint, attempt)` 唯一，按用户和源任务或项目查询 | `source_task_id`、`output_index` 和 `deliverable_id` 定位待检版本。`evidence_hash` 绑定商品事实和参考资源，`task_id` 指向质检任务。人工决定、备注与处理时间单独保存在 `decision`、`note`、`decided_at`，不改写机器报告。 |
+
+批次的 `amount_microcredits` 记录报价，`used_microcredits` 按已交付、在途和待核账任务的授权上限累计。实际预占、结算和退款以各任务订单为准。重启后按批次明细查回原任务，避免将已受理的请求当成未提交项。
+
+### 跨设备恢复与版本确认
+
+独立扩展迁移 `yingce_schema_migrations` v9 `ecommerce_reliability` 保留 v8 账本。以下六张新表均进入新库模型和 SQLite 迁往 PostgreSQL 的复制清单。
+
+| 表 | 关键约束 | 保存内容 |
+| --- | --- | --- |
+| `ecommerce_planning_targets` | `(user_id, input_hash, attempt)` 唯一，目标 `project_id` 唯一 | 记录源商品、源修订和目标项目的对应关系。相同商品变体可跨设备找回目标，重做时保留上次任务号。 |
+| `ecommerce_queues` | `(user_id, key_hash)` 唯一，按 `(status, next_run_at)` 调度 | 保存策划或视觉检查队列的请求摘要、授权上限、有效期、版本、进度和租约。 |
+| `ecommerce_queue_items` | `(queue_id, ordinal)` 与 `(user_id, active_key)` 分别唯一 | 按序保存加密请求快照、项目修订、图位、检查目标、任务回执和金额。活动项以非空 `active_key` 防重，释放后可保留历史明细。 |
+| `ecommerce_video_quality_reviews` | `(user_id, project_id, fingerprint, attempt)` 唯一 | 绑定成片、轮次、SKU、报价、检查任务和人工核对时间。通过检查任务查询报告及账单。 |
+| `ecommerce_quality_decisions` | 主键 `(review_id, revision)`，按账号和项目索引 | 追加保存图片质检的人工决定、备注和时间。该记录独立于机器结论。 |
+| `ecommerce_delivery_selections` | `(user_id, project_id, round_id, image_id, task_id, output_index, source_resource_id, route_run)` 唯一 | 每个图位实例独立保存采用的成品 ID 和选择修订。切回原图仍更新修订，其他轮次可继续使用原有选择。 |
+
+v9 还扩展了两张原表。
+
+- `ecommerce_deliverables` 增加 `selection_id` 和 `operation_id`，默认空串。前者关联图位选择，后者用于核对排版保存回执。迁移不通过复用的任务号批量改写历史成品。
+- `ecommerce_quality_reviews` 增加 `selection_revision` 和 `decision_revision`，初始值均为 0。前者约束未受理的报价，后者用于人工复核时识别过期页面。v8 已有决定首次变更时以修订 0 保留原决定。采用已有成品不改写原任务或自动产生新的检查费用。
 
 ## 供应商音色绑定
 
@@ -89,9 +270,9 @@ description: 影策后端核心持久化表与状态边界
 
 版本 132 `credit_source_buckets` 为个人通用积分余额增加来源分桶。`credit_accounts` 新增非空默认 0 的 `gift_available_microcredits`、`gift_reserved_microcredits`、`topup_available_microcredits`、`topup_reserved_microcredits`、`legacy_available_microcredits`、`legacy_reserved_microcredits`；`billing_orders` 新增非空默认 0 的 `gift_reserved_microcredits`、`topup_reserved_microcredits`、`legacy_reserved_microcredits`。账户通用余额满足 `gift + topup + legacy = available_microcredits`、`gift_reserved + topup_reserved + legacy_reserved = reserved_microcredits`；在途订单（`reserved` / `running` / `uncertain`）的通用预留满足 `gift_reserved + topup_reserved + legacy_reserved = reserved_amount_microcredits - image_reserved_microcredits - video_reserved_microcredits`（缺失 `reserved_amount_microcredits` 时用 `amount_microcredits`；差额为负时通用预留按 0 计）。
 
-积分充值按 `payment_orders` 的订单快照拆分来源。总量 `credits_microcredits` 中的 `bonus_credits_microcredits` 计入 `gift`，其余部分计入 `topup`。会员卡赠分、注册奖励、签到奖励和邀请返佣都计入 `gift`。兑换码通用部分、管理员调账、团队划转以及无法确认来源的余额记 `legacy`。图片/视频专享兑换仍只增加对应专享池；团队资金池和成员账户的通用余额全部记入 `legacy`。
+积分充值按 `payment_orders` 的订单快照拆分来源。总量 `credits_microcredits` 中的 `bonus_credits_microcredits` 计入 `gift`，其余部分计入 `topup`。注册奖励、签到奖励和邀请返佣都计入 `gift`。兑换码通用部分、管理员调账、团队划转以及无法确认来源的余额记 `legacy`。图片/视频专享兑换仍只增加对应专享池；团队资金池和成员账户的通用余额全部记入 `legacy`。
 
-通用余额扣减顺序为 `gift` → `topup` → `legacy`。预留时按同样顺序拆分并写入订单的三个来源预留字段；结算按来源消耗预留，补扣继续按来源顺序扣减可用余额，允许透支的场景只把通用池的透支差额记入 `legacy`。取消、整单退款和结算释放按订单预留的来源拆分退回到原来源，部分结算与多退少补不会把赠送余额变成充值余额。转账、管理员负向调账和兑换码同样维持分桶之和等于总额。
+技能买断只扣实付充值积分。其他通用余额扣减顺序为 `gift` → `topup` → `legacy`。预留时按同样顺序拆分并写入订单的三个来源预留字段；结算按来源消耗预留，补扣继续按来源顺序扣减可用余额，允许透支的场景只把通用池的透支差额记入 `legacy`。取消、整单退款和结算释放按订单预留的来源拆分退回到原来源，部分结算与多退少补不会把赠送余额变成充值余额。转账、管理员负向调账和兑换码同样维持分桶之和等于总额。
 
 迁移只增加列并做一次性旧数据回填：所有既有账户的通用可用/冻结余额整体迁入 `legacy_available_microcredits` / `legacy_reserved_microcredits`，不根据累计流水反推来源；未结订单（`reserved` / `running` / `uncertain`）的通用预留整体记为 `legacy_reserved_microcredits`，已结和已退款订单保持不变。回填以“该账户或订单的全部分桶列均为 0”为条件，重复执行不会覆盖已写入的分桶，迁移前后账户的可用与冻结总额不变。SQLite 与 PostgreSQL 均适用。升级前备份数据库，运行新版 `migrate-schema up` 和 `migrate-schema verify`；回退旧程序需恢复升级前备份，否则旧程序会因 Schema 版本高于自身支持范围而拒绝连接。
 
@@ -160,12 +341,6 @@ description: 影策后端核心持久化表与状态边界
 
 旧库保留迁移 144 的名称和校验值。新库跳过 144，不创建这三张表，SQLite 迁往 PostgreSQL 时也不再复制它们。升级前请备份数据库，随后按现有流程执行 `migrate-schema up` 和 `migrate-schema verify`。
 
-## 会员卡（扩展迁移 5）
-
-会员卡使用 `yingce_schema_migrations` 第 5 步 `membership_cards`，不增加旧订阅表或专用积分池。用户增加 `membership_until`；商品增加 `membership_days`、`membership_group`；支付订单增加对应权益快照及 `membership_starts_at`、`membership_ends_at`，并索引时段终点。周、月、季、年卡按已入账订单生成独立的用户组生效时段，赠分进入普通通用积分。
-
-迁移仍先执行主线账本，再执行定制账本，最后执行扩展账本。定制 133 清理旧会员结构后才执行新的第 5 步，已完成的 133 保留身份与校验值，不重跑也不修改其历史内容。空库和升级库均须执行 `migrate-schema up` 与 `migrate-schema verify`；上线前备份，回退时使用匹配的应用与数据备份。
-
 ## 数据库定时备份
 
 后台「系统设置 → 数据库备份」提供每日、每周或按小时定时备份、立即备份、取消及密文下载。默认关闭，初始计划为 `Asia/Shanghai` 时区每日 03:00，本地保留 3 份、远端保留 7 份、输出和上传速度上限 5 MiB/s、总时限 60 分钟。仅本地、复用平台对象存储、独立对象存储三种目的地互斥；独立存储支持现有阿里云 OSS、腾讯 COS、七牛 Kodo、火山 TOS 和 S3 兼容配置。
@@ -203,25 +378,17 @@ unzip database-backup.zip -d database-backup
 
 `banner_announcements` 新增可空 JSON 列 `schedule_json`（保存每周循环时间表：`weekdays`、`startMinute`、`endMinute`、`warmupHours`、`adjacentContinuous`），并将 `countdown_mode` 扩展为支持 `none`、`start`、`end`、`auto`（单次活动自动双阶段：到达 `countdown_at` 前显示「距开始」，到达后自动切换为以 `ends_at` 为目标的「距结束」）和 `weekly`（按北京时间每周指定星期及时段循环，活动预热期显示「距开始」，活动进行期自动显示「距结束」）。历史通知保持原有 `countdown_mode` 且 `schedule_json` 为空，不改写既有记录。
 
-## 充值套餐营销展示扩展（定制迁移 138）
-
-`topup_products` 增加 `card_theme`（`standard`、`popular`、`vip`、`flash`，默认 `standard`）、`subtitle`（最多 60 字）、`perks_json`（JSON 字符串数组，最多 4 条、每条最多 24 字，默认 `[]`）、`urgency_text`（最多 24 字）和 `show_unit_value`（布尔，默认 `false`）。既有商品保持原售价、到账量、销售策略和修订号，不新增积分过期或订阅表，也不改动 `payment_orders`、`credit_accounts` 及流水结构。
-
-升级前备份数据库，运行新版 `migrate-schema up` 和 `migrate-schema verify`；回退旧版本时恢复升级前的备份。
-
 ## 常驻通知外观与倒计时（定制迁移 137）
 
 `banner_announcements` 增加 `style_preset`、`palette`、`label_text`、`cta_label`、`countdown_mode`、`countdown_at`。原 `notice_type` 保留内容分类，不再绑定固定四种底色。迁移首次加列时将现有公告映射到内置外观；标题分段、链接、排序、启停、展示期和用户数据不改写，不自动发布活动。
 
 倒计时目标与公告展示期分开存储：`start` 到时继续显示“已开始”，`end` 到时从有效通知中排除，`none` 不保存目标。有效区间为开始时间含边界、结束时间不含边界。`palette` 为空时使用模板颜色，自定义时保存背景起止色、文字色、强调色四个HEX；不接受自由CSS或HTML。
 
-## 充值套餐展示与购买版本（定制迁移 134）
+## 充值套餐与购买版本（定制迁移 134、138、161、170）
 
-`topup_products` 增加 `reference_amount_fen`、`promotion_display`、`badge_text`、`badge_color`、`featured`、`bonus_credits_microcredits`、`bonus_storage_bytes`、`revision`。旧商品初始化为版本1，无参考价、无赠送、无推荐；原售价、总到账量、库存和销售策略保持不变，不自动新建商品。
+`topup_products` 保存 `revision`、`reference_amount_fen`、`bonus_credits_microcredits`、`bonus_storage_bytes` 及卡片展示信息。新商品版本为 1。管理员修改商品和用户下单时，服务端在锁内核验版本。切换主推商品时，同一事务内取消同类其他主推商品并递增其版本。
 
-`payment_orders` 保存 `product_revision`、参考价、优惠展示和赠送组成。旧订单版本记0表示创建时未记录版本，原订单金额、总权益和支付状态不变。赠送量包含在现有总量字段中，不另发一笔积分或容量；后台更新与下单都在商品锁内检查版本，已创建订单继续使用自己的快照。
-
-升级前备份，运行新版 `migrate-schema up` 和 `migrate-schema verify`；回退需恢复对应旧版数据库。此迁移不重建旧会员表；按期绑定用户组的新会员卡由独立扩展迁移 5 接入。
+`payment_orders` 保存 `product_revision`、参考价、总权益及赠送组成。赠送部分已包含在总到账量中，发放时只入账一次。商品后续变更不影响已创建订单的价格及权益快照。
 
 ## 套餐介绍与卖点退场（定制迁移 135）
 
@@ -258,9 +425,29 @@ SQLite 转 PostgreSQL 前必须先备份并将源库升级到当前迁移版本�
 
 升级前备份数据库和数据目录，运行新版 `migrate-schema up`、`migrate-schema verify` 后再启动应用。四表内容被清理后，恢复旧发现数据需要升级前匹配的数据库备份，单独回退镜像不能恢复。
 
+## 短剧生产、审核与恢复（定制迁移 162）
+
+`162 drama_production_control` 在现有短剧项目和公共任务上补列，并建立八张业务表。新库初始化、已有库升级和 SQLite → PostgreSQL 搬迁均包含这些数据。升级前备份数据库和数据目录，依次运行 `migrate-schema up` 和 `migrate-schema verify`。迁移本身不会提交生成任务、补扣积分或为历史素材创建审核凭据。
+
+- `drama_productions.schedule_token` 和 `schedule_until` 标识当前调度持有者和到期时间（Unix 毫秒）。旧行初始为空串和零。`price_snapshot_json` 保存项目采用的报价快照。
+- `drama_productions.sample_episode_id`、`sample_episode_revision`、`sample_resource_id` 绑定已审样片的集、修订和媒体。`drama_episodes.review_snapshot` 保存逐集审阅时的输入摘要。迁移保留旧 `sample_approved` 值，缺少版本绑定的样片需要重新确认。
+- `drama_jobs.dispatch_rank` 记录人工指定的派发顺序，默认 0，优先为 1，空闲精修为 -1。已有任务及其公共任务 ID 保持不变。
+- `tasks.drama_billing_project_id` 在建单时记录费用归属，按该列建立索引。项目 ID 指向当时的短剧，空串表示已确认与短剧无关。旧任务保持 `NULL`，无法从今天的画布关联推断当时的项目。
+
+| 表 | 持久化边界 |
+| --- | --- |
+| `drama_story_facts` | 当前事实、主体、来源和有效区间。故事顺序独立于集和镜头的叙述顺序，按项目、主体和故事顺序查询。 |
+| `drama_story_fact_versions` | 事实修订快照，以项目、事实和修订号为联合主键。 |
+| `drama_dependency_snapshots` | 按任务与位置唯一登记实际采用的依赖，保留输入版本、资源和事实引用，支持按项目反查受影响的段。 |
+| `drama_preflight_reviews` | 按集、段、输入指纹和问题代码记录核对、放行与撤回，保留操作者、时间和理由。 |
+| `drama_quality_reports` | 以段、修订、资源、正片时长和规则版本唯一标识一次检测。证据用原视频及时间戳定位，单独保存人工决定和复核版本。 |
+| `drama_retakes` | 以用户、项目和操作号去重，记录原视频修订、起止毫秒、报价、补拍和渲染任务、候选资源及状态。 |
+| `drama_voice_batch_lines` | 每句一行，保存批次、操作号、台词及来源摘要、音色样本、报价、公共任务和采用状态。行 ID 复用逐句配音的确定性任务 ID。 |
+| `drama_render_states` | 每集一行，记录自动出样开关、操作号、输入摘要、任务修订和当前任务。时间线快照保存在公共任务，成片历史沿用 `drama_takes`。 |
+
 ## 恢复分镜后的生成状态（定制 153）
 
-`drama_episodes.history_media_held` 为非空布尔值，默认关闭。整集或单镜恢复后开启，确认文字、刷新页面与重启调度器均保留暂缓状态。手动生成仅处理选段，放行整集或本集素材全部就绪并进入剪辑时解除。配音操作复用 `tasks.id` 与 `submission_hash` 核对重复提交，无需单独的配音映射表。
+`drama_episodes.history_media_held` 为非空布尔值，默认关闭。整集或单镜恢复后开启，确认文字、刷新页面与重启调度器均保留暂缓状态。手动生成仅处理选段，放行整集或本集素材全部就绪并进入剪辑时解除。逐句配音操作复用 `tasks.id` 与 `submission_hash` 核对重复提交，服务端配音批次另由定制迁移 162 保存清单。
 
 ## 短剧原文与分镜历史（定制 152）
 
@@ -323,7 +510,7 @@ SQLite 转 PostgreSQL 前必须先备份并将源库升级到当前迁移版本�
 
 ## 旧会员功能退场（定制迁移 133）
 
-旧会员套餐、模型专用积分及会员配额已退场。130–132 只保留原迁移账本身份与校验和；新库不执行这些历史迁移，也不创建旧会员表。新的官方会员卡以用户组生效时段及普通积分实现，不恢复旧订阅与专用积分池。
+旧会员套餐、模型专用积分及会员配额已退场。130–132 只保留原迁移账本身份与校验和；新库不执行这些历史迁移，也不创建旧会员表。定制迁移 161 清理后续扩展引入的会员卡字段。
 
 定制133在同一事务内删除无支付引用的会员商品、六张会员专用表，以及支付订单和计费订单中的会员专用列及索引。团队成员关系使用的 `membership_id`、普通充值、图片／视频积分池、用户组、存储扩容和已有非会员账务不变。若发现会员订单、订阅、积分批次或实际会员资金，迁移明确失败，须先处理权益和账务，不自动抹除余额。
 
@@ -496,7 +683,7 @@ SQL 清理不涉及浏览器本机的对话缓存，也不删除其他业务共�
 
 市场模板修改会停用关联连接并撤销工具授权，重新检测后才能启用。参数加密复用数据目录的 `.settings-key`，备份数据库时须一起备份该密钥；响应只包含非密钥参数和已配置密钥的名称。平台管理变更与不含凭据的管理员审计同事务保存。
 
-升级由现有迁移入口执行，迁移幂等。旧版本会拒绝结构版本更高的数据库；回滚须恢复升级前的数据库与密钥备份，不能直接删迁移记录绕过版本保护。现有跨会话工作回忆读取 `cloud_agent_executions` 与事件记录，不新增记忆表或向量存储。
+升级由现有迁移入口执行，迁移幂等。旧版本会拒绝结构版本更高的数据库；回滚须恢复升级前的数据库与密钥备份，不能直接删迁移记录绕过版本保护。跨会话工作回忆按作用域读取 `cloud_agent_executions` 与事件记录。经用户采纳的项目记忆另见定制迁移 163。
 
 ## 网站访问统计（Schema 99）
 
@@ -638,7 +825,7 @@ SQL 清理不涉及浏览器本机的对话缓存，也不删除其他业务共�
 
 | 列 | 含义 |
 | --- | --- |
-| `admin_info_edited_at` | 管理员最近一次修改基本信息的时间。非空时内置技能启动同步不覆盖名称、简介、分类、`markdown_url`、`showcase_media_json`、`extra_info`；GitHub 同步保留名称和简介 |
+| `admin_info_edited_at` | 管理员最近一次修改基本信息的时间。非空时内置技能启动同步保留名称、简介、分类、`markdown_url`、`showcase_media_json`、`extra_info`、公开状态及初始人数。GitHub 同步保留名称和简介。 |
 | `admin_content_edited_at` | 管理员最近一次在后台保存文件并生成新版本的时间。非空时内置技能启动同步不再用内置文件包生成新版本，也不覆盖 `instruction` |
 
 `skills.status` 为 `1` 表示上架，`0` 表示管理员下架，`2` 表示旧版保留。升级时一次性将符合退休清单且未经后台编辑、仍上架的旧内置技能转为 `2`，保留原文件、归属与用户关系。后台可将其上架或下架，后续启动沿用该决定。
@@ -675,10 +862,6 @@ SQL 清理不涉及浏览器本机的对话缓存，也不删除其他业务共�
 第一次读取某用户的记忆文件（打开设置或 Agent 运行）时创建文档，并把该用户已批准的旧版 `agent_lessons` 导入为一次 `seed` 修订，用户可以撤销。旧表、导出接口和管理员巡查暂时保留，Agent 不再读写；旧版压缩调度不再启动。
 
 ## 用户分组与多币种计价（Schema 75）
-
-会员模块使用独立的 `yingce_schema_migrations` 第 5 项 `membership_cards`。新增 `topup_products.membership_days/membership_group`，会员商品类型为 `membership`；`payment_orders` 保存相同字段并在到账时写入 `membership_starts_at/membership_ends_at`。生效区间包含起点、不含终点。按用户行锁顺延时段，更新 `users.membership_until`（最后一个已购时段的终点），以 `membership_bonus` 记赠分，与支付终态同事务提交。历史用户的期限为空，`users.user_group` 始终保存基础组。开关使用 `system_settings.membership_sales`（键名，布尔 JSON 值）；缺省关闭。有关联卡、待发放订单或未到期时段的分组禁止删除。
-
-升级沿用标准数据库迁移，主线 Schema 编号不变。业务停用可关闭销售并继续履约。已售卡的数据库不能直接配旧版后端运行，旧版本不能识别会员商品；跨版本回滚需配套恢复升级前备份，并核对备份之后的支付订单。
 
 版本 75 `user_groups_pricing_currency` 新增两张表并补充 6 列，旧数据计费结果不变：
 
@@ -803,7 +986,7 @@ SQL 清理不涉及浏览器本机的对话缓存，也不删除其他业务共�
 
 ## 短剧自动制作（Schema 61–67）
 
-短剧流水线把“上传小说 → 成片”放在服务端完成。章节仍是 `project_units`（`kind=chapter`），只保存小说原文；集（`drama_episodes`）是剧本、剧情段与成片的基石，与章节多对多，由 `chapter_ids_json` 回溯原文。视频生成单位是剧情段：一段一次调用视频模型，台词、音效与镜头切换都在这一个视频里生成，不再逐镜配音、出首帧或生成单镜视频。新库初始化、正式迁移和 SQLite → PostgreSQL 搬迁均包含这些表。
+章节保存在 `project_units`（`kind=chapter`），集（`drama_episodes`）通过 `chapter_ids_json` 回溯原文。服务端按剧情段安排视频生成，按配置附带角色、场景、首帧和声音参考。独立配音与后台标准成片的状态见定制迁移 162，精剪仍可在本机完成。
 
 | 表 | 用途 | 约束 |
 | --- | --- | --- |
@@ -813,14 +996,14 @@ SQL 清理不涉及浏览器本机的对话缓存，也不删除其他业务共�
 | `drama_shots` | 镜头脚本：剧情段 `segment_index` / `segment_title`、场景与场景设定 `scene_cast_id`、出场角色 `cast_ids_json`、关键道具 `prop_ids_json`、说话人、台词、动作、景别、运镜、转场 `transition`、时长、起幅画面 `image_prompt`、运动描述 `video_prompt`、原文出处 | 镜头只是撰写段提示词的素材，不产出媒体；修改后所在段的提示词与视频标记过期 |
 | `drama_segments` | 剧情段：模型撰写的完整视频提示词 `video_prompt`、撰写状态 `prompt_status`（空串待撰写、`running`、`ready`、`stale`、`conflict`、`review`、`failed`）与 `prompt_error`、撰写时的秒数 `prompt_seconds`、用户改写 `video_prompt_override`、按段视频模型 `video_model_json`、用户指定的参考图 `reference_cast_ids_json`（Schema 74）、视频状态 `video_status`、`video_resource_id`、`video_seconds`、`video_error`、本段视频最后一帧 `tail_frame_resource_id`、`revision` | `(episode_id, segment_index)` 唯一；剧本写入时建行，重新改编时重建；结果按 `revision` 条件写入，过期结果作废；某段视频变化会让后续已生成的段过期（它们承接的是旧最后一帧） |
 | `drama_takes` | 历史版本：设定参考图（`cast`）、剧情段视频（`video`，`owner_id` 为段 ID）与单集成片（`final`） | `(owner_id, kind)` 内递增 `version`；版本始终入库 |
-| `drama_jobs` | 调度队列：类型（bible/plan/cast_image/script/segment_prompt/segment_video/render/compose）、目标、优先级、关联任务、重试次数、历次提交 `attempts_json`、错误、实际花费 | 任务在派发时才创建；`segment_prompt` / `segment_video` 的 `shot_id` 存放 `drama_segments.id`；手动合成 `compose` 的 `payload_json` 固定提交时的时间线与剧集版本，不同于全段就绪后自动排队的 `render` |
+| `drama_jobs` | 记录工序、目标、优先级、关联任务、重试次数、历次提交 `attempts_json`、错误与实际花费 | 在派发时创建公共任务。`segment_prompt` / `segment_video` 的 `shot_id` 存放 `drama_segments.id`。后台标准成片复用公共时间线渲染任务。 |
 
 参考图方案 `settings_json.assets` 新增可选的 `resolution`（`1k` / `1.5k` / `2k` / `4k`，空串按图片模型默认档位），不改表结构；旧作品没有该字段，按模型默认档位处理。
 
 短剧任务派发时，任务、计费预留与 `drama_jobs.task_id/status/started_at` 在同一事务中提交，绑定只在作业仍处于派发前的状态时生效（被取消或已绑定其他任务时整笔回滚），提交后才唤醒执行队列；提示词精简续任务和本地成片渲染也遵循这一边界。任务结算后先在 `drama_jobs` 上按 `attempts_json` 乐观锁原子写入去重记录与作业花费，再应用生成结果，中断恢复不会重复记账。作品花费仍以订单汇总为准，`drama_productions.spent_microcredits` 由调度按汇总回写。此调整不改变表结构。
-精修画布不新增表或列：作品的精修画布是 `canvas_projects.project_id` 等于作品 ID 的画布；作品花费（流水线与画布）都在读取时按 `tasks.billing_order_id` 关联 `billing_orders` 汇总（`repository.DramaBillingTotals`）：已结算取 `actual_amount_microcredits`，已退回不计，其余状态按 `amount_microcredits` 计为冻结额。`drama_productions.spent_microcredits` 只是流水线实收的缓存，调度时按汇总结果回写，展示与预算不以它为准；投送到画布的媒体在 `assets` 登记 ID 为 `drama-<resourceId>` 的素材入口（`payload_json.metadata.source=short-drama`），不复制文件。从画布采用的版本在 `drama_takes` 中按产出任务所属画布或 `prompt="画布采用"` 判断来源。
+流水线与精修画布的费用由 `repository.DramaBillingTotals` 通过 `tasks.billing_order_id` 关联 `billing_orders` 汇总，区分实收、冻结和退款。定制迁移 162 后，新任务以建单时记录的计费项目为准。历史任务的归属根据任务和现有画布关联估算。投送到画布的媒体在 `assets` 登记 ID 为 `drama-<resourceId>` 的素材入口（`payload_json.metadata.source=short-drama`），不复制文件。从画布采用的版本在 `drama_takes` 中按产出任务所属画布或 `prompt="画布采用"` 判断来源。
 
-剧情段按连续场景切分，并保证每段总时长不超过所选视频模型的单次上限；单个镜头超过上限时改编失败并提示调整分镜规则。第 2 段起的视频请求以上一段视频的最后一帧作为首帧（`image_to_video`），上一段未生成时本段排队等待；开场段使用参考图（`reference_to_video`），模型不支持时退回 `text_to_video`。参考图按“角色 → 道具 → 场景”编号，与提示词里的“参考图N”一致，提交时在提示词开头追加对应说明。最后一帧由后端用 ffmpeg 抽取，镜像需包含 ffmpeg。
+剧情段时长受模型单次上限约束，单镜超出上限时提示调整分镜规则。尾帧续接模式下，后段等待前段的有效尾帧。同场续接只在当前场景内等待，并行模式允许各段独立推进。首段与切场后的起幅可以使用适配模型能力的参考图或关键帧。后端镜像需要包含 FFmpeg，以便提取尾帧及执行媒体处理。
 
 作品设置 `settings_json` 保存画幅、单集时长 `episodeSeconds`（30–1200 秒）、风格、对白语言、审阅方式 `reviewMode`（sample 先完整做出第 1 集样片 / every 每集确认提示词 / auto）、生成节奏 `mediaMode`（manual 新作品默认，先只跑文本 / auto）、参考图方案 `assets`、分镜规则 `storyboard`（剧情段切法 `segmentMode`：auto 智能，在场景切换处断开、单段不超过视频模型单次上限；fixed 固定，每段 `segmentSeconds` 秒、只按时长装箱；range 范围，每段 `segmentMinSeconds`–`segmentMaxSeconds` 秒，达到下限后在场景切换处断开。秒数 4–60，三种模式的数值都保存，任何模式实际都不超过视频模型单次上限；`pacing` rapid/fast/standard/relaxed/slow 决定单镜 1.5–3 / 1.5–4 / 2–6 / 2.5–8 / 3–10 秒（缺省 fast）；`dialogue` dense/standard/sparse 约每 3 / 4.5 / 7 秒一句台词或旁白，单句 12 / 16 / 20 字、气口 0.3 / 0.5 / 0.5 秒，语速统一每秒 4.5 字；custom 时按 `speechRate`（语速 2–8 字/秒）、`lineSeconds`（每句间隔 1.5–20 秒）、`lineMaxRunes`（单句 4–40 字）、`linePauseMs`（气口 100–2000 毫秒）计算镜头时长并写进剧本与段视频提示词，缺项按标准档补齐，切回预设档时保留这四项；`transition`、`transitionMs`（150–1500 毫秒，缺省 150））、视频提示词技能 `promptSkill`（`skillId`、`skillName`、`path`，撰写段提示词时把该技能文件全文交给文本模型；保存与撰写时都校验当前用户可读，不可读直接报错）、并发与 text/image/video 三类模型。旧版分镜规则字段 `durationMode`、`fixedSeconds`、`minSeconds`、`maxSeconds` 已删除，读取时忽略，下次保存设置即从 JSON 中去掉。
 
@@ -869,7 +1052,7 @@ Schema 53 新增 `login_logs`，新库初始化、既有库升级和 SQLite → 
 
 
 ## 注册与登录配置
-`system_settings` 的 `registration` 键保存注册开关与服务协议：`enabled`、`agreementTitle`、`agreementContent`，以及登录注册打开方式 `loginMode`（`modal` 弹窗 / `page` 独立页面）、注册邮箱开关 `emailRequired`（缺失按 `false`）与 `emailVerificationRequired`（缺失按 `true`）。关闭验证时注册写入的 `users.email` 不带 `email_verified_at`。`loginMode` 缺失时按 `modal` 读取，旧记录无需迁移；不新增结构迁移，不改变全局 schema 版本。
+`system_settings` 的 `registration` 键保存注册开关 `enabled`、协议名称 `agreementTitle`、协议正文 `agreementContent` 以及注册邮箱开关 `emailRequired`（缺失按 `false`）与 `emailVerificationRequired`（缺失按 `true`）。免验证注册填写的 `users.email` 不带 `email_verified_at`。服务端读取旧记录时忽略 `loginMode`，下次保存注册设置时不再写入该字段，无需迁移数据库。
 
 ## 上传存储预留与跨线资格
 
@@ -911,7 +1094,7 @@ S3 浏览器直传复用 `resources` 与 `upload_reservations`，不增加表或
 
 `auth_sessions.reauthenticated_at` 记录当前会话的 Linux.do 重新核验时间，有效 5 分钟；`o_auth_states.reauth_user_id/reauth_session_id` 绑定发起重新核验的账号及会话。重新核验只允许原绑定的第三方身份，不创建账号或新登录会话。`auth_verifications.session_id/credential_hash` 将 `profile_email` 用途的验证码绑定到当前用户、当前会话和密码状态。密码、邮箱修改及旧会话撤销在同一事务提交；登录会话签发同时检查账号凭据，阻止并发旧密码登录在撤销之后再创建会话。升级执行 `migrate-schema up` / `verify`，禁止手工修改既有迁移记录。
 
-迁移账本格式为 2：`schema_migrations` 跟随官方编号，当前版本 133；`custom_schema_migrations` 独立保存定制迁移，当前版本 159。官方 101–108 对应创作对话历史、微信 OAuth、MCP 租户边界、Agent 存储限制、图片用量计费、团队工作区、公司小组和共享工作区内容；109 保存模型请求插件发行版绑定，110 保存 Agent 冷历史归档，111 增加兑换限制与专用积分池，112 增加短剧资产分类，113 增加单集重写状态，114 保存日志协议快照，115–116 保存单集对白模式与取材窗口，117 增加制作设置方案，118 保存段视频剪辑出点，119 补入创作 MCP 模板，120 增加短剧批产流水线，121 曾增加公开画布发现，定制 141 将其与外部灵感专属数据一并清理。
+迁移账本格式为 2：`schema_migrations` 跟随官方编号，当前版本 133；`custom_schema_migrations` 独立保存定制迁移，当前版本 170。官方 101–108 对应创作对话历史、微信 OAuth、MCP 租户边界、Agent 存储限制、图片用量计费、团队工作区、公司小组和共享工作区内容；109 保存模型请求插件发行版绑定，110 保存 Agent 冷历史归档，111 增加兑换限制与专用积分池，112 增加短剧资产分类，113 增加单集重写状态，114 保存日志协议快照，115–116 保存单集对白模式与取材窗口，117 增加制作设置方案，118 保存段视频剪辑出点，119 补入创作 MCP 模板，120 增加短剧批产流水线，121 曾增加公开画布发现，定制 141 将其与外部灵感专属数据一并清理。
 
 主迁移 122 引入资源物理对象，123 增加画布传输，124 增加任务资源引用，125 支持支付对账账单导入，126 增加数据库备份任务，127 增加短剧单集告警，128 和 129 分别支持 Yingce Bridge 本地执行与跨设备编排。主迁移从 129 跳至 131，无须补写 130。131 为上传预留增加类型、跨线资格和 SQLite 账号锁表，132 为通用积分区分来源，133 补齐历史平台资源对象。
 
@@ -921,7 +1104,7 @@ S3 浏览器直传复用 `resources` 与 `upload_reservations`，不增加表或
 
 升级前必须备份整库，并在副本上核对网站配置、模型配置和业务数据。这里的 130 到 108 是旧混合编号向官方编号归位，不是数据库降级；发布检查按账本格式及官方、定制版本分别判断，仍拒绝不受支持的历史或版本倒退。旧程序不支持转换后的账本，回退必须恢复升级前匹配的整库备份，不能直接切回旧程序或手工改版本号。
 
-独立扩展账本 `yingce_schema_migrations` 当前包含 7 条记录。前四步维护官方素材和推荐，第 5 步为会员卡 `membership_cards`，第 6 步为素材解析 `media_parse_logs`，第 7 步为供应商音色绑定 `voice_provider_bindings`。早期素材迁移记录只有在名称、校验和、相关表及字段全部精确匹配时，才转换到这个独立账本；未知名称、校验和不符、结构不完整或目标账本已有记录都会中止升级。新版本仍通过 `migrate-schema up` / `verify` 完成迁移，不能手工删除或改写任一账本。
+独立扩展账本 `yingce_schema_migrations` 最新版本为 9。前四步维护官方素材和推荐。第 5 步已退场，仅校验已有记录，新库跳过且不补写。第 6 步为素材解析 `media_parse_logs`，第 7 步为供应商音色绑定 `voice_provider_bindings`，第 8 步为电商生产 `ecommerce_production`，第 9 步为电商跨设备恢复与版本确认 `ecommerce_reliability`。早期素材迁移记录只有在名称、校验和、相关表及字段全部精确匹配时，才转换到这个独立账本。未知名称、校验和不符、结构不完整或目标账本已有记录都会中止升级。新版本仍通过 `migrate-schema up` / `verify` 完成迁移，不能手工删除或改写任一账本。
 
 定制版本 104 `retire_workbench_skill_bindings` 将 `workbench_tools`、`workbench_presets` 中非空的 `skill_refs_json` 更新为 `[]`，仅对实际清除绑定的记录递增 `version` 并更新 `updated_at`。名称、提示词、工具能力、分类、启停状态和预设归属保持不变。清理在迁移事务中执行，重复运行不会再次修改已清空的记录；缺少相关表或绑定列时跳过。
 
@@ -959,7 +1142,8 @@ S3 浏览器直传复用 `resources` 与 `upload_reservations`，不增加表或
 | --- | --- | --- |
 | `schema_migrations` | 保存官方结构版本、名称、校验和与时间 | 官方编号不被本地定制占用；缺失、未知或校验不符的记录拒绝启动 |
 | `custom_schema_migrations` | 保存定制迁移及已退场定制的执行历史 | 版本独立递增；保留旧执行时间；已退场记录只校验、不重跑 |
-| `yingce_schema_migrations` | 保存官方素材、推荐、会员卡、素材解析和音色绑定的独立迁移 | 与官方主账本、定制账本一起完成严格校验 |
+| `yingce_schema_migrations` | 保存官方素材、推荐、素材解析、音色绑定、电商生产和跨设备恢复的独立迁移 | 与官方主账本、定制账本一起完成严格校验 |
+| `agent_productions` / `agent_production_bindings` | 保存专业制作范围、控制意图及原生业务关联 | 见本页定制迁移 165。订单仍由原渠道结算，执行权沿用运行租约。 |
 | `cloud_agent_executions` | 保存 Agent 每轮的持久化执行状态、修订号和运行状态 | `(id, user_id)` 归属受服务端校验；状态通过 revision CAS 更新；`state_json` 包含技能快照、工具调用、审批、活动子任务、事件、最近一次语义压缩检查点与"正在压缩"的压缩态，不保存浏览器密钥 |
 | `cloud_agent_history_archives` | 保存已结束 Agent 轮次的 gzip 冷归档，跨库导入逐字段核对压缩载荷 | `(run_id, user_id)` 归属受服务端校验；归档不计入账号热 Agent 历史账本，读取接口按需回退；删除对话时连同归档删除，任务、画布、素材和账务记录不受影响 |
 | `agent_profiles` | 保存用户、项目和画布层的 Agent 常驻偏好、哈希和独立 revision | `(user_id, scope, project_id, canvas_id)` 唯一；归属由 service 校验，写入使用 revision CAS；正文不能授权新能力 |
@@ -1047,11 +1231,11 @@ docker compose -f docker-compose.deploy.yml up -d backend web
 
 ## 平台外观配置
 
-当前外观 JSON 合同版本为 8，主题参数新增 `skinThemes[].tokens.buttons.light/dark`：填充模式、角度、常态/悬停/按下双色和文字色。经典与内置主题默认均为纯色墨色主按钮，旧主题缺少此块时补入纯色；公开 `activeSkin` 使用相同结构。无表结构迁移，读取补齐只在内存执行，管理员保存时写回。回退应用版本前保留外观 JSON 备份，旧版本不支持新按钮填充参数。
+`system_settings` 表中 `appearance` 键的 JSON 配置使用 `schemaVersion: 13`。旧记录中的 `skinId` 和 `skinThemes` 在读取时被忽略，管理员下次成功保存外观配置时才会移除。读取不会回写数据库，这项调整不涉及表结构迁移。
 
-平台外观复用既有 `system_settings` 表，不新增结构迁移。键 `appearance` 的 JSON 值使用版本化合同；版本 3 保存品牌名称、英文品牌标识、登录页主标题与可选说明文案、浅色与可选深色 Logo 资源 ID、Logo 外框开关、登录页视频资源 ID、可选封面资源 ID 和预留皮肤 ID。只配置一套 Logo 时，公开投影会在浅色和深色主题复用同一资源；旧版本缺少深色 Logo 与外框字段时分别回退到单 Logo 和启用外框，不改变既有视觉。资源元数据和文件仍分别由 `resources` 表与当前资源存储承担。恢复默认外观时删除这条设置记录并回到内置值，不级联删除已经上传的资源。
+外观配置保留品牌名称、英文品牌标识、浅色与可选深色 Logo 资源 ID、Logo 外框开关、SEO、版权与备案、画布助手、更新公告和兑换码购买链接。工作台和画布编辑器的明暗偏好由浏览器分别保存。原登录页的标题、说明、视频和封面配置仍保留在外观数据中。后台已撤下这些选项，登录弹窗不加载影片。只配置一套 Logo 时，公开投影会在浅色和深色主题复用同一资源；旧版本缺少深色 Logo 与外框字段时分别回退到单 Logo 和启用外框，不改变既有视觉。资源元数据和文件仍分别由 `resources` 表与当前资源存储承担。恢复默认外观时删除这条设置记录并回到内置值，不级联删除已经上传的资源。
 
-公开接口只投影品牌名、英文品牌标识、登录页公开文案、深浅主题使用的稳定 slot 资源 URL、Logo 外框状态、配置状态和修订标识，不返回内部资源 ID、对象路径或存储凭据。管理员保存新配置前，服务层会校验文本长度与安全字符、资源为就绪状态、类型与 slot 匹配，且新绑定资源由当前管理员上传；两套 Logo、视频和封面中任何正在使用的资源都会进入管理员删除保护。品牌变更同时写入 `admin_audit_events`。
+公开接口返回品牌名、英文品牌标识、原登录页文案、深浅主题使用的稳定 slot 资源 URL、Logo 外框状态、配置状态和修订标识，不返回内部资源 ID、对象路径或存储凭据。管理员保存新配置前，服务层会校验文本长度与安全字符、资源为就绪状态、类型与 slot 匹配，且新绑定资源由当前管理员上传；两套 Logo、视频和封面中任何正在使用的资源都会进入管理员删除保护。品牌变更同时写入 `admin_audit_events`。
 
 ## 账号认证与密码找回
 
@@ -1079,16 +1263,30 @@ docker compose -f docker-compose.deploy.yml up -d backend web
 | 表 | 用途 | 关键边界 |
 | --- | --- | --- |
 | `skills` | 保存技能公开元数据、当前版本指针、来源和 GitHub 同步状态 | `instruction` 仅保留入口 `SKILL.md` 的兼容投影；目录文件不展开写入该字段 |
-| `skill_versions` | 保存每次安装、编辑或同步形成的不可变技能版本 | 记录内容哈希、入口路径、规范化 ZIP 的存储键、文件数、总大小和 GitHub commit |
+| `skill_entitlements` | 保存个人购买与管理员赠送的永久解锁记录 | `(user_id, skill_id)` 唯一。见本页定制迁移 166。 |
+| `skill_versions` | 保存每次安装、编辑、批准更新或回滚形成的不可变技能版本 | 记录内容哈希、入口路径、规范化 ZIP 的存储键、文件数、总大小和 GitHub commit |
 | `skill_files` | 保存某个版本的文件索引 | `(skill_version_id, path)` 唯一；只保存路径、类型、MIME、大小和 SHA-256，不保存正文 |
 | `skill_library_categories` | 保存个人技能库分类和管理员创建的平台分类 | personal 分类按用户隔离；platform 分类对所有用户可见；分类名在用户可见范围内唯一，删除分类只清除归类引用 |
-| `user_skill_states` | 保存用户的加入、收藏、安装版本、自动更新选择、该用户对技能的技能库分类，以及 Agent 使用方式和读取次数 | `library_category_id` 属于用户技能库元数据，不修改 `skills.tag` 等技能广场共享分类；`agent_mode`、`agent_use_count`、`agent_last_used_at` 见 Schema 76；技能正文读取仍经过公开性和归属校验 |
+| `user_skill_states` | 保存用户的加入、收藏、安装版本、自动检测设置、该用户对技能的技能库分类，以及 Agent 使用方式和读取次数 | `library_category_id` 属于用户技能库元数据，不修改 `skills.tag` 等技能广场共享分类；`agent_mode`、`agent_use_count`、`agent_last_used_at` 见 Schema 76；技能正文读取仍经过公开性和归属校验 |
 
 技能库分类由 schema migration 39 创建/扩展；内置技能删除记录由 schema migration 40 创建。删除分类时在事务内清空对应 `user_skill_states.library_category_id` 后删除分类记录，不会级联删除任何技能。删除内置技能时写入 tombstone，后续启动同步会跳过该技能。管理员修改记录与上架状态见 Schema 83。
 
-规范化技能包保存在后端数据目录的 `skill-packages/<skill-id>/<version-id>.zip`，数据库只保存索引和版本指针。上传 ZIP 时强制校验 `SKILL.md`、路径越界、软链接、重复路径、文件数量和解压大小；GitHub 技能保存公开仓库、分支、子目录和提交 SHA，后台每 6 小时检查一次开启自动更新的技能，并记录最近检查、同步时间及失败状态。
+规范化技能包保存在后端数据目录 `skill-packages/<skill-id>/<version-id>.zip`。上传 ZIP 时校验 `SKILL.md`、相对路径、软链接、重复路径、文件数量和解压大小。有 `scripts/manifest.json` 时一并校验脚本声明及资源。通用 GitHub 技能保留公开仓库、分支、子目录和提交 SHA。`skills.auto_update` 开启时，后台每 6 小时检测一次。发现内容变化先登记[待审核更新](./http-api#技能更新审核)，线上继续使用已生效的版本。
 
-内置技能在后端启动时同步，独立于表结构迁移。封面和简介更新不应被随后的正文版本写入覆盖：版本、文件清单和明确提交的正文变更在同一事务内保存，只更新对应字段并核对读取时的版本；基本信息和包统计修复分别限定写入列。管理员对内置信息或正文的修改在实际写入时再次检查，已删除技能不因迟到的保存重新创建。原有上下架、用户加入关系和自定义展示媒体保持。旧部署中正文已经升级、但默认封面或简介未保留的记录，下次启动按原管理员保护规则补齐，无需重建技能表或重新导入技能。
+启动时，后端为新内置技能写入首个版本，跳过已删除的技能。已有版本的内置正文变更须经审核。管理员改过的正文和展示信息保留原保护规则。技能更新不改变上下架状态、用户加入关系和解锁权益。通用技能回滚会用历史文件创建新版本并保留原技能 ID。
+
+### 发行快照与电商专用目录
+
+以下记录复用 `system_settings`。电商版本独立于通用 `skill_versions`。备份和恢复时保留数据库与同一时点的 `ecommerce-skill-packages` 原包，缺少对应文件时不能仅凭摘要恢复程序。
+
+| 键或前缀 | 保存内容 |
+| --- | --- |
+| `skills.curated.release-content-v1` | 各精选技能上次检查过的发行包内容摘要。服务重启时据此区分新的发行内容与已经审核过的 GitHub 或回滚版本。 |
+| `ecommerce_curated_source.` | 按技能保存已采用的内置方法快照、来源、发行基线和版本标识。旧记录只有摘要时，须能核对原基线才能还原。无法核对的条目在管理员审核前暂停参与策划。 |
+| `ecommerce_installed_skill.` | 电商专用安装包的当前记录，包含采用版本、包键、完整文件摘要和可选的脚本清单。 |
+| `ecom.history.`、`ecom.meta.` | 前者保留已替换的方法快照或历史包引用，后者保存用于分页和完整性校验的版本索引。两者按技能摘要和版本 ID 配对。 |
+
+电商版本切换在同一事务中核对旧记录、保存历史版本并写入当前记录。回滚还要验证目标快照和当前版本，生成新的采用版本，并使旧候选失效。接口见[技能更新审核](./http-api#技能更新审核)。
 
 ## 提示词模板
 
@@ -1157,7 +1355,7 @@ docker compose -f docker-compose.deploy.yml up -d backend web
 
 | 表 | 用途 | 关键边界 |
 | --- | --- | --- |
-| `topup_products` | 保存服务端维护的充值商品、金额，以及积分或存储空间权益 | 客户端只能提交商品 ID；金额和权益由 service 读取，不能由请求覆盖 |
+| `topup_products` | 保存服务端维护的充值商品、金额，以及积分或存储空间权益 | 下单时按商品 ID 和版本核验。金额和权益取自服务端的商品记录 |
 | `payment_provider_configs` | 保存支付插件某个渠道配置的不可变版本 | `provider_id + version` 唯一；密钥只保存加密密文；`plugin_id` / `plugin_version` 记录配置对应的插件版本 |
 | `payment_orders` | 保存充值订单、幂等键、渠道交易号、权益快照、实收金额与货币、汇率快照、支付方式和入账状态 | 创建订单时固定 `plugin_id`、`plugin_version`、配置 ID 与配置版本；回调、查单、关单必须使用同一运行时版本，并以 `charge_amount_fen` / `charge_currency` 校验渠道凭据 |
 | `payment_notifications` | 保存已验签的支付通知收件箱 | 以渠道事件 ID 幂等；只保存用于异步入账的标准化证据，重复通知不会重复发放积分 |
@@ -1238,7 +1436,7 @@ schema v27 为 `channel_model_price_tiers` 和 `billing_orders` 添加 `cost_con
 
 账号文件容量上限为全局基础容量加生效扩容（见“存储空间套餐”）。已用容量只统计 `ready` 资源，并按 Provider、Endpoint、Bucket、ObjectKey 对同一物理对象去重。上传中或失败记录不占用已存储容量。后台每小时检查资源生命周期：超过 1 小时的 `pending/failed` 记录，以及超过 24 小时仍没有任何素材、画布、任务或其他业务引用的 `ready` 记录，会在再次校验引用后删除数据库记录并写入 `resource_deletion_jobs`，由幂等 Worker 清理物理对象。
 
-素材状态为 `archived` 时进入回收站。后台按“资源与请求策略”中的 `recycleBinRetentionDays` 定期扫描过期项；`0` 表示永久保留。自动清理与用户手动彻底删除复用同一 service 引用校验和 `resource_deletion_jobs` Outbox，仍被画布、项目、任务或其他业务记录引用的素材不会被删除。
+素材状态为 `archived` 时进入回收站。后台按“资源与请求策略”中的 `recycleBinRetentionDays` 定期扫描过期项，`0` 表示永久保留。回收站清理与手动删除都保留当前画布、项目、未结束任务和其他业务记录仍在使用的素材。任务成功、失败或取消后，其输入、输出和日志不再阻止素材删除。删除时按当前任务状态判断，已建索引和待回填的历史任务遵循同一规则。任务记录及引用索引保留，后台孤儿资源清理仍检查全部任务引用。
 
 ## 画布生成工具
 

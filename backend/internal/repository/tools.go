@@ -122,7 +122,11 @@ func (r *Repository) ListTools(userID string, req tools.ToolListRequest) ([]tool
 	}
 	if req.Search != "" {
 		keyword := "%" + strings.ToLower(req.Search) + "%"
-		base = base.Where("(LOWER(tools.label) LIKE ? OR LOWER(tools.label_en) LIKE ? OR LOWER(tools.desc) LIKE ?)", keyword, keyword, keyword)
+		if len(req.MatchingTags) > 0 {
+			base = base.Where("(LOWER(tools.label) LIKE ? OR LOWER(tools.label_en) LIKE ? OR LOWER(tools.desc) LIKE ? OR LOWER(tools.tag) LIKE ? OR tools.tag IN ?)", keyword, keyword, keyword, keyword, req.MatchingTags)
+		} else {
+			base = base.Where("(LOWER(tools.label) LIKE ? OR LOWER(tools.label_en) LIKE ? OR LOWER(tools.desc) LIKE ? OR LOWER(tools.tag) LIKE ?)", keyword, keyword, keyword, keyword)
+		}
 	}
 
 	var total int64

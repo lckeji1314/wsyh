@@ -1,5 +1,5 @@
 // 复刻分析结果与方案共用同一套预览控件，明暗状态跟随工作台色板及控件选中态。
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { App, Button, Image, Input, InputNumber, Popconfirm, Popover } from "antd";
 import { ArrowLeft, ArrowRight, Copy, ImageIcon, Merge, Pencil, Play, Plus, RotateCcw, Scissors, Trash2 } from "lucide-react";
 
@@ -8,10 +8,12 @@ import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { formatVideoFrameTime as timecode } from "@/lib/canvas/canvas-video-frame";
 import { createClientUUID } from "@/lib/client-id";
-import { canMergeShots, hasSourceRange, mergeShots, nearestFrame, sourceFrames, splitShot, targetDuration } from "@/lib/remake/shot-edit";
+import { bindShotFrames, canMergeShots, hasSourceRange, mergeShots, nearestFrame, sourceCutAt, sourceFrames, splitShot, targetDuration, targetOffsetAt, type FrameRole } from "@/lib/remake/shot-edit";
+import { imageFields, shotFields } from "@/lib/remake/shot-reanalysis";
 import type { RemakeDraft, RemakePlan, RemakeShot } from "@/lib/remake/types";
-import type { RemakeMediaFrame } from "@/services/api/remake-media";
+import { extractRemakeFrames, type RemakeFrameRequest, type RemakeFrameResult, type RemakeMediaFrame, type RemakeMediaShot } from "@/services/api/remake-media";
 import { resourceFileUrl, resourceStorageKey, resolveResourceVariantUrl } from "@/services/api/resources";
+import { ShotReanalysis } from "./shot-reanalysis";
 import "./plan-editor.css";
 
 type EditorProps = {
@@ -24,8 +26,41 @@ type View = "facts" | "edit";
 type PlayerRef = RefObject<HTMLVideoElement | null>;
 
 const planFields = { style: "视觉风格", continuity: "人物与动作连续性", hook: "开场与结构", copy: "整体文案" };
-const imageFields = { subject: "人物与主体", scene: "场景", props: "道具与商品", light: "构图与光影", action: "动作", copy: "画面文字" };
-const shotFields = { ...imageFields, motion: "镜头运动", rhythm: "剪辑与转场", sound: "声音", copy: "文案与字幕", firstPrompt: "首帧提示词", lastPrompt: "尾帧提示词" };
+type FrameAction = FrameRole | "split" | "step";
+
+function useFrameRead(draft: RemakeDraft, shot: RemakeShot | undefined, enabled: boolean) {
+    const { message } = App.useApp();
+    const [pending, setPending] = useState<FrameAction>();
+    const active = useRef<AbortController | null>(null);
+    // 切到别的镜头、还原原稿或修改任意字段后，旧回调都不能写回旧方案。
+    useLayoutEffect(() => {
+        setPending(undefined);
+        return () => {
+            active.current?.abort();
+            active.current = null;
+        };
+    }, [draft, shot, enabled]);
+
+    const resourceId = draft.source.kind === "video" && shot && hasSourceRange(shot) ? draft.source.resourceId : undefined;
+    async function read(action: FrameAction, options: Pick<RemakeFrameRequest, "cutMs" | "step" | "previewOnly">, apply: (result: RemakeFrameResult) => void) {
+        if (!resourceId || !shot || !enabled || active.current) return;
+        const controller = new AbortController();
+        active.current = controller;
+        setPending(action);
+        try {
+            const result = await extractRemakeFrames({ resourceId, startMs: shot.startMs, endMs: shot.endMs, ...options }, controller.signal);
+            if (!controller.signal.aborted) apply(result);
+        } catch (error) {
+            if (!controller.signal.aborted) message.error(error instanceof Error ? error.message : "提帧失败，请重试");
+        } finally {
+            if (active.current === controller) {
+                active.current = null;
+                setPending(undefined);
+            }
+        }
+    }
+    return { resourceId, pending, read, cancel: () => active.current?.abort() };
+}
 
 function TextField({ label, value, edit, disabled }: { label: string; value?: string; edit?: (value: string) => void; disabled?: boolean }) {
     const copy = useCopyText();
@@ -80,7 +115,7 @@ function Timeline({ plan, index, select }: { plan: RemakePlan; index: number; se
     );
 }
 
-function SourcePreview({ draft, shot, frames, player }: { draft: RemakeDraft; shot?: RemakeShot; frames: RemakeMediaFrame[]; player: PlayerRef }) {
+function SourcePreview({ draft, shot, frames, player, pending, onRefresh }: { draft: RemakeDraft; shot?: RemakeShot; frames: RemakeMediaFrame[]; player: PlayerRef; pending?: FrameAction; onRefresh?: (role: FrameRole) => void }) {
     const { source } = draft;
     const { message } = App.useApp();
     const [failed, setFailed] = useState(false);
@@ -166,11 +201,11 @@ function SourcePreview({ draft, shot, frames, player }: { draft: RemakeDraft; sh
                     <div className="rm-plan-stills">
                         {(
                             [
-                                ["首帧", shot.firstResourceId, shot.startMs],
-                                ["中间采样", shot.middleResourceId, (shot.startMs + shot.endMs) / 2],
-                                ["尾帧", shot.lastResourceId, shot.endMs],
+                                ["first", "首帧", shot.firstResourceId, shot.startMs],
+                                ["middle", "中间采样", shot.middleResourceId, (shot.startMs + shot.endMs) / 2],
+                                ["last", "尾帧", shot.lastResourceId, shot.endMs],
                             ] as const
-                        ).map(([label, id, at]) => {
+                        ).map(([role, label, id, at]) => {
                             const frame =
                                 id &&
                                 nearestFrame(
@@ -183,12 +218,17 @@ function SourcePreview({ draft, shot, frames, player }: { draft: RemakeDraft; sh
                                 <div key={label}>
                                     {id ? <Image src={resourceFileUrl(id)} alt={label + "预览"} /> : <div className="rm-plan-missing">未抽取</div>}
                                     {frame && !failed ? (
-                                        <button type="button" onClick={() => seek(frame.timeMs)} title={"定位到 " + timecode(frame.timeMs)}>
+                                        <button type="button" className="rm-plan-frame-position" onClick={() => seek(frame.timeMs)} title={"定位到 " + timecode(frame.timeMs)}>
                                             {label}
                                             <span>{timecode(frame.timeMs)}</span>
                                         </button>
                                     ) : (
                                         <span>{label}</span>
+                                    )}
+                                    {onRefresh && (
+                                        <Button size="small" type="text" loading={pending === role} disabled={!!pending} aria-label={"重新提取" + label} onClick={() => onRefresh(role)}>
+                                            {id ? "重提" : "补取"}
+                                        </Button>
                                     )}
                                 </div>
                             );
@@ -200,16 +240,67 @@ function SourcePreview({ draft, shot, frames, player }: { draft: RemakeDraft; sh
     );
 }
 
-function SplitControl({ shot, frames, player, disabled, onSplit }: { shot: RemakeShot; frames: RemakeMediaFrame[]; player: PlayerRef; disabled: boolean; onSplit: (shots: RemakeShot[]) => void }) {
+function SplitControl({
+    shot,
+    frames,
+    player,
+    disabled,
+    onSplit,
+    request,
+    evidence,
+}: {
+    shot: RemakeShot;
+    frames: RemakeMediaFrame[];
+    player: PlayerRef;
+    disabled: boolean;
+    onSplit: (shots: RemakeShot[]) => void;
+    request: ReturnType<typeof useFrameRead>;
+    evidence?: RemakeDraft["evidence"];
+}) {
     const duration = targetDuration(shot);
     const [offset, setOffset] = useState<number | null>(null);
+    const [exactCut, setExactCut] = useState<number>();
     const [open, setOpen] = useState(false);
     const { message } = App.useApp();
-    const position = () => {
-        const ms = player.current && Math.round(player.current.currentTime * 1000);
-        if (ms == null || ms <= shot.startMs || ms >= shot.endMs) return null;
-        return Math.max(1, Math.min(duration - 1, Math.round(((ms - shot.startMs) * duration) / (shot.endMs - shot.startMs))));
+    const busy = !!request.pending;
+    const cut = offset && offset < duration ? (exactCut ?? sourceCutAt(shot, offset)) : undefined;
+    const position = (ms?: number) => {
+        const at = ms == null ? null : targetOffsetAt(shot, ms);
+        if (at == null) return false;
+        setOffset(at);
+        setExactCut(ms);
+        return true;
     };
+    function move(step: -1 | 1) {
+        if (cut == null) return;
+        void request.read("step", { cutMs: cut, step, previewOnly: true }, ({ cutMs }) => {
+            if (!position(cutMs) || cutMs == null) {
+                message.info("切点两侧都要保留画面");
+                return;
+            }
+            if (player.current) {
+                player.current.pause();
+                player.current.currentTime = cutMs / 1000;
+            }
+        });
+    }
+    function finish(samples?: RemakeMediaShot[]) {
+        const pair = splitShot(shot, offset ?? 0, frames, samples);
+        if (!pair) {
+            message.error("请把切点放在镜头中间");
+            return;
+        }
+        setOpen(false);
+        onSplit(pair);
+    }
+    function confirm() {
+        if (!request.resourceId || cut == null) return finish();
+        const source = evidence?.resourceId === request.resourceId ? evidence.shots : [];
+        const left = source.find((sample) => sample.startMs === shot.startMs && sample.endMs === cut);
+        const right = source.find((sample) => sample.startMs === cut && sample.endMs === shot.endMs);
+        if (left && right) return finish([left, right]);
+        void request.read("split", { cutMs: cut }, ({ shots }) => finish(shots));
+    }
     return (
         <Popover
             open={open && !disabled}
@@ -217,8 +308,11 @@ function SplitControl({ shot, frames, player, disabled, onSplit }: { shot: Remak
             onOpenChange={(visible) => {
                 if (visible) {
                     player.current?.pause();
-                    setOffset(position() ?? Math.round(duration / 2));
-                }
+                    if (!position(player.current ? Math.round(player.current.currentTime * 1000) : undefined)) {
+                        setOffset(Math.round(duration / 2));
+                        setExactCut(undefined);
+                    }
+                } else if (request.pending === "split" || request.pending === "step") request.cancel();
                 setOpen(visible);
             }}
             title="拆为两个镜头"
@@ -233,48 +327,51 @@ function SplitControl({ shot, frames, player, disabled, onSplit }: { shot: Remak
                             max={(duration - 1) / 1000}
                             step={0.1}
                             value={offset === null ? null : offset / 1000}
-                            onChange={(value) => setOffset(value === null ? null : Math.round(value * 1000))}
+                            disabled={busy}
+                            onChange={(value) => {
+                                setOffset(value === null ? null : Math.round(value * 1000));
+                                setExactCut(undefined);
+                            }}
                             suffix="秒"
                         />
                     </div>
+                    {request.resourceId && (
+                        <>
+                            <div className="rm-plan-row">
+                                <Button size="small" disabled={busy || !cut} onClick={() => move(-1)}>
+                                    前一帧
+                                </Button>
+                                <span className="rm-plan-time" role="status">
+                                    {request.pending === "step" ? "定位中…" : cut ? timecode(cut) : "选择切点"}
+                                </span>
+                                <Button size="small" disabled={busy || !cut} onClick={() => move(1)}>
+                                    后一帧
+                                </Button>
+                            </div>
+                            <span className="rm-plan-tip">切点按原片实际帧对齐，拆分后自动补齐两镜首、中、尾帧。</span>
+                        </>
+                    )}
                     <span>两镜沿用原提示词，台词暂留在前一镜。请按画面重新分配。</span>
                     <div className="rm-plan-row">
                         {hasSourceRange(shot) && (
                             <Button
                                 size="small"
+                                disabled={busy}
                                 onClick={() => {
-                                    const at = position();
-                                    if (at === null) {
-                                        message.info("请先将原片暂停在镜头内");
-                                        return;
-                                    }
-                                    setOffset(at);
+                                    if (!position(player.current ? Math.round(player.current.currentTime * 1000) : undefined)) message.info("请先将原片暂停在镜头内");
                                 }}
                             >
                                 按播放位置
                             </Button>
                         )}
-                        <Button
-                            type="primary"
-                            size="small"
-                            disabled={disabled || !offset || offset >= duration}
-                            onClick={() => {
-                                const pair = splitShot(shot, offset ?? 0, frames);
-                                if (!pair) {
-                                    message.error("请把切点放在镜头中间");
-                                    return;
-                                }
-                                setOpen(false);
-                                onSplit(pair);
-                            }}
-                        >
-                            确认拆分
+                        <Button type="primary" size="small" loading={request.pending === "split"} disabled={disabled || busy || !offset || offset >= duration} onClick={confirm}>
+                            {request.pending === "split" ? "正在补帧" : "确认拆分"}
                         </Button>
                     </div>
                 </div>
             }
         >
-            <Button size="small" icon={<Scissors size={14} />} disabled={disabled || duration < 2 || shot.endMs - shot.startMs === 1}>
+            <Button size="small" icon={<Scissors size={14} />} disabled={disabled || (busy && !open) || duration < 2 || shot.endMs - shot.startMs === 1}>
                 拆分
             </Button>
         </Popover>
@@ -317,7 +414,8 @@ export function PlanEditor({ draft, onChange, disabled, onGenerateShot }: Editor
     const shot = shots[index];
     const next = shots[index + 1];
     const player = useRef<HTMLVideoElement>(null);
-    const frames = useMemo(() => sourceFrames(draft.evidence), [draft.evidence]);
+    const frames = useMemo(() => sourceFrames(draft.evidence, shots), [draft.evidence, shots]);
+    const request = useFrameRead(draft, shot, editing && !disabled);
     const canMerge = shot && canMergeShots(shot, next);
     const showPreview = draft.source.kind === "text" ? !!draft.source.text : !!draft.source.resourceId;
 
@@ -334,6 +432,10 @@ export function PlanEditor({ draft, onChange, disabled, onGenerateShot }: Editor
     }
     function updateShot(update: Partial<RemakeShot>) {
         change({ ...plan, shots: shots.map((s, i) => (i === index ? { ...s, ...update } : s)) });
+    }
+    function refreshFrame(role: FrameRole) {
+        const originalSample = draft.evidence?.shots.find((sample) => sample.startMs === shot.startMs && sample.endMs === shot.endMs);
+        void request.read(role, {}, ({ shots: [sample] }) => updateShot(bindShotFrames(shot, sample, role, originalSample)));
     }
     function replace(at: number, count: number, items: RemakeShot[]) {
         if (disabled || !editing) return;
@@ -361,120 +463,140 @@ export function PlanEditor({ draft, onChange, disabled, onGenerateShot }: Editor
 
     return (
         <section aria-label="拆解与改编" className="rm-plan">
-            <div className="rm-plan-row">
-                <SegmentedControl<View>
-                    ariaLabel="查看分析或编辑"
-                    options={[
-                        { value: "facts", label: "分析结果" },
-                        { value: "edit", label: "编辑方案", icon: <Pencil size={14} /> },
-                    ]}
-                    value={view}
-                    onChange={switchView}
-                />
-                {editing ? (
-                    <Popconfirm
-                        title="还原分析稿？"
-                        description="将覆盖本次编辑的分镜、时长和文案，保留其他创作设置。"
-                        okText="还原"
-                        cancelText="取消"
-                        disabled={disabled || !changed}
-                        onConfirm={() => {
-                            if (!disabled) {
-                                setShotId("");
-                                change(original);
-                            }
-                        }}
-                    >
-                        <Button disabled={disabled || !changed} icon={<RotateCcw size={14} />} size="small">
-                            还原原稿
-                        </Button>
-                    </Popconfirm>
-                ) : (
-                    <span className="rm-plan-tip">{changed ? "已保留编辑稿" : "可复制提示词，或切到编辑方案继续创作"}</span>
-                )}
-            </div>
-            {editing ? <TextField label="方案摘要" value={plan.summary} edit={(summary) => change({ ...plan, summary })} disabled={disabled} /> : plan.summary && <p className="rm-plan-summary">{plan.summary}</p>}
-            {(shots.length > 0 || (video && editing)) && (
-                <div className="rm-plan-row">
-                    <strong>
-                        {video ? "分镜" : plan.kind === "image" ? "画面" : "段落"} · {shots.length}
-                        {video && " / " + shots.reduce((sum, item) => sum + targetDuration(item), 0) / 1000 + " 秒"}
-                    </strong>
-                    {video && editing && <ToolButton icon={<Plus />} label="新增镜头" disabled={disabled} onClick={addShot} />}
+            <div className="rm-plan-bar">
+                <div className="rm-plan-bar-left">
+                    <SegmentedControl<View>
+                        size="sm"
+                        ariaLabel="查看分析或编辑"
+                        options={[
+                            { value: "facts", label: "原始拆解" },
+                            { value: "edit", label: "编辑分镜", icon: <Pencil size={13} /> },
+                        ]}
+                        value={view}
+                        onChange={switchView}
+                    />
+                    {(shots.length > 0 || (video && editing)) && (
+                        <span className="rm-plan-stat">
+                            {video ? "分镜" : plan.kind === "image" ? "画面" : "段落"} {shots.length}
+                            {video && " · 共 " + shots.reduce((sum, item) => sum + targetDuration(item), 0) / 1000 + " 秒"}
+                        </span>
+                    )}
                 </div>
-            )}
-            {shots.length > 1 && <Timeline plan={plan} index={index} select={(i) => setShotId(shots[i].id)} />}
-            <div className="rm-plan-layout" data-preview={showPreview}>
-                {showPreview && <SourcePreview key={draft.source.resourceId || draft.source.name} draft={draft} shot={shot} frames={frames} player={player} />}
-                {shot ? (
-                    <div className="rm-plan-inspector">
-                        <div className="rm-plan-row">
-                            {editing ? (
-                                <Input className="rm-plan-title" aria-label="当前标题" placeholder="输入标题" value={shot.title} onChange={(event) => updateShot({ title: event.target.value })} disabled={disabled} />
-                            ) : (
-                                <h3>{shot.title || "第 " + (index + 1) + " 项"}</h3>
-                            )}
-                            {video &&
-                                (editing ? (
-                                    <label className="rm-plan-duration">
-                                        目标时长{" "}
-                                        <InputNumber
-                                            aria-label="目标时长（秒）"
-                                            precision={3}
-                                            min={0.001}
-                                            step={0.5}
-                                            suffix="秒"
-                                            value={targetDuration(shot) / 1000}
-                                            disabled={disabled}
-                                            onChange={(value) => {
-                                                if (value != null && value > 0) updateShot({ durationMs: Math.round(value * 1000) });
-                                            }}
-                                        />
-                                    </label>
-                                ) : (
-                                    <span className="rm-plan-time">{targetDuration(shot) / 1000} 秒</span>
-                                ))}
-                        </div>
-                        {editing && video && (
-                            <div className="rm-plan-commands">
-                                <SplitControl key={shot.id} shot={shot} frames={frames} player={player} disabled={disabled} onSplit={(pair) => replace(index, 1, pair)} />
-                                <Button
-                                    size="small"
-                                    icon={<Merge size={14} />}
-                                    title={next && !canMerge ? "只可合并原片区间相接的镜头，或两个新增镜头" : undefined}
-                                    disabled={disabled || !canMerge}
-                                    onClick={() => {
-                                        const merged = mergeShots(shot, next, frames);
-                                        if (merged) replace(index, 2, [merged]);
-                                    }}
-                                >
-                                    合并下一镜
-                                </Button>
-                                <Popconfirm title={"移除第 " + (index + 1) + " 镜？"} description="只从编辑稿移除，原片和分析结果会保留。" okText="移除" cancelText="取消" disabled={disabled} onConfirm={() => replace(index, 1, [])}>
-                                    <IconButton icon={Trash2} size="sm" title="移除当前镜头" aria-label="移除当前镜头" disabled={disabled} />
-                                </Popconfirm>
-                            </div>
-                        )}
-                        {!editing && <TextField label="观察事实" value={shot.facts} />}
-                        <TextField label={video ? "镜头提示词" : "提示词"} value={shot.prompt} disabled={disabled} edit={editing ? (prompt) => updateShot({ prompt }) : undefined} />
-                        <TextField label="待核实" value={shot.uncertainty} />
-                        <DetailFields
-                            values={shot}
-                            fields={!editing || video ? shotFields : plan.kind === "text" ? { copy: "分段文案", rhythm: "节奏" } : imageFields}
-                            disabled={disabled}
-                            edit={editing ? (key, text) => updateShot({ [key]: text }) : undefined}
-                        />
-                        {editing && plan.kind !== "text" && (
-                            <Button disabled={disabled || !shot.prompt.trim()} onClick={() => onGenerateShot(shot.id)}>
-                                {video ? "试做这一镜" : "试做这一张"}
+                <div className="rm-plan-bar-right">
+                    {video && editing && <ToolButton size="sm" icon={<Plus />} label="新增镜头" disabled={disabled} onClick={addShot} />}
+                    {editing ? (
+                        <Popconfirm
+                            title="还原分析稿？"
+                            description="将覆盖本次编辑的分镜、时长和文案，保留其他创作设置。"
+                            okText="还原"
+                            cancelText="取消"
+                            disabled={disabled || !changed}
+                            onConfirm={() => {
+                                if (!disabled) {
+                                    setShotId("");
+                                    change(original);
+                                }
+                            }}
+                        >
+                            <Button disabled={disabled || !changed} icon={<RotateCcw size={14} />} size="small">
+                                还原原稿
                             </Button>
-                        )}
-                    </div>
-                ) : (
-                    overall
-                )}
+                        </Popconfirm>
+                    ) : (
+                        <span className="rm-plan-tip">{changed ? "已保留编辑稿" : "可复制提示词，或切到编辑分镜微调"}</span>
+                    )}
+                </div>
             </div>
-            {!!shot && overall}
+            {shots.length > 1 && <Timeline plan={plan} index={index} select={(i) => setShotId(shots[i].id)} />}
+            <div className="rm-plan-stage">
+                {(editing || plan.summary) && (
+                    <div className="rm-plan-summary-band">{editing ? <TextField label="方案摘要" value={plan.summary} edit={(summary) => change({ ...plan, summary })} disabled={disabled} /> : <p className="rm-plan-summary">{plan.summary}</p>}</div>
+                )}
+                <div className="rm-plan-layout" data-preview={showPreview}>
+                    {showPreview && (
+                        <SourcePreview
+                            key={draft.source.resourceId || draft.source.name}
+                            draft={draft}
+                            shot={shot}
+                            frames={frames}
+                            player={player}
+                            pending={request.pending}
+                            onRefresh={editing && !disabled && request.resourceId ? refreshFrame : undefined}
+                        />
+                    )}
+                    {shot ? (
+                        <div className="rm-plan-inspector">
+                            <div className="rm-plan-row">
+                                {editing ? (
+                                    <Input className="rm-plan-title" aria-label="当前标题" placeholder="输入标题" value={shot.title} onChange={(event) => updateShot({ title: event.target.value })} disabled={disabled} />
+                                ) : (
+                                    <h3>{shot.title || "第 " + (index + 1) + " 项"}</h3>
+                                )}
+                                {video &&
+                                    (editing ? (
+                                        <label className="rm-plan-duration">
+                                            目标时长{" "}
+                                            <InputNumber
+                                                aria-label="目标时长（秒）"
+                                                precision={3}
+                                                min={0.001}
+                                                step={0.5}
+                                                suffix="秒"
+                                                value={targetDuration(shot) / 1000}
+                                                disabled={disabled}
+                                                onChange={(value) => {
+                                                    if (value != null && value > 0) updateShot({ durationMs: Math.round(value * 1000) });
+                                                }}
+                                            />
+                                        </label>
+                                    ) : (
+                                        <span className="rm-plan-time">{targetDuration(shot) / 1000} 秒</span>
+                                    ))}
+                            </div>
+                            {editing && video && (
+                                <div className="rm-plan-commands">
+                                    <SplitControl key={shot.id} shot={shot} frames={frames} player={player} disabled={disabled} onSplit={(pair) => replace(index, 1, pair)} request={request} evidence={draft.evidence} />
+                                    <Button
+                                        size="small"
+                                        icon={<Merge size={14} />}
+                                        title={next && !canMerge ? "只可合并原片区间相接的镜头，或两个新增镜头" : undefined}
+                                        disabled={disabled || !canMerge}
+                                        onClick={() => {
+                                            const merged = mergeShots(shot, next, frames);
+                                            if (merged) replace(index, 2, [merged]);
+                                        }}
+                                    >
+                                        合并下一镜
+                                    </Button>
+                                    <Popconfirm title={"移除第 " + (index + 1) + " 镜？"} description="只从编辑稿移除，原片和分析结果会保留。" okText="移除" cancelText="取消" disabled={disabled} onConfirm={() => replace(index, 1, [])}>
+                                        <IconButton icon={Trash2} size="sm" title="移除当前镜头" aria-label="移除当前镜头" disabled={disabled} />
+                                    </Popconfirm>
+                                </div>
+                            )}
+                            {!editing && <TextField label="观察事实" value={shot.facts} />}
+                            <TextField label={video ? "镜头提示词" : "提示词"} value={shot.prompt} disabled={disabled} edit={editing ? (prompt) => updateShot({ prompt }) : undefined} />
+                            <TextField label="待核实" value={shot.uncertainty} />
+                            <DetailFields
+                                values={shot}
+                                fields={!editing || video ? shotFields : plan.kind === "text" ? { copy: "分段文案", rhythm: "节奏" } : imageFields}
+                                disabled={disabled}
+                                edit={editing ? (key, text) => updateShot({ [key]: text }) : undefined}
+                            />
+                            {editing && plan.kind !== "text" && (
+                                <div className="rm-plan-commands">
+                                    <Button disabled={disabled || !!request.pending || !shot.prompt.trim()} onClick={() => onGenerateShot(shot.id)}>
+                                        {video ? "试做这一镜" : "试做这一张"}
+                                    </Button>
+                                    {video && <ShotReanalysis draft={draft} shot={shot} disabled={disabled || !!request.pending} onChange={change} />}
+                                </div>
+                            )}
+                        </div>
+                    ) : (
+                        overall
+                    )}
+                </div>
+                {!!shot && overall}
+            </div>
         </section>
     );
 }

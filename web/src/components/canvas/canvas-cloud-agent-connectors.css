@@ -4,8 +4,11 @@
     min-height: 30px;
     align-items: center;
     gap: 7px;
-    margin: 4px 2px 0;
-    padding: 3px 1px 1px;
+    margin: 8px -12px -8px;
+    border-top: 1px solid color-mix(in srgb, var(--agent-ink) 7%, transparent);
+    border-radius: 0 0 13px 13px;
+    background: color-mix(in srgb, var(--agent-ink) 2.4%, var(--agent-material-solid));
+    padding: 4px 12px;
 }
 
 .agent-connectors-heading {
@@ -25,7 +28,13 @@
 
 .agent-connectors-brand,
 .agent-connectors-market > svg {
-    color: var(--status-loading);
+    color: currentColor;
+    opacity: 0.78;
+}
+
+.agent-connectors-heading:hover .agent-connectors-brand,
+.agent-connectors-market:hover > svg {
+    opacity: 1;
 }
 
 .agent-connectors-list {

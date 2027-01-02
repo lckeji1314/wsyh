@@ -94,9 +94,22 @@ func TestEcommercePersonalSkillReadsFullTextBeforeModelBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prompt, err := svc.EcommerceSkillPrompt("user", []string{skill.SkillID})
-	if err != nil || !strings.Contains(prompt, body) {
-		t.Fatalf("incomplete ecommerce skill: %d bytes, %v", len(prompt), err)
+	read := func(profile string) SkillContextFile {
+		t.Helper()
+		result, err := svc.readSelectedSkills(t.Context(), "user", SkillContextRequest{Profile: profile, Roots: []SkillContextRef{{SkillID: skill.SkillID}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Entries) != 1 || len(result.Entries[0].Files) != 1 {
+			t.Fatalf("expected one file for %s", profile)
+		}
+		return result.Entries[0].Files[0]
+	}
+	if file := read("ecommerce"); file.Truncated || file.Content != body {
+		t.Fatal("ecommerce did not receive the complete method for model-aware selection")
+	}
+	if file := read("creation"); !file.Truncated || len([]rune(file.Content)) > 32_000 {
+		t.Fatal("ordinary creation lost its character budget")
 	}
 }
 

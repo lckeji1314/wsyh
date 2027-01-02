@@ -2,6 +2,8 @@ import { create } from "zustand";
 
 export type LocalCanvasPersistencePhase = "saved" | "pending" | "error";
 
+type LocalPersistenceUpdate = { localPhase: "pending" } | { localPhase: "saved"; localSavedAt: string } | { localPhase: "error"; localError: string };
+
 export type SyncProjectProgress = {
     projectId: string;
     total: number;
@@ -19,6 +21,7 @@ export type SyncProjectProgress = {
 
 type SyncProgressStore = {
     syncingProjects: Record<string, SyncProjectProgress>;
+    setLocalProgress: (projectIds: Iterable<string>, update: LocalPersistenceUpdate) => void;
     setProjectProgress: (projectId: string, patch: Partial<SyncProjectProgress> | null) => void;
     incrementProjectCompleted: (projectId: string) => void;
     clearAll: () => void;
@@ -27,6 +30,25 @@ type SyncProgressStore = {
 
 export const useSyncProgressStore = create<SyncProgressStore>((set, get) => ({
     syncingProjects: {},
+    setLocalProgress: (projectIds, update) =>
+        set((state) => {
+            let next: Record<string, SyncProjectProgress> | undefined;
+            const localError = update.localPhase === "error" ? update.localError : undefined;
+            for (const projectId of projectIds) {
+                const current = state.syncingProjects[projectId];
+                const localSavedAt = update.localPhase === "saved" ? update.localSavedAt : current?.localSavedAt;
+                if (current?.localPhase === update.localPhase && current.localError === localError && current.localSavedAt === localSavedAt) continue;
+                next ??= { ...state.syncingProjects };
+                next[projectId] = {
+                    ...(current ?? { projectId, total: 0, completed: 0, phase: "local" }),
+                    localPhase: update.localPhase,
+                    localError,
+                    localSavedAt,
+                    pendingWrites: update.localPhase === "saved" ? 0 : 1,
+                };
+            }
+            return next ? { syncingProjects: next } : state;
+        }),
     setProjectProgress: (projectId, patch) =>
         set((state) => {
             if (!patch) {
@@ -43,7 +65,7 @@ export const useSyncProgressStore = create<SyncProgressStore>((set, get) => ({
             return {
                 syncingProjects: {
                     ...state.syncingProjects,
-                    [projectId]: { ...current, ...patch },
+                    [projectId]: { ...current, ...patch, ...(patch.phase === "done" ? { errorKind: undefined } : {}) },
                 },
             };
         }),

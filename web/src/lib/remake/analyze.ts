@@ -4,24 +4,30 @@ import { systemModelQuoteRequest } from "@/lib/model-pricing";
 import { modelCompatibilityError, modelPromptLengthError } from "@/lib/model-selection";
 import { assertCurrentUserSession, captureUserSession } from "@/lib/user-scope";
 import { workspaceTeamId } from "@/lib/workspace-routes";
-import { parseBackendGenerationResult, prepareBackendGenerationTask } from "@/services/api/generation-task";
+import { prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { quoteModel, type LogicalModelQuote, type ModelQuoteRequest } from "@/services/api/logical-models";
 import type { RemakeMediaAnalysis, RemakeMediaShot } from "@/services/api/remake-media";
 import { refreshResource, resourceStorageKey, type RemoteResource } from "@/services/api/resources";
-import { createGenerationTask, waitForGenerationTask, type CreateTaskInput } from "@/services/api/task-center";
+import { createGenerationTask, isGenerationTaskTerminalError, waitForGenerationTask, type CreateTaskInput } from "@/services/api/task-center";
 import { resolveModelChannel, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
-import { buildReversePrompt, parseReverseResult, type ReversePromptInput } from "./reverse-prompt";
+import { professionalNotes } from "./media-evidence";
+import { buildReversePrompt, type ReversePromptInput } from "./reverse-prompt";
+import { analysisSignature, completeBatch, decodeAnalysis, restoreAnalysis, validRecovery, type AnalysisRecovery } from "./analysis-recovery";
 import type { AnalysisOptions, RemakeKind, RemakePlan, RemakeSource } from "./types";
 
 type Frame = ReversePromptInput["frames"][number];
 type Batch = { input: ReversePromptInput; request: ModelQuoteRequest; quote: LogicalModelQuote; task: CreateTaskInput };
 
-function requirements(imageCount: number, videoCount: number) {
+export function requirements(imageCount: number, videoCount: number) {
     return {
         capability: "text" as const,
         operation: "text",
         input: { textCount: 1, imageCount, referenceImageCount: imageCount, videoCount, audioCount: 0, characterCount: 0 },
     };
+}
+
+export function isFramesOnlyVideoAnalysis(options?: AnalysisOptions) {
+    return !options || (options.mode === "custom" && options.modules.length === 1 && options.modules[0] === "关键帧提取");
 }
 
 export function analysisModels(base: AiConfig, kind: RemakeKind): string[] {
@@ -118,12 +124,20 @@ function fillBatch(config: AiConfig, input: ReversePromptInput, capacity: number
     return chosen;
 }
 
-function partition(config: AiConfig, source: RemakeSource, options: AnalysisOptions, evidence: RemakeMediaAnalysis | undefined, resource?: RemoteResource) {
+type AnalysisSettings = {
+    targets?: RemakeMediaShot[];
+    framesOnly?: boolean;
+    clip?: boolean;
+    recovery?: AnalysisRecovery;
+    onCheckpoint?: (state: AnalysisRecovery) => Promise<void>;
+};
+
+function partition(config: AiConfig, source: RemakeSource, options: AnalysisOptions, evidence: RemakeMediaAnalysis | undefined, resource: RemoteResource | undefined, selection: AnalysisSettings) {
     const capability = modelCapabilityConfigFor(config, config.model).text;
     const videoLimit = capability?.references.maxVideoBytes || 0;
     const imageLimit = capability?.references.maxImageBytes || 0;
     if (source.kind === "image" && imageLimit && resource && resource.size > imageLimit) throw new Error("参考图片超过模型大小限制，请缩小图片或更换模型");
-    const video = !!evidence && !(videoLimit && resource && resource.size > videoLimit) && !modelCompatibilityError(config, config.model, requirements(0, 1));
+    const video = !selection.framesOnly && !!evidence && !(videoLimit && resource && resource.size > videoLimit) && !modelCompatibilityError(config, config.model, requirements(0, 1));
     const hasAudio = !!evidence?.hasAudio;
     if (options.mode === "custom" && options.modules.includes("声音分析") && options.modules.every((item) => ["声音分析", "关键帧提取"].includes(item))) {
         if (!hasAudio) throw new Error("没有可分析的音轨，请调整分析内容");
@@ -147,7 +161,7 @@ function partition(config: AiConfig, source: RemakeSource, options: AnalysisOpti
         batchCount: 1,
     });
     let current = nextBatch();
-    for (const shot of evidence?.shots || []) {
+    for (const shot of selection.targets ?? evidence?.shots ?? []) {
         const frames = video ? [] : selectFrames(shot, Math.min(capacity, 3));
         if (current.shots.length && (current.shots.length >= shotBudget || current.frames.length + frames.length > capacity)) {
             batches.push(current);
@@ -172,7 +186,22 @@ function partition(config: AiConfig, source: RemakeSource, options: AnalysisOpti
         }
         index++;
     }
-    return batches.map((batch, index) => fillBatch(config, { ...batch, batchIndex: index + 1, batchCount: batches.length }, capacity));
+    return batches.map((batch, index) => {
+        const prepared = fillBatch(config, { ...batch, batchIndex: index + 1, batchCount: batches.length }, capacity);
+        if (evidence?.enhancement?.actualMode !== "professional") return prepared;
+        const wants = (name: string) => options.mode !== "custom" || options.modules.includes(name);
+        const notes = professionalNotes(evidence, batch.shots, {
+            motion: wants("运镜分析"),
+            action: wants("动作分析"),
+            rhythm: wants("剪辑节奏"),
+            sound: video && wants("声音分析"),
+        });
+        if (!notes) return prepared;
+        // 先按原预算完成分批和补帧。附加文字只用余量，不能把一批变成两笔订单。
+        const input = { ...prepared.input, measurements: notes };
+        const prompt = fitPrompt(config, input);
+        return modelPromptLengthError(config, config.model, "text", prompt) ? prepared : { input, prompt };
+    });
 }
 
 function mediaReferences(input: ReversePromptInput, resource?: RemoteResource) {
@@ -191,7 +220,7 @@ function mediaReferences(input: ReversePromptInput, resource?: RemoteResource) {
     };
 }
 
-function mergeResults(parts: RemakePlan[], input: ReversePromptInput): RemakePlan {
+export function mergeAnalysisResults(parts: RemakePlan[]): RemakePlan {
     if (parts.length === 1) return parts[0];
     const join = (key: keyof Omit<RemakePlan, "kind" | "shots">) => {
         const values = parts.map((part) => part[key]?.trim()).filter(Boolean);
@@ -199,7 +228,7 @@ function mergeResults(parts: RemakePlan[], input: ReversePromptInput): RemakePla
         return (key === "copy" || key === "prompt" ? values : [...new Set(values)]).join("\n");
     };
     return {
-        kind: input.source.kind,
+        kind: parts[0].kind,
         shots: parts.flatMap((part) => part.shots),
         summary: join("summary"),
         prompt: join("prompt"),
@@ -211,7 +240,7 @@ function mergeResults(parts: RemakePlan[], input: ReversePromptInput): RemakePla
     };
 }
 
-function analysisPrice(batches: Batch[]) {
+function analysisPrice(batches: Batch[], clip = false) {
     const total = batches.reduce((sum, batch) => sum + batch.quote.amountMicrocredits, 0);
     if (!Number.isSafeInteger(total)) throw new Error("分析报价超出有效范围，请减少分析内容");
     const tokens = batches.some(({ quote }) => quote.billingMode === "token");
@@ -219,14 +248,14 @@ function analysisPrice(batches: Batch[]) {
     const input = batches[0].input;
     return [
         `${estimated ? "预估" : "合计"} ${(total / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 6 })} 积分`,
-        input.source.kind === "video" && (input.video ? `每批读取原片${input.hasAudio ? "，声音识别取决于模型" : "，无音轨"}` : "仅分析关键帧，不识别原声"),
+        input.source.kind === "video" && (input.video ? `每批读取${clip ? "所选片段" : "原片"}${input.hasAudio ? "，声音识别取决于模型" : "，无音轨"}` : "仅分析关键帧，不识别原声"),
         tokens && "按实际用量结算，可能补扣或退回差额",
     ]
         .filter(Boolean)
         .join(" · ");
 }
 
-export async function prepareAnalysis(base: AiConfig, source: RemakeSource, evidence: RemakeMediaAnalysis | undefined, options: AnalysisOptions, signal: AbortSignal) {
+export async function prepareAnalysis(base: AiConfig, source: RemakeSource, evidence: RemakeMediaAnalysis | undefined, options: AnalysisOptions, signal: AbortSignal, settings: AnalysisSettings = {}) {
     signal.throwIfAborted();
     const session = captureUserSession();
     // 保持已展示的报价、送入模型的证据和回填镜号来自同一次选择。
@@ -234,6 +263,23 @@ export async function prepareAnalysis(base: AiConfig, source: RemakeSource, evid
     options = { ...options, modules: [...options.modules] };
     evidence = source.kind === "video" && evidence ? structuredClone(evidence) : undefined;
     validateSource(source, evidence);
+    const targets = settings.targets && structuredClone(settings.targets);
+    if (targets) {
+        if (!evidence || !targets.length) throw new Error("请选择有原片时间范围的镜头");
+        for (const [i, shot] of targets.entries()) {
+            if (
+                !Number.isSafeInteger(shot.index) ||
+                shot.index <= (targets[i - 1]?.index ?? 0) ||
+                !Number.isSafeInteger(shot.startMs) ||
+                !Number.isSafeInteger(shot.endMs) ||
+                shot.startMs < 0 ||
+                shot.endMs <= shot.startMs ||
+                shot.endMs > evidence.durationMs ||
+                [shot.first, shot.middle, shot.last, ...(shot.samples ?? [])].some((f) => !f?.resourceId || !Number.isSafeInteger(f.timeMs) || f.timeMs < shot.startMs || f.timeMs >= shot.endMs)
+            )
+                throw new Error("选中镜头的序号、时间范围或采样帧不完整，请重新核对");
+        }
+    }
     if (options.mode === "custom" && !options.modules.length) throw new Error("请至少选择一项分析内容");
     if (!analysisModels(base, source.kind).includes(options.model)) throw new Error("请先选择能够读取当前素材的分析模型");
     const config: AiConfig = { ...base, model: options.model, textModel: options.model, taskWorkflowProvider: "model", count: "1", systemPrompt: "" };
@@ -241,10 +287,37 @@ export async function prepareAnalysis(base: AiConfig, source: RemakeSource, evid
     signal.throwIfAborted();
     assertCurrentUserSession(session);
     if (resource && (resource.id !== source.resourceId || resource.kind !== source.kind || resource.status !== "ready")) throw new Error("参考素材已不可用，请重新选择");
-    const inputs = partition(config, source, options, evidence, resource);
+    const inputs = partition(config, source, options, evidence, resource, { ...settings, targets });
+    const { onCheckpoint } = settings;
+    const signature = onCheckpoint || settings.recovery ? await analysisSignature(inputs) : "";
+    let state: AnalysisRecovery = { signature, total: inputs.length, completed: [] };
+    let notice = "";
+    let retryOperationId: string | undefined;
+    if (settings.recovery) {
+        const recovery = structuredClone(settings.recovery);
+        if (!validRecovery(recovery) || recovery.signature !== signature || recovery.total !== inputs.length) throw new Error("素材、模型设置或分析分批已变化，请保留原进度并另建分析");
+        state = recovery;
+        state.completed.forEach(({ plan }, i) => {
+            const shots = inputs[i].input.shots;
+            if (plan.kind !== source.kind || plan.shots.length !== shots.length || plan.shots.some((s, j) => s.startMs !== shots[j].startMs || s.endMs !== shots[j].endMs || s.id !== "shot-" + shots[j].index))
+                throw new Error("已保存的分镜与本次分析区间不符，请核对创作记录");
+        });
+        if (state.current) {
+            assertCurrentUserSession(session);
+            const check = await restoreAnalysis(state, inputs[state.completed.length].input, signal);
+            if (check.restored) {
+                state = check.restored;
+                await onCheckpoint?.(state);
+            } else {
+                notice = check.notice;
+                retryOperationId = check.operationId;
+            }
+        }
+    }
+    const streamText = modelCapabilityConfigFor(config, options.model).text?.streaming !== false;
     const batches: Batch[] = [];
     const quotes = new Map<string, LogicalModelQuote>();
-    for (const { input, prompt } of inputs) {
+    for (const { input, prompt } of inputs.slice(state.completed.length)) {
         signal.throwIfAborted();
         assertCurrentUserSession(session);
         const refs = mediaReferences(input, resource);
@@ -257,14 +330,15 @@ export async function prepareAnalysis(base: AiConfig, source: RemakeSource, evid
         const quote = quotes.get(key) || (await quoteModel(request, signal)).quote;
         if (!Number.isSafeInteger(quote.amountMicrocredits) || quote.amountMicrocredits < 0) throw new Error("未取得有效的分析报价");
         quotes.set(key, quote);
-        const operationId = createClientUUID();
+        const operationId = (!batches.length && retryOperationId) || createClientUUID();
         const task = await prepareBackendGenerationTask({
             ...refs,
             config,
             mode: "text",
             prompt,
             signal,
-            streamText: false,
+            streamText,
+            thinkingLevel: options.thinkingLevel,
             clientOperationId: operationId,
             metadata: { source: "remake", stage: "analysis", batchIndex: input.batchIndex - 1, batchCount: input.batchCount },
         });
@@ -274,13 +348,17 @@ export async function prepareAnalysis(base: AiConfig, source: RemakeSource, evid
     assertCurrentUserSession(session);
     let submitted = false;
     return {
-        price: analysisPrice(batches),
+        price: batches.length ? analysisPrice(batches, settings.clip) : "全部批次已完成，无需再次提交",
+        video: inputs[0].input.video,
+        notice,
+        measurementBatches: batches.filter(({ input }) => input.measurements).length,
         count: batches.length,
-        async run(signal: AbortSignal, progress: (message: string) => void, onPartial?: (plan: RemakePlan, completed: number, total: number, taskIds: string[]) => void): Promise<RemakePlan> {
+        async run(signal: AbortSignal, progress: (message: string) => void, onPartial?: (plan: RemakePlan, completed: number, total: number, taskIds: string[]) => void, beforeSubmit?: () => Promise<void>): Promise<RemakePlan> {
             if (submitted) throw new Error("本次分析已启动，请勿重复提交");
             submitted = true;
-            const parts: RemakePlan[] = [];
-            const taskIds: string[] = [];
+            const parts = state.completed.map((c) => c.plan);
+            const taskIds = state.completed.map((c) => c.taskId);
+            let received = 0;
             for (const { input, request, quote, task } of batches) {
                 signal.throwIfAborted();
                 assertCurrentUserSession(session);
@@ -290,27 +368,50 @@ export async function prepareAnalysis(base: AiConfig, source: RemakeSource, evid
                 if (actual.amountMicrocredits !== quote.amountMicrocredits || actual.billingMode !== quote.billingMode) throw new Error(`${label}分析报价有变，已停止后续提交，请核对任务记录后重新确认`);
                 signal.throwIfAborted();
                 assertCurrentUserSession(session);
+                if (beforeSubmit) await beforeSubmit();
+                assertCurrentUserSession(session);
+                const operationId = task.idempotencyKey!;
+                state = { ...state, current: { operationId } };
+                await onCheckpoint?.(state);
+                assertCurrentUserSession(session);
                 progress(`正在分析${label}`);
                 signal.throwIfAborted();
                 const created = await createGenerationTask(task);
                 if (!created.id) throw new Error(`${label}未收到任务编号，请先在任务中心核对记录`);
+                assertCurrentUserSession(session);
+                state = { ...state, current: { operationId, taskId: created.id } };
+                await onCheckpoint?.(state);
+                let decoding = false;
                 try {
-                    const completed = await waitForGenerationTask(created.id, { initialTask: created, signal });
+                    const completed = await waitForGenerationTask(created.id, {
+                        initialTask: created,
+                        signal,
+                        onTextDelta: (text) => {
+                            if (!signal.aborted) progress(`正在分析${label} · 累计已接收 ${received + text.length} 个字符`);
+                        },
+                    });
                     signal.throwIfAborted();
                     assertCurrentUserSession(session);
-                    const text = parseBackendGenerationResult(completed).text;
-                    if (!text?.trim()) throw new Error("模型未返回分析内容");
-                    parts.push(parseReverseResult(text, input));
+                    decoding = true;
+                    const { plan, length } = decodeAnalysis(completed, input);
+                    decoding = false;
+                    received += length;
+                    progress(`正在校验${label}分析结果 · 累计已接收 ${received} 个字符`);
+                    parts.push(plan);
+                    state = completeBatch(state, operationId, created.id, plan);
+                    await onCheckpoint?.(state);
                 } catch (error) {
                     signal.throwIfAborted();
                     assertCurrentUserSession(session);
+                    const issue = decoding ? "invalid" : isGenerationTaskTerminalError(error) ? (error.task.status === "cancelled" ? "cancelled" : "failed") : undefined;
+                    if (issue) await onCheckpoint?.({ ...state, current: { operationId, taskId: created.id, issue } });
                     throw new Error(`${label}分析未完成，请核对任务 ${created.id}。${error instanceof Error ? error.message : "未取得有效结果"}`);
                 }
                 // 仅交付解析通过的批次。之后即使核价、提交或解析失败，页面仍持有上一批的独立快照。
                 taskIds.push(created.id);
-                await onPartial?.(structuredClone(mergeResults(parts, inputs[0].input)), parts.length, batches.length, [...taskIds]);
+                await onPartial?.(structuredClone(mergeAnalysisResults(parts)), parts.length, inputs.length, [...taskIds]);
             }
-            return mergeResults(parts, inputs[0].input);
+            return mergeAnalysisResults(parts);
         },
     };
 }
