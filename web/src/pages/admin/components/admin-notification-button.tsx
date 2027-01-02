@@ -141,10 +141,7 @@ export function AdminNotificationButton({ className = "admin-icon-button shrink-
                             key={item.id}
                             type="button"
                             disabled={mutatingId === item.id}
-                            className={cn(
-                                "block w-full border-b border-[var(--admin-divider)] px-3 py-2.5 text-left transition-colors last:border-b-0 hover:bg-[var(--admin-row-hover)]",
-                                item.status === "unread" && "bg-[var(--admin-nav-active)]",
-                            )}
+                            className={cn("block w-full border-b border-[var(--admin-divider)] px-3 py-2.5 text-left transition-colors last:border-b-0 hover:bg-[var(--admin-row-hover)]", item.status === "unread" && "bg-[var(--admin-nav-active)]")}
                             onClick={() => void openNotification(item)}
                         >
                             <div className="flex items-start gap-2">

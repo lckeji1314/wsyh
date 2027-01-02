@@ -64,6 +64,18 @@ RUN --mount=type=cache,target=/root/.cache/go-build set -eu; \
     CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/migrate-schema ./cmd/migrate-schema; \
     CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/migrate-sqlite-postgres ./cmd/migrate-sqlite-postgres
 
+# Keep the original relative paths for notices and provenance without duplicating the embedded code.
+RUN --network=none set -eu; \
+    cd remake-runtime; \
+    dst=/out/remake-notices; \
+    mkdir -p "$dst"; \
+    cp -R NOTICE DISTRIBUTION.md CHANGES43.md CHANGES51.md rights rights42 "$dst/"; \
+    find runtime -type f \( -name '*.json' -o -path '*/licenses/*' \) > /tmp/remake-docs.list; \
+    while IFS= read -r file; do \
+      mkdir -p "$dst/${file%/*}"; \
+      cp "$file" "$dst/$file"; \
+    done < /tmp/remake-docs.list
+
 FROM node:22.24.0-alpine AS node-base-0
 FROM node:22.24.0-trixie-slim AS node-base-1
 FROM node-base-${CANVAS_OCR_DEPS} AS pi-runtime-deps
@@ -134,6 +146,8 @@ COPY --from=pi-runtime-deps /app/backend/agent-runtime/pi/node_modules /app/back
 COPY backend/agent-runtime/pi/package.json backend/agent-runtime/pi/package-lock.json /app/backend/agent-runtime/pi/
 COPY backend/agent-runtime/pi/agent-runtime.mjs backend/agent-runtime/pi/agent-bootstrap.mjs /app/backend/agent-runtime/pi/
 COPY --from=pi-sdk /out/pi/ /app/backend/agent-runtime/pi/
+COPY LICENSE LICENSE-WSYH.md NOTICE /usr/share/doc/wsyh/
+COPY --from=backend-build /out/remake-notices/ /usr/share/doc/wsyh/backend/remake-runtime/
 
 USER app
 ARG YINGCE_AGENT_BUILD_SDK_BUNDLE

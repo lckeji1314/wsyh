@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } 
 import { Window } from "happy-dom";
 import localforage from "localforage";
 import type { EcommerceDraft, EcommerceMCPScript, EcommercePlan, EcommerceProject, EcommerceRound } from "../../src/services/api/ecommerce";
+import type { RemakeMediaAnalysis } from "../../src/services/api/remake-media";
 import type { GenerationTask } from "../../src/services/api/task-center";
 import type { RemoteResource } from "../../src/services/api/resources";
 
@@ -195,6 +196,13 @@ async function press(text: string) {
 }
 const productInput = () => host.querySelector<HTMLInputElement>('input[placeholder="例如：便携式香薰机"]');
 const planningProgress = () => host.querySelector<HTMLElement>(".commerce-assistant-progress[role=status]");
+async function openImageCount() {
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label^="图片规格设置"]')!;
+    await act(async () => trigger.click());
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    const panel = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+    return panel.querySelector<HTMLElement>('[role="group"][aria-label="图片张数"]')!;
+}
 async function selectOption(label: string, text: string) {
     const input = host.querySelector<HTMLElement>(`[aria-label="${label}"]`);
     expect(input).not.toBeNull();
@@ -2061,12 +2069,13 @@ describe("真实电商页面生命周期", () => {
         expect(mainSecondary.getAttribute("aria-pressed")).toBe("true");
         expect(host.querySelector(".ecs-project-line")?.textContent).toContain("主副图");
         expect(sessions.peekEcommerceWorkspace(scope)?.draft).toMatchObject({ imageType: "set", count: 2, typeOptions: { distribution: "主图 1 张、副图 1 张" } });
+        const count = await openImageCount();
         await act(async () => {
-            host.querySelector<HTMLButtonElement>('[aria-label="增加一张"]')!.click();
+            count.querySelector<HTMLButtonElement>('[aria-label="增加一张"]')!.click();
         });
         expect(sessions.peekEcommerceWorkspace(scope)?.draft.count).toBe(3);
         expect(sessions.peekEcommerceWorkspace(scope)?.draft.typeOptions?.distribution).toBe("");
-        expect(host.querySelector('[aria-label="图片张数"] output')?.textContent).toBe("3 张");
+        expect(count.querySelector("output")?.textContent).toBe("3 张");
         expect(paidSubmissions).toHaveLength(0);
     });
     test("图片工具沿用商品主图，作品范围可切换，历史图片可以接到本商品视频首帧", async () => {
@@ -2397,11 +2406,13 @@ describe("真实电商页面生命周期", () => {
             detail.click();
         });
         expect(sessions.peekEcommerceWorkspace(scope)?.draft).toMatchObject({ imageType: "detail", count: 9 });
-        expect(host.querySelector('[aria-label="图片张数"] output')?.textContent).toBe("9 张");
+        const count = await openImageCount();
+        expect(count.querySelector("output")?.textContent).toBe("9 张");
         for (let step = 0; step < 3; step++)
             await act(async () => {
-                host.querySelector<HTMLButtonElement>('[aria-label="减少一张"]')!.click();
+                count.querySelector<HTMLButtonElement>('[aria-label="减少一张"]')!.click();
             });
+        expect(count.querySelector("output")?.textContent).toBe("6 张");
         expect(sessions.peekEcommerceWorkspace(scope)?.draft.count).toBe(6);
         await act(async () => {
             navigate("/other");
@@ -2429,7 +2440,9 @@ describe("真实电商页面生命周期", () => {
         expect(document.activeElement).toBe(host.querySelector('textarea[aria-label="电商创作输入"]'));
         expect(host.querySelector(".commerce-example-preview img")?.getAttribute("src")).toBe("/commerce/examples/diffuser-white-v1.png");
         const row = host.querySelector(".ecs-product-slot .commerce-reference-list")!;
-        expect(row.firstElementChild?.classList.contains("commerce-reference-add")).toBe(true);
+        const actions = row.firstElementChild!;
+        expect(actions.querySelector('.commerce-reference-add input[aria-label="添加商品参考图"]')).not.toBeNull();
+        expect(actions.querySelector('button[aria-label="从素材库选择商品图"]')).not.toBeNull();
         expect(row.querySelectorAll(".commerce-reference-item")).toHaveLength(2);
         const toggle = () => row.querySelector<HTMLInputElement>('[aria-label="本轮使用第 2 张商品素材"]')!;
         await act(async () => toggle().click());
@@ -2845,7 +2858,8 @@ describe("真实电商页面生命周期", () => {
         profile.text!.references.maxVideos = 1;
         const saved = project(draft);
         projects.set(saved.id, saved);
-        spyOn(resourceApi, "uploadResourceFile").mockResolvedValue({ ...uploadedImage("original-film"), kind: "video", durationMs: 5200, width: 720, height: 1280, mimeType: "video/mp4" });
+        const filmId = crypto.randomUUID().replaceAll("-", "");
+        spyOn(resourceApi, "uploadResourceFile").mockResolvedValue({ ...uploadedImage(filmId), kind: "video", durationMs: 5200, width: 720, height: 1280, mimeType: "video/mp4" });
         spyOn(taskApi, "waitForGenerationTask").mockRejectedValue(new Error("等待回执"));
         await render("/ecommerce?project=" + saved.id);
         await press("商品视频");
@@ -2862,17 +2876,31 @@ describe("真实电商页面生命周期", () => {
         await act(async () => {
             input.dispatchEvent(new Event("change", { bubbles: true }));
         });
-        expect(host.querySelector('.ecs-remake a[href^="/remake?"]')?.getAttribute("href")).toBe("/remake?kind=video&resourceId=original-film");
+        expect(host.querySelector('.ecs-remake a[href^="/remake?"]')?.getAttribute("href")).toBe(`/remake?kind=video&resourceId=${filmId}`);
         const submit = host.querySelector<HTMLButtonElement>(".ecs-remake-footer button")!;
         expect(submit.disabled, host.querySelector(".ecs-remake-footer")?.textContent || "").toBe(false);
+        const result: RemakeMediaAnalysis = {
+            resourceId: filmId,
+            durationMs: 5200,
+            width: 720,
+            height: 1280,
+            fps: 25,
+            hasAudio: true,
+            silences: [],
+            shots: [{ index: 1, startMs: 0, endMs: 5200, first: { resourceId: "first", timeMs: 0 }, middle: { resourceId: "middle", timeMs: 2600 }, last: { resourceId: "last", timeMs: 5160 } }],
+            enhancement: { requestedMode: "professional", actualMode: "professional", status: "ready" },
+        };
+        const post = spyOn(http, "post").mockResolvedValueOnce({ id: "remake-media", status: "completed", result });
         await act(async () => submit.click());
-        expect(paidSubmissions).toHaveLength(1);
+        expect(post).toHaveBeenCalledWith("/remake/media", { resourceId: filmId, extractAudio: false, analysisMode: "professional" }, expect.anything());
+        expect(paidSubmissions, host.querySelector(".ecs-remake-footer")?.textContent || "").toHaveLength(1);
         expect(paidSubmissions[0]).toMatchObject({
             projectId: saved.id,
             mode: "text",
+            prompt: expect.stringContaining("首镜起点与各镜终点 0,5.2"),
             metadata: { stage: "video-script" },
             referenceImages: [{ id: "owned-product" }],
-            referenceVideos: [{ id: "original-film", storageKey: "resource:original-film", durationMs: 5200 }],
+            referenceVideos: [{ id: filmId, storageKey: `resource:${filmId}`, durationMs: 5200 }],
         });
     });
 

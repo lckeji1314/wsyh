@@ -5,6 +5,13 @@ This project is licensed under the MIT + No Capture License (MITNC-1.1).
 SPDX-License-Identifier: LicenseRef-MITNC-1.1
 The complete license text is provided in LICENSE.
 
+万世映画独立自研组件另适用 LICENSE-WSYH.md《万世映画自研组件许可协议》1.0。
+允许公开源码、修改、免费再分发、企业内部使用和创作成果商用。
+对外销售软件或镜像、付费托管、收费 API、贴牌转售及自研算法能力变现，须先取得书面授权。
+商业授权与许可咨询：lckeji0813@outlook.com
+5.1 复刻引擎的实际分发范围和第三方归属见 backend/remake-runtime/DISTRIBUTION.md。
+上述条款不改变上游 MITNC-1.1 覆盖的代码或任何第三方材料的原许可。
+
 The 3D World Engine component, also referred to in this repository as the world engine or 3D previs stage, is copyrighted by 上海造梦星辰数字科技有限公司 and licensed under the MIT License.
 
 MIT License

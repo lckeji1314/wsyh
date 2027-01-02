@@ -31,6 +31,7 @@ COPY --from=pi-runtime-deps /app/backend/agent-runtime/pi/ /app/agent-runtime/
 COPY backend/agent-runtime/pi/agent-runtime.mjs backend/agent-runtime/pi/agent-bootstrap.mjs /app/agent-runtime/
 COPY --from=pi-sdk /out/pi/ /app/agent-runtime/
 COPY yingce-agent/server.mjs yingce-agent/run-directories.mjs yingce-agent/session-admission.mjs yingce-agent/warm-processes.mjs /app/
+COPY LICENSE LICENSE-WSYH.md NOTICE /usr/share/doc/wsyh/
 
 ENV NODE_ENV=production
 USER app

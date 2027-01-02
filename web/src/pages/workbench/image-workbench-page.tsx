@@ -416,27 +416,27 @@ export function WorkbenchPage({
         const controller = new AbortController();
         loadDirectory(controller.signal);
         const studioSpecSummary = (() => {
-        if (kind === "image" && imageProfile) {
-            const parts: string[] = [];
-            if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
-            if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
-            else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
-            parts.push(`${requestedCount} 张`);
-            return parts.join(" · ");
-        }
-        if (videoProfile) {
-            const parts: string[] = [];
-            if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
-            if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
-            if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
-            if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
-            parts.push(`${requestedCount} 条`);
-            return parts.join(" · ");
-        }
-        return `${requestedCount} ${unit}`;
-    })();
+            if (kind === "image" && imageProfile) {
+                const parts: string[] = [];
+                if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
+                if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
+                else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
+                parts.push(`${requestedCount} 张`);
+                return parts.join(" · ");
+            }
+            if (videoProfile) {
+                const parts: string[] = [];
+                if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
+                if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
+                if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
+                if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
+                parts.push(`${requestedCount} 条`);
+                return parts.join(" · ");
+            }
+            return `${requestedCount} ${unit}`;
+        })();
 
-    return () => controller.abort();
+        return () => controller.abort();
     }, [loadDirectory]);
 
     // ---------- 设置恢复：保留兼容值，按所选模型自动适配 ----------
@@ -577,27 +577,27 @@ export function WorkbenchPage({
                 setEstimate(productPricing ? { credits: null, estimated: false, tone: "unavailable" } : { credits: localTotal, estimated: false, tone: localTotal === null ? "unavailable" : "local" });
             });
         const studioSpecSummary = (() => {
-        if (kind === "image" && imageProfile) {
-            const parts: string[] = [];
-            if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
-            if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
-            else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
-            parts.push(`${requestedCount} 张`);
-            return parts.join(" · ");
-        }
-        if (videoProfile) {
-            const parts: string[] = [];
-            if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
-            if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
-            if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
-            if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
-            parts.push(`${requestedCount} 条`);
-            return parts.join(" · ");
-        }
-        return `${requestedCount} ${unit}`;
-    })();
+            if (kind === "image" && imageProfile) {
+                const parts: string[] = [];
+                if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
+                if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
+                else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
+                parts.push(`${requestedCount} 张`);
+                return parts.join(" · ");
+            }
+            if (videoProfile) {
+                const parts: string[] = [];
+                if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
+                if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
+                if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
+                if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
+                parts.push(`${requestedCount} 条`);
+                return parts.join(" · ");
+            }
+            return `${requestedCount} ${unit}`;
+        })();
 
-    return () => controller.abort();
+        return () => controller.abort();
     }, [capability, composerConfig, config, creditsEnabled, kind, plan, quoteRequirementsFor, seconds, selectedModel, estimateKey, productPricing]);
 
     // ---------- 任务列表轮询 ----------
@@ -663,27 +663,27 @@ export function WorkbenchPage({
         void poll();
         document.addEventListener("visibilitychange", onVisible);
         const studioSpecSummary = (() => {
-        if (kind === "image" && imageProfile) {
-            const parts: string[] = [];
-            if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
-            if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
-            else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
-            parts.push(`${requestedCount} 张`);
-            return parts.join(" · ");
-        }
-        if (videoProfile) {
-            const parts: string[] = [];
-            if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
-            if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
-            if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
-            if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
-            parts.push(`${requestedCount} 条`);
-            return parts.join(" · ");
-        }
-        return `${requestedCount} ${unit}`;
-    })();
+            if (kind === "image" && imageProfile) {
+                const parts: string[] = [];
+                if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
+                if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
+                else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
+                parts.push(`${requestedCount} 张`);
+                return parts.join(" · ");
+            }
+            if (videoProfile) {
+                const parts: string[] = [];
+                if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
+                if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
+                if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
+                if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
+                parts.push(`${requestedCount} 条`);
+                return parts.join(" · ");
+            }
+            return `${requestedCount} ${unit}`;
+        })();
 
-    return () => {
+        return () => {
             pause();
             pollKickRef.current = () => undefined;
             document.removeEventListener("visibilitychange", onVisible);
@@ -1358,27 +1358,27 @@ export function WorkbenchPage({
         };
         void receive();
         const studioSpecSummary = (() => {
-        if (kind === "image" && imageProfile) {
-            const parts: string[] = [];
-            if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
-            if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
-            else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
-            parts.push(`${requestedCount} 张`);
-            return parts.join(" · ");
-        }
-        if (videoProfile) {
-            const parts: string[] = [];
-            if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
-            if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
-            if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
-            if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
-            parts.push(`${requestedCount} 条`);
-            return parts.join(" · ");
-        }
-        return `${requestedCount} ${unit}`;
-    })();
+            if (kind === "image" && imageProfile) {
+                const parts: string[] = [];
+                if (imageProfile.size.parameter !== "none") parts.push(ratio === "auto" ? "自动比例" : ratio);
+                if (imageProfile.resolution.supported) parts.push(imageResolution.toLowerCase() === "auto" ? "自动" : imageResolution.toUpperCase());
+                else if (imageProfile.quality.supported) parts.push(imageQualityLabel(quality));
+                parts.push(`${requestedCount} 张`);
+                return parts.join(" · ");
+            }
+            if (videoProfile) {
+                const parts: string[] = [];
+                if (videoProfile.ratios.length) parts.push(ratio === "adaptive" ? "自适应" : ratio);
+                if (videoProfile.durationSupported !== false && durationOptions.length) parts.push(`${seconds} 秒`);
+                if (videoProfile.resolutions.length) parts.push(/p$/i.test(videoQuality) ? videoQuality : `${videoQuality}p`);
+                if (videoProfile.generateAudio.supported && !loadedShot?.independentVoice && config.videoGenerateAudio === "true") parts.push("含音频");
+                parts.push(`${requestedCount} 条`);
+                return parts.join(" · ");
+            }
+            return `${requestedCount} ${unit}`;
+        })();
 
-    return () => {
+        return () => {
             current = false;
         };
         // 一个交接请求只消费一次，编辑参数和参考变化不能重新插入。
